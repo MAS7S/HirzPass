@@ -1,0 +1,18 @@
+<resources>
+    <string name="keyboard_name">Hirz Keyboard</string>
+    <string name="keyboard_clipboard">Paste from clipboard</string>
+    <string name="keyboard_language">Switch language</string>
+    <string name="keyboard_settings">Keyboard settings</string>
+    <string name="keyboard_switch">Switch keyboard</string>
+    <string name="keyboard_shift">Shift</string>
+    <string name="keyboard_delete">Delete</string>
+    <string name="keyboard_enter">Enter</string>
+    <string name="keyboard_enable">Enable Hirz Keyboard</string>
+    <string name="keyboard_select">Select keyboard</string>
+    <string name="keyboard_username">Fill username</string>
+    <string name="keyboard_password">Fill password</string>
+    <string name="keyboard_otp">Fill verification code</string>
+    <string name="keyboard_fill_all">Fill all</string>
+    <string name="keyboard_return_after_fill">Return to previous keyboard after filling</string>
+    <string name="keyboard_enable_automatic_switching">Enable automatic keyboard switching</string>
+</resources>

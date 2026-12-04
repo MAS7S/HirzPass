@@ -1,0 +1,6 @@
+{
+  "appId": "app.hirz.vault",
+  "appName": "HirzPass",
+  "android": { "loggingBehavior": "none" },
+  "webDir": "dist"
+}

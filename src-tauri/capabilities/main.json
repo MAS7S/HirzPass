@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Access the encrypted vault and listen for the Windows session lock.",
+  "local": true,
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-open-website",
+    "allow-read-store",
+    "allow-write-store",
+    "allow-legacy-available",
+    "allow-legacy-backup",
+    "allow-hello-enroll",
+    "allow-hello-assert",
+    "allow-verify-device",
+    "allow-copy-secret",
+    "allow-clear-clipboard",
+    "allow-set-capture-allowed",
+    "allow-sign-in-google"
+  ]
+}

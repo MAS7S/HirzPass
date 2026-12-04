@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HirzPass</string>
+    <string name="title_activity_main">HirzPass</string>
+    <string name="package_name">app.hirz.vault</string>
+    <string name="custom_url_scheme">app.hirz.vault</string>
+    <string name="autofill_search">Search HirzPass vault</string>
+    <string name="quick_fill_tile">HirzPass</string>
+    <string name="fill_unlock_first">Open your vault to synchronize accounts for autofill.</string>
+</resources>

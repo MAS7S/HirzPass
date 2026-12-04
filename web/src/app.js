@@ -1,0 +1,3617 @@
+import { contactFields, documentFields } from './item-types.js';
+import { avatarId, coverId, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
+import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
+import { pressToCopy } from './press-copy.js';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { browseSections, renderWorkspaceCards } from './workspace.js';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { accountCount, applyLanguage, language, loadLanguage, number, setLanguage, t } from './i18n.js';
+import { VaultUiError } from './errors.js';
+import { credentialFeedback } from './auth-feedback.js';
+import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
+import { CryptoSession } from './crypto/session.js';
+import { vaultAttempts } from './crypto/attempts.js';
+import { rotatedHeaderPatch, sameUnlockState } from './crypto/vault-revision.js';
+import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
+import {
+  backupLock, chooseBackupDirectory, exportEncryptedSnapshot, requestBackupPermission, saveDeviceBackup,
+  supportsDeviceBackup,
+} from './storage/device-backup.js';
+import { synchronize } from './sync/replica.js';
+import { firebaseOptions, useEmulators } from './config.js';
+
+const desktop = isTauri();
+let legacyPending = false;
+
+const el = id => document.getElementById(id);
+const encoder = new TextEncoder();
+const devicePlugin = registerPlugin('HirzDevice');
+const android = Capacitor.getPlatform() === 'android';
+const splash = el('unlock-splash');
+const showSplash = visible => { splash.style.display = visible ? 'grid' : 'none'; };
+let automaticUnlock = android;
+showSplash(android);
+async function resumeVault() {
+  if (!android || document.hidden || !automaticUnlock || passkeyRequest) return;
+  automaticUnlock = false;
+  const chosen = profiles.find(item => item.id === selectedId);
+  if (!session && chosen?.passkey?.native && !el('passkey-unlock').hidden) {
+    showSplash(true);
+    await unlockWithDevice();
+  }
+  showSplash(false);
+}
+const preference = (key, fallback) => localStorage.getItem(`hirz.${key}`) ?? fallback;
+const savePreference = (key, value) => localStorage.setItem(`hirz.${key}`, value);
+const authenticatorEnabled = () => preference('authenticator', 'true') === 'true';
+const autolockChoices = [1, 5, 15, 30];
+const clipboardChoices = [5, 15, 30, 60];
+function duration(key, choices, fallback) {
+  const value = Number(preference(key, fallback));
+  return choices.includes(value) ? value : fallback;
+}
+const idleMs = () => duration('autolock', autolockChoices, 5) * 60_000;
+const copyMs = () => duration('clipboardDelay', clipboardChoices, 15) * 1_000;
+let tab = 'home', collection = 'password', folder = '', draftItem;
+const dialogs = [...document.querySelectorAll('dialog')];
+const editor = el('record-form');
+const authForm = el('sync-form');
+const manageForm = el('manage-form');
+let store, connection, authUser, user, session, profile, draft, removal;
+let accessCheck = 0;
+let accessPending = false;
+let accessAdmin = false;
+let profiles = [], rows = [];
+let selectedId = '', filter = '', generation = 0, renderVersion = 0;
+let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
+const notice = el('notice');
+const noticeHome = notice.parentElement;
+let syncTask, installPrompt, passkeyRequest, backupTask, backupIssue, maintenance;
+let cloudRepair, cloudLinkActive = false;
+let watchedAccount, stopVaultWatch;
+const credentialChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-credentials') : undefined;
+const attemptUnlock = vaultAttempts(() => localStorage, navigator.locks);
+let totpRequest, hideRecordCode, hideItemCode;
+let browserCopyRevision = 0;
+const requireTotpVerification = () => preference('totpVerification', 'true') === 'true';
+
+function node(tag, text, className) {
+  const result = document.createElement(tag);
+  if (text) result.textContent = text;
+  if (className) result.className = className;
+  return result;
+}
+
+function button(text, handler, className = '') {
+  const result = node('button', text, className);
+  result.type = 'button';
+  result.addEventListener('click', handler);
+  return result;
+}
+
+function message(key = '') {
+  clearTimeout(noticeTimer);
+  noticeKey = key;
+  const owner = key ? [...document.querySelectorAll('dialog:modal')].at(-1) : null;
+  const parent = owner ?? noticeHome;
+  if (notice.parentElement !== parent) parent.append(notice);
+  notice.textContent = key ? t(key) : '';
+  notice.hidden = !key;
+  if (key) noticeTimer = setTimeout(() => message(), 4200);
+}
+
+function errorKey(error, fallback = 'error.generic') {
+  const raw = error?.message ?? '';
+  if (/^vault authentication failed$/.test(raw)) return 'error.wrongMaster';
+  if (/at least 15/.test(raw)) return 'error.masterLength';
+  if (/too large|length is out of range/.test(raw)) return 'error.inputLength';
+  if (/8 to 256|select at least one/.test(raw)) return 'error.generator';
+  if (raw === 'Unsupported account format.') return 'error.unsupportedAccount';
+  if (/encoding|invalid vault JSON|format version/.test(raw)) return 'error.invalidBackup';
+  if (credentialFeedback(error?.code) || error?.code === 'auth/invalid-email') return 'error.syncCredentials';
+  if (error?.code === 'auth/email-already-in-use') return 'error.emailInUse';
+  if (error?.code === 'auth/weak-password') return 'error.weakSyncPassword';
+  if (error?.name === 'QuotaExceededError') return 'error.quota';
+  if (error instanceof VaultUiError) return error.key;
+  if (raw === 'vault is locked') return 'error.locked';
+  return fallback;
+}
+
+function cloudErrorMessage(error) {
+  if (typeof error?.code === 'string') {
+    return [error.code, error.message].filter(Boolean).join(' — ');
+  }
+  if (error instanceof VaultUiError) return t(error.key);
+  if (typeof error === 'string') return t(error);
+  return error?.message || t(errorKey(error, 'error.sync'));
+}
+
+async function action(form, run, trigger = form?.querySelector('button[type=submit], button:not([type])'), describeError) {
+  if (trigger?.disabled) return;
+  const feedback = form?.querySelector('.form-message');
+  if (feedback) feedback.textContent = '';
+  if (trigger) trigger.disabled = true;
+  try {
+    await run();
+  } catch (error) {
+    const key = errorKey(error);
+    if (feedback && form.closest('dialog')?.open) feedback.textContent = describeError ? describeError(error) : t(key);
+    else if (key !== 'error.locked') message(key);
+  } finally {
+    if (trigger) trigger.disabled = false;
+  }
+}
+
+function profileLabel(item) {
+  if (item.name) return item.name;
+  if (item.nameEnvelope) return t('vault.nameLocked');
+  const date = new Intl.DateTimeFormat(language(), { dateStyle: 'medium' }).format(item.created);
+  return t('vault.profile', { date, id: item.id.slice(0, 5) });
+}
+
+function requireAccess() {
+  if ((desktop || firebaseOptions) && !user) throw new VaultUiError('access.required');
+  return user ? connection.identity(user) : undefined;
+}
+
+function cachedApproval(account, active) {
+  const key = `hirz.approval.${firebaseOptions.projectId}`;
+  try {
+    if (active === true) localStorage.setItem(key, account.uid);
+    if (active === false && localStorage.getItem(key) === account.uid) localStorage.removeItem(key);
+    const uid = localStorage.getItem(key);
+    return uid && (!account || account.uid === uid) ? { uid } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function checkAccess(account) {
+  const ticket = ++accessCheck;
+  accessPending = Boolean(account);
+  if (desktop) renderLocked();
+  if (!account) return;
+  if (!user && el('sync').open) renderCloud();
+  let allowed = false;
+  let admin = false;
+  try {
+    if (navigator.onLine) {
+      const access = await connection.access(account);
+      allowed = access.approved;
+      admin = access.admin;
+      if (ticket !== accessCheck || account !== authUser) return;
+      cachedApproval(account, allowed);
+    } else {
+      allowed = Boolean(cachedApproval(account));
+    }
+  } catch (error) {
+    if (ticket !== accessCheck || account !== authUser) return;
+    if (['permission-denied', 'unauthenticated', 'auth/user-token-expired', 'auth/invalid-user-token',
+      'auth/user-disabled'].includes(error.code)) {
+      cachedApproval(account, false);
+    } else if (['unavailable', 'auth/network-request-failed'].includes(error.code) || !navigator.onLine) {
+      allowed = Boolean(cachedApproval(account));
+    }
+  }
+  if (ticket !== accessCheck || account !== authUser) return;
+  accessPending = false;
+  accessAdmin = admin;
+  if (!accessAdmin && el('manage-access').open) el('manage-access').close();
+  if (!allowed && user) {
+    user = undefined;
+    lock('access.required');
+  }
+  const firstApproval = allowed && !user;
+  user = allowed ? account : undefined;
+  watchVault(user);
+  if (allowed && navigator.onLine) await reconcileDeletedVaults(account);
+  if (allowed && navigator.onLine) await reconcileVaultHeaders(account).catch(() => {});
+  if (ticket !== accessCheck || account !== authUser) return;
+  await reloadProfiles(firstApproval);
+  renderConnection();
+  if (el('sync').open) renderCloud();
+  void runSync();
+}
+
+async function reconcileDeletedVaults(account) {
+  const cloud = connection.identity(account);
+  const linked = (await store.profiles()).filter(item => (item.cloud ?? item.linking) === cloud);
+  const checks = new Map();
+  for (const item of linked) {
+    const id = item.header.vaultId;
+    if (!checks.has(id)) checks.set(id, connection.isVaultDeleted(account.uid, id).catch(() => false));
+  }
+  for (const item of linked) {
+    const id = item.header.vaultId;
+    if (!await checks.get(id) || user !== account) continue;
+    if (profile?.id === item.id && maintenance) continue;
+    if (profile?.id === item.id || selectedId === item.id && !session) lock('error.vaultDeleted');
+    const removed = await store.removeProfileIf(item.id, current =>
+      current.header.vaultId === id && (current.cloud ?? current.linking) === cloud);
+    if (removed) await removePreview(item.id).catch(() => {});
+    if (removed) await removeVaultPasskey(removed.passkey).catch(() => {});
+  }
+}
+
+async function reloadProfiles(selectLatest = false) {
+  const identity = user ? connection.identity(user) : undefined;
+  const available = await store.profiles();
+  if (identity !== (user ? connection.identity(user) : undefined)) return;
+  profiles = available.filter(item => {
+    const owner = item.owner || item.cloud;
+    return !(desktop || firebaseOptions) || (owner ? owner === identity : Boolean(identity));
+  })
+    .sort((a, b) => b.created - a.created);
+  if (selectLatest) selectedId = profiles[0]?.id ?? '';
+  else if (selectedId && !profiles.some(item => item.id === selectedId)) selectedId = '';
+  renderLocked();
+}
+
+function watchVault(account) {
+  if (watchedAccount === account) return;
+  stopVaultWatch?.();
+  watchedAccount = account;
+  stopVaultWatch = account && connection.observeVault(account.uid, () => {
+    void reconcileVaultHeaders(account).catch(() => {});
+  });
+}
+
+async function applyRemoteHeader(item, header, account) {
+  const cloud = connection.identity(account);
+  if (user !== account || !rotatedHeaderPatch(item, header, cloud).header ||
+      (maintenance && profile?.id === item.id)) return item;
+  let registration;
+  const updated = await store.updateProfile(item.id, current => {
+    if (user !== account || (maintenance && profile?.id === item.id) || !sameHeader(item.header, current.header)) return {};
+    const patch = rotatedHeaderPatch(current, header, cloud);
+    if (patch.header) registration = current.passkey;
+    return patch;
+  });
+  if (profile?.id === item.id && !sameUnlockState(profile, updated)) lock('vault.credentialsChanged');
+  if (registration) void removeVaultPasskey(registration).catch(() => {});
+  return updated;
+}
+
+async function reconcileVaultHeaders(account) {
+  if (!account || account !== user || !navigator.onLine) return;
+  const cloud = connection.identity(account);
+  const linked = (await store.profiles()).filter(item => item.cloud === cloud && !item.rotation);
+  if (!linked.length || account !== user) return;
+  const header = await connection.getHeader(account.uid);
+  for (const item of linked) await applyRemoteHeader(item, header, account);
+  if (account === user) await reloadProfiles();
+}
+
+async function freshUnlockProfile(id) {
+  const item = (await store.profiles()).find(value => value.id === id);
+  if (!item) throw new VaultUiError('error.missingLocal');
+  const account = user;
+  if (!item.rotation && navigator.onLine && account && item.cloud === connection.identity(account)) {
+    try {
+      return await applyRemoteHeader(item, await connection.getHeader(account.uid), account);
+    } catch (error) {
+      if (error.code !== 'unavailable' && error.key !== 'error.cloudSyncFormat' && navigator.onLine) throw error;
+    }
+  }
+  return item;
+}
+
+async function verifyUnlockState(item) {
+  const latest = (await store.profiles()).find(value => value.id === item.id);
+  if (!sameUnlockState(item, latest)) {
+    await reloadProfiles();
+    throw new VaultUiError('vault.credentialsChanged');
+  }
+}
+
+credentialChanges?.addEventListener('message', () => {
+  const current = profile;
+  if (current && !maintenance) {
+    void verifyUnlockState(current).catch(error => {
+      if (profile === current && error.key === 'vault.credentialsChanged') lock(error.key);
+    });
+  } else if (!current) {
+    void reloadProfiles().catch(() => {});
+  }
+});
+
+function renderLocked() {
+  const blocked = Boolean((desktop || firebaseOptions) && !user);
+  const migrating = desktop && legacyPending && !selectedId;
+  const creating = !selectedId && !migrating;
+  el('access-sign-in').hidden = !blocked;
+  el('access-sign-in').disabled = !connection || (desktop && accessPending);
+  el('desktop-check-access').hidden = !(desktop && blocked && authUser && !accessPending);
+  el('unlock-form').hidden = blocked;
+  el('passkey-unlock').hidden = blocked || !supportsPasskeys() || !isVaultPasskeyUsable(profiles.find(item => item.id === selectedId && !item.rotation)?.passkey);
+  el('import').hidden = blocked;
+  const recoveryProfile = profiles.find(item => item.id === selectedId);
+  el('recover-vault').hidden = blocked || !recoveryProfile?.recovery || Boolean(recoveryProfile.rotation);
+  void lockedPhoto(recoveryProfile);
+  el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t('vault.new');
+  const options = el('profile-options');
+  options.replaceChildren(button(t('vault.new'), () => selectVault(''), 'plain'));
+  for (const item of profiles) {
+    const row = node('div', '', 'vault-option');
+    const choose = button(profileLabel(item), () => selectVault(item.id), 'plain');
+    choose.dir = 'auto';
+    choose.setAttribute('aria-pressed', String(item.id === selectedId));
+    const menu = node('details');
+    const dots = node('summary', '⋮');
+    dots.setAttribute('aria-label', t('vault.options', { name: profileLabel(item) }));
+    menu.append(dots, button(t('vault.forget'), () => openForgetVault(item), 'plain'));
+    row.append(choose, menu);
+    options.append(row);
+  }
+  el('profile-field').hidden = blocked || !profiles.length;
+  el('lock-title').textContent = blocked ? t('access.title') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
+  el('lock-caption').textContent = blocked ? t(desktop && accessPending ? 'access.checking' : 'access.description') : migrating ? t('vault.legacyDescription') : creating
+    ? t('vault.createDescription')
+    : t('vault.unlockDescription');
+  el('unlock-submit').textContent = migrating ? t('vault.legacyImport') : creating ? t('vault.create') : t('vault.unlock');
+  el('vault-name-field').hidden = !creating;
+  el('vault-name').disabled = !creating;
+  el('confirm-field').hidden = !creating;
+  el('master-confirm').required = creating;
+  el('master').autocomplete = creating ? 'new-password' : 'current-password';
+  el('new-vault').hidden = blocked || !profiles.length || creating;
+}
+
+function renderConnection() {
+  el('access-management').hidden = !accessAdmin || Boolean(session);
+  const label = el('connection-label');
+  const synced = profile?.cloud && user && connection?.identity(user) === profile.cloud;
+  const state = navigator.onLine ? (synced ? 'sync' : 'local') : 'offline';
+  label.textContent = t(`status.${state}`);
+  label.parentElement.dataset.state = state;
+}
+
+function showVaultName(name) {
+  el('current-vault-name').textContent = name ?? '';
+  el('current-vault-name').hidden = !name;
+}
+
+async function readLocalName(worker, item) {
+  if (!item.nameEnvelope || item.nameEdit) return item;
+  const name = await worker.call('openName', item.header.vaultId, item.nameEnvelope);
+  return store.updateProfile(item.id, current => sameEnvelope(current.nameEnvelope, item.nameEnvelope) && !current.nameEdit
+    ? { name } : {});
+}
+
+function activate(worker, item) {
+  session = worker;
+  profile = item;
+  selectedId = item.id;
+  ++generation;
+  el('locked').hidden = true;
+  el('unlocked').hidden = false;
+  el('lock').hidden = false;
+  el('security').hidden = false;
+  el('sidebar').hidden = false;
+  el('shell').dataset.view = 'unlocked';
+  el('unlock-form').reset();
+  showVaultName(item.name);
+  activity();
+  setTab('home');
+  renderConnection();
+}
+
+function lock(reason = '') {
+  if (android) void devicePlugin.lockFillMemory?.().catch(() => {});
+  if (android && !['vault.locked', 'vault.idle', 'pagehide'].includes(reason)) void devicePlugin.autofillSuggestions({ clear: true }).catch(() => {});
+  const old = session;
+  passkeyRequest?.abort();
+  totpRequest?.abort();
+  backupIssue = undefined;
+  session = undefined;
+  profile = undefined;
+  ++generation;
+  ++renderVersion;
+  rows = [];
+  el('fill-choices').replaceChildren();
+  clearRecordView();
+  photoProfile = undefined;
+  renderPhoto('');
+  renderCover('');
+  el('item-content').replaceChildren();
+  hideItemCode?.();
+  draft = undefined;
+  draftItem = undefined;
+  el('recovery-code').textContent = '';
+  el('health-results').replaceChildren();
+  el('active-account').textContent = '';
+  removal = undefined;
+  filter = '';
+  clearTimeout(idleTimer);
+  el('search').value = '';
+  el('remove-caption').textContent = '';
+  el('list-heading').textContent = '';
+  for (const id of ['records', 'categories', 'comparison']) el(id).replaceChildren();
+  el('nav-count').textContent = '';
+  for (const dialog of dialogs) if (dialog.open) dialog.close();
+  for (const form of document.forms) form.reset();
+  el('locked').hidden = false;
+  el('unlocked').hidden = true;
+  el('lock').hidden = true;
+  el('security').hidden = true;
+  el('sidebar').hidden = true;
+  el('shell').dataset.view = 'locked';
+  renderLocked();
+  renderConnection();
+  void old?.close();
+  void clearClipboard();
+  message(reason);
+  if (android && (reason === 'vault.idle' || document.hidden && reason === 'vault.locked')) {
+    automaticUnlock = true;
+    showSplash(true);
+    void resumeVault();
+  }
+}
+
+function activity() {
+  if (!session) return;
+  const now = Date.now();
+  if (lastActivity && now - lastActivity >= idleMs()) {
+    lock('vault.idle');
+    lastActivity = 0;
+    return;
+  }
+  lastActivity = now;
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(checkIdle, idleMs());
+}
+
+function checkIdle() {
+  if (session && Date.now() - lastActivity >= idleMs()) {
+    lock('vault.idle');
+    lastActivity = 0;
+  }
+}
+
+for (const event of ['pointerdown', 'keydown', 'input', 'touchstart']) document.addEventListener(event, activity, { passive: true });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hideRecordCode?.(true);
+    hideItemCode?.(true);
+  }
+  if (document.hidden && session && preference('lockOnHide', 'false') === 'true' && !passkeyRequest && !totpRequest) {
+    lock('vault.locked');
+  } else {
+    checkIdle();
+    if (!document.hidden && (!firebaseOptions || user)) void resumeVault();
+  }
+});
+window.addEventListener('pagehide', () => { if (session) lock('vault.locked'); });
+el('lock').onclick = () => lock('vault.locked');
+function selectVault(id) {
+  selectedId = id;
+  el('profile-field').open = false;
+  el('unlock-form').reset();
+  renderLocked();
+}
+el('new-vault').onclick = () => {
+  selectedId = '';
+  el('unlock-form').reset();
+  renderLocked();
+  el('master').focus();
+};
+
+el('unlock-form').onsubmit = event => {
+  event.preventDefault();
+  void action(event.currentTarget, async () => {
+    const owner = requireAccess();
+    const ticket = generation;
+    const master = el('master');
+    const confirmation = el('master-confirm');
+    const migrating = desktop && legacyPending && !selectedId;
+    const creating = !selectedId && !migrating;
+    const name = creating ? el('vault-name').value.trim() : '';
+    if (creating && master.value !== confirmation.value) {
+      confirmation.value = '';
+      throw new VaultUiError('error.masterMismatch');
+    }
+    const password = encoder.encode(master.value);
+    master.value = confirmation.value = '';
+    const worker = new CryptoSession();
+    let item = profiles.find(value => value.id === selectedId);
+    try {
+      if (migrating) {
+        const nativePassword = Array.from(password);
+        let json;
+        try {
+          json = await invoke('legacy_backup', { password: nativePassword });
+        } catch (error) {
+          throw new VaultUiError(error === 'error.legacyUnlock' ? error : 'error.storageCanceled');
+        } finally {
+          nativePassword.fill(0);
+        }
+        if (ticket !== generation) throw new VaultUiError('error.locked');
+        const { header, records } = await worker.call('restore', password, json);
+        if (ticket !== generation) throw new VaultUiError('error.locked');
+        item = { id: crypto.randomUUID(), header, created: Date.now(), owner, legacyWindows: true };
+        await store.install(item, records);
+        legacyPending = false;
+        await reloadProfiles();
+        message('vault.legacyImported');
+      } else if (creating) {
+        const header = await worker.call('create', password);
+        const nameEnvelope = name ? await worker.call('sealName', header.vaultId, 1, name) : undefined;
+        item = { id: crypto.randomUUID(), header, created: Date.now(), owner, name, nameEnvelope };
+        await store.install(item);
+        await reloadProfiles();
+      } else {
+        if (!item) throw new VaultUiError('error.missingLocal');
+        item = await freshUnlockProfile(item.id);
+        if (item.rotation) item = await completeRotation(item, user);
+        await attemptUnlock(item.header.vaultId, 'master', () => worker.call('unlock', password, item.header));
+        await verifyUnlockState(item);
+        const named = await readLocalName(worker, item);
+        if (!sameUnlockState(item, named)) throw new VaultUiError('vault.credentialsChanged');
+        item = named;
+        if (ticket === generation && owner && !item.owner) {
+          item = await store.updateProfile(item.id, current => {
+            if ((current.owner || current.cloud) && (current.owner || current.cloud) !== owner) {
+              throw new VaultUiError('access.required');
+            }
+            return { owner };
+          });
+        }
+      }
+    } catch (error) {
+      if (password.byteLength) password.fill(0);
+      void worker.close();
+      throw error;
+    }
+    if (ticket !== generation) {
+      void worker.close();
+      return;
+    }
+    lastActivity = 0;
+    activate(worker, item);
+    await refresh();
+    void runSync();
+  }, el('unlock-submit'));
+};
+
+const securityDialog = el('security-settings');
+const passkeyForm = el('passkey-form');
+
+let enrollingBiometrics = false;
+function renderSecurity() {
+  const supported = supportsPasskeys();
+  const registration = profile?.passkey;
+  const enabled = isVaultPasskeyUsable(registration);
+  const status = enabled ? 'passkey.active' : registration && desktop ? 'passkey.windowsRenew' :
+    supported ? 'passkey.inactive' : 'passkey.unsupported';
+  el('passkey-status').textContent = t(status);
+  if (enabled) enrollingBiometrics = false;
+  el('biometric-switch').checked = enabled || enrollingBiometrics;
+  el('totp-verification').checked = requireTotpVerification();
+  el('biometric-switch').disabled = !supported && !registration;
+  passkeyForm.hidden = enabled || !supported || !enrollingBiometrics;
+  el('passkey-remove').hidden = !registration || enabled;
+}
+
+el('totp-verification').onchange = event => {
+  if (!session) return;
+  totpRequest?.abort();
+  hideRecordCode?.();
+  hideItemCode?.();
+  savePreference('totpVerification', event.target.checked);
+};
+
+el('biometric-switch').onchange = () => {
+  if (isVaultPasskeyUsable(profile?.passkey)) {
+    el('passkey-remove').click();
+  } else {
+    enrollingBiometrics = el('biometric-switch').checked;
+    if (!enrollingBiometrics) passkeyRequest?.abort();
+    renderSecurity();
+    if (enrollingBiometrics) passkeyForm.elements.master.focus();
+  }
+};
+el('security').onclick = () => {
+  if (!session) return;
+  hideRecordCode?.();
+  enrollingBiometrics = false;
+  passkeyForm.reset();
+  renderSecurity();
+  renderBackupSettings();
+  securityDialog.showModal();
+};
+
+securityDialog.addEventListener('close', () => {
+  passkeyRequest?.abort();
+  passkeyForm.reset();
+});
+
+passkeyForm.onsubmit = event => {
+  event.preventDefault();
+  void action(passkeyForm, async () => {
+    const worker = session;
+    const current = profile;
+    if (!worker || !current || passkeyRequest) return;
+    const password = encoder.encode(passkeyForm.elements.master.value);
+    passkeyForm.reset();
+    const controller = new AbortController();
+    passkeyRequest = controller;
+    let secret, registration, registered = false;
+    try {
+      await worker.call('verifyPassword', password.slice(), current.header);
+      const result = await createVaultPasskey(current.id, controller.signal).catch(error => {
+        throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
+      });
+      secret = result.secret;
+      registration = result.registration;
+      if (controller.signal.aborted || session !== worker) return;
+      const envelope = await worker.call('wrapPasskey', secret, password, current.header);
+      if (controller.signal.aborted || session !== worker) return;
+      const next = await store.updateProfile(current.id, stored => {
+        if (!sameHeader(current.header, stored.header) || stored.rotation || isVaultPasskeyUsable(stored.passkey)) {
+          throw new VaultUiError('passkey.failed');
+        }
+        return { passkey: { ...registration, envelope } };
+      });
+      registered = true;
+      if (session === worker) {
+        profile = next;
+        profiles = profiles.map(item => item.id === next.id ? next : item);
+        renderSecurity();
+      }
+    } finally {
+      if (secret?.byteLength) secret.fill(0);
+      if (password.byteLength) password.fill(0);
+      if (!registered && registration) await removeVaultPasskey(registration).catch(() => {});
+      passkeyRequest = undefined;
+    }
+  }, event.submitter);
+};
+
+el('passkey-remove').onclick = () => void action(null, async () => {
+  const worker = session;
+  if (!worker || !profile) return;
+  const item = profile;
+  await removeVaultPasskey(item.passkey);
+  const next = await store.updateProfile(item.id, () => ({ passkey: undefined }));
+  if (session === worker) {
+    profile = next;
+    profiles = profiles.map(item => item.id === next.id ? next : item);
+    renderSecurity();
+  }
+}, el('passkey-remove'));
+
+const unlockWithDevice = () => action(null, async () => {
+  const owner = requireAccess();
+  const ticket = generation;
+  const selected = profiles.find(value => value.id === selectedId);
+  if (!selected?.passkey || passkeyRequest) return;
+  const item = await freshUnlockProfile(selected.id);
+  if (!isVaultPasskeyUsable(item?.passkey) || passkeyRequest || (owner && item.owner !== owner)) return;
+  const controller = new AbortController();
+  passkeyRequest = controller;
+  const worker = new CryptoSession();
+  let secret;
+  try {
+    secret = await readVaultPasskey(item.passkey, controller.signal, item.id);
+    if (ticket !== generation || item.id !== selectedId || session) return;
+    const fresh = (await store.profiles()).find(value => value.id === item.id);
+    if (fresh?.rotation || fresh?.passkey?.envelope.ciphertext !== item.passkey.envelope.ciphertext) {
+      await reloadProfiles();
+      throw new VaultUiError('passkey.failed');
+    }
+    await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
+    if (ticket !== generation || item.id !== selectedId || session) return;
+    lastActivity = 0;
+    const named = await readLocalName(worker, fresh);
+    await verifyUnlockState(item);
+    if (ticket !== generation || item.id !== selectedId || session) return;
+    activate(worker, named);
+    await refresh();
+    void runSync();
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
+    }
+  } finally {
+    if (secret?.byteLength) secret.fill(0);
+    if (session !== worker) void worker.close();
+    passkeyRequest = undefined;
+  }
+}, el('passkey-unlock'));
+el('passkey-unlock').onclick = unlockWithDevice;
+
+function requireCloudAccount(item, account) {
+  const identity = item.cloud ?? item.linking;
+  if (!account || !navigator.onLine || connection.identity(account) !== identity) {
+    throw new VaultUiError('error.syncOffline');
+  }
+}
+
+async function completeRotation(item, account, patch = {}) {
+  requireCloudAccount(item, account);
+  try {
+    await connection.rotateHeader(account.uid, item.header, item.rotation);
+  } catch (error) {
+    if (error.key === 'error.cloudMismatch' || error.key === 'error.vaultDeleting') {
+      const reset = await store.updateProfile(item.id, current =>
+        sameHeader(current.rotation, item.rotation) ? { rotation: undefined, resetRecovery: undefined } : {});
+      profiles = profiles.map(value => value.id === reset.id ? reset : value);
+    }
+    throw error;
+  }
+  const updated = await store.updateProfile(item.id, current => {
+    if (sameHeader(current.header, item.rotation)) return {};
+    if (!sameHeader(current.header, item.header) || !sameHeader(current.rotation, item.rotation)) {
+      throw new VaultUiError('error.cloudMismatch');
+    }
+    return {
+      header: item.rotation, rotation: undefined, resetRecovery: undefined, passkey: undefined,
+      ...(item.resetRecovery && { recovery: undefined }), ...patch,
+    };
+  });
+  void removeVaultPasskey(item.passkey).catch(() => {});
+  credentialChanges?.postMessage(item.id);
+  profiles = profiles.map(value => value.id === updated.id ? updated : value);
+  return updated;
+}
+
+const renameDialog = el('rename-vault-dialog');
+const renameForm = renameDialog.querySelector('form');
+
+el('rename-vault').onclick = () => {
+  if (!profile || !session) return;
+  renameForm.elements.name.value = profile.name ?? '';
+  securityDialog.close();
+  renameDialog.showModal();
+};
+
+renameForm.onsubmit = event => {
+  event.preventDefault();
+  void action(renameForm, async () => {
+    const worker = session;
+    const item = profile;
+    const name = renameForm.elements.name.value.trim();
+    if (!worker || !item || !name) return;
+    const nameEnvelope = await worker.call('sealName', item.header.vaultId, 1, name);
+    if (session !== worker) return;
+    const updated = await store.updateProfile(item.id, () => ({ name, nameEnvelope, nameEdit: crypto.randomUUID() }));
+    if (session !== worker) return;
+    profile = updated;
+    profiles = profiles.map(value => value.id === item.id ? updated : value);
+    showVaultName(name);
+    renameDialog.close();
+    void runSync();
+  }, event.submitter);
+};
+
+const changeDialog = el('change-master-dialog');
+const deleteDialog = el('delete-vault-dialog');
+const forgetDialog = el('forget-vault-dialog');
+const changeForm = changeDialog.querySelector('form');
+const deleteForm = deleteDialog.querySelector('form');
+const forgetForm = forgetDialog.querySelector('form');
+
+function openForgetVault(item) {
+  if (session) return;
+  forgetForm.dataset.profile = item.id;
+  el('forget-vault-name').textContent = profileLabel(item);
+  forgetForm.querySelector('.form-message').textContent = '';
+  forgetDialog.showModal();
+}
+
+forgetForm.onsubmit = event => {
+  event.preventDefault();
+  void action(forgetForm, async () => {
+    requireAccess();
+    const item = profiles.find(value => value.id === forgetForm.dataset.profile);
+    if (!item || session) return;
+    if (selectedId === item.id) {
+      ++generation;
+      passkeyRequest?.abort();
+    }
+    await removeVaultPasskey(item.passkey);
+    await store.removeProfile(item.id, item.header);
+    await removePreview(item.id).catch(() => {});
+    forgetDialog.close();
+    el('profile-field').open = false;
+    await reloadProfiles(selectedId === item.id);
+    message('vault.forgotten');
+  }, event.submitter);
+};
+
+el('change-master').onclick = () => {
+  if (!session) return;
+  securityDialog.close();
+  changeDialog.showModal();
+};
+
+el('delete-vault').onclick = () => {
+  if (!session) return;
+  const linked = Boolean(profile.cloud || profile.linking);
+  for (const option of deleteForm.elements.scope.options) option.disabled = option.value !== 'local' && !linked;
+  securityDialog.close();
+  deleteDialog.showModal();
+};
+
+changeForm.onsubmit = event => {
+  event.preventDefault();
+  void action(changeForm, async () => {
+    const worker = session;
+    const item = profile;
+    const account = user;
+    if (!worker || !item || maintenance) return;
+    if (changeForm.elements.next.value !== changeForm.elements.confirm.value) {
+      throw new VaultUiError('error.masterMismatch');
+    }
+    if (item.cloud || item.linking) requireCloudAccount(item, account);
+    if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
+    const currentPassword = encoder.encode(changeForm.elements.current.value);
+    const nextPassword = encoder.encode(changeForm.elements.next.value);
+    changeForm.reset();
+    maintenance = worker;
+    try {
+      const header = await worker.call('changeMasterPassword', currentPassword, nextPassword, item.header);
+      if (session !== worker) return;
+      const next = await store.updateProfile(item.id, current => {
+        if (!sameHeader(current.header, item.header) || current.rotation || current.linking ||
+          current.cloud !== item.cloud) throw new VaultUiError('error.cloudMismatch');
+        return item.cloud ? { rotation: header } : { header, passkey: undefined };
+      });
+      if (next.rotation) {
+        try {
+          await completeRotation(next, account);
+        } catch (error) {
+          if (session === worker) lock(errorKey(error, 'error.rotationPending'));
+          throw error;
+        }
+      }
+      if (!next.rotation) {
+        void removeVaultPasskey(item.passkey).catch(() => {});
+        credentialChanges?.postMessage(item.id);
+      }
+      if (session !== worker) return;
+      await reloadProfiles();
+      lock('vault.masterChanged');
+    } finally {
+      if (currentPassword.byteLength) currentPassword.fill(0);
+      if (nextPassword.byteLength) nextPassword.fill(0);
+      if (maintenance === worker) maintenance = undefined;
+    }
+  }, event.submitter);
+};
+
+deleteForm.onsubmit = event => {
+  event.preventDefault();
+  void action(deleteForm, async () => {
+    const worker = session;
+    const item = profile;
+    const account = user;
+    if (!worker || !item || maintenance || !deleteForm.elements.confirm.checked) return;
+    const scope = deleteForm.elements.scope.value;
+    if (scope !== 'local') requireCloudAccount(item, account);
+    const secret = encoder.encode(deleteForm.elements.master.value);
+    deleteForm.elements.master.value = '';
+    maintenance = worker;
+    try {
+      await worker.call('verifyPassword', secret, item.header);
+      if (session !== worker) return;
+      const snapshot = scope === 'cloud' ? await store.list(item.id) : [];
+      const retained = scope === 'cloud' ? await worker.call('reseed', snapshot) : [];
+      if (session !== worker) return;
+      if (scope !== 'local') {
+        try {
+          await connection.removeVault(account.uid, item.header, scope === 'both');
+        } catch (error) {
+          if (error instanceof VaultUiError) throw error;
+          throw new VaultUiError(error.code === 'permission-denied' || error.code === 'unauthenticated'
+            ? 'error.cloudDeleteAccess' : 'error.cloudDeleteRetry');
+        }
+      }
+      if (scope === 'cloud') await store.detachProfile(item.id, item.header, snapshot, retained);
+      else {
+        await removeVaultPasskey(item.passkey);
+        await store.removeProfile(item.id, item.header);
+        await removePreview(item.id).catch(() => {});
+      }
+      if (session !== worker) return;
+      await reloadProfiles(true);
+      lock(scope === 'cloud' ? 'vault.cloudDeleted' : 'vault.deleted');
+    } finally {
+      if (secret.byteLength) secret.fill(0);
+      if (maintenance === worker) maintenance = undefined;
+    }
+  }, event.submitter);
+};
+
+function renderBackupSettings() {
+  const backup = profile?.deviceBackup;
+  const supported = supportsDeviceBackup();
+  el('device-backup-choose').hidden = !supported || Boolean(backup);
+  el('device-backup-permit').hidden = backupIssue !== 'backup.devicePermission' || !backup;
+  el('device-backup-stop').hidden = !backup;
+  const key = backupIssue ?? (backup?.savedAt ? 'backup.deviceSaved'
+    : backup ? 'backup.deviceWaiting' : supported ? 'backup.deviceInactive' : 'backup.deviceUnsupported');
+  const date = backup?.savedAt ? new Intl.DateTimeFormat(language(), {
+    dateStyle: 'medium', timeStyle: 'short',
+  }).format(backup.savedAt) : '';
+  el('device-backup-status').textContent = t(key, { date });
+}
+
+function setDeviceBackup(backup) {
+  profile = { ...profile, deviceBackup: backup };
+  profiles = profiles.map(item => item.id === profile.id ? { ...item, deviceBackup: backup } : item);
+}
+
+function queueDeviceBackup() {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item?.deviceBackup || !supportsDeviceBackup()) return;
+  if (backupTask?.worker === worker) {
+    backupTask.again = true;
+    return backupTask.promise;
+  }
+  const task = { worker, again: false };
+  backupTask = task;
+  const isCurrent = () => session === worker && profile?.id === item.id;
+  task.promise = (async () => {
+    try {
+      do {
+        task.again = false;
+        const backup = await saveDeviceBackup(store, item, worker, isCurrent);
+        if (!isCurrent() || !backup) return;
+        setDeviceBackup(backup);
+        backupIssue = undefined;
+        renderBackupSettings();
+      } while (task.again && isCurrent());
+    } catch (error) {
+      if (!isCurrent()) return;
+      const key = errorKey(error, 'backup.deviceFailed');
+      if (backupIssue !== key) message(key);
+      backupIssue = key;
+      renderBackupSettings();
+    } finally {
+      if (backupTask === task) backupTask = undefined;
+    }
+  })();
+  return task.promise;
+}
+
+el('device-backup-choose').onclick = () => void action(null, async () => {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item) return;
+  const directory = await chooseBackupDirectory().catch(error => {
+    if (error.name !== 'AbortError') throw new VaultUiError('backup.deviceFailed');
+  });
+  if (!directory || session !== worker) return;
+  const next = await navigator.locks.request(backupLock(item.id), () =>
+    store.updateProfile(item.id, current => ({ deviceBackup: current.deviceBackup ?? { directory } })));
+  if (session !== worker) return;
+  setDeviceBackup(next.deviceBackup);
+  renderBackupSettings();
+  await queueDeviceBackup();
+}, el('device-backup-choose'));
+
+el('device-backup-permit').onclick = () => void action(null, async () => {
+  const backup = profile?.deviceBackup;
+  if (!backup) return;
+  if (await requestBackupPermission(backup.directory) === 'granted') await queueDeviceBackup();
+}, el('device-backup-permit'));
+
+el('device-backup-stop').onclick = () => void action(null, async () => {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item?.deviceBackup) return;
+  await navigator.locks.request(backupLock(item.id), async () => {
+    await store.updateProfile(item.id, () => ({ deviceBackup: undefined }));
+    if (session !== worker) return;
+    setDeviceBackup(undefined);
+    backupIssue = undefined;
+    renderBackupSettings();
+  });
+}, el('device-backup-stop'));
+
+function categorySeparator() {
+  return language() === 'ar' ? '\u060c ' : ', ';
+}
+
+function setFilter(value) {
+  filter = value;
+  renderRows();
+}
+
+function renderRows() {
+  if (!session) return;
+  if (!['home', 'browse'].includes(tab)) return;
+  const view = rows.filter(({ info }) => {
+    if (tab === 'home') return !info?.trashed && !['folder', 'document', 'file'].includes(info?.type);
+    if (collection === 'trash') return info?.trashed === true;
+    if (collection === 'passkey') return info?.type === 'password' && info.hasSiteKey && !info.trashed;
+    if (info?.trashed) return false;
+    if (folder) return info?.folderId === folder;
+    return (info?.type ?? 'password') === collection;
+  });
+  const categories = [...new Set(view.flatMap(row => row.info?.categories ?? []))].sort((a, b) => a.localeCompare(b, language()));
+  if (filter && !categories.includes(filter)) filter = '';
+  el('category-all').classList.toggle('nav-active', !filter);
+  el('nav-count').textContent = number(view.length);
+  el('category-navigation').hidden = categories.length === 0;
+  el('categories').replaceChildren(...categories.map(tag => {
+    const item = button('', () => setFilter(tag), filter === tag ? 'nav-active' : '');
+    item.append(node('bdi', tag));
+    return item;
+  }));
+  const terms = el('search').value.trim().toLocaleLowerCase(language()).split(/\s+/u).filter(Boolean);
+  const groupLetter = row => {
+    const first = Array.from(row.info?.title.trim() || '')[0];
+    return first && /\p{L}/u.test(first) ? first.toLocaleUpperCase(language()) : '#';
+  };
+  const collator = new Intl.Collator(language(), { sensitivity: 'base', numeric: true });
+  const shown = [...view].sort((a, b) => collator.compare(groupLetter(a), groupLetter(b)) ||
+    collator.compare(a.info?.title || '', b.info?.title || '')).filter(({ info }) => {
+    if (filter && !info?.categories.includes(filter)) return false;
+    const identifiers = preference('hideIdentifiers', 'false') === 'true' ? [] : [info?.username, info?.url, ...(info?.websites ?? [])];
+    const searchable = [info?.title, ...identifiers, ...(info?.categories ?? [])].join(' ').toLocaleLowerCase(language());
+    return terms.every(term => searchable.includes(term));
+  });
+  el('home-quick-label').hidden = tab !== 'home' || Boolean(terms.length || filter);
+  el('list-heading').textContent = folder
+    ? rows.find(row => row.id === folder)?.info?.title ?? t('browse.folders')
+    : accountCount(shown.length);
+  if (!shown.length) {
+    const empty = node('div', '', 'empty');
+    const glyph = node('span', '', 'empty-icon');
+    glyph.append(node('span', '', view.length ? 'icon icon-search' : 'icon icon-key'));
+    glyph.setAttribute('aria-hidden', 'true');
+    empty.append(glyph, node('h3', view.length ? t('account.noMatch') : t(collection === 'trash' ? 'item.trashEmpty' : 'account.empty')),
+      node('p', view.length ? t('account.trySearch') : t(collection === 'trash' ? 'item.trashHelp' : 'account.first'), 'muted'));
+    if (!view.length && (tab === 'home' || !['trash', 'passkey'].includes(collection))) {
+      const add = button('', addItem, 'plain add-item-icon');
+      add.setAttribute('aria-label', t('item.add'));
+      add.append(el('add').firstElementChild.cloneNode(true));
+      empty.append(add);
+    }
+    el('records').replaceChildren(empty);
+    return;
+  }
+  const folderCounts = new Map();
+  for (const { info } of rows) {
+    if (info?.folderId && !info.trashed) {
+      folderCounts.set(info.folderId, (folderCounts.get(info.folderId) ?? 0) + 1);
+    }
+  }
+  const list = document.createDocumentFragment();
+  let previous;
+  for (const row of shown) {
+    const letter = groupLetter(row);
+    if (letter !== previous) list.append(node('h3', letter, 'letter-divider'));
+    list.append(renderRecord(row, folderCounts.get(row.id) ?? 0));
+    previous = letter;
+  }
+  el('records').replaceChildren(list);
+}
+
+function safeWebsite(value) {
+  const address = value?.trim();
+  if (!address) return;
+  const bareDomain = /^(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d+)?(?:[/?#]|$)/i;
+  try {
+    const url = new URL(bareDomain.test(address) ? 'https://' + address : address);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url;
+  } catch { /* An item may contain a label instead of a URL. */ }
+}
+
+function websiteLink(site, label) {
+  const link = node('a', label);
+  link.href = site.href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  if (desktop || android) {
+    link.onclick = event => {
+      event.preventDefault();
+      void action(null, async () => {
+        if (desktop) await invoke('open_website', { address: site.href });
+        else await devicePlugin.openWebsite({ address: site.href });
+      });
+    };
+  }
+  return link;
+}
+
+function websiteTone(site) {
+  if (!site) return '';
+  const host = site.hostname.replace(/^www\./, '');
+  if (/(^|\.)amazon\.(com|ca|de|fr|it|es|in|ae|sa|co\.uk|co\.jp|com\.au)$/.test(host)) return 'amber';
+  if (/(^|\.)(netflix|youtube)\.com$/.test(host)) return 'red';
+  if (/(^|\.)(google|microsoft|facebook|paypal)\.com$/.test(host)) return 'blue';
+  return ['blue', 'violet', 'green'][Array.from(host).reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 3];
+}
+
+const knownSites = [
+  ['facebook.com', 'facebook', 'فيسبوك|فيس بوك'],
+  ['amazon.com', 'amazon', 'أمازون|امازون'],
+  ['instagram.com', 'instagram', 'إنستغرام|انستغرام|انستقرام|إنستجرام'],
+  ['youtube.com', 'youtube', 'يوتيوب'],
+  ['x.com', 'x', 'إكس|اكس|تويتر|twitter'],
+  ['google.com', 'google', 'جوجل|غوغل|قوقل'],
+  ['microsoft.com', 'microsoft', 'مايكروسوفت|مايكروسافت'],
+  ['whatsapp.com', 'whatsapp', 'واتساب|واتس اب'],
+  ['tiktok.com', 'tiktok', 'تيك توك|تيكتوك'],
+  ['paypal.com', 'paypal', 'باي بال|بايبال'],
+  ['netflix.com', 'netflix', 'نتفلكس|نتفليكس'],
+];
+
+function namedSite(value) {
+  const name = value.trim().toLowerCase();
+  const site = knownSites.find(([, brand, aliases]) => brand === name || aliases.split('|').includes(name));
+  return site ? 'https://' + (site[0] === 'x.com' ? '' : 'www.') + site[0] : '';
+}
+
+function recognizedSite(value) {
+  const named = namedSite(value);
+  if (named) return named;
+  const candidate = value.trim();
+  if (!/^(?:https?:\/\/)?[^\s/@]+\.[a-z]{2,}(?:[/?#].*)?$/i.test(candidate)) return '';
+  return safeWebsite(candidate)?.href.replace(/\/$/, '') ?? '';
+}
+
+const iconSources = new Map();
+function siteImage(box, site) {
+  const brand = knownSites.find(([host]) => site.hostname === host || site.hostname.endsWith('.' + host))?.[1];
+  const sources = [...new Set([
+    iconSources.get(site.origin),
+    brand && new URL('./site-' + brand + '.svg', import.meta.url).href,
+    new URL('/favicon.ico', site.origin).href,
+    'https://www.google.com/s2/favicons?sz=64&domain=' + encodeURIComponent(site.hostname),
+    'https://icons.duckduckgo.com/ip3/' + encodeURIComponent(site.hostname) + '.ico',
+  ].filter(Boolean))];
+  const image = new Image();
+  image.alt = '';
+  image.referrerPolicy = 'no-referrer';
+  image.onload = () => {
+    iconSources.set(site.origin, image.src);
+    box.replaceChildren(image);
+  };
+  image.onerror = () => { if (sources.length) image.src = sources.shift(); };
+  image.src = sources.shift();
+}
+
+function itemIcon(info) {
+  const type = info?.type || 'password';
+  const box = node('span', '', 'item-icon type-' + type);
+  box.setAttribute('aria-hidden', 'true');
+  const glyph = info?.siteKey || info?.hasSiteKey ? 'lock' :
+    ({ password: 'key', note: 'note', card: 'card', folder: 'grid', contact: 'users', document: 'note' }[type] || 'key');
+  box.append(node('i', '', 'icon icon-' + glyph));
+  const site = safeWebsite(info?.url) ?? (info?.websites ?? []).map(safeWebsite).find(Boolean);
+  if (type === 'password' && preference('siteIcons', 'true') === 'true' &&
+      preference('hideIdentifiers', 'false') !== 'true') {
+    const app = info?.androidApps?.find(value => value.icon);
+    if (app) {
+      const image = new Image();
+      image.alt = '';
+      image.src = app.icon;
+      box.replaceChildren(image);
+    } else if (site?.protocol === 'https:') siteImage(box, site);
+  }
+  return box;
+}
+
+function renderRecord(row, folderCount) {
+  const { info } = row;
+  const title = info?.title || t(row.unreadable ? 'account.unreadable' : 'account.deletedTitle');
+  const tile = node('article', '', 'record');
+  const primary = button('', () => {
+    if (row.conflict) return void review(row);
+    if (!info || info.trashed) return void showItem(row, true);
+    if (info.type === 'folder') return openCollection('folder', row.id);
+    if (['note', 'password', 'card'].includes(info.type)) return void openRecordView(row);
+    void showItem(row, false);
+  }, 'record-open');
+  primary.dataset.recordId = row.id;
+  const body = node('span', '', 'record-body');
+  const name = node('span', title, 'record-name');
+  name.dir = 'auto';
+  body.append(name);
+  if (info?.favorite) name.append(node('span', ' ★', 'favorite-star'));
+  if (info?.type === 'folder') {
+    const plural = new Intl.PluralRules(language()).select(folderCount);
+    body.append(node('small', t('folder.count.' + plural, { count: number(folderCount) }), 'folder-item-count'));
+  }
+  if (row.conflict) body.append(node('small', t('conflict.title')));
+  else if (info?.username && preference('hideIdentifiers', 'false') !== 'true') body.append(node('small', info.username));
+  primary.append(itemIcon(info), body);
+  tile.append(primary);
+  if (!row.conflict && !info?.trashed && ['password', 'note'].includes(info?.type)) {
+    const isNote = info.type === 'note';
+    bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
+  }
+  const more = button('•••', () => void showItem(row, true), 'more-item');
+  more.setAttribute('aria-label', t('item.actions'));
+  tile.append(more);
+  return tile;
+}
+
+let recordViewRow;
+let recordViewRequest = 0;
+
+function clearRecordView() {
+  recordViewRequest++;
+  hideRecordCode?.();
+  hideRecordCode = undefined;
+  el('password-view-fields').replaceChildren();
+  recordViewRow = undefined;
+  el('note-view').hidden = true;
+  el('note-view-title').textContent = '';
+  el('note-view').classList.remove('passkey-view');
+  delete el('note-view').dataset.siteTone;
+  el('note-view-text').textContent = '';
+}
+
+function closeRecordView() {
+  const row = recordViewRow;
+  clearRecordView();
+  renderWorkspace();
+  if (row) {
+    const open = [...el('records').querySelectorAll('.record-open')]
+      .find(control => control.dataset.recordId === row.id);
+    (open ?? el('add')).focus();
+  }
+}
+
+async function openRecordView(row, focus = true) {
+  const worker = session;
+  const ticket = ++recordViewRequest;
+  hideRecordCode?.();
+  if (!worker) return;
+  await action(null, async () => {
+    const item = await worker.call('detail', row.id, row.envelope);
+    if (session !== worker || recordViewRequest !== ticket || !item) return;
+    recordViewRow = row;
+    const passkeyView = collection === 'passkey' && Boolean(item.siteKey?.rp);
+    el('note-view').classList.toggle('passkey-view', passkeyView);
+    el('note-view-title').textContent = passkeyView ? item.siteKey.rp : item.title;
+    const passkeySite = passkeyView ? safeWebsite('https://' + item.siteKey.rp) : undefined;
+    el('record-view-icon').replaceChildren(itemIcon(passkeySite
+      ? { ...item, url: passkeySite.href } : item));
+    const note = item.type === 'note';
+    const site = passkeySite ?? (item.type === 'password' && [item.url, ...item.websites].map(safeWebsite).find(Boolean));
+    el('note-view').dataset.siteTone = websiteTone(site);
+    el('note-view-card').hidden = !note;
+    el('password-view-fields').hidden = note;
+    el('note-view-text').textContent = note ? item.notes : '';
+    if (!note) renderCredentialView(item, row, worker, ticket);
+    renderWorkspace();
+    if (focus) {
+      el('note-view').scrollIntoView({ block: 'start' });
+      el('note-view-title').focus({ preventScroll: true });
+    }
+  });
+}
+bindCopy(el('note-view-card'), () => {
+  const row = recordViewRow;
+  if (row && el('note-view-text').textContent) void copyField(row, 'notes', undefined, () => recordViewRow === row);
+});
+el('note-back').onclick = closeRecordView;
+el('note-edit').onclick = () => { if (recordViewRow) void openEditor(recordViewRow); };
+el('note-more').onclick = () => { if (recordViewRow) void showItem(recordViewRow, true); };
+
+function renderCredentialView(item, row, worker, ticket) {
+  const fields = el('password-view-fields');
+  fields.replaceChildren();
+  hideRecordCode?.();
+  hideRecordCode = undefined;
+  const section = (label, text) => {
+    const card = node('section', '', 'item-field password-view-card');
+    const value = node('p', text);
+    value.dir = 'auto';
+    card.append(node('small', t(label)), value);
+    fields.append(card);
+    return { card, value };
+  };
+  if (collection === 'passkey' && item.siteKey?.rp) {
+    const dateValue = item.siteKey.createdAt || item.modifiedAt;
+    if (Number.isFinite(dateValue) && dateValue > 0) {
+      section(item.siteKey.createdAt ? 'passkey.created' : 'passkey.saved',
+        new Intl.DateTimeFormat(language(), { dateStyle: 'long', timeStyle: 'short' }).format(dateValue));
+    }
+    if (item.username) section('editor.username', item.username);
+    const site = safeWebsite('https://' + item.siteKey.rp);
+    if (site) {
+      const { value } = section('passkey.website', site.hostname);
+      const link = websiteLink(site, site.hostname);
+      link.className = 'credential-website-link';
+      value.replaceChildren(link);
+    }
+    return;
+  }
+  function revealField(card, value, field, mask) {
+    const eye = el('editor-reveal').firstElementChild.cloneNode(true);
+    const slash = eye.querySelector('.editor-eye-slash');
+    const reveal = fieldReveal(value, row, field, mask,
+      () => recordViewRequest === ticket && value.isConnected, visible => slash.toggleAttribute('hidden', !visible));
+    slash.hidden = true;
+    reveal.append(eye);
+    card.append(reveal);
+  }
+  if (item.type === 'card') {
+    const details = node('div', '', 'card-view-group');
+    for (const [field, label] of Object.entries({
+      cardholder: 'card.holder', cardNumber: 'card.number', expiry: 'card.expiry',
+      cardCode: 'card.code', cardPin: 'card.pin', cardPostal: 'card.postal',
+    })) {
+      if (!item[field]) continue;
+      const secret = ['cardNumber', 'cardCode', 'cardPin'].includes(field);
+      const mask = field === 'cardNumber' ? '•••• ' + item.cardLastFour : '••••';
+      const { card, value } = section(label, secret ? mask : item[field]);
+      if (secret) revealField(card, value, field, mask);
+      bindFieldCopy(card, row, field);
+      details.append(card);
+    }
+    if (details.childElementCount) fields.append(details);
+    const folderName = rows.find(entry => entry.id === item.folderId && entry.info?.type === 'folder' && !entry.info.trashed)?.info.title;
+    if (folderName) section('item.folder', folderName);
+  }
+  if (item.username) {
+    const { card } = section('editor.username', item.username);
+    bindFieldCopy(card, row, 'username');
+  }
+  if (item.password) {
+    const { card, value } = section('field.password', '••••••••');
+    revealField(card, value, 'password', '••••••••');
+    bindFieldCopy(card, row, 'password');
+    const { value: health } = section('tool.health', t('health.checking'));
+    void worker.call('health', rows.filter(entry => entry.info?.type === 'password')
+      .map(({ id, envelope }) => ({ id, envelope })), Date.now()).then(findings => {
+      if (session !== worker || recordViewRequest !== ticket) return;
+      const result = findings.find(finding => finding.id === row.id);
+      const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result?.[key]).map(key => t('health.' + key));
+      health.textContent = badges.length ? badges.join(' · ') : t('health.strong');
+      health.classList.toggle('password-health-strong', !badges.length);
+    }).catch(() => {
+      if (session === worker && recordViewRequest === ticket) health.textContent = t('error.generic');
+    });
+  }
+  if (item.totp && authenticatorEnabled()) {
+    const { card, value } = section('item.code', '');
+    hideRecordCode = renderTotp(card, value, row,
+      () => session === worker && recordViewRequest === ticket && !document.hidden && !document.querySelector('dialog:modal'));
+  }
+  for (const [index, website] of [item.url, ...item.websites].entries()) {
+    if (!website) continue;
+    const { card, value } = section('field.website', website);
+    bindFieldCopy(card, row, index === 0 ? 'url' : 'websites', index - 1);
+    const site = safeWebsite(website);
+    if (!site) continue;
+    const link = websiteLink(site, website);
+    link.className = 'credential-website-link';
+    link.append(Object.assign(node('span', '↗'), { ariaHidden: 'true' }));
+    value.replaceChildren(link);
+  }
+  if (item.notes) {
+    const { card } = section('field.notes', item.notes);
+    bindFieldCopy(card, row, 'notes');
+  }
+}
+
+function closeItem() {
+  hideItemCode?.();
+  hideItemCode = undefined;
+  el('item-view').close();
+  el('item-content').replaceChildren();
+}
+
+async function showItem(row, menu) {
+  hideRecordCode?.();
+  if (row.conflict) return review(row);
+  const worker = session;
+  if (!worker || !row.info) return;
+  await action(null, async () => {
+    const item = await worker.call('detail', row.id, row.envelope);
+    const dialog = el('item-view');
+    if (session !== worker || !item || dialog.open) return;
+    const content = el('item-content');
+    const header = node('div', '', 'item-view-header');
+    const title = node('h2', item.title);
+    title.id = 'item-view-title';
+    const caption = node('div');
+    caption.append(title);
+    if (item.type === 'document') caption.append(node('small', t('document.' + item.documentKind)));
+    if (menu && item.username) {
+      const user = node('small', item.username);
+      bindFieldCopy(user, row, 'username');
+      caption.append(user);
+    }
+    if (menu && item.type === 'card') {
+      const lastFour = item.cardLastFour;
+      if (lastFour) {
+        const masked = node('small', '•••• ' + lastFour);
+        masked.dir = 'ltr';
+        caption.append(masked);
+      }
+    }
+    const close = button(menu ? '×' : t('action.back'), closeItem, 'plain');
+    close.setAttribute('aria-label', t(menu ? 'action.close' : 'action.back'));
+    header.append(itemIcon(item), caption, close);
+    content.replaceChildren(header);
+    function group(...controls) {
+      const group = node('div', '', 'sheet-group');
+      group.append(...controls.filter(Boolean));
+      if (group.childElementCount) content.append(group);
+    }
+    function decorate(control, key, icon) {
+      const glyph = node('span', '', 'icon icon-' + icon);
+      glyph.setAttribute('aria-hidden', 'true');
+      control.replaceChildren(glyph, node('span', t(key)));
+      control.classList.add('sheet-action');
+      return control;
+    }
+    function go(key, handler, style, icon = 'grid') {
+      const control = button(t(key), () => { closeItem(); handler(); }, style);
+      return menu ? decorate(control, key, icon) : control;
+    }
+    const edit = go('account.edit', () => void openEditor(row), '', 'note');
+    const site = safeWebsite(item.url);
+    if (row.info.trashed) {
+      group(go('item.restore', () => void action(null, () => changeItem(row, { trashed: false }))),
+        go('item.purge', () => confirmRemove(row), 'destructive'));
+    } else if (menu) {
+      const link = item.type === 'password' && site && decorate(websiteLink(site, ''), 'item.launch', 'globe');
+      if (link) {
+        bindFieldCopy(link, row, 'url');
+        group(link);
+      }
+      if (item.type !== 'folder') {
+        const move = button(t('item.move'), () => {
+          const select = node('select');
+          select.setAttribute('aria-label', t('item.move'));
+          select.append(new Option(t('item.noFolder'), ''), ...rows.filter(r => r.info?.type === 'folder' && !r.info.trashed)
+            .map(r => new Option(r.info.title, r.id)));
+          select.value = item.folderId;
+          move.replaceWith(select, go('item.move', () => void action(null, () => changeItem(row, { folderId: select.value }))));
+          select.focus();
+        });
+        decorate(move, 'item.move', 'grid');
+        group(move, item.folderId && go('item.unfile', () => void action(null, () => changeItem(row, { folderId: '' }))));
+      }
+      group(edit);
+      if (item.type !== 'folder') {
+        const upcoming = (key, icon) => {
+          const control = decorate(button('', () => {}), key, icon);
+          control.disabled = true;
+          control.append(node('small', t('workspace.soon'), 'sheet-soon'));
+          return control;
+        };
+        group(upcoming('item.share', 'users'), upcoming('item.shareAccess', 'shield'));
+        group(upcoming('item.attach', 'note'));
+      }
+      group(go('item.moveTrash', () => confirmRemove(row), 'destructive', 'trash'));
+    } else {
+      for (const [field, label] of Object.entries({ username: 'field.username', password: 'field.password',
+        url: 'field.website', totp: 'item.code', cardholder: 'card.holder', cardNumber: 'card.number',
+        expiry: 'card.expiry', cardCode: 'card.code', cardPin: 'card.pin', cardPostal: 'card.postal', ...contactFields, ...documentFields, notes: 'field.notes' })) {
+        if (!item[field] || field === 'totp' && !authenticatorEnabled()) continue;
+        const section = node('section', '', 'item-field');
+        const sensitive = ['password', 'cardNumber', 'cardCode', 'cardPin', 'documentNumber'].includes(field);
+        const value = node('p', sensitive ? '••••••••' : field === 'totp' ? '' : item[field]);
+        value.dir = 'auto';
+        section.append(node('small', t(label)), value);
+        if (field === 'totp') {
+          hideItemCode = renderTotp(section, value, row,
+            () => session === worker && section.isConnected && dialog.open && !document.hidden);
+        } else {
+          bindFieldCopy(section, row, field);
+        }
+        const tools = node('div', '', 'field-actions');
+        if (sensitive) {
+          const reveal = fieldReveal(value, row, field, '••••••••', () => value.isConnected && dialog.open);
+          reveal.textContent = t('action.show');
+          tools.append(reveal);
+        }
+        if (tools.childElementCount) section.append(tools);
+        group(section);
+      }
+      group(edit);
+    }
+    dialog.classList.toggle('action-sheet', menu);
+    dialog.showModal();
+  });
+}
+el('item-view').addEventListener('close', () => {
+  if (!el('item-view').open) {
+    hideItemCode?.();
+    hideItemCode = undefined;
+    el('item-content').replaceChildren();
+  }
+});
+
+let currentPhoto = '';
+let currentCover = '';
+let photoProfile;
+let previewVersion = 0;
+function photoImage(data) {
+  const image = new Image(48, 48);
+  image.className = 'vault-photo';
+  image.alt = t('avatar.title');
+  image.src = data;
+  return image;
+}
+function renderPhoto(data) {
+  currentPhoto = data;
+  el('header-avatar').replaceChildren(...(data ? [photoImage(data)] : []));
+  el('header-avatar').hidden = !data;
+  for (const id of ['profile-avatar', 'profile-tab-photo']) {
+    const fallback = node('span', '', 'icon icon-users');
+    const image = data ? photoImage(data) : fallback;
+    image.setAttribute('aria-hidden', 'true');
+    el(id).replaceChildren(image);
+  }
+}
+async function lockedPhoto(item) {
+  const ticket = ++previewVersion;
+  const region = el('lock-avatar');
+  region.replaceChildren(node('span', '', 'icon icon-lock'));
+  if (!item || session || el('unlock-form').hidden) return;
+  const data = await loadPreview(item.id).catch(() => '');
+  if (ticket === previewVersion && !session && selectedId === item.id && data.startsWith('data:image/webp;base64,')) {
+    region.replaceChildren(photoImage(data));
+  }
+}
+async function updatePhoto(photo) {
+  const worker = session, item = profile;
+  if (!worker || !item) return;
+  const previous = (await store.list(item.id)).find(record => record.id === avatarId);
+  const revision = (previous?.conflict?.envelope.revision ?? previous?.envelope.revision ?? 0) + 1;
+  const envelope = await worker.call('seal', avatarId, revision, { type: 'avatar', title: 'Vault photo', photo });
+  if (session !== worker) return;
+  await store.commit(item.id, avatarId, previous?.envelope, envelope, previous?.conflict);
+  if (session !== worker) return;
+  await refresh();
+  void runSync();
+}
+function renderCover(data) {
+  currentCover = data;
+  const image = el('profile-cover');
+  image.hidden = !data;
+  if (data) image.src = data;
+  else image.removeAttribute('src');
+}
+
+el('profile-edit-photo').onclick = () => {
+  if (!session) return;
+  el('profile-image-title').textContent = t('avatar.edit');
+  el('profile-take-photo').hidden = !matchMedia('(pointer: coarse)').matches;
+  el('profile-remove-group').hidden = !currentPhoto;
+  el('profile-image-sheet').showModal();
+};
+el('profile-gallery').onclick = () => {
+  el('profile-image-sheet').close();
+  el('avatar-upload').click();
+};
+el('profile-take-photo').onclick = () => {
+  el('profile-image-sheet').close();
+  el('avatar-camera').click();
+};
+el('profile-remove-image').onclick = () => {
+  el('profile-image-sheet').close();
+  void action(null, () => updatePhoto(''));
+};
+for (const id of ['avatar-upload', 'avatar-camera']) {
+  el(id).onchange = event => {
+    const file = event.target.files[0], worker = session;
+    event.target.value = '';
+    if (!file || !worker) return;
+    void action(null, async () => {
+      let photo;
+      try { photo = await thumbnail(file); } catch { throw new VaultUiError('avatar.invalid'); }
+      if (worker === session) await updatePhoto(photo);
+    });
+  };
+}
+
+async function refresh() {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item) return;
+  const ticket = ++renderVersion;
+  if (android) {
+    const pending = await devicePlugin.autofillPending({ profile: item.id }).catch(() => ({}));
+    for (const change of pending.changes ?? []) {
+      if (worker !== session || ticket !== renderVersion) return;
+      const id = change.recordId ?? change.token.slice(8).replaceAll('-', '');
+      const existing = (await store.list(item.id)).find(row => row.id === id);
+      if (existing?.conflict) continue;
+      const previous = existing && await worker.call('open', id, existing.envelope);
+      if (change.account ? !existing : change.recordId ? previous?.type === 'password' && !previous.trashed : !existing) {
+        const data = previous ?? change.account ?? { type: 'password', title: change.host || change.pkg,
+          username: change.username, password: change.password, url: change.browser && change.host ? 'https://' + change.host : '' };
+        if (change.recordId && previous && typeof change.password === 'string') {
+          data.username = change.username || previous.username;
+          data.passwordChangedAt = previous.password === change.password ? previous.passwordChangedAt : Date.now();
+          data.password = change.password;
+        }
+        if (!change.browser && change.signature) {
+          data.androidApps = [{ ...linkedApps(data).find(app => app.pkg === change.pkg && app.signature === change.signature), pkg: change.pkg, signature: change.signature },
+            ...linkedApps(data).filter(app => app.pkg !== change.pkg)];
+          data.androidPackage = change.pkg;
+          data.androidSigner = change.signature;
+        }
+        data.modifiedAt = Date.now();
+        const envelope = await worker.call('seal', id, (existing?.envelope.revision ?? 0) + 1, data);
+        if (worker !== session || ticket !== renderVersion) return;
+        await store.commit(item.id, id, existing?.envelope, envelope);
+      }
+      await devicePlugin.autofillPending({ profile: item.id, token: change.token });
+    }
+  }
+  const next = [];
+  let photo = '', cover = '';
+  for (const row of await store.list(item.id)) {
+    if (session !== worker || ticket !== renderVersion) return;
+    try {
+      if (row.id === avatarId || row.id === coverId) {
+        const avatar = await worker.call('open', row.id, row.envelope);
+        if (row.id === coverId) cover = avatar?.photo || '';
+        else photo = avatar?.photo || '';
+        continue;
+      }
+      const info = await worker.call('summary', row.id, row.envelope);
+      if (info || row.conflict) next.push({ ...row, info });
+    } catch {
+      next.push({ ...row, unreadable: true });
+    }
+  }
+  if (session !== worker || ticket !== renderVersion) return;
+  if (photo !== currentPhoto || item.id !== photoProfile) {
+    photoProfile = item.id;
+    renderPhoto(photo);
+    await savePreview(item.id, photo).catch(() => {});
+  }
+  if (worker !== session || ticket !== renderVersion) return;
+  if (cover !== currentCover) renderCover(cover);
+  rows = next;
+  if (android) {
+    const index = [];
+    const records = [];
+    for (const row of rows) {
+      if (row.info?.type !== 'password' || row.info.trashed || row.conflict) continue;
+      const record = await worker.call('open', row.id, row.envelope);
+      if (worker !== session || ticket !== renderVersion) return;
+      index.push({ id: row.id, title: record.title,
+        ...(record.username ? { login: record.username } : {}),
+        ...(record.siteKey ? { siteKey: { rp: record.siteKey.rp, id: record.siteKey.id } } : {}), pkg: record.androidPackage, signature: record.androidSigner, apps: linkedApps(record).map(({ pkg, signature }) => ({ pkg, signature })),
+        hosts: [record.url, ...(record.websites ?? [])].map(safeWebsite)
+          .filter(url => url?.protocol === 'https:' && !url.port).map(url => url.hostname) });
+      const nativeKey = record.siteKey ? await worker.call('nativeSiteKey', row.id, row.envelope) : null;
+      if (worker !== session || ticket !== renderVersion) return;
+      records.push({ ...(nativeKey ? { siteKey: nativeKey } : {}), id: row.id, title: record.title, username: record.username, password: record.password, totp: record.totp });
+    }
+    await devicePlugin.autofillSuggestions({ profile: item.id, rows: index, records }).catch(() => {});
+    if (worker !== session || ticket !== renderVersion) return;
+  }
+  if (android) await completeSiteCredential(worker, item, ticket);
+  if (android) void showAutofillChoices(worker, ticket).catch(() => message('error.generic'));
+  renderRows();
+  if (recordViewRow) {
+    const latest = rows.find(row => row.id === recordViewRow.id && row.info?.type === recordViewRow.info.type && !row.info.trashed && !row.conflict);
+    if (!latest) closeRecordView();
+    else if (!sameEnvelope(latest.envelope, recordViewRow.envelope)) await openRecordView(latest, false);
+  }
+  queueDeviceBackup();
+}
+
+el('search').oninput = renderRows;
+el('category-all').onclick = () => setFilter('');
+function addItem() {
+  if (tab === 'home' || folder) el('create-item').showModal();
+  else if (collection === 'document' && !folder) el('choose-document').showModal();
+  else void openEditor();
+}
+el('add').onclick = addItem;
+for (const control of el('create-item').querySelectorAll('[data-create-item]')) {
+  control.onclick = () => {
+    el('create-item').close();
+    if (control.dataset.createItem === 'document') el('choose-document').showModal();
+    else void openEditor(undefined, control.dataset.createItem);
+  };
+}
+
+for (const control of el('choose-document').querySelectorAll('[data-document-type]')) {
+  control.onclick = () => {
+    el('choose-document').close();
+    void openEditor(undefined, 'document', control.dataset.documentType);
+  };
+}
+const editorFields = {
+  password: ['username', 'password', 'url', 'totp'],
+  card: ['cardholder', 'cardNumber', 'expiry', 'cardCode', 'cardPin', 'cardPostal'],
+  contact: Object.keys(contactFields),
+  document: ['documentKind', ...Object.keys(documentFields)],
+};
+for (const field of ['title', 'notes', ...new Set(Object.values(editorFields).flat())]) {
+  const input = editor.elements.namedItem(field);
+  if (input?.matches('input, textarea') && field !== 'totp') bindInputCopy(input);
+}
+const websiteInputs = el('editor-websites');
+const addWebsite = el('editor-add-website');
+
+let editorApps = [];
+let autoWebsite = '';
+
+function renderEditorApps() {
+  el('editor-android-apps').replaceChildren(...editorApps.map(app => {
+    const row = node('div', '', 'linked-app-card');
+    row.append(appLabel(app), button('×', () => {
+      editorApps = editorApps.filter(value => value.pkg !== app.pkg);
+      renderEditorApps();
+    }, 'plain'));
+    row.lastChild.setAttribute('aria-label', t('editor.removeApp'));
+    return row;
+  }));
+}
+
+function appLabel(app, showPackage = false) {
+  const label = node('span', '', 'editor-app-label');
+  const icon = app.icon ? new Image() : node('span', '', 'icon icon-device');
+  icon.classList.add('editor-app-icon');
+  if (app.icon) {
+    icon.alt = '';
+    icon.src = app.icon;
+  }
+  const text = node('span', '', 'editor-app-text');
+  const name = node('strong', app.label || t('editor.linkedApp'));
+  name.dir = 'auto';
+  text.append(name);
+  if (showPackage) {
+    const pkg = node('small', app.pkg);
+    pkg.dir = 'ltr';
+    text.append(pkg);
+  }
+  label.append(icon, text);
+  return label;
+}
+
+const appPicker = el('editor-app-picker');
+const appSearch = el('editor-app-search');
+const appChoices = el('editor-app-choices');
+
+const manualAppForm = el('editor-app-manual');
+
+function linkPickerApp(app, trigger) {
+  return action(manualAppForm, async () => {
+    const worker = session;
+    const currentApps = editorApps;
+    if (currentApps.some(value => value.pkg === app.pkg)) throw new VaultUiError('editor.packageLinked');
+    let signature = app.signature;
+    if (!signature) {
+      try {
+        ({ signature } = await devicePlugin.autofillSigner({ pkg: app.pkg }));
+      } catch {
+        throw new VaultUiError('editor.packageUnavailable');
+      }
+      if (!signature) throw new VaultUiError('editor.packageUnavailable');
+    }
+    if (session !== worker || editorApps !== currentApps || !appPicker.open || !el('editor').open) return;
+    if (editorApps.some(value => value.pkg === app.pkg)) return;
+    editorApps.push({ ...app, signature });
+    renderEditorApps();
+    appPicker.close();
+  }, trigger);
+}
+
+manualAppForm.onsubmit = event => {
+  event.preventDefault();
+  const pkg = manualAppForm.elements.pkg.value.trim();
+  if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/i.test(pkg)) {
+    manualAppForm.querySelector('.form-message').textContent = t('editor.packageInvalid');
+    return;
+  }
+  void linkPickerApp({ pkg, label: pkg }, event.submitter);
+};
+
+appPicker.addEventListener('close', () => {
+  if (appPicker.open) return;
+  appSearch.oninput = null;
+  appChoices.replaceChildren();
+});
+el('editor').addEventListener('close', () => {
+  if (appPicker.open) appPicker.close();
+});
+
+el('editor-add-app').onclick = () => void action(editor, async () => {
+  const worker = session;
+  const currentApps = editorApps;
+  const { apps } = await devicePlugin.installedAutofillApps();
+  if (session !== worker || editorApps !== currentApps || !el('editor').open) return;
+
+  const collator = new Intl.Collator(language(), { sensitivity: 'base', numeric: true });
+  const available = apps.filter(app => !editorApps.some(value => value.pkg === app.pkg))
+    .sort((first, second) => collator.compare(first.label, second.label) || collator.compare(first.pkg, second.pkg));
+  const searchKey = value => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+  const options = available.map(app => {
+    const choose = button('', event => void linkPickerApp(app, event.currentTarget), 'editor-app-choice');
+    choose.append(appLabel(app, true));
+    return { choose, key: searchKey([app.label, app.pkg].join(' ')) };
+  });
+  const empty = node('p', t(available.length ? 'editor.noAppMatches' : 'editor.noApps'), 'muted');
+  empty.setAttribute('role', 'status');
+  appChoices.replaceChildren(...options.map(option => option.choose), empty);
+  manualAppForm.reset();
+  appSearch.value = '';
+  appSearch.oninput = () => {
+    const query = searchKey(appSearch.value.trim());
+    let found = false;
+    for (const { choose, key } of options) {
+      choose.hidden = !key.includes(query);
+      found ||= !choose.hidden;
+    }
+    empty.hidden = found;
+    appChoices.scrollTop = 0;
+  };
+  appSearch.oninput();
+  appPicker.showModal();
+}, el('editor-add-app'));
+
+function refreshEditorIcon() {
+  const url = recognizedSite(editor.elements.url.value) || recognizedSite(editor.elements.title.value);
+  el('editor-site-icon').replaceChildren(...(url ? [itemIcon({ type: 'password', url })] : []));
+}
+
+editor.elements.title.addEventListener('input', () => {
+  if (editor.elements.type.value !== 'password') return;
+  const website = editor.elements.url;
+  if (!website.value || website.value === autoWebsite) {
+    autoWebsite = recognizedSite(editor.elements.title.value);
+    website.value = autoWebsite;
+  }
+  refreshEditorIcon();
+});
+editor.elements.url.addEventListener('input', refreshEditorIcon);
+editor.elements.url.addEventListener('change', () => {
+  editor.elements.url.value = recognizedSite(editor.elements.url.value) || editor.elements.url.value;
+});
+
+function linkedApps(account) {
+  if (account?.androidApps?.length) return account.androidApps;
+  return account?.androidPackage ? [{ pkg: account.androidPackage, signature: account.androidSigner }] : [];
+}
+
+function addWebsiteInput(value = '', focus = false) {
+  const row = node('div', '', 'editor-website-row');
+  const label = node('label');
+  const input = node('input');
+  input.name = 'extraWebsite';
+  input.inputMode = 'url';
+  input.maxLength = 2048;
+  input.placeholder = 'https://';
+  input.value = value;
+  bindInputCopy(input);
+  label.append(node('span', t('editor.extraWebsite')), input);
+  const remove = button('×', () => {
+    row.remove();
+    addWebsite.disabled = false;
+    addWebsite.focus();
+  }, 'plain');
+  remove.setAttribute('aria-label', t('editor.removeWebsite'));
+  row.append(label, remove);
+  websiteInputs.append(row);
+  addWebsite.disabled = websiteInputs.childElementCount >= 6;
+  if (focus) input.focus();
+}
+addWebsite.onclick = () => addWebsiteInput('', true);
+
+async function openEditor(row, requestedType, documentKind = 'other') {
+  hideRecordCode?.();
+  const worker = session;
+  if (!worker) return;
+  try {
+    const account = row && await worker.call('open', row.id, row.envelope);
+    if (session !== worker || el('editor').open) return;
+    el('android-package-field').hidden = !android;
+    draft = row;
+    draftItem = account;
+    editor.reset();
+    editorApps = [...linkedApps(account)];
+    autoWebsite = '';
+    renderEditorApps();
+    el('editor-generator-options').open = false;
+    websiteInputs.replaceChildren();
+    addWebsite.disabled = false;
+    for (const website of account?.websites ?? []) addWebsiteInput(website);
+    editor.elements.type.value = account?.type ?? requestedType ?? (tab === 'browse' && collection !== 'trash' && !folder ? collection : 'password');
+    const folders = rows.filter(item => item.info?.type === 'folder' && !item.info?.trashed);
+    editor.elements.folderId.replaceChildren(new Option(t('item.noFolder'), ''),
+      ...folders.map(item => new Option(item.info.title, item.id)));
+    editor.elements.folderId.value = account?.folderId ?? folder;
+    editor.elements.documentKind.value = account?.documentKind ?? documentKind;
+    setEditorPasswordVisibility(false);
+    editor.querySelector('.form-message').textContent = '';
+    if (account) {
+      for (const key of ['title', 'notes', ...(editorFields[account.type] ?? [])]) editor.elements[key].value = account[key] ?? '';
+    }
+    el('editor-totp-section').hidden = !authenticatorEnabled() || !editor.elements.totp.value;
+    renderEditorFields();
+    refreshEditorIcon();
+    el('editor').showModal();
+  } catch (error) {
+    if (session === worker) message(errorKey(error));
+  }
+}
+
+function setEditorPasswordVisibility(visible) {
+  const toggle = el('editor-reveal');
+  editor.elements.password.type = visible ? 'text' : 'password';
+  toggle.dataset.i18nLabel = visible ? 'action.hide' : 'action.show';
+  toggle.setAttribute('aria-label', t(toggle.dataset.i18nLabel));
+  toggle.querySelector('.editor-eye-slash').toggleAttribute('hidden', !visible);
+}
+el('editor-reveal').onclick = () => setEditorPasswordVisibility(editor.elements.password.type === 'password');
+
+el('generate').onclick = () => void action(editor, async () => {
+  const worker = session;
+  const bits = ['upper', 'lower', 'digits', 'symbols'].map(key => editor.elements[key].checked);
+  const value = await worker.call('generate', el('length').valueAsNumber, ...bits);
+  if (session === worker && el('editor').open) editor.elements.password.value = value;
+}, el('generate'));
+
+editor.onsubmit = event => {
+  event.preventDefault();
+  const original = draft;
+  const previous = draftItem;
+  void action(editor, async () => {
+    const worker = session;
+    const item = profile;
+    const id = original?.id ?? await worker.call('id');
+    const data = new FormData(editor);
+    const type = editor.elements.type.value;
+    const fields = editorFields[type] ?? [];
+    const account = Object.fromEntries(['title', 'notes', ...fields].map(key => [key, data.get(key) ?? '']));
+    Object.assign(account, { type, favorite: previous?.favorite ?? false,
+      folderId: type === 'folder' ? '' : editor.elements.folderId.value, modifiedAt: Date.now() });
+    if (type === 'password') {
+      if (!authenticatorEnabled()) account.totp = previous?.totp ?? '';
+      else {
+        account.totp = account.totp.trim();
+        if (account.totp && account.totp !== previous?.totp) {
+          try { parseTotp(account.totp); }
+          catch { throw new VaultUiError('authenticator.invalidKey'); }
+        }
+      }
+      if (previous?.siteKey) account.siteKey = previous.siteKey;
+      account.url = recognizedSite(account.url) || account.url;
+      account.androidApps = android ? editorApps : linkedApps(previous);
+      account.androidPackage = account.androidApps[0]?.pkg ?? '';
+      account.androidSigner = account.androidApps[0]?.signature ?? '';
+      const websites = data.getAll('extraWebsite').map(value => recognizedSite(value) || value.trim()).filter(Boolean);
+      if (websites.some(value => !safeWebsite(value))) throw new VaultUiError('editor.invalidWebsite');
+      account.websites = [...new Set(websites.map(value => safeWebsite(value).href))]
+        .filter(value => value !== safeWebsite(account.url)?.href);
+      account.passwordChangedAt = previous?.password === account.password ? previous.passwordChangedAt : Date.now();
+    }
+    account.title = account.title.trim();
+    if (!account.title) throw new VaultUiError('error.nameRequired');
+    account.categories = previous?.categories ?? [];
+    const envelope = await worker.call('seal', id, (original?.envelope.revision ?? 0) + 1, account);
+    if (session !== worker) return;
+    await store.commit(item.id, id, original?.envelope, envelope);
+    if (session !== worker) return;
+    el('editor').close();
+    message('account.saved');
+    await refresh();
+    void runSync();
+  });
+};
+
+function confirmRemove(row) {
+  removal = row;
+  el('remove-caption').textContent = t(row.info.trashed ? 'item.purgePrompt' : 'item.trashPrompt', { title: row.info.title });
+  el('remove').showModal();
+}
+
+el('remove-form').onsubmit = event => {
+  event.preventDefault();
+  void action(event.currentTarget, async () => {
+    const worker = session;
+    const item = profile;
+    const row = removal;
+    if (!row.info.trashed) {
+      await changeItem(row, { trashed: true });
+      if (session === worker) {
+        el('remove').close();
+        message('account.deleted');
+      }
+      return;
+    }
+    const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
+    if (session !== worker) return;
+    await store.commit(item.id, row.id, row.envelope, envelope);
+    if (session !== worker) return;
+    el('remove').close();
+    message('account.deleted');
+    await refresh();
+    void runSync();
+  });
+};
+
+function clearClipboardTracking() {
+  clearTimeout(copyTimer);
+  clipboard?.tag.fill(0);
+  clipboard = undefined;
+}
+
+async function clipboardTag(key, value) {
+  const bytes = encoder.encode(value);
+  try {
+    return new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes));
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+async function clearClipboard() {
+  if (android || desktop) {
+    await (android ? devicePlugin.clearClipboard() : invoke('clear_clipboard')).catch(() => {});
+    return;
+  }
+  const copied = clipboard;
+  if (!copied || copied.clearing) return;
+  copied.expiry = 0;
+  copied.clearing = true;
+  try {
+    const current = await clipboardTag(copied.key, await navigator.clipboard.readText());
+    const matches = current.every((value, index) => value === copied.tag[index]);
+    current.fill(0);
+    if (clipboard !== copied) return;
+    if (matches) await navigator.clipboard.writeText('');
+    if (clipboard === copied) clearClipboardTracking();
+  } catch {
+    // Browsers may deny clipboard reads in the background. Retry on focus.
+  } finally {
+    copied.clearing = false;
+  }
+}
+window.addEventListener('focus', () => {
+  if (clipboard && Date.now() >= clipboard.expiry) void clearClipboard();
+});
+
+function bindCopy(target, handler) {
+  target.dataset.i18nDescription = 'clipboard.hold';
+  pressToCopy(target, t('clipboard.hold'), handler);
+}
+
+function bindInputCopy(input) {
+  bindCopy(input, () => {
+    if (session && input.value) void copySecret(session, Promise.resolve(input.value), 'item.copied');
+  });
+}
+
+function bindFieldCopy(target, row, field, index) {
+  bindCopy(target, () => void copyField(row, field, index, () => target.isConnected && !target.closest('[hidden]')));
+}
+
+function fieldReveal(value, row, field, mask, active, updateIcon) {
+  let visible = false;
+  const reveal = button('', async () => {
+    const worker = session;
+    if (!worker || reveal.disabled) return;
+    if (visible) {
+      value.textContent = mask;
+    } else {
+      reveal.disabled = true;
+      try {
+        const text = await worker.call('field', row.id, row.envelope, field);
+        if (session !== worker || !active() || !text) return;
+        value.textContent = text;
+      } catch (error) {
+        if (session === worker && active()) message(errorKey(error));
+        return;
+      } finally {
+        reveal.disabled = false;
+      }
+    }
+    visible = !visible;
+    const label = t(visible ? 'action.hide' : 'action.show');
+    reveal.setAttribute('aria-label', label);
+    if (updateIcon) updateIcon(visible);
+    else reveal.textContent = label;
+  }, 'field-reveal');
+  reveal.setAttribute('aria-label', t('action.show'));
+  return reveal;
+}
+
+async function authenticatedTotp(worker, active) {
+  if (!active()) throw new VaultUiError('error.locked');
+  if (!requireTotpVerification()) return;
+  if (totpRequest) throw new VaultUiError('totp.verificationFailed');
+  const controller = new AbortController();
+  totpRequest = controller;
+  try {
+    await verifyVaultDevice(profile?.passkey, controller.signal);
+    if (document.hidden && !controller.signal.aborted) {
+      await new Promise(resolve => {
+        const timeout = setTimeout(done, 2000);
+        function done() {
+          clearTimeout(timeout);
+          document.removeEventListener('visibilitychange', done);
+          controller.signal.removeEventListener('abort', done);
+          resolve();
+        }
+        document.addEventListener('visibilitychange', done);
+        controller.signal.addEventListener('abort', done, { once: true });
+      });
+    }
+    if (session !== worker || controller.signal.aborted || !active()) throw new VaultUiError('error.locked');
+  } catch (error) {
+    if (error instanceof VaultUiError && error.key !== 'passkey.failed') throw error;
+    throw new VaultUiError('totp.verificationFailed');
+  } finally {
+    if (totpRequest === controller) totpRequest = undefined;
+  }
+}
+
+async function readTotp(worker, row, now = Date.now()) {
+  const code = await worker.call('totp', row.id, row.envelope, now)
+    .catch(() => { throw new VaultUiError('totp.invalid'); });
+  if (!code) throw new VaultUiError('totp.invalid');
+  return code;
+}
+
+function renderTotp(card, value, row, active) {
+  const worker = session;
+  const countdown = node('small', '', 'totp-countdown');
+  let request = 0, timer, expires = 0;
+  const current = () => session === worker && active();
+  const hide = (background = false) => {
+    // Native consent can temporarily hide the WebView while a request is pending.
+    if (background && !expires && totpRequest) return;
+    ++request;
+    clearTimeout(timer);
+    expires = 0;
+    value.textContent = '••••••';
+    countdown.textContent = '';
+    countdown.hidden = true;
+    reveal.textContent = t('action.show');
+    reveal.disabled = false;
+    reveal.setAttribute('aria-expanded', 'false');
+  };
+  const reveal = button(t('action.show'), async () => {
+    if (expires) return hide();
+    const ticket = ++request;
+    reveal.disabled = true;
+    const valid = () => request === ticket && current();
+    try {
+      await authenticatedTotp(worker, valid);
+      if (!valid()) return;
+      const periodMs = await worker.call('totpPeriod', row.id, row.envelope);
+      if (!valid()) return;
+      expires = Date.now() + verificationPeriod;
+      let period;
+      async function refreshCode() {
+        if (!valid() || Date.now() >= expires) {
+          if (request === ticket) hide();
+          return;
+        }
+        const now = Date.now();
+        const nextPeriod = Math.floor(now / periodMs);
+        try {
+          if (period !== nextPeriod) {
+            const code = await readTotp(worker, row, now);
+            if (!valid() || Date.now() >= expires) {
+              if (request === ticket) hide();
+              return;
+            }
+            if (nextPeriod !== Math.floor(Date.now() / periodMs)) {
+              timer = setTimeout(refreshCode, 0);
+              return;
+            }
+            value.textContent = code;
+            period = nextPeriod;
+          }
+          countdown.textContent = t('totp.remaining', { count: number(Math.ceil((periodMs - now % periodMs) / 1000)) });
+          countdown.hidden = false;
+          reveal.textContent = t('action.hide');
+          reveal.setAttribute('aria-expanded', 'true');
+          reveal.disabled = false;
+          timer = setTimeout(refreshCode, Math.min(1000 - now % 1000, expires - Date.now()));
+        } catch (error) {
+          if (valid()) {
+            hide();
+            message(errorKey(error, 'totp.invalid'));
+          }
+        }
+      }
+      await refreshCode();
+    } catch (error) {
+      if (valid()) message(errorKey(error, 'passkey.failed'));
+    } finally {
+      if (request === ticket) reveal.disabled = false;
+    }
+  }, 'field-reveal');
+  card.append(reveal, countdown);
+  card.classList.add('totp-field');
+  value.dir = 'ltr';
+  value.classList.add('totp-value');
+  hide();
+  bindCopy(card, () => {
+    if (!current()) return;
+    const valid = () => current() && card.isConnected;
+    const secret = authenticatedTotp(worker, valid).then(() => readTotp(worker)).then(code => {
+      if (!valid()) throw new VaultUiError('error.locked');
+      return code;
+    });
+    void copySecret(worker, secret, 'item.copied', valid);
+  });
+  return hide;
+}
+
+function copyField(row, field, index, active) {
+  if (!session) return;
+  if (!android && !desktop && !navigator.clipboard) return message('clipboard.unavailable');
+  const worker = session;
+  const secret = worker.call('field', row.id, row.envelope, field, index).then(value => {
+    if (session !== worker || !value) throw new VaultUiError('error.passwordUnavailable');
+    return value;
+  });
+  return copySecret(worker, secret, field === 'password' ? 'clipboard.copied' : 'item.copied', active);
+}
+
+async function copySecret(worker, secret, success = 'clipboard.copied', active = () => true) {
+  const guarded = secret.then(value => {
+    if (session !== worker || !active() || !value) throw new VaultUiError('error.locked');
+    return value;
+  });
+  guarded.catch(() => {});
+  if (!android && !desktop && !navigator.clipboard) return message('clipboard.unavailable');
+  try {
+    if (android || desktop) {
+      const value = await guarded;
+      const options = { value, seconds: copyMs() / 1000 };
+      await (android ? devicePlugin.copySecret(options) : invoke('copy_secret', options));
+    } else {
+      const tag = guarded.then(async value => {
+        const key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        return { key, tag: await clipboardTag(key, value), expiry: Date.now() + copyMs() };
+      });
+      tag.catch(() => {});
+      try {
+        if (typeof ClipboardItem === 'function' && navigator.clipboard.write) {
+          await navigator.clipboard.write([new ClipboardItem({
+            'text/plain': guarded.then(value => new Blob([value], { type: 'text/plain' })),
+          })]);
+        } else {
+          await navigator.clipboard.writeText(await guarded);
+        }
+      } catch (error) {
+        // ClipboardItem may report a generic write error when device verification is denied.
+        void tag.then(entry => entry.tag.fill(0), () => {});
+        await guarded;
+        throw error;
+      }
+      const revision = ++browserCopyRevision;
+      const copied = await tag;
+      if (browserCopyRevision !== revision) {
+        copied.tag.fill(0);
+        return;
+      }
+      clearClipboardTracking();
+      clipboard = copied;
+      copyTimer = setTimeout(clearClipboard, Math.max(0, copied.expiry - Date.now()));
+      navigator.vibrate?.(15);
+    }
+    if (session !== worker || !active()) {
+      await clearClipboard();
+      return;
+    }
+    message(success);
+    return true;
+  } catch (error) {
+    const key = errorKey(error, 'error.copy');
+    if (session === worker && active() && key !== 'error.locked') message(key);
+  }
+}
+
+let mergeImport = false;
+function openImport(merge) {
+  const form = el('restore-form');
+  form.reset();
+  mergeImport = merge;
+  const heading = el('restore-title');
+  const description = el('restore-description');
+  heading.dataset.i18n = merge ? 'settings.import' : 'backup.importTitle';
+  description.dataset.i18n = merge ? 'settings.importHelp' : 'backup.importDescription';
+  heading.textContent = t(heading.dataset.i18n);
+  description.textContent = t(description.dataset.i18n);
+  el('restore').showModal();
+}
+el('import').onclick = () => openImport(false);
+el('restore').addEventListener('close', () => el('restore-form').reset());
+el('restore-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const owner = requireAccess();
+    const input = form.elements.password;
+    const password = encoder.encode(input.value);
+    input.value = '';
+    const target = mergeImport ? profile : undefined;
+    const worker = mergeImport ? session : new CryptoSession();
+    const ticket = generation;
+    try {
+      if (!worker) throw new VaultUiError('error.locked');
+      const file = form.elements.backup.files[0];
+      if (file.size > 128 * 1024 * 1024) throw new VaultUiError('error.backupTooLarge');
+      const json = await file.text();
+      if (ticket !== generation) return;
+      if (target) {
+        const records = await worker.call('importItems', password, json);
+        if (ticket !== generation || profile?.id !== target.id) return;
+        if (records.length) await store.append(target.id, records);
+        if (ticket !== generation) return;
+        el('restore').close();
+        await refresh();
+        message('settings.itemsImported');
+        void runSync();
+        return;
+      }
+      const { header, records } = await worker.call('restore', password, json);
+      if (ticket !== generation) return;
+      const item = { id: crypto.randomUUID(), header, created: Date.now(), owner };
+      await store.install(item, records);
+      if (ticket !== generation) return;
+      el('restore').close();
+      await reloadProfiles();
+      lastActivity = 0;
+      activate(worker, item);
+      await refresh();
+      message('backup.restored');
+    } finally {
+      if (password.byteLength) password.fill(0);
+      if (!target && session !== worker) void worker?.close();
+    }
+  });
+};
+
+const exportBackup = () => void action(null, async () => {
+  const worker = session;
+  const all = await store.list(profile.id);
+  const json = await exportEncryptedSnapshot(worker, all);
+  if (session !== worker) return;
+  const name = `hirz-${new Date().toISOString().slice(0, 10)}.json`;
+  if (android) {
+    const { saved } = await devicePlugin.saveBackup({ name, encrypted: json });
+    if (!saved || session !== worker) return;
+  } else {
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const link = node('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  message('backup.exported');
+}, el('settings-export'));
+
+for (const dialog of dialogs) {
+  for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = () => dialog.close();
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    if (notice.parentElement === dialog) message();
+    dialog.querySelector('form')?.reset();
+    const dialogMessage = dialog.querySelector('.form-message');
+    if (dialogMessage) dialogMessage.textContent = '';
+    if (dialog.id === 'editor') draft = undefined;
+    if (dialog.id === 'manage-access') el('access-list').replaceChildren();
+    if (dialog.id === 'remove') {
+      removal = undefined;
+      el('remove-caption').textContent = '';
+    }
+    if (dialog.id === 'compare') {
+      el('comparison').replaceChildren();
+      draft = undefined;
+    }
+  });
+}
+
+async function review(row) {
+  const worker = session;
+  const form = el('compare-form');
+  try {
+    const local = await worker.call('open', row.id, row.envelope);
+    const remote = await worker.call('open', row.id, row.conflict.envelope);
+    if (session !== worker || el('compare').open) return;
+    draft = row;
+    const panels = [
+      [t('conflict.local'), local, row.envelope.revision, null],
+      [t('conflict.cloud'), remote, row.conflict.envelope.revision, row.conflict.updatedAt],
+    ].map(([label, item, revision, time]) => {
+      const panel = node('details', '', 'comparison');
+      panel.open = true;
+      panel.append(node('summary', t('conflict.revision', { label, revision: number(revision) })));
+      if (time) panel.append(node('p', new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'short' })
+        .format(new Date(time.seconds * 1000)), 'muted'));
+      if (!item) {
+        panel.append(node('p', t('conflict.deleted')));
+        return panel;
+      }
+      const fields = node('dl');
+      const fieldsToCompare = [[t('field.name'), item.title], [t('item.type'), t(`item.${item.type}`)],
+        [t('field.username'), item.username], [t('field.website'), item.url], [t('editor.extraWebsite'), item.websites.join('\n')], [t('card.holder'), item.cardholder],
+        [t('card.expiry'), item.expiry], [t('field.categories'), item.categories.join(categorySeparator())],
+        [t('card.postal'), item.cardPostal],
+        ...Object.entries(contactFields).map(([key, label]) => [t(label), item[key]]),
+        [t('document.choose'), item.type === 'document' ? t('document.' + item.documentKind) : ''],
+        [t('document.issuer'), item.issuingAuthority], [t('card.expiry'), item.documentExpiry],
+        [t('field.notes'), item.notes], [t('item.folder'), rows.find(row => row.id === item.folderId)?.info?.title],
+        [t('item.favorite'), t(item.favorite ? 'workspace.yes' : 'workspace.no')],
+        [t('browse.trash'), t(item.trashed ? 'workspace.yes' : 'workspace.no')]];
+      for (const [key, val] of fieldsToCompare) {
+        if (!val) continue;
+        const value = node('dd', val);
+        bindCopy(value, () => {
+          if (session === worker && el('compare').open) void copySecret(worker, Promise.resolve(value.textContent));
+        });
+        fields.append(node('dt', key), value);
+      }
+      for (const [key, value] of [['field.password', item.password], ['card.number', item.cardNumber], ['card.code', item.cardCode], ['card.pin', item.cardPin], ['document.number', item.documentNumber]]) {
+        if (!value) continue;
+        const secret = node('details');
+        secret.append(node('summary', t(key === 'field.password' ? 'conflict.showPassword' : 'action.show')));
+        const text = node('dd');
+        secret.addEventListener('toggle', () => { text.textContent = secret.open ? value : ''; });
+        bindCopy(text, () => {
+          if (session === worker && secret.open && el('compare').open) void copySecret(worker, Promise.resolve(text.textContent));
+        });
+        secret.append(text);
+        fields.append(node('dt', t(key)), secret);
+      }
+      panel.append(fields);
+      return panel;
+    });
+    form.querySelector('.form-message').textContent = '';
+    el('comparison').replaceChildren(...panels);
+    el('compare').showModal();
+  } catch (error) {
+    if (session === worker) message(errorKey(error, 'error.readConflict'));
+  }
+}
+
+el('compare-form').onsubmit = event => {
+  event.preventDefault();
+  const useLocal = event.submitter?.value === 'local';
+  const row = draft;
+  void action(event.currentTarget, async () => {
+    const worker = session;
+    const item = profile;
+    let envelope = row.conflict.envelope;
+    if (useLocal) {
+      const local = await worker.call('open', row.id, row.envelope);
+      envelope = local
+        ? await worker.call('seal', row.id, envelope.revision + 1, local)
+        : await worker.call('remove', row.id, envelope.revision + 1);
+    }
+    if (session !== worker) return;
+    await store.commit(item.id, row.id, row.envelope, envelope, row.conflict);
+    if (session !== worker) return;
+    el('compare').close();
+    await refresh();
+    message('conflict.resolved');
+    void runSync();
+  }, event.submitter);
+};
+
+function renderCloud() {
+  const region = el('sync-actions');
+  region.replaceChildren();
+  el('sync-replace-confirm').hidden = true;
+  el('sync-help').hidden = !user;
+  if (!connection) {
+    el('sync-status').textContent = t('sync.localOnly');
+    return;
+  }
+  if (authUser && !user) {
+    el('sync-status').textContent = t(accessPending ? 'access.checking' : 'access.pending');
+    if (!accessPending) region.append(button(t('access.check'), () => void checkAccess(authUser), 'plain'));
+    region.append(button(t('sync.signOut'), signOutAccount, 'link'));
+    return;
+  }
+  if (!user) {
+    el('sync-status').textContent = t('access.description');
+    region.append(button(t('sync.signIn'), openSignIn, 'primary'));
+    return;
+  }
+  const matching = profile && profile.cloud === connection.identity(user);
+  el('sync-status').textContent = `${user.email ?? ''} · ${t(matching ? 'sync.linked' : 'sync.signedIn')}`;
+  if (matching) region.append(button(t('sync.now'), () => void syncFromDialog(), 'primary'));
+  else if (profile && !profile.cloud) {
+    region.append(button(t('sync.link'), event => void attach(event.currentTarget), 'primary'));
+    if (cloudRepair?.ticket === generation && cloudRepair.account === user && cloudRepair.id === profile.id) {
+      region.append(button(t('sync.replaceBroken'), () => {
+        if (cloudLinkActive) return;
+        el('sync-replace-confirm').hidden = false;
+        el('sync-replace-cancel').focus();
+      }, 'danger'));
+    }
+  }
+  else if (!profile) region.append(button(t('sync.download'), () => void downloadVault(), 'primary'));
+  region.append(button(t('sync.signOut'), signOutAccount, 'link'));
+}
+
+async function signOutAccount() {
+  const trigger = el('sign-out');
+  if (!authUser || trigger.disabled) return;
+  trigger.disabled = true;
+  const account = authUser;
+  ++accessCheck;
+  cachedApproval(account, false);
+  lock();
+  try {
+    await connection.signOut();
+    cachedApproval(account, false);
+    location.replace(new URL('../../auth.html', import.meta.url));
+  } catch (error) {
+    message(errorKey(error));
+    trigger.disabled = false;
+  }
+}
+
+function openSignIn() {
+  location.assign(new URL('../../auth.html', import.meta.url));
+}
+
+el('access-sign-in').onclick = () => desktop && authUser && !user ? signOutAccount() : openSignIn();
+el('desktop-check-access').onclick = () => void checkAccess(authUser);
+el('sign-out').onclick = signOutAccount;
+el('cloud').onclick = () => {
+  if (desktop && !user) {
+    if (!accessPending) el('access-sign-in').click();
+    return;
+  }
+  renderCloud();
+  el('sync').showModal();
+};
+
+authForm.onsubmit = event => event.preventDefault();
+el('sync-replace-cancel').onclick = () => {
+  el('sync-replace-confirm').hidden = true;
+  el('sync-actions').querySelector('.danger')?.focus();
+};
+el('sync-replace-submit').onclick = event => {
+  if (!el('sync-replace-confirm').hidden) void attach(event.currentTarget, true);
+};
+
+el('access-management').onclick = openManageAccess;
+el('access-refresh').onclick = () => void action(manageForm, refreshAccessList, el('access-refresh'));
+
+function openManageAccess() {
+  if (!accessAdmin || session) return;
+  el('sync').close();
+  el('manage-access').showModal();
+  void action(manageForm, refreshAccessList);
+}
+
+async function refreshAccessList() {
+  const account = user;
+  const rows = await connection.listAccess();
+  if (!accessAdmin || account !== user || !el('manage-access').open) return;
+  const list = el('access-list');
+  list.replaceChildren();
+  if (!rows.length) list.append(node('p', t('admin.empty'), 'muted'));
+  for (const row of rows) {
+    const item = node('div', '', 'access-row');
+    const details = node('div');
+    const label = node('bdi', row.id);
+    const status = row.legacy ? (row.active ? 'admin.active' : 'admin.revoked')
+      : row.firstAccess ? 'admin.joined' : 'admin.pending';
+    details.append(label, node('p', t(status), 'muted'));
+    if (row.firstAccess) {
+      const date = new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'short' }).format(row.firstAccess);
+      details.append(node('p', date, 'muted'));
+    }
+    if (!row.active && !row.legacy) details.append(node('p', t('admin.revoked'), 'muted'));
+    const toggle = button(t(row.active ? 'admin.revoke' : 'admin.restore'), () => {
+      void action(manageForm, async () => {
+        if (!accessAdmin) return;
+        await connection.setAccess(row.id, !row.active, row.legacy);
+        await refreshAccessList();
+      }, toggle);
+    }, 'plain');
+    item.append(details, toggle);
+    list.append(item);
+  }
+}
+
+manageForm.onsubmit = event => {
+  event.preventDefault();
+  void action(manageForm, async () => {
+    if (!accessAdmin) throw new VaultUiError('access.required');
+    const email = manageForm.elements.email.value.trim().toLowerCase();
+    if (!/^[a-z0-9._+%~-]+@[a-z0-9.-]+[.][a-z]{2,}$/.test(email)) {
+      throw new VaultUiError('error.emailInvalid');
+    }
+    await connection.setAccess(email, true);
+    manageForm.reset();
+    await refreshAccessList();
+  }, event.submitter);
+};
+
+async function attach(trigger, replace = false) {
+  const current = user;
+  const item = profile;
+  const ticket = generation;
+  const isCurrent = () => ticket === generation && current === user && item?.id === profile?.id;
+  if (cloudLinkActive || !item || item.cloud || (replace &&
+    (cloudRepair?.ticket !== ticket || cloudRepair.account !== current || cloudRepair.id !== item.id))) return;
+  cloudLinkActive = true;
+  await action(authForm, async () => {
+    if (!current || !item || !navigator.onLine) throw new VaultUiError('error.syncOffline');
+    const cloud = connection.identity(current);
+    const candidate = await store.updateProfile(item.id, existing => {
+      const selected = existing.cloud ?? existing.linking;
+      if (selected && selected !== cloud) throw new VaultUiError('error.linkingOther');
+      if (existing.rotation) throw new VaultUiError('error.rotationPending');
+      return { linking: cloud };
+    });
+    if (!isCurrent()) return;
+    const nameEnvelope = candidate.name
+      ? await session.call('sealName', candidate.header.vaultId, 1, candidate.name) : undefined;
+    if (!isCurrent()) return;
+    let attached;
+    try {
+      attached = replace
+        ? await connection.replaceBrokenVault(current.uid, candidate.header, isCurrent, nameEnvelope)
+        : await connection.attach(current.uid, candidate.header, nameEnvelope);
+    } catch (error) {
+      if (isCurrent() && error instanceof VaultUiError) {
+        if (error.key === 'error.cloudSyncFormat') {
+          cloudRepair = { ticket, account: current, id: item.id };
+          if (el('sync').open) renderCloud();
+        } else if (error.key === 'error.cloudRepairChanged') {
+          cloudRepair = undefined;
+          if (el('sync').open) renderCloud();
+        }
+      }
+      throw error;
+    }
+    if (!attached) {
+      cloudRepair = undefined;
+      if (isCurrent() && el('sync').open) renderCloud();
+      await store.updateProfile(item.id, existing =>
+        existing.linking === cloud && !existing.cloud ? { linking: undefined } : {});
+      throw new VaultUiError('error.cloudAlreadyExists');
+    }
+    const bound = await store.updateProfile(item.id, existing => {
+      if (existing.cloud && existing.cloud !== cloud) throw new VaultUiError('error.linkedOther');
+      if (!sameHeader(existing.header, candidate.header)) throw new VaultUiError('error.cloudMismatch');
+      return { cloud, linking: undefined };
+    });
+    if (isCurrent()) {
+      cloudRepair = undefined;
+      profile = bound;
+      renderCloud();
+      renderConnection();
+      await syncFromDialog();
+    }
+  }, trigger, cloudErrorMessage).finally(() => { cloudLinkActive = false; });
+}
+
+async function downloadVault() {
+  const current = user;
+  const ticket = generation;
+  await action(authForm, async () => {
+    if (!current || !navigator.onLine) throw new VaultUiError('error.syncOffline');
+    const { header, nameEnvelope } = await connection.getVault(current.uid);
+    if (!header) throw new VaultUiError('error.noCloudVault');
+    const isCurrent = () => ticket === generation && current === user && !session;
+    if (!isCurrent()) return;
+    const cloud = connection.identity(current);
+    const candidates = (await store.profiles()).filter(item =>
+      item.cloud === cloud || (!item.cloud && item.linking === cloud));
+    let local = candidates.find(item => sameHeader(item.header, header))
+      ?? candidates.find(item => item.header.vaultId === header.vaultId);
+    if (!local) {
+      const records = [];
+      for await (const batch of connection.pull(current.uid)) {
+        if (!isCurrent()) return;
+        records.push(...batch.map(frame => ({ id: frame.id, envelope: frame.envelope, synced: frame })));
+      }
+      if (!sameHeader(await connection.getHeader(current.uid), header)) throw new VaultUiError('error.cloudMismatch');
+      if (!isCurrent()) return;
+      local = await store.installCloud({ id: crypto.randomUUID(), header, nameEnvelope, created: Date.now(), cloud }, records);
+    } else {
+      const previous = local.header;
+      local = await store.updateProfile(local.id, stored => {
+        if (!sameHeader(stored.header, previous) || (stored.rotation && !sameHeader(stored.rotation, header))) {
+          throw new VaultUiError('error.cloudMismatch');
+        }
+        const metadata = !stored.nameEdit && nameEnvelope ? { nameEnvelope } : {};
+        const binding = { cloud, linking: undefined, rotation: undefined, ...metadata };
+        return sameHeader(stored.header, header) ? binding :
+          { ...binding, header, recovery: undefined, passkey: undefined, resetRecovery: undefined };
+      });
+    }
+    if (ticket !== generation || current !== user) return;
+    selectedId = local.id;
+    await reloadProfiles();
+    if (el('sync').open) el('sync').close();
+    message('sync.downloaded');
+  }, el('sync-actions').querySelector('button'), cloudErrorMessage);
+}
+
+async function syncFromDialog() {
+  try {
+    await runSync(true);
+    if (el('sync').open) el('sync').close();
+    if (session) message('sync.complete');
+  } catch (error) {
+    const feedback = authForm.querySelector('.form-message');
+    if (el('sync').open) feedback.textContent = cloudErrorMessage(error);
+  }
+}
+
+function runSync(manual = false) {
+  const worker = session;
+  const current = user;
+  const item = profile;
+  const ready = !maintenance && navigator.onLine && worker && current && item?.cloud === connection?.identity(current);
+  if (!ready) {
+    if (manual) return Promise.reject(new VaultUiError('error.syncOffline'));
+    return;
+  }
+  const isCurrent = () => !maintenance && session === worker && user === current &&
+    profile?.id === item.id && sameUnlockState(profile, item);
+  if (syncTask?.worker !== worker || !sameUnlockState(syncTask.item, item)) {
+    const task = { worker, item, again: false };
+    syncTask = task;
+    task.promise = (async () => {
+      try {
+        do {
+          task.again = false;
+          const latest = (await store.profiles()).find(value => value.id === item.id);
+          if (!isCurrent()) return;
+          if (!latest) return;
+          if (!sameUnlockState(item, latest)) {
+            lock('vault.credentialsChanged');
+            return;
+          }
+          await synchronize({
+            store, remote: connection, user: current, profile: latest, isCurrent,
+            syncName: async cloudName => {
+              if (!await syncVaultName(worker, current, latest, cloudName, isCurrent)) task.again = true;
+            },
+          });
+          if (isCurrent()) await refresh();
+        } while (task.again && isCurrent());
+      } finally {
+        if (syncTask === task) syncTask = undefined;
+      }
+    })();
+  } else {
+    syncTask.again = true;
+  }
+  return manual ? syncTask.promise : syncTask.promise.catch(() => {});
+}
+
+async function syncVaultName(worker, account, item, envelope, isCurrent) {
+  const vaultId = item.header.vaultId;
+  const publish = Boolean(item.name && (item.nameEdit || !envelope));
+  if (!publish && (!envelope || sameEnvelope(item.nameEnvelope, envelope) && item.name)) return true;
+  let name = item.name;
+  if (publish) {
+    const revision = envelope?.revision ?? 0;
+    envelope = await worker.call('sealName', vaultId, revision + 1, name);
+    if (!isCurrent()) return true;
+    if (!await connection.publishVaultName(account.uid, item.header, revision, envelope)) return false;
+  } else {
+    name = await worker.call('openName', vaultId, envelope);
+  }
+  if (!isCurrent()) return true;
+  const saved = await store.updateProfile(item.id, current =>
+    current.nameEdit === item.nameEdit && sameHeader(current.header, item.header)
+      ? { name, nameEnvelope: envelope, nameEdit: undefined } : {});
+  if (isCurrent()) {
+    profile = saved;
+    profiles = profiles.map(value => value.id === saved.id ? saved : value);
+    showVaultName(saved.name);
+  }
+  return true;
+}
+
+function updateAuth(next) {
+  if (!next && !navigator.onLine && !desktop) next = cachedApproval(null);
+  if (authUser && next?.uid !== authUser.uid) {
+    accessAdmin = false;
+    el('access-list').replaceChildren();
+    if (!next) cachedApproval(authUser, false);
+    user = undefined;
+    watchVault(undefined);
+    profiles = [];
+    selectedId = '';
+    lock();
+  }
+  authUser = next;
+  el('sign-out').hidden = !next;
+  void checkAccess(next).then(resumeVault).catch(error => { showSplash(false); message(errorKey(error)); });
+  if (el('sync').open) renderCloud();
+}
+
+window.addEventListener('online', () => {
+  renderConnection();
+  if (connection) updateAuth(connection.currentUser());
+});
+window.addEventListener('offline', renderConnection);
+setInterval(() => { if (navigator.onLine && authUser) void checkAccess(authUser); }, 25_000);
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPrompt = event;
+  el('install').hidden = false;
+});
+el('install').onclick = async () => {
+  if (!installPrompt) return;
+  await installPrompt.prompt();
+  installPrompt = undefined;
+  el('install').hidden = true;
+};
+window.addEventListener('appinstalled', () => {
+  el('install').hidden = true;
+  installPrompt = undefined;
+});
+
+function updateInterfaceLanguage() {
+  applyLanguage();
+  el('language').value = el('settings-language').value = language();
+  renderPreferences();
+  if (session) renderWorkspace();
+  renderLocked();
+  renderConnection();
+  renderRows();
+  if (securityDialog.open) {
+    renderSecurity();
+    renderBackupSettings();
+  }
+  if (noticeKey) el('notice').textContent = t(noticeKey);
+}
+
+el('settings-language').onchange = el('language').onchange = event => {
+  setLanguage(event.target.value);
+  updateInterfaceLanguage();
+};
+
+async function start() {
+  loadLanguage();
+  updateInterfaceLanguage();
+  el('unlock-submit').disabled = true;
+  store = await openVaultStore();
+  if (desktop) {
+    await listen('hirz-session-lock', () => lock('vault.locked'));
+    legacyPending = await invoke('legacy_available');
+  }
+  await applyScreenshotPreference().catch(() => message('preference.screenshotsFailed'));
+  await reloadProfiles();
+  selectedId = profiles[0]?.id ?? '';
+  renderLocked();
+  renderConnection();
+  el('unlock-submit').disabled = false;
+  if (!desktop && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register(new URL('../../sw.js', import.meta.url)).catch(() => {
+      message('error.offlineSetup');
+    });
+  }
+  if (desktop && !firebaseOptions) {
+    message('access.windowsFirebaseMissing');
+  }
+  if (firebaseOptions) {
+    const { firebaseConnection } = await import('./sync/firebase.js');
+    connection = firebaseConnection(firebaseOptions, useEmulators);
+    renderLocked();
+    connection.observe(updateAuth);
+    if (el('sync').open) renderCloud();
+  }
+}
+
+void start().then(() => { if (!firebaseOptions) void resumeVault(); }).catch(error => { showSplash(false); message(errorKey(error, 'error.setup')); });
+
+function applyThemeMode(mode) {
+  const resolved = mode === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : mode;
+  document.documentElement.dataset.theme = resolved;
+  localStorage.setItem('hirz-theme', mode);
+}
+
+const savedTheme = localStorage.getItem('hirz-theme') || 'system';
+applyThemeMode(savedTheme);
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if ((localStorage.getItem('hirz-theme') || 'system') === 'system') applyThemeMode('system');
+});
+
+const themePicker = document.getElementById('theme-picker');
+if (themePicker) {
+  themePicker.value = savedTheme;
+  themePicker.onchange = event => applyThemeMode(event.target.value);
+}
+
+const clearClipboardBtn = document.getElementById('clear-clipboard-btn');
+if (clearClipboardBtn) {
+  clearClipboardBtn.onclick = async () => {
+    try {
+      if (android) await devicePlugin.clearClipboard();
+      else if (desktop) await invoke('clear_clipboard');
+      else await navigator.clipboard.writeText('');
+      clearClipboardTracking();
+      message('clipboard.cleared');
+    } catch {
+      message('clipboard.unavailable');
+    }
+  };
+}
+function setTab(next, kind = '', folderId = '') {
+  if (!session) return;
+  clearRecordView();
+  tab = next;
+  collection = next === 'browse' ? kind : 'password';
+  folder = folderId;
+  filter = '';
+  el('search').value = '';
+  renderWorkspace();
+  renderRows();
+}
+
+function openCollection(kind, folderId) {
+  setTab('browse', kind, folderId);
+  el('workspace-records').scrollIntoView({ block: 'nearest' });
+}
+
+function renderWorkspace() {
+  const browsing = tab === 'browse';
+  el('unlocked').classList.toggle('home-layout', tab === 'home');
+  el('unlocked').classList.toggle('folders-layout', browsing && collection === 'folder' && !folder);
+  const items = tab === 'home' || (browsing && Boolean(collection));
+  for (const control of document.querySelectorAll('[data-tab]')) {
+    const selected = control.dataset.tab === tab;
+    control.classList.toggle('active', selected);
+    if (selected) control.setAttribute('aria-current', 'page');
+    else control.removeAttribute('aria-current');
+  }
+  const section = browsing && browseSections.find(([kind]) => kind && kind === collection);
+  el('workspace-heading').textContent = section ? t(section[1]) : t(`tab.${tab}`);
+  el('browse-back').hidden = !section;
+  el('add').hidden = !items || ['trash', 'passkey'].includes(collection);
+  el('note-view').hidden = !recordViewRow;
+  el('workspace-title-bar').hidden = Boolean(recordViewRow) || tab === 'profile';
+  el('vault-header-bar').hidden = tab === 'profile' || tab === 'home' || (browsing && collection === 'folder' && !folder);
+  el('workspace-records').hidden = !items || Boolean(recordViewRow);
+  el('nav').hidden = !items;
+  el('browse-panel').hidden = !browsing || Boolean(collection);
+  el('tools-panel').hidden = tab !== 'tools';
+  el('profile-panel').hidden = tab !== 'profile';
+  el('active-account').textContent = user?.email || profile?.name || t('profile.local');
+  el('switch-account').hidden = !connection;
+  if (tab === 'browse') renderWorkspaceCards(el('browse-panel'), browseSections.map(([kind, label, icon, tone]) =>
+    [label, icon, kind ? () => openCollection(kind) : null, undefined, tone]));
+  if (tab === 'tools') renderWorkspaceCards(el('tools-panel'), [
+    ['tool.generator', 'key', () => el('tool-generator').showModal()],
+    ['tool.health', 'shield', () => void inspectPasswords()],
+    ['tool.breach', 'shield'],
+    ['tool.masking', 'users'],
+    ['tool.emergency', 'lock'],
+  ]);
+
+}
+
+function renderEditorFields() {
+  const kind = editor.elements.type.value;
+  for (const section of editor.querySelectorAll('[data-editor-kind]')) {
+    const active = section.dataset.editorKind === kind;
+    section.hidden = !active;
+    for (const input of section.querySelectorAll('input, select')) input.disabled = !active;
+  }
+  const note = editor.elements.notes.closest('label');
+  el(kind === 'note' ? 'editor-note-slot' : 'editor-other-note').append(note);
+  el('editor-extra').hidden = kind === 'folder';
+  el('item-folder-field').hidden = kind === 'folder';
+  el('editor-add-totp').hidden = !authenticatorEnabled() || !el('editor-totp-section').hidden;
+  editor.elements.totp.disabled = kind !== 'password' || !authenticatorEnabled();
+  editor.elements.cardNumber.required = kind === 'card' && !draft;
+  const label = kind === 'document' ? t('document.' + editor.elements.documentKind.value) :
+    t(kind === 'contact' ? 'browse.contacts' : 'item.' + kind);
+  el('editor-title').textContent = t(draft ? 'editor.editType' : 'editor.addType', { type: label });
+  el('editor-kind-icon').replaceChildren(itemIcon({ type: kind }));
+  setCardVisibility(false);
+}
+
+function setCardVisibility(visible) {
+  for (const field of ['cardNumber', 'cardCode', 'cardPin']) {
+    editor.elements[field].type = visible ? 'text' : 'password';
+  }
+  const control = el('reveal-card');
+  control.dataset.i18n = visible ? 'card.hide' : 'card.reveal';
+  control.textContent = t(control.dataset.i18n);
+}
+
+async function changeItem(row, changes) {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item) return;
+  const original = await worker.call('open', row.id, row.envelope);
+  if (!original || session !== worker) return;
+  const envelope = await worker.call('seal', row.id, row.envelope.revision + 1,
+    { ...original, ...changes, modifiedAt: Date.now() });
+  if (session !== worker) return;
+  await store.commit(item.id, row.id, row.envelope, envelope);
+  if (session !== worker) return;
+  await refresh();
+  void runSync();
+}
+
+el('site-icons').onchange = event => {
+  savePreference('siteIcons', String(event.target.checked));
+  renderRows();
+};
+function matchesFillTarget(item, target) {
+  if (target.quick) return item.type === 'password' && !item.trashed;
+  if (target.nativeApp !== false && target.signature && linkedApps(item).some(app => app.pkg === target.pkg && app.signature === target.signature)) return true;
+  if (target.host) {
+    const host = target.host.toLowerCase().replace(/^www\./, '');
+    return [item.url, ...(item.websites ?? [])].some(value => {
+      const url = safeWebsite(value);
+      if (!url || url.protocol !== 'https:' || url.port) return false;
+      const savedHost = url.hostname.toLowerCase().replace(/^www\./, '');
+      return savedHost === host;
+    });
+  }
+  return false;
+}
+
+async function completeSiteCredential(worker, item, ticket) {
+  // Older native bridges can still serve Autofill without Credential Manager.
+  const targetRequest = await devicePlugin.siteCredentialRequest?.().catch(() => null);
+  if (!targetRequest?.request) return;
+  try {
+    const target = JSON.parse(targetRequest.request);
+    const current = () => worker === session && item.id === profile?.id && ticket === renderVersion;
+    if (!current() || target.profile !== item.id) throw new Error('Vault changed');
+    let id, result;
+    if (target.create) {
+      const excluded = new Set((target.options.excludeCredentials ?? []).filter(x => x.type === 'public-key').map(x => x.id));
+      if (excluded.size) {
+        for (const row of rows.filter(x => x.info?.type === 'password' && !x.info.trashed)) {
+          const { siteKey } = await worker.call('open', row.id, row.envelope);
+          if (siteKey?.rp === target.rp && excluded.has(siteKey.id)) throw new Error('Already registered');
+        }
+      }
+      const recordId = await worker.call('id');
+      const key = await worker.call('createSitePasskey', recordId, target.rp, target.options.user);
+      if (!current()) throw new Error('Vault changed');
+      await store.commit(item.id, recordId, undefined, key.envelope);
+      id = key.id;
+      result = { attestationObject: key.attestationObject, transports: ['internal'] };
+      // Publish the new credential to the native selection index before returning.
+      await refresh();
+      void runSync();
+    } else {
+      const row = rows.find(x => x.id === target.record && !x.conflict && !x.info?.trashed);
+      if (!row) throw new Error('Account unavailable');
+      const allowed = target.options.allowCredentials ?? [];
+      const hash = Uint8Array.from(atob(target.hash.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+      const assertion = await worker.call('signSitePasskey', row.id, row.envelope, target.rp, hash,
+        allowed.map(x => x.type === 'public-key' ? x.id : null));
+      if (!current()) throw new Error('Vault changed');
+      ({ id, ...result } = assertion);
+    }
+    if (worker !== session || item.id !== profile?.id) throw new Error('Vault changed');
+    if (target.client) result.clientDataJSON = target.client;
+    const response = JSON.stringify({ id, rawId: id, type: 'public-key', response: result, clientExtensionResults: {} });
+    await devicePlugin.finishSiteCredential({ response });
+  } catch {
+    await devicePlugin.finishSiteCredential({});
+  }
+}
+
+async function showAutofillChoices(worker, ticket) {
+  const { target } = await devicePlugin.autofillTarget();
+  if (!target || worker !== session || ticket !== renderVersion) return;
+  const dialog = el('fill-picker');
+  const choices = el('fill-choices');
+  choices.replaceChildren();
+  el('fill-destination').textContent = target.quick ? t('fill.search') : t('fill.to', { name: target.host || target.pkg });
+  const search = node('input');
+  search.type = 'search';
+  search.placeholder = t('settings.autofill') + ' · ' + t('fill.search');
+  if (target.quick || target.manual) choices.append(search);
+  const options = [];
+  const filterChoices = () => {
+    const query = search.value.trim().toLowerCase();
+    for (const option of options) option.element.hidden = !(option.match || query) || !option.label.includes(query);
+  };
+  search.oninput = filterChoices;
+  for (const row of rows) {
+    if (row.info?.type !== 'password' || row.info.trashed || row.conflict) continue;
+    const match = matchesFillTarget(row.info, target);
+    if (target.recordId && (row.id !== target.recordId || !match)) continue;
+    if (!match && !target.manual) continue;
+    const group = node('div');
+    options.push({ element: group, match, label: [row.info.title, row.info.username, row.info.url].join(' ').toLowerCase() });
+    choices.append(group);
+    if (target.quick) {
+      group.append(node('p', row.info.title));
+      for (const field of ['username', 'password']) {
+        group.append(button(t('fill.copy', { field: t('field.' + field) }), async () => {
+          if (!(await devicePlugin.autofillTarget()).target?.quick) return;
+          if (worker === session && ticket === renderVersion) void copyField(row, field);
+        }));
+      }
+      continue;
+    }
+    const field = node('select');
+    if (target.unknown) {
+      for (const key of ['username', 'password', 'otp']) field.add(new Option(key === 'otp' ? 'OTP' : t('field.' + key), key));
+      group.append(field);
+    }
+    const choose = button([row.info.title, row.info.username].filter(Boolean).join(' · '), () => void action(null, async () => {
+      if (session !== worker || ticket !== renderVersion) return;
+      const latest = (await store.list(profile.id)).find(value => value.id === row.id);
+      if (!latest || latest.conflict || !sameEnvelope(latest.envelope, row.envelope)) return refresh();
+      const record = await worker.call('open', row.id, latest.envelope);
+      if (session === worker && ticket === renderVersion && record?.type === 'password' &&
+          !record.trashed && (matchesFillTarget(record, target) || target.manual && search.value.trim() && window.confirm(t('fill.to', { name: target.host || target.pkg }) + ' — ' + record.title))) {
+          const values = { username: record.username, password: record.password };
+          if (target.unknown) values.field = field.value;
+          if (record.totp) values.otp = await verificationCode(record.totp);
+          if (session === worker && ticket === renderVersion) await devicePlugin.completeAutofill(values);
+      }
+    }, choose));
+    group.append(choose);
+  }
+  filterChoices();
+  if (!choices.childElementCount) choices.append(node('p', t('fill.none')));
+  if (!dialog.open) dialog.showModal();
+}
+el('fill-cancel').onclick = () => void devicePlugin.cancelAutofill();
+el('fill-picker').addEventListener('cancel', () => void devicePlugin.cancelAutofill());
+
+let autofillActive = false;
+async function refreshFillSettings() {
+  if (!android) return;
+  const { supported, enabled, siteCredentials, keyboardAutomatic, passkeyProviderEnabled } = await devicePlugin.autofillStatus();
+  el('fill-settings').hidden = false;
+  el('fill-settings').disabled = !supported;
+  autofillActive = Boolean(enabled);
+  el('system-autofill').checked = autofillActive;
+  el('system-autofill').disabled = !supported;
+  el('site-credentials').hidden = !siteCredentials;
+  for (const [id, state] of [['autofill-enabled-state', enabled],
+    ['keyboard-enabled-state', keyboardAutomatic], ['passkey-enabled-state', passkeyProviderEnabled]]) {
+    el(id).textContent = t(state ? 'fill.enabled' : 'fill.disabled');
+  }
+}
+
+el('keyboard-automation').hidden = !android;
+el('keyboard-automation').onclick = () => void action(null, () => devicePlugin.keyboardAutomation());
+el('site-credentials').onclick = () => void action(null, () => devicePlugin.configureSiteCredentials());
+el('fill-settings').onclick = () => {
+  for (const browser of ['chrome', 'brave']) {
+    el(`${browser}-autofill`).checked = preference(`browserAutofill.${browser}`, 'false') === 'true';
+  }
+  el('autofill-settings').showModal();
+  void refreshFillSettings().catch(() => {});
+};
+el('system-autofill').onchange = event => {
+  event.target.checked = autofillActive;
+  void action(null, () => devicePlugin.openAutofillSettings({ manage: autofillActive }));
+};
+
+function autofillGuide(title, steps, browser) {
+  const guide = el('autofill-guide');
+  const launch = el('autofill-guide-open');
+  el('autofill-guide-title').textContent = t(title);
+  el('autofill-guide-status').textContent = '';
+  el('autofill-guide-steps').replaceChildren(...steps.map(step => node('li', t(step))));
+  launch.hidden = !browser;
+  launch.onclick = browser ? async () => {
+    const { opened } = await devicePlugin.openAutofillBrowser({ browser }).catch(() => ({}));
+    if (!opened && guide.open) el('autofill-guide-status').textContent = t('autofill.browserUnavailable');
+  } : null;
+  guide.showModal();
+}
+
+for (const browser of ['chrome', 'brave']) {
+  el(`${browser}-autofill`).onchange = event => {
+    const { checked } = event.target;
+    savePreference(`browserAutofill.${browser}`, String(checked));
+    if (checked) autofillGuide(`autofill.${browser}`, ['autofill.guideAndroid', `autofill.guide.${browser}`], browser);
+  };
+}
+el('open-autofill-help').onclick = () => autofillGuide('autofill.trouble', [
+  'autofill.guideAndroid', 'autofill.guide.chrome', 'autofill.guide.brave', 'autofill.guideSamsung',
+]);
+el('autofill-domains-info').onclick = () => autofillGuide('autofill.subdomainInfo', ['autofill.subdomainExplanation']);
+
+el('open-autofill-domains').onclick = async () => {
+  const worker = session;
+  const dialog = el('autofill-domains');
+  const list = el('autofill-domain-list');
+  const status = el('autofill-domain-status');
+  list.replaceChildren();
+  status.textContent = t('autofill.loadingDomains');
+  dialog.showModal();
+  const hosts = [...new Set(rows.filter(({ info }) => info?.type === 'password' && !info.trashed)
+    .flatMap(({ info }) => [info.url, ...(info.websites ?? [])])
+    .map(safeWebsite).filter(Boolean).map(url => url.hostname))];
+  try {
+    const { domains } = await devicePlugin.autofillDomains({ hosts });
+    if (session !== worker || !dialog.open) return;
+    status.textContent = domains.length ? '' : t('autofill.noDomains');
+    for (const { domain, enabled } of domains) {
+      const row = node('label', '', 'check-setting');
+      const name = node('bdi', domain);
+      const toggle = node('input');
+      toggle.type = 'checkbox';
+      toggle.setAttribute('role', 'switch');
+      toggle.checked = enabled;
+      toggle.onchange = async () => {
+        const enabled = toggle.checked;
+        toggle.disabled = true;
+        status.textContent = '';
+        try { await devicePlugin.setAutofillDomain({ domain, enabled }); }
+        catch {
+          toggle.checked = !enabled;
+          if (toggle.isConnected && dialog.open) status.textContent = t('error.generic');
+        } finally { toggle.disabled = false; }
+      };
+      row.append(name, toggle);
+      list.append(row);
+    }
+  } catch {
+    if (session === worker && dialog.open) status.textContent = t('error.generic');
+  }
+};
+el('autofill-domains').addEventListener('close', () => el('autofill-domain-list').replaceChildren());
+if (android) {
+  window.addEventListener('focus', () => void refreshFillSettings().catch(() => {}));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refreshFillSettings().catch(() => {});
+  });
+  void devicePlugin.addListener('serviceSettingsChanged', () => {
+    void refreshFillSettings().catch(() => {});
+  }).catch(() => {});
+}
+
+function renderPreferences() {
+  void refreshFillSettings().catch(() => {});
+  if (session) renderPhoto(currentPhoto);
+  el('site-icons').checked = preference('siteIcons', 'true') === 'true';
+  el('authenticator-switch').checked = authenticatorEnabled();
+  for (const [id, key, choices, fallback, label] of [
+    ['autolock-minutes', 'autolock', autolockChoices, 5, 'preference.minutes'],
+    ['clipboard-seconds', 'clipboardDelay', clipboardChoices, 15, 'preference.seconds'],
+  ]) {
+    el(id).replaceChildren(...choices.map(value =>
+      new Option(t(label, { count: number(value) }), String(value))));
+    el(id).value = String(duration(key, choices, fallback));
+  }
+  el('allow-screenshots').disabled = !desktop && !android;
+  el('allow-screenshots').checked = preference('screenshots', 'false') === 'true';
+  el('screenshots-help').hidden = desktop || android;
+  el('lock-on-hide').checked = preference('lockOnHide', 'false') === 'true';
+  el('hide-identifiers').checked = preference('hideIdentifiers', 'false') === 'true';
+  el('settings-logout').hidden = !authUser;
+  el('settings-delete-account').hidden = !user;
+}
+
+async function applyScreenshotPreference(allowed = preference('screenshots', 'false') === 'true') {
+  if (desktop) await invoke('set_capture_allowed', { allowed });
+  else if (android) await devicePlugin.setCaptureAllowed({ allowed });
+}
+
+async function inspectPasswords() {
+  const worker = session;
+  if (!worker) return;
+  const dialog = el('password-health');
+  const results = el('health-results');
+  results.textContent = t('health.checking');
+  dialog.showModal();
+  try {
+    const findings = await worker.call('health', rows.filter(row => row.info && !row.unreadable)
+      .map(({ id, envelope }) => ({ id, envelope })), Date.now());
+    if (session !== worker || !dialog.open) return;
+    const list = node('ul', '', 'health-list');
+    for (const result of findings) {
+      const item = node('li');
+      const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result[key]).map(key => t(`health.${key}`));
+      const name = node('bdi', result.title);
+      item.append(name, node('span', badges.join(' · '), 'muted'));
+      list.append(item);
+    }
+    results.replaceChildren(findings.length ? list : node('p', t('health.clear')));
+  } catch (error) {
+    if (session === worker && dialog.open) results.textContent = t(errorKey(error));
+  }
+}
+
+el('browse-back').onclick = () => {
+  if (folder) openCollection('folder');
+  else setTab('browse');
+  const target = collection ? el('browse-back') : el('browse-panel').querySelector('button');
+  target.focus();
+};
+if (android) window.addEventListener('hirz-android-back', () => {
+  const dialog = document.activeElement?.closest('dialog[open]') ?? dialogs.findLast(item => item.open);
+  if (dialog) {
+    if (dialog.requestClose) dialog.requestClose();
+    else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+  } else if (recordViewRow) {
+    el('note-back').click();
+  } else if (!el('browse-back').hidden) {
+    el('browse-back').click();
+  } else if (tab !== 'home') {
+    setTab('home');
+  }
+});
+for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => setTab(control.dataset.tab);
+editor.elements.documentKind.onchange = renderEditorFields;
+el('editor-add-totp').onclick = () => {
+  const field = editor.elements.totp;
+  el('editor-totp-section').hidden = false;
+  el('editor-add-totp').hidden = true;
+  field.focus();
+};
+el('authenticator-switch').onchange = event => {
+  savePreference('authenticator', String(event.target.checked));
+  if (recordViewRow) void openRecordView(recordViewRow, false);
+};
+
+const scanner = el('totp-scanner');
+const camera = el('totp-camera');
+let stopQr;
+function stopTotpCamera() {
+  stopQr?.();
+  stopQr = undefined;
+  camera.srcObject?.getTracks().forEach(track => track.stop());
+  camera.srcObject = null;
+  camera.hidden = true;
+}
+scanner.addEventListener('close', stopTotpCamera);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && camera.srcObject && scanner.open) scanner.close();
+});
+el('editor-scan-totp').onclick = async () => {
+  const worker = session;
+  const status = el('totp-camera-status');
+  status.textContent = t('authenticator.cameraHelp');
+  scanner.showModal();
+  const active = () => scanner.open && el('editor').open && worker === session && authenticatorEnabled();
+  try {
+    const { watchQr } = await import('./totp-camera.js');
+    if (!active()) return;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
+    if (!active()) { stream.getTracks().forEach(track => track.stop()); return; }
+    camera.srcObject = stream;
+    camera.hidden = false;
+    await camera.play();
+    if (!active()) return;
+    stopQr = watchQr(camera, value => {
+      if (!active()) return;
+      try {
+        if (!/^otpauth:/i.test(value) || value.length > editor.elements.totp.maxLength) throw new Error();
+        parseTotp(value);
+      } catch { status.textContent = t('authenticator.invalidQr'); return; }
+      editor.elements.totp.value = value;
+      scanner.close();
+    });
+  } catch {
+    if (active()) {
+      stopTotpCamera();
+      status.textContent = t('authenticator.cameraUnavailable');
+    }
+  }
+};
+el('reveal-card').onclick = () => setCardVisibility(editor.elements.cardNumber.type === 'password');
+el('editor').addEventListener('close', () => {
+  editor.reset();
+  websiteInputs.replaceChildren();
+  draft = undefined;
+  draftItem = undefined;
+});
+el('profile-settings').onclick = () => el('security').click();
+el('profile-lock').onclick = () => lock('vault.locked');
+el('switch-account').onclick = () => authUser ? void signOutAccount() : openSignIn();
+el('settings-logout').onclick = signOutAccount;
+el('settings-forget').onclick = () => {
+  const item = profile;
+  if (!item) return;
+  lock();
+  openForgetVault(item);
+};
+el('settings-import').onclick = () => { securityDialog.close(); openImport(true); };
+el('settings-export').onclick = () => { securityDialog.close(); exportBackup(); };
+securityDialog.addEventListener('close', () => passkeyForm.reset());
+el('security').addEventListener('click', renderPreferences);
+el('hide-identifiers').onchange = event => {
+  savePreference('hideIdentifiers', event.target.checked);
+  renderRows();
+};
+el('lock-on-hide').onchange = event => savePreference('lockOnHide', event.target.checked);
+el('autolock-minutes').onchange = event => {
+  savePreference('autolock', event.target.value);
+  activity();
+};
+el('clipboard-seconds').onchange = event => {
+  savePreference('clipboardDelay', event.target.value);
+  if (clipboard && clipboard.expiry > 0) {
+    clipboard.expiry = Date.now() + copyMs();
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(clearClipboard, copyMs());
+  }
+};
+el('allow-screenshots').onchange = async event => {
+  const input = event.target;
+  const allowed = input.checked;
+  input.disabled = true;
+  try {
+    await applyScreenshotPreference(allowed);
+    savePreference('screenshots', allowed);
+  } catch {
+    input.checked = !allowed;
+    message('preference.screenshotsFailed');
+  } finally {
+    input.disabled = false;
+  }
+};
+
+const generatorForm = el('tool-generator-form');
+generatorForm.onsubmit = event => {
+  event.preventDefault();
+  void action(generatorForm, async () => {
+    const worker = session;
+    const options = ['upper', 'lower', 'digits', 'symbols'].map(key => generatorForm.elements[key].checked);
+    const value = await worker.call('generate', generatorForm.elements.namedItem('length').valueAsNumber, ...options);
+    if (worker === session && el('tool-generator').open) generatorForm.elements.result.value = value;
+  }, event.submitter);
+};
+bindInputCopy(generatorForm.elements.result);
+el('tool-generator').addEventListener('close', () => generatorForm.reset());
+el('password-health').addEventListener('close', () => el('health-results').replaceChildren());
+
+el('settings-delete-account').onclick = () => {
+  if (!user || !session) return;
+  securityDialog.close();
+  el('delete-account-form').reset();
+  el('delete-account-dialog').showModal();
+};
+el('delete-account-form').onsubmit = event => {
+  event.preventDefault();
+  const account = user;
+  void action(event.currentTarget, async () => {
+    if (!account || account !== user || !session || !navigator.onLine) throw new VaultUiError('error.syncOffline');
+    if (await connection.getHeader(account.uid)) throw new VaultUiError('profile.deleteCloudFirst');
+    if (account !== user || !session) return;
+    const ticket = ++accessCheck;
+    try {
+      await connection.deleteAccount(account);
+    } catch (error) {
+      if (ticket === accessCheck && error.code === 'auth/requires-recent-login') {
+        throw new VaultUiError('profile.deleteRecent');
+      }
+      throw error;
+    }
+    cachedApproval(account, false);
+    lock();
+    openSignIn();
+  }, event.submitter);
+};
+
+el('reset-recovery').onclick = () => {
+  if (!session || maintenance) return;
+  securityDialog.close();
+  el('recovery-reset-form').reset();
+  el('recovery-code').textContent = '';
+  el('recovery-reset-dialog').showModal();
+};
+el('recovery-reset-dialog').addEventListener('close', () => {
+  el('recovery-reset-form').reset();
+  el('recovery-code').textContent = '';
+});
+el('recovery-reset-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const worker = session;
+    const item = profile;
+    if (!worker || !item || maintenance) return;
+    const account = user;
+    if (item.cloud || item.linking) requireCloudAccount(item, account);
+    if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
+    const password = encoder.encode(form.elements.password.value);
+    const reopenPassword = password.slice();
+    form.elements.password.value = '';
+    maintenance = worker;
+    let startedRotation = false;
+    try {
+      const issued = await worker.call('prepareRecoveryReset', password, item.header);
+      if (session !== worker || !el('recovery-reset-dialog').open) return;
+      let updated = await store.updateProfile(item.id, current => {
+        if (!sameUnlockState(current, item) || current.cloud !== item.cloud || current.linking) {
+          throw new VaultUiError('error.cloudMismatch');
+        }
+        return item.cloud ? { rotation: issued.header, resetRecovery: true } :
+          { header: issued.header, recovery: issued.envelope, passkey: undefined };
+      });
+      startedRotation = true;
+      if (updated.rotation) updated = await completeRotation(updated, account, { recovery: issued.envelope });
+      else {
+        void removeVaultPasskey(item.passkey).catch(() => {});
+        credentialChanges?.postMessage(item.id);
+      }
+      if (session !== worker) return;
+      await worker.call('unlock', reopenPassword, updated.header);
+      if (session !== worker) return;
+      profile = updated;
+      await reloadProfiles();
+      if (el('recovery-reset-dialog').open) el('recovery-code').textContent = issued.code;
+    } catch (error) {
+      if (startedRotation && session === worker) lock('vault.credentialsChanged');
+      throw error;
+    } finally {
+      if (password.byteLength) password.fill(0);
+      if (reopenPassword.byteLength) reopenPassword.fill(0);
+      if (maintenance === worker) maintenance = undefined;
+      void runSync();
+    }
+  }, event.submitter);
+};
+
+el('recover-vault').onclick = () => {
+  el('recover-form').reset();
+  el('recover-dialog').showModal();
+};
+el('recover-dialog').addEventListener('close', () => el('recover-form').reset());
+el('recover-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const id = selectedId;
+    const ticket = generation;
+    if (!id) return;
+    const item = await freshUnlockProfile(id);
+    if (ticket !== generation || id !== selectedId || !el('recover-dialog').open) return;
+    if (!item.recovery || item.rotation) {
+      el('recover-dialog').close();
+      await reloadProfiles();
+      throw new VaultUiError('vault.credentialsChanged');
+    }
+    if (form.elements.password.value !== form.elements.confirm.value) throw new VaultUiError('error.masterMismatch');
+    if (item.cloud || item.linking) requireCloudAccount(item, user);
+    if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
+    const code = encoder.encode(form.elements.code.value);
+    const password = encoder.encode(form.elements.password.value);
+    form.reset();
+    const worker = new CryptoSession();
+    try {
+      const header = await attemptUnlock(item.header.vaultId, 'recovery',
+        () => worker.call('recoverHeader', code, password, item.header, item.recovery));
+      if (ticket !== generation || !el('recover-dialog').open) return;
+      const next = await store.updateProfile(item.id, current => {
+        if (current.rotation || !sameHeader(item.header, current.header) ||
+          current.recovery?.ciphertext !== item.recovery.ciphertext) throw new VaultUiError('error.cloudMismatch');
+        return item.cloud ? { rotation: header } : { header, passkey: undefined };
+      });
+      if (next.rotation) await completeRotation(next, user);
+      else credentialChanges?.postMessage(item.id);
+      await removeVaultPasskey(item.passkey).catch(() => {});
+      await reloadProfiles();
+      el('recover-dialog').close();
+      message('vault.masterChanged');
+    } finally {
+      if (password.byteLength) password.fill(0);
+      if (code.byteLength) code.fill(0);
+      await worker.close();
+    }
+  }, event.submitter);
+};
+
+bindCopy(el('recovery-code'), () => {
+  const code = el('recovery-code').textContent;
+  if (session && code) void copySecret(session, Promise.resolve(code), 'item.copied');
+});

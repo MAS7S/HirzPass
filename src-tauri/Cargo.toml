@@ -1,0 +1,31 @@
+[package]
+name = "hirz-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "2" }
+base64 = "0.22"
+getrandom = "0.4.3"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+sha2 = "0.11"
+webbrowser = "1.2"
+serde.workspace = true
+serde_json.workspace = true
+vault-desktop-store = { path = "../crates/vault-desktop-store" }
+zeroize = { workspace = true, features = ["serde"] }
+windows = { version = "0.62.2", features = ["Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+windows-future = "0.3.2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_RemoteDesktop",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-build = { version = "2" }

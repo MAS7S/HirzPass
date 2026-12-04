@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" data-i18n-content="app.description" content="An encrypted password vault that works offline.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/vault-192.png">
+  <link rel="icon" href="./icons/vault-192.png">
+  <link rel="stylesheet" href="./__ASSETS__/style.css">
+  <title data-i18n="app.title">HirzPass · Password Vault</title>
+</head>
+<body>
+  <div id="unlock-splash" aria-label="HirzPass" style="position:fixed;inset:0;z-index:99999;background:#090a0c;display:grid;place-items:center"><img src="./icons/vault-192.png" width="72" height="72" alt="HirzPass"></div>
+  <a class="skip-link" href="#main" data-i18n="navigation.skip">Skip to content</a>
+  <div class="shell" id="shell" data-view="locked">
+    <aside class="sidebar" id="sidebar" hidden>
+      <div class="brand">
+        <img src="./icons/vault-192.png" width="42" height="42" alt="">
+        <div><b data-i18n="app.name">HirzPass</b><span data-i18n="app.subtitle">Password Vault</span></div>
+      </div>
+      <nav class="workspace-nav" data-i18n-label="workspace.navigation" aria-label="Vault navigation">
+        <button type="button" data-tab="home"><span class="icon icon-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
+        <button type="button" data-tab="browse"><span class="icon icon-grid" aria-hidden="true"></span><span data-i18n="tab.browse">Browse</span></button>
+        <button type="button" data-tab="tools"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
+        <button type="button" data-tab="profile"><span id="profile-tab-photo" class="profile-tab-photo" aria-hidden="true"><span class="icon icon-users"></span></span><span data-i18n="tab.profile">Profile</span></button>
+      </nav>
+      <nav id="nav" class="nav" data-i18n-label="app.subtitle" aria-label="Password Vault">
+        <button id="category-all" class="nav-active" type="button">
+          <span class="icon icon-grid" aria-hidden="true"></span><span data-i18n="account.all">All accounts</span><span id="nav-count" class="count"></span>
+        </button>
+        <div id="category-navigation" hidden>
+          <h2 data-i18n="account.categoryHeading">Categories</h2>
+          <div id="categories"></div>
+        </div>
+      </nav>
+      <div class="sidebar-foot"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="vault.encrypted">Encrypted on your device</span></div>
+    </aside>
+
+    <main id="main">
+      <header class="app-bar">
+        <div class="brand compact-brand"><img src="./icons/vault-192.png" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
+        <span class="connection"><i aria-hidden="true"></i><span id="connection-label" data-i18n="status.ready">Local storage ready</span></span>
+        <div class="top-actions">
+          <button class="header-button" id="install" type="button" hidden data-i18n-label="action.install" data-i18n-title="action.install" aria-label="Install app"><span class="icon icon-download" aria-hidden="true"></span></button>
+          <button class="header-button" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
+          <button class="header-button" id="lock" type="button" hidden data-i18n-label="action.lock" data-i18n-title="action.lock" aria-label="Lock vault"><span class="icon icon-lock" aria-hidden="true"></span></button>
+          <button class="header-button" id="security" type="button" hidden data-i18n-label="passkey.security" data-i18n-title="passkey.security" aria-label="Security"><span class="icon icon-shield" aria-hidden="true"></span></button>
+          <button class="header-button" id="sign-out" type="button" hidden data-i18n-label="sync.signOut" data-i18n-title="sync.signOut" aria-label="Sign out"><span class="icon icon-logout" aria-hidden="true"></span></button>
+          <button class="header-button" id="access-management" type="button" hidden data-i18n-label="admin.title" data-i18n-title="admin.title" aria-label="Manage access"><span class="icon icon-users" aria-hidden="true"></span></button>
+          <div class="language-control" data-i18n-title="language.label">
+            <span class="icon icon-globe" aria-hidden="true"></span>
+            <select id="language" autocomplete="off" data-i18n-label="language.label" aria-label="Language">
+              <option value="en" lang="en" data-i18n="language.en">English</option>
+              <option value="ar" lang="ar" dir="rtl" data-i18n="language.ar">Arabic</option>
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <section id="locked" class="locked-view">
+        <div class="auth-layout">
+          <div class="auth-panel">
+            <div class="auth-icon" id="lock-avatar"><span class="icon icon-lock" aria-hidden="true"></span></div>
+            <h1 id="lock-title" data-i18n="vault.createTitle">Create your vault</h1>
+            <p class="muted" id="lock-caption" data-i18n="vault.createDescription">Choose a master password with at least 15 characters to protect your vault.</p>
+            <button id="access-sign-in" class="primary" type="button" data-i18n="sync.signIn" hidden>Sign in</button>
+            <button id="desktop-check-access" class="plain" type="button" data-i18n="access.check" hidden>Check access</button>
+            <details id="profile-field" hidden>
+              <summary id="profile-picker"></summary>
+              <div id="profile-options"></div>
+            </details>
+            <form id="unlock-form" hidden>
+              <label id="vault-name-field"><span data-i18n="vault.name">Vault name</span><input id="vault-name" maxlength="60" dir="auto"></label>
+              <label><span data-i18n="vault.master">Master password</span><input id="master" type="password" required dir="auto" spellcheck="false" maxlength="1024"></label>
+              <label id="confirm-field" hidden><span data-i18n="vault.confirmMaster">Confirm master password</span><input id="master-confirm" type="password" dir="auto" autocomplete="new-password" maxlength="1024"></label>
+              <button class="primary" id="unlock-submit" data-i18n="vault.create">Create vault</button>
+            </form>
+            <div class="lock-actions">
+              <button type="button" class="plain" id="passkey-unlock" data-i18n="passkey.unlock" hidden>Unlock with passkey</button>
+              <button class="link" id="new-vault" type="button" hidden data-i18n="vault.createAnother">Create another vault</button>
+              <button type="button" class="link" id="recover-vault" data-i18n="recovery.use" hidden>Use recovery code</button>
+              <button class="link" id="import" type="button" hidden data-i18n="backup.importTitle">Import encrypted backup</button>
+            </div>
+          </div>
+          <div class="vault-art">
+            <div class="art-scene" aria-hidden="true">
+              <div class="orbit orbit-outer"></div><div class="orbit orbit-inner"></div>
+              <span class="art-point point-top"></span><span class="art-point point-bottom"></span>
+              <div class="art-platform"></div>
+              <div class="art-vault"><div class="art-door"><div class="art-dial"><span></span></div></div><div class="art-hinge"></div></div>
+            </div>
+            <div class="art-caption">
+              <span><i class="icon icon-shield" aria-hidden="true"></i><b data-i18n="vault.encrypted">Encrypted on your device</b></span>
+              <span><i class="icon icon-device" aria-hidden="true"></i><b data-i18n="vault.offlineReady">Works offline</b></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="unlocked" class="accounts-view" hidden>
+        <div class="vault-header-bar" id="vault-header-bar">
+          <div id="header-avatar" class="header-avatar" hidden></div>
+          <p id="current-vault-name" class="muted" dir="auto" hidden></p>
+        </div>
+        <header class="page-title" id="workspace-title-bar">
+          <div class="page-title-start">
+            <button id="browse-back" class="browse-back" type="button" hidden data-i18n-label="action.back" aria-label="Back">‹</button>
+            <h1 id="workspace-heading" data-i18n="tab.home">Home</h1>
+          </div>
+          <button id="add" class="primary add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-plus" aria-hidden="true"></span></button>
+        </header>
+
+        <div id="browse-panel" class="collection-grid" hidden></div>
+        <div id="tools-panel" class="collection-grid" hidden></div>
+        <section id="profile-panel" class="profile-panel" data-i18n-label="tab.profile" aria-label="Profile" hidden>
+          <div class="profile-hero">
+            <img id="profile-cover" alt="" hidden>
+            <button type="button" id="profile-edit-photo" data-i18n-label="avatar.edit" aria-label="Change photo">
+              <span id="profile-avatar"></span><span class="profile-camera" aria-hidden="true"></span>
+            </button>
+            <div class="profile-identity" id="active-account" dir="auto"></div>
+          </div>
+          <div class="profile-menu">
+            <button id="switch-account" type="button"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="profile.switch">Switch account</span></button>
+            <button id="profile-settings" type="button"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
+            <button id="profile-lock" type="button"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span></button>
+          </div>
+        </section>
+        <section id="note-view" aria-labelledby="note-view-title" hidden>
+          <div class="note-view-nav">
+            <button id="note-back" class="browse-back" type="button" data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+            <button id="note-edit" class="link" type="button" data-i18n="account.edit">Edit</button>
+          </div>
+          <header class="note-view-hero">
+            <span id="record-view-icon" aria-hidden="true"></span>
+            <h2 id="note-view-title" tabindex="-1" dir="auto"></h2>
+          </header>
+          <div class="note-view-actions">
+            <button type="button" disabled><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach">Attach file</span><small data-i18n="workspace.soon">Coming soon</small></button>
+            <button type="button" disabled><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="item.share">Share</span><small data-i18n="workspace.soon">Coming soon</small></button>
+            <button id="note-more" type="button"><span class="note-more-icon" aria-hidden="true">•••</span><span data-i18n="item.more">More</span></button>
+          </div>
+          <div class="note-view-body">
+            <div class="note-view-card" id="note-view-card">
+              <h3 data-i18n="item.note">Secure note</h3>
+              <p id="note-view-text" dir="auto"></p>
+            </div>
+            <div id="password-view-fields" hidden></div>
+          </div>
+        </section>
+        <div id="workspace-records" class="records-panel">
+          <div class="toolbar">
+            <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search accounts…" aria-label="Search accounts" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
+          </div>
+          <div class="list-meta">
+            <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
+            <div id="list-heading" class="list-heading"></div>
+          </div>
+          <div id="records"></div>
+        </div>
+      </section>
+      <p id="notice" role="status" aria-live="polite" hidden></p>
+    </main>
+  </div>
+
+  <dialog id="create-item" class="action-sheet" aria-labelledby="create-item-title">
+    <div class="dialog-content">
+      <header class="dialog-title">
+        <h2 id="create-item-title" data-i18n="item.createNew">Create new</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </header>
+      <div class="sheet-group">
+        <button class="sheet-action" type="button" data-create-item="password"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="item.password">Password</span></button>
+        <button class="sheet-action" type="button" data-create-item="note"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.note">Secure note</span></button>
+        <button class="sheet-action" type="button" data-create-item="card"><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="item.card">Credit card</span></button>
+        <button class="sheet-action" type="button" data-create-item="contact"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="browse.contacts">Contact info</span></button>
+        <button class="sheet-action" type="button" data-create-item="document"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.document">Document</span></button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="choose-document" class="action-sheet" aria-labelledby="choose-document-title">
+    <div class="dialog-content">
+      <header class="dialog-title">
+        <h2 id="choose-document-title" data-i18n="document.choose">Choose document type</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </header>
+      <div class="sheet-group">
+        <button class="sheet-action" type="button" data-document-type="id"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="document.id">ID card</span></button>
+        <button class="sheet-action" type="button" data-document-type="license"><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="document.license">Driver’s license</span></button>
+        <button class="sheet-action" type="button" data-document-type="passport"><span class="icon icon-globe" aria-hidden="true"></span><span data-i18n="document.passport">Passport</span></button>
+        <button class="sheet-action" type="button" data-document-type="other"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="document.other">Other document</span></button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="item-view" aria-labelledby="item-view-title"><div id="item-content"></div></dialog>
+  <input type="file" id="avatar-upload" accept="image/png,image/jpeg,image/webp" hidden>
+  <input type="file" id="avatar-camera" accept="image/png,image/jpeg,image/webp" capture="user" hidden>
+  <dialog id="profile-image-sheet" class="action-sheet" aria-labelledby="profile-image-title">
+    <div class="dialog-content">
+      <header class="dialog-title"><h2 id="profile-image-title"></h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></header>
+      <div class="sheet-group">
+        <button type="button" id="profile-take-photo" data-i18n="avatar.camera">Take photo</button>
+        <button type="button" id="profile-gallery" data-i18n="avatar.gallery">Choose from gallery</button>
+      </div>
+      <div id="profile-remove-group" class="sheet-group" hidden><button class="destructive" type="button" id="profile-remove-image" data-i18n="avatar.remove">Remove photo</button></div>
+    </div>
+  </dialog>
+  <dialog id="tool-generator" aria-labelledby="tool-generator-heading"><form id="tool-generator-form">
+    <div class="dialog-title"><h2 id="tool-generator-heading" data-i18n="tool.generator">Password generator</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+    <label><span data-i18n="generator.length">Length</span><input name="length" type="number" value="24" min="8" max="256" required></label>
+    <div class="choices">
+      <label><input type="checkbox" name="upper" checked><span data-i18n="generator.uppercase">Uppercase</span></label>
+      <label><input type="checkbox" name="lower" checked><span data-i18n="generator.lowercase">Lowercase</span></label>
+      <label><input type="checkbox" name="digits" checked><span data-i18n="generator.numbers">Numbers</span></label>
+      <label><input type="checkbox" name="symbols" checked><span data-i18n="generator.symbols">Symbols</span></label>
+    </div>
+    <label><span data-i18n="field.password">Password</span><input name="result" readonly autocomplete="off" dir="ltr"></label>
+    <p class="form-message" role="status"></p>
+    <div class="dialog-actions"><button type="submit" class="primary" data-i18n="generator.generate">Generate password</button></div>
+  </form></dialog>
+  <dialog id="password-health" aria-labelledby="health-heading"><div class="dialog-content">
+    <div class="dialog-title"><h2 id="health-heading" data-i18n="tool.health">Password health</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+    <p class="muted" data-i18n="health.local">Passwords are checked on this device.</p><div id="health-results" role="status"></div>
+  </div></dialog>
+  <dialog id="recovery-reset-dialog" aria-labelledby="recovery-reset-title"><form id="recovery-reset-form">
+    <div class="dialog-title"><h2 id="recovery-reset-title" data-i18n="recovery.reset">Reset recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+    <p class="muted" data-i18n="recovery.explain">Keep the code outside HirzPass. A new code replaces the previous code on this device.</p>
+    <label><span data-i18n="vault.master">Master password</span><input name="password" type="password" required maxlength="1024" autocomplete="current-password"></label>
+    <output id="recovery-code" dir="ltr"></output>
+    <p class="form-message" role="status"></p>
+    <button id="recovery-reset-submit" type="submit" class="primary" data-i18n="recovery.reset">Reset recovery code</button>
+  </form></dialog>
+  <dialog id="recover-dialog" aria-labelledby="recover-title"><form id="recover-form">
+    <div class="dialog-title"><h2 id="recover-title" data-i18n="recovery.use">Use recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+    <label><span data-i18n="recovery.label">Recovery code</span><input name="code" required maxlength="80" dir="ltr" autocomplete="off"></label>
+    <label><span data-i18n="vault.changeMaster">Change master password</span><input name="password" required type="password" maxlength="1024" autocomplete="new-password"></label>
+    <label><span data-i18n="vault.confirmMaster">Confirm master password</span><input name="confirm" required type="password" maxlength="1024" autocomplete="new-password"></label>
+    <p class="form-message" role="status"></p><button type="submit" class="primary" data-i18n="recovery.use">Use recovery code</button>
+  </form></dialog>
+  <dialog id="delete-account-dialog" aria-labelledby="delete-account-heading"><form id="delete-account-form">
+    <div class="dialog-title"><h2 id="delete-account-heading" data-i18n="profile.delete">Delete account</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+    <p data-i18n="profile.deleteHelp">Delete any linked cloud vault first. This removes your sign-in account. Local encrypted copies remain on this device.</p>
+    <label class="check-setting"><input type="checkbox" name="confirm" required><span data-i18n="profile.deleteConfirm">I want to permanently delete my sign-in account.</span></label>
+    <p class="form-message" role="status"></p><button type="submit" class="danger" data-i18n="profile.delete">Delete account</button>
+  </form></dialog>
+
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="record-form">
+      <header class="editor-bar">
+        <button class="browse-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+        <h2 id="editor-title"></h2>
+        <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span aria-hidden="true">✓</span></button>
+      </header>
+      <div class="editor-body">
+        <label class="editor-title-field"><span id="editor-kind-icon" aria-hidden="true"></span><span class="sr-only" data-i18n="editor.title">Title</span><input name="title" required maxlength="200" dir="auto" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
+        <p class="muted" data-i18n="editor.required">* Required</p>
+        <div id="editor-note-slot"></div>
+        <section data-editor-kind="password">
+          <h3 data-i18n="editor.login"></h3>
+          <label><span data-i18n="editor.username">Username</span><input name="username" maxlength="512" dir="auto" autocomplete="off"></label>
+          <label><span data-i18n="field.password">Password</span>
+          <span class="input-group editor-password-field">
+            <input id="editor-password" name="password" type="password" maxlength="1024" dir="auto" autocomplete="off">
+            <button id="editor-reveal" type="button" aria-controls="editor-password" data-i18n-label="action.show" aria-label="Show">
+              <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
+                <circle cx="12" cy="12" r="2.5"/>
+                <path class="editor-eye-slash" d="M3 3l18 18" hidden/>
+              </svg>
+            </button>
+          </span>
+          </label>
+          <div class="generator editor-generator">
+            <button id="generate" class="plain" type="button" data-i18n="generator.generate">Generate password</button>
+            <details id="editor-generator-options">
+              <summary data-i18n="editor.generatorOptions">Generator options</summary>
+              <label><span data-i18n="generator.length">Length</span> <input id="length" type="number" value="24" min="8" max="256"></label>
+            <div class="choices"><label><input type="checkbox" name="upper" checked><span data-i18n="generator.uppercase">Uppercase</span></label>
+              <label><input type="checkbox" name="lower" checked><span data-i18n="generator.lowercase">Lowercase</span></label>
+              <label><input type="checkbox" name="digits" checked><span data-i18n="generator.numbers">Numbers</span></label>
+              <label><input type="checkbox" name="symbols" checked><span data-i18n="generator.symbols">Symbols</span></label>
+            </div>
+            </details>
+          </div>
+          <button id="editor-add-totp" class="editor-option" type="button"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addTotp"></span></button>
+          <div id="editor-totp-section" hidden>
+            <label><span data-i18n="item.seed"></span><input name="totp" type="password" maxlength="2048"
+                dir="ltr" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+            <button id="editor-scan-totp" type="button" class="editor-option"><span class="icon icon-authenticator" aria-hidden="true"></span><span data-i18n="authenticator.scan"></span></button>
+          </div>
+                    <label><span data-i18n="field.website">Website</span><input name="url" dir="auto" maxlength="2048" placeholder="https://"></label>
+          <div id="editor-site-icon"></div>
+          <div id="android-package-field" hidden>
+            <div id="editor-android-apps"></div>
+            <button id="editor-add-app" type="button" class="editor-option" data-i18n="editor.addApp"></button>
+          </div>
+          <div id="editor-websites"></div>
+          <button id="editor-add-website" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addWebsite"></span></button>
+        </section>
+        <section data-editor-kind="note">
+          <button type="button" class="editor-option" disabled><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="editor.scan"></span><small data-i18n="workspace.soon"></small></button>
+        </section>
+        <section data-editor-kind="card">
+          <h3 data-i18n="editor.cardDetails"></h3>
+          <button type="button" class="editor-option" disabled><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="editor.nfc"></span><small data-i18n="workspace.soon"></small></button>
+          <label><span data-i18n="card.holder">Cardholder</span><input name="cardholder" maxlength="200" autocomplete="off"></label>
+          <label><span data-i18n="card.number">Card number</span><input name="cardNumber" type="password" inputmode="numeric" maxlength="26" dir="ltr" autocomplete="off"></label>
+          <label><span data-i18n="card.expiry">Expires</span><input name="expiry" placeholder="MM/YY" maxlength="7" dir="ltr" autocomplete="off"></label>
+          <label><span data-i18n="card.code">Security code</span><input name="cardCode" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+          <label><span data-i18n="card.pin">PIN</span><input name="cardPin" type="password" inputmode="numeric" maxlength="12" dir="ltr" autocomplete="off"></label>
+          <label><span data-i18n="card.postal">ZIP or postal code</span><input name="cardPostal" maxlength="20" dir="auto" autocomplete="off"></label>
+          <button type="button" id="reveal-card" class="plain" data-i18n="card.reveal" hidden>Show card details</button>
+        </section>
+        <section data-editor-kind="contact">
+          <button type="button" class="editor-option" disabled><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="editor.identity"></span><small data-i18n="workspace.soon"></small></button>
+          <h3 data-i18n="editor.contactDetails"></h3>
+          <label><span data-i18n="contact.name"></span><input name="fullName" maxlength="200" dir="auto" autocomplete="off" required></label>
+          <label><span data-i18n="sync.email"></span><input name="email" maxlength="200" dir="auto" autocomplete="off" type="email"></label>
+          <label><span data-i18n="contact.phone"></span><input name="phone" maxlength="200" dir="auto" autocomplete="off" type="tel"></label>
+          <h3 data-i18n="editor.address"></h3>
+          <label><span data-i18n="contact.street"></span><input name="street" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <label><span data-i18n="contact.unit"></span><input name="unit" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <label><span data-i18n="contact.city"></span><input name="city" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <div class="editor-pair"><label><span data-i18n="contact.region"></span><input name="region" maxlength="200" dir="auto" autocomplete="off" ></label><label><span data-i18n="card.postal"></span><input name="postal" maxlength="200" dir="auto" autocomplete="off" ></label></div>
+          <label><span data-i18n="contact.country"></span><input name="country" maxlength="200" dir="auto" autocomplete="off" ></label>
+        </section>
+        <section data-editor-kind="document">
+          <h3 data-i18n="editor.documentDetails"></h3>
+          <label><span data-i18n="document.choose"></span><select name="documentKind"><option value="id" data-i18n="document.id">ID card</option><option value="license" data-i18n="document.license">Driver’s license</option><option value="passport" data-i18n="document.passport">Passport</option><option value="other" data-i18n="document.other">Other document</option></select></label>
+          <label><span data-i18n="document.number"></span><input name="documentNumber" maxlength="200" dir="auto" autocomplete="off" type="password"></label>
+          <label><span data-i18n="document.issuer"></span><input name="issuingAuthority" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <label><span data-i18n="card.expiry"></span><input name="documentExpiry" maxlength="200" dir="auto" autocomplete="off" ></label>
+        </section>
+        <div id="editor-extra">
+          <h3 data-i18n="editor.custom"></h3>
+          <button type="button" class="editor-option" disabled><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField"></span><small data-i18n="workspace.soon"></small></button>
+          <h3 data-i18n="editor.attachments"></h3>
+          <button type="button" class="editor-option" disabled><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach"></span><small data-i18n="workspace.soon"></small></button>
+        </div>
+        <h3 data-i18n="editor.other"></h3>
+        <label id="item-folder-field"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
+        <div id="editor-other-note"><label><span data-i18n="field.notes">Notes</span><textarea name="notes" maxlength="4096" rows="3" dir="auto"></textarea></label></div>
+        <input type="hidden" name="type">
+        <p class="form-message" role="status"></p>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="editor-app-picker" aria-labelledby="editor-app-picker-title">
+    <header>
+      <div class="dialog-title">
+        <h2 id="editor-app-picker-title" data-i18n="editor.addApp"></h2>
+        <button type="button" class="close" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <input id="editor-app-search" type="search" autocomplete="off" autofocus data-i18n-label="editor.searchApps" data-i18n-placeholder="editor.searchApps">
+    </header>
+    <div id="editor-app-choices"></div>
+    <form id="editor-app-manual">
+      <label for="editor-app-package" data-i18n="editor.packageName"></label>
+      <div class="input-group">
+        <input id="editor-app-package" name="pkg" dir="ltr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="com.example.app" required>
+        <button type="submit" data-i18n="editor.linkPackage"></button>
+      </div>
+      <p class="form-message" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog id="restore" aria-labelledby="restore-title">
+    <form id="restore-form">
+      <div class="dialog-title"><h2 id="restore-title" data-i18n="backup.importTitle">Import encrypted backup</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p class="muted" id="restore-description" data-i18n="backup.importDescription">Unlock the backup with its master password to restore it as a separate local vault.</p>
+      <label><span data-i18n="backup.file">Backup file</span><input name="backup" type="file" accept=".json,application/json" required></label>
+      <label><span data-i18n="backup.master">Backup master password</span><input name="password" type="password" required maxlength="1024" autocomplete="off"></label>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button class="primary" data-i18n="backup.import">Import</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="fill-picker" aria-labelledby="fill-destination">
+    <div class="dialog-content"><h2 id="fill-destination"></h2><div id="fill-choices"></div>
+    <button id="fill-cancel" type="button" data-i18n="action.cancel">Cancel</button></div>
+  </dialog>
+
+  <dialog id="security-settings" aria-labelledby="security-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+        <h2 id="security-title" data-i18n="profile.settings">Settings</h2>
+      </div>
+      <section class="setting-group fill-settings-group">
+        <button id="fill-settings" type="button" hidden><span class="icon icon-autofill" aria-hidden="true"></span><span data-i18n="settings.autofill"></span><small id="autofill-enabled-state"></small></button>
+        <button id="keyboard-automation" type="button" hidden><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="settings.keyboardAutomation"></span><small id="keyboard-enabled-state"></small></button>
+        <button id="site-credentials" type="button" hidden><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="settings.siteCredentials"></span><small id="passkey-enabled-state"></small></button>
+      </section>
+      <section class="setting-group">
+        <label><span class="icon icon-globe" aria-hidden="true"></span><span data-i18n="language.label">Language</span><select id="settings-language"><option value="en" data-i18n="language.en">English</option><option value="ar" data-i18n="language.ar">Arabic</option></select></label>
+        <label><span class="icon icon-device" aria-hidden="true"></span>
+          <span data-i18n="settings.theme">Theme</span>
+          <select id="theme-picker">
+            <option value="system" data-i18n="settings.system">System</option>
+            <option value="light" data-i18n="settings.light">Light</option>
+            <option value="dark" data-i18n="settings.dark">Dark</option>
+          </select>
+        </label>
+      </section>
+      <section class="setting-group">
+        <label class="check-setting">
+          <span class="icon icon-authenticator" aria-hidden="true"></span>
+          <span class="setting-copy"><span id="authenticator-setting-label" data-i18n="settings.authenticator"></span><small id="authenticator-setting-help" data-i18n="authenticator.description"></small></span>
+          <input id="authenticator-switch" type="checkbox" role="switch" aria-labelledby="authenticator-setting-label" aria-describedby="authenticator-setting-help">
+        </label>
+      </section>
+      <section class="setting-group">
+        <button type="button" id="change-master" class="plain"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="vault.changeMaster">Change master password</span></button>
+        <label><span class="icon icon-lock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.autolock">Autolock</span><small data-i18n="settings.autolockHelp"></small></span><select id="autolock-minutes"></select></label>
+        <button id="reset-recovery" type="button" class="plain"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="recovery.reset">Reset recovery code</span></button>
+        <div class="setting-future"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="settings.mfa"></span><small data-i18n="workspace.soon"></small></div>
+        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="totp.requireVerification">Require device verification for verification codes</span><input id="totp-verification" type="checkbox" role="switch" checked></label>
+        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
+        <p class="muted" data-i18n="passkey.description">Use your device’s fingerprint, face, or screen lock to open this vault.</p>
+        <p id="passkey-status" class="muted" role="status"></p>
+        <form id="passkey-form">
+          <label><span data-i18n="vault.master">Master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
+          <p class="form-message" role="status"></p>
+          <button type="submit" class="primary" data-i18n="passkey.enable">Enable passkey unlock</button>
+        </form>
+        <button type="button" id="passkey-remove" class="plain" data-i18n="passkey.remove" hidden>Remove passkey unlock</button>
+        <label class="check-setting"><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="preference.screenshots">Allow in-app screenshots</span><input type="checkbox" id="allow-screenshots"></label>
+        <p class="muted" id="screenshots-help" data-i18n="preference.screenshotsWeb" hidden>Screenshot controls are available in the installed Android and Windows apps.</p>
+        <label><span class="icon icon-trash" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.clipboard">Clipboard clear delay</span><small data-i18n="settings.clipboardHelp"></small></span><select id="clipboard-seconds"></select></label>
+        <button id="clear-clipboard-btn" class="plain" type="button"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="clipboard.clear">Clear clipboard</span></button>
+      </section>
+      <details class="settings-privacy">
+        <summary><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="preference.privacy"></span></summary>
+      <section class="setting-group">
+        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="preference.background">Lock when leaving the app</span><input type="checkbox" id="lock-on-hide"></label>
+        <label class="check-setting"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="preference.identifiers">Hide usernames and websites in lists</span><input type="checkbox" id="hide-identifiers"></label>
+        <label class="check-setting"><span class="icon icon-globe" aria-hidden="true"></span><input type="checkbox" id="site-icons"><span data-i18n="item.favicons"></span></label>
+      </section>
+      </details>
+      <section class="setting-group">
+        <button id="settings-import" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.import">Import items</span></button>
+        <button id="settings-export" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.export">Export items</span></button>
+        <button type="button" id="rename-vault" class="plain"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="vault.rename">Rename vault</span></button>
+        <section class="device-backup" aria-labelledby="device-backup-title">
+          <h3 id="device-backup-title" data-i18n="backup.deviceTitle">Automatic device backup</h3>
+          <p class="muted" data-i18n="backup.deviceDescription">Keep encrypted copies in a folder outside browser storage. Backups update while this vault is open.</p>
+          <p class="muted" id="device-backup-status" role="status"></p>
+          <div class="dialog-actions">
+            <button type="button" class="plain" id="device-backup-choose" data-i18n="backup.deviceChoose">Choose folder</button>
+            <button type="button" class="plain" id="device-backup-permit" data-i18n="backup.devicePermit" hidden>Allow folder access</button>
+            <button type="button" class="link" id="device-backup-stop" data-i18n="backup.deviceStop" hidden>Stop automatic backup</button>
+          </div>
+        </section>
+      </section>
+      <section class="setting-group">
+        <button id="settings-forget" type="button" class="plain"><span class="icon icon-logout" aria-hidden="true"></span><span data-i18n="vault.forget">Sign out of vault</span></button>
+        <button id="settings-logout" type="button" class="plain"><span class="icon icon-logout" aria-hidden="true"></span><span data-i18n="sync.signOut">Sign out</span></button>
+      </section>
+      <section class="setting-group">
+        <button type="button" id="delete-vault" class="danger"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="vault.deleteVault">Delete vault</span></button>
+        <button id="settings-delete-account" type="button" class="danger"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="profile.delete">Delete account</span></button>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="autofill-settings" class="feature-settings-dialog" aria-labelledby="autofill-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
+        <h2 id="autofill-title" data-i18n="settings.autofill"></h2>
+      </div>
+      <section class="setting-group feature-settings-group">
+        <label class="check-setting"><span class="icon icon-autofill" aria-hidden="true"></span>
+          <span class="setting-copy"><span id="system-autofill-label" data-i18n="settings.autofill"></span><small id="system-autofill-help" data-i18n="autofill.description"></small></span>
+          <input id="system-autofill" type="checkbox" role="switch" aria-labelledby="system-autofill-label" aria-describedby="system-autofill-help" disabled>
+        </label>
+        <label class="check-setting"><span class="icon icon-chrome" aria-hidden="true"></span>
+          <span class="setting-copy"><span id="chrome-autofill-label" data-i18n="autofill.chrome"></span><small id="chrome-autofill-help" data-i18n="autofill.chromeDescription"></small></span>
+          <input id="chrome-autofill" type="checkbox" role="switch" aria-labelledby="chrome-autofill-label" aria-describedby="chrome-autofill-help browser-autofill-preference">
+        </label>
+        <label class="check-setting"><span class="icon icon-brave" aria-hidden="true"></span>
+          <span class="setting-copy"><span id="brave-autofill-label" data-i18n="autofill.brave"></span><small id="brave-autofill-help" data-i18n="autofill.braveDescription"></small></span>
+          <input id="brave-autofill" type="checkbox" role="switch" aria-labelledby="brave-autofill-label" aria-describedby="brave-autofill-help browser-autofill-preference">
+        </label>
+        <small id="browser-autofill-preference" class="muted" data-i18n="autofill.browserPreference"></small>
+      </section>
+      <section class="setting-group feature-settings-group">
+        <button id="open-autofill-domains" type="button"><span class="icon icon-domain" aria-hidden="true"></span>
+          <span class="setting-copy"><span data-i18n="autofill.subdomain"></span><small data-i18n="autofill.subdomainDescription"></small></span>
+        </button>
+      </section>
+      <section class="setting-group feature-settings-group">
+        <button id="open-autofill-help" type="button"><span class="icon icon-help" aria-hidden="true"></span><span data-i18n="autofill.trouble"></span></button>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="autofill-domains" class="feature-settings-dialog" aria-labelledby="autofill-domains-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title domains-title">
+        <button class="close" type="button" data-close data-i18n-label="action.close">×</button>
+        <h2 id="autofill-domains-title" data-i18n="autofill.subdomain"></h2>
+        <button class="close" id="autofill-domains-info" type="button" data-i18n-label="autofill.subdomainInfo"><span class="icon icon-info" aria-hidden="true"></span></button>
+      </div>
+      <section class="setting-group" id="autofill-domain-list"></section>
+      <p id="autofill-domain-status" class="muted" role="status"></p>
+    </div>
+  </dialog>
+
+  <dialog id="autofill-guide" aria-labelledby="autofill-guide-title">
+    <div class="dialog-content">
+      <div class="dialog-title"><h2 id="autofill-guide-title"></h2><button class="close" type="button" data-close data-i18n-label="action.close">×</button></div>
+      <ol id="autofill-guide-steps" class="feature-guide"></ol>
+      <p id="autofill-guide-status" class="muted" role="status"></p>
+      <button id="autofill-guide-open" type="button" class="primary" hidden data-i18n="autofill.openBrowser"></button>
+    </div>
+  </dialog>
+
+  <dialog id="totp-scanner" aria-labelledby="totp-scanner-title">
+    <div class="dialog-content">
+      <div class="dialog-title"><h2 id="totp-scanner-title" data-i18n="authenticator.scan"></h2><button class="close" type="button" data-close data-i18n-label="action.close">×</button></div>
+      <video id="totp-camera" autoplay muted playsinline hidden></video>
+      <p id="totp-camera-status" class="muted" role="status" data-i18n="authenticator.cameraHelp"></p>
+    </div>
+  </dialog>
+
+  <dialog id="rename-vault-dialog" aria-labelledby="rename-vault-title">
+    <form>
+      <div class="dialog-title"><h2 id="rename-vault-title" data-i18n="vault.rename">Rename vault</h2><button class="close" type="button" data-close aria-label="Close" data-i18n-label="action.close">×</button></div>
+      <label><span data-i18n="vault.name">Vault name</span><input name="name" maxlength="60" required dir="auto"></label>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button class="primary" data-i18n="account.save">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="change-master-dialog" aria-labelledby="change-master-title">
+    <form>
+      <div class="dialog-title"><h2 id="change-master-title" data-i18n="vault.changeMaster">Change master password</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p class="muted" data-i18n="vault.changeNotice">Devices may need to download the updated vault. Old backups retain their original password and passkey unlock must be set up again.</p>
+      <label><span data-i18n="vault.currentMaster">Current master password</span><input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label>
+      <label><span data-i18n="vault.newMaster">New master password</span><input type="password" name="next" autocomplete="new-password" required maxlength="1024"></label>
+      <label><span data-i18n="vault.confirmMaster">Confirm master password</span><input type="password" name="confirm" autocomplete="new-password" required maxlength="1024"></label>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button class="primary" data-i18n="vault.changeMaster">Change master password</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="forget-vault-dialog" aria-labelledby="forget-vault-title">
+    <form>
+      <div class="dialog-title"><h2 id="forget-vault-title" data-i18n="vault.forget">Sign out of vault</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p id="forget-vault-name" dir="auto"></p>
+      <p class="muted" data-i18n="vault.forgetNotice">This removes the vault and its quick unlock setup from this device only. Any synced cloud copy remains available.</p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button><button type="submit" class="danger" data-i18n="vault.forget">Sign out of vault</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="delete-vault-dialog" aria-labelledby="delete-vault-title">
+    <form>
+      <div class="dialog-title"><h2 id="delete-vault-title" data-i18n="vault.deleteVault">Delete vault</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p class="muted" data-i18n="vault.deleteNotice">This action is permanent for the selected copies. Existing backup files and copies on other devices are kept.</p>
+      <label><span data-i18n="vault.deleteScope">Copies to delete</span><select name="scope">
+        <option value="local" data-i18n="vault.deleteLocal">This device only</option>
+        <option value="cloud" data-i18n="vault.deleteCloud">Cloud only</option>
+        <option value="both" data-i18n="vault.deleteBoth">This device and cloud</option>
+      </select></label>
+      <label><span data-i18n="vault.currentMaster">Current master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
+      <label class="check"><input name="confirm" type="checkbox" required><span data-i18n="vault.deleteConfirm">I understand that the selected copies will be deleted.</span></label>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button class="danger" data-i18n="vault.deleteVault">Delete vault</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="sync" aria-labelledby="sync-title">
+    <form id="sync-form">
+      <div class="dialog-title"><h2 id="sync-title" data-i18n="sync.title">Cloud sync</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p id="sync-status" class="muted"></p>
+      <p id="sync-help" class="muted" data-i18n="sync.storageHelp" hidden>Your vault is encrypted in this browser. Link it to sync an encrypted copy across devices. Unlock it on each device with the same master password.</p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions" id="sync-actions"></div>
+      <div id="sync-replace-confirm" hidden>
+        <p data-i18n="sync.replaceWarning">This permanently removes the broken cloud copy and its cloud records, then uploads the vault open on this device.</p>
+        <div class="dialog-actions">
+          <button type="button" class="plain" id="sync-replace-cancel" data-i18n="action.cancel">Cancel</button>
+          <button type="button" class="danger" id="sync-replace-submit" data-i18n="sync.replaceConfirm">Confirm replacement</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="manage-access" aria-labelledby="manage-title">
+    <form id="manage-form">
+      <div class="dialog-title"><h2 id="manage-title" data-i18n="admin.title">Manage access</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <label><span data-i18n="admin.email">Email address</span><input name="email" type="email" dir="ltr" required maxlength="254"></label>
+      <div class="dialog-actions"><button class="primary" data-i18n="admin.approve">Approve email</button><button type="button" class="plain" id="access-refresh" data-i18n="admin.refresh">Refresh statuses</button></div>
+      <p class="form-message" role="status"></p>
+      <div id="access-list"></div>
+    </form>
+  </dialog>
+
+  <dialog id="compare" aria-labelledby="compare-title">
+    <form id="compare-form">
+      <div class="dialog-title"><h2 id="compare-title" data-i18n="conflict.title">Sync conflict</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p class="muted" data-i18n="conflict.choose">Choose which version to keep for this account.</p>
+      <div id="comparison"></div>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button class="primary" value="local" data-i18n="conflict.keepLocal">Keep local version</button><button class="plain" value="remote" data-i18n="conflict.keepCloud">Keep cloud version</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="remove" aria-labelledby="remove-title">
+    <form id="remove-form">
+      <div class="dialog-title"><h2 id="remove-title" data-i18n="account.removeTitle">Delete account</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p id="remove-caption"></p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button class="danger" data-i18n="account.removeTitle">Delete account</button><button class="link" data-close type="button" data-i18n="action.cancel">Cancel</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="./__ASSETS__/app.js"></script>
+</body>
+</html>

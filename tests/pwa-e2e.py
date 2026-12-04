@@ -1,0 +1,1427 @@
+"""Chromium checks for the hosted bundle, its offline cache and Firebase emulators."""
+import json
+import os
+import re
+import shutil
+import tempfile
+from base64 import b64encode
+from contextlib import ExitStack, contextmanager
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MASTER = "This is the local vault passphrase"
+EMAIL = "session@example.test"
+PASSWORD_EMAIL = "password@example.test"
+OWNER_EMAIL = "owner@example.test"
+AR = json.loads((ROOT / "web" / "src" / "locales" / "ar.json").read_text())
+HEADERS = json.loads((ROOT / "firebase.json").read_text())["hosting"]["headers"]
+CSP = HEADERS[0]["headers"][0]["value"]
+AUTH_CSP = HEADERS[1]["headers"][0]["value"]
+
+
+@contextmanager
+def serve(directory, *, emuls=False):
+    class TestHandler(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?")[0] == "/open":
+                self.path = "/index.html"
+            super().do_GET()
+
+        def end_headers(self):
+            on_auth_page = self.path.split("?")[0] == "/auth.html"
+            policy = AUTH_CSP if on_auth_page else CSP
+            if emuls:
+                policy = policy.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8187")
+                if on_auth_page:
+                    policy = policy.replace("frame-src ", "frame-src http://127.0.0.1:9099 ")
+            self.send_header("Content-Security-Policy", policy)
+            super().end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(TestHandler, directory=directory)) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/"
+        finally:
+            server.shutdown()
+
+
+def open_vault(page, *, create=False):
+    page.locator("#master").fill(MASTER)
+    if create:
+        page.locator("#master-confirm").fill(MASTER)
+    page.locator("#unlock-submit").click()
+    expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+
+
+def save_record(page, title, *, username="", editing=False, generate=False):
+    if editing:
+        page.locator("#records .more-item").click()
+        page.get_by_role("button", name="Edit", exact=True).click()
+    else:
+        page.locator("#add").click()
+        page.locator("[data-create-item=password]").click()
+    page.locator("#editor [name=title]").fill(title)
+    if username:
+        page.locator("#editor [name=username]").fill(username)
+    if generate:
+        page.locator("#generate").click()
+        expect(page.locator("#editor [name=password]")).not_to_have_value("")
+    page.get_by_role("button", name="Save account").click()
+    expect(page.locator("#editor")).not_to_be_visible()
+
+
+def create_google_fixture(email, subject):
+    token = json.dumps({"sub": subject, "email": email, "email_verified": True})
+    request = Request(
+        "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-api-key",
+        json.dumps({"requestUri": "http://localhost", "returnSecureToken": True,
+                    "postBody": urlencode({"providerId": "google.com", "id_token": token})}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=10) as response:
+        account = json.load(response)
+        assert account["email"].casefold() == email.casefold()
+        return account["localId"]
+
+
+def cloud_header_fixture(uid, method, fields=None, *, suffix=""):
+    request = Request(
+        f"http://127.0.0.1:8187/v1/projects/demo-password-vault/databases/(default)/documents/users/{uid}/vault/header{suffix}",
+        data=json.dumps({"fields": fields}).encode() if fields is not None else None,
+        headers={"Authorization": "Bearer owner", "Content-Type": "application/json"},
+        method=method,
+    )
+    with urlopen(request, timeout=10) as response:
+        return json.load(response)
+
+
+def google_login(page, url, email):
+    page.goto(url)
+    page.locator("#access-sign-in").click()
+    expect(page).to_have_url(url + "auth.html")
+    expect(page.locator("#google-sign-in img")).to_be_visible()
+    with page.expect_popup() as result:
+        page.locator("#google-sign-in").click()
+    popup = result.value
+    popup.wait_for_load_state()
+    popup.locator(".js-reuse-account").filter(has_text=email.lower()).evaluate("(account) => account.click()")
+    expect(page).to_have_url(url, timeout=20000)
+    page.locator("#cloud").click()
+
+
+def sync_now(page):
+    page.locator("#cloud").click()
+    page.get_by_role("button", name="Sync now", exact=True).click()
+    expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+
+
+def hold(locator):
+    locator.click(delay=600)
+
+
+def local_test(browser, url):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True,
+                                  permissions=["clipboard-read", "clipboard-write"])
+    page = context.new_page()
+    page.goto(url)
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    expect(page.locator("html")).to_have_attribute("dir", "ltr")
+    page.clock.install()
+    page.locator("#vault-name").fill("Personal vault")
+    open_vault(page, create=True)
+    expect(page.locator("#current-vault-name")).to_have_text("Personal vault")
+    page.locator("#security").click()
+    page.locator("#theme-picker").select_option("dark")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.locator("#theme-picker").select_option("light")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    page.locator("#theme-picker").select_option("system")
+    page.locator("#rename-vault").click()
+    page.locator("#rename-vault-dialog [name=name]").fill("Renamed vault")
+    page.locator("#rename-vault-dialog button[type=submit], #rename-vault-dialog button.primary").click()
+    expect(page.locator("#current-vault-name")).to_have_text("Renamed vault")
+    save_record(page, "Offline fixture", username="plaintext-sentinel", generate=True)
+    expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
+    account = page.locator("#records article").filter(has_text="Offline fixture").locator(".record-open")
+    expect(page.get_by_role("button", name="Copy password", exact=True)).to_have_count(0)
+    hold(account)
+    expect(page.locator("#note-view")).to_be_hidden()
+    expect(page.locator("#notice")).to_contain_text("Password copied")
+    assert len(page.evaluate("navigator.clipboard.readText()")) == 24
+    page.locator("#security").click()
+    page.locator("#clear-clipboard-btn").click()
+    assert page.evaluate("navigator.clipboard.readText()") == ""
+    page.locator("#security-settings [data-close]").click()
+    hold(account)
+    expect(page.locator("#notice")).to_contain_text("Password copied")
+    page.clock.fast_forward(15_100)
+    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    hold(account)
+    expect(page.locator("#notice")).to_contain_text("Password copied")
+    page.locator("#lock").click()
+    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    open_vault(page)
+    page.locator("#search").fill("missing")
+    expect(page.get_by_text("No matching accounts")).to_be_visible()
+    page.locator("#search").fill("plaintext")
+    expect(page.locator("#vault-header-bar")).to_be_hidden()
+    expect(page.locator("#category-filter, #export")).to_have_count(0)
+    page.locator('[data-tab="browse"]').click()
+    page.get_by_role("button", name="Passwords", exact=True).click()
+    expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
+
+    page.locator("#security").click()
+    with page.expect_download() as event:
+        page.locator("#settings-export").click()
+    exported = event.value.path().read_text()
+    assert "plaintext-sentinel" not in exported and MASTER not in exported
+    assert json.loads(exported)["records"]
+
+    page.wait_for_function("() => navigator.serviceWorker.controller !== null", timeout=20000)
+    page.close()
+    context.set_offline(True)
+    page = context.new_page()
+    page.goto(url, wait_until="domcontentloaded")
+    page.clock.install()
+    open_vault(page)
+    expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
+    page.locator("#records .more-item").click()
+    page.get_by_role("button", name="Move to Trash", exact=True).click()
+    page.locator("#remove").get_by_role("button", name="Delete account").click()
+    expect(page.get_by_text("Your vault is empty")).to_be_visible()
+    page.locator("#lock").click()
+    page.locator("#import").click()
+    page.locator("#restore [name=backup]").set_input_files({
+        "name": "fixture.json", "mimeType": "application/json", "buffer": exported.encode(),
+    })
+    page.locator("#restore [name=password]").fill(MASTER)
+    page.locator("#restore").get_by_role("button", name="Import", exact=True).click()
+    expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible(timeout=20000)
+    snapshots = page.evaluate("""async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('password-vault', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = reject;
+      });
+      return Promise.all(['vaults', 'records', 'outbox'].map(name => new Promise((resolve, reject) => {
+        const request = db.transaction(name).objectStore(name).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = reject;
+      })));
+    }""")
+    assert "plaintext-sentinel" not in json.dumps(snapshots) and MASTER not in json.dumps(snapshots)
+    page.clock.fast_forward(301_000)
+    expect(page.get_by_text("The vault locked due to inactivity.")).to_be_visible()
+    expect(page.locator("#records")).to_be_empty()
+    context.close()
+    print("PWA: offline reopen, CRUD, search, categories, Rust generation, clipboard, backup and restore passed")
+
+
+
+def language_test(browser, url):
+    context = browser.new_context(viewport={"width": 1365, "height": 900})
+    page = context.new_page()
+    page.goto(url)
+    expect(page.locator("#language")).to_have_value("en")
+    expect(page.locator(".vault-art")).to_be_visible()
+
+    page.locator("#master").fill(MASTER)
+    page.locator("#language").select_option("ar")
+    expect(page.locator("html")).to_have_attribute("lang", "ar")
+    expect(page.locator("html")).to_have_attribute("dir", "rtl")
+    expect(page).to_have_title(AR["app.title"])
+    expect(page.locator("#master")).to_have_value(MASTER)
+    expect(page.locator("#language")).to_have_attribute("aria-label", AR["language.label"])
+    expect(page.locator("#lock-title")).to_have_text(AR["vault.createTitle"])
+    page.locator("#master-confirm").fill("a different master password")
+    page.locator("#unlock-submit").click()
+    expect(page.locator("#notice")).to_have_text(AR["error.masterMismatch"])
+
+    open_vault(page, create=True)
+    expect(page.locator("#unlocked h1")).to_have_text(AR["tab.home"])
+    expect(page.locator("#search")).to_have_attribute("placeholder", AR["account.searchPlaceholder"])
+    expect(page.locator("#sidebar")).to_be_visible()
+    assert page.locator("#sidebar").bounding_box()["x"] > page.locator("#main").bounding_box()["x"]
+    page.locator("#add").click()
+    page.locator("[data-create-item=password]").click()
+    expect(page.locator("#editor [name=title]")).to_be_visible()
+    expect(page.locator("#editor").get_by_role("button", name=AR["generator.generate"])).to_be_visible()
+    page.locator("#editor [name=title]").fill("Bilingual account")
+    page.get_by_role("button", name=AR["account.save"], exact=True).click()
+    expect(page.get_by_text("Bilingual account", exact=True)).to_be_visible()
+    expect(page.locator("#list-heading")).to_have_text(AR["account.count.one"])
+
+    page.locator("#language").select_option("en")
+    expect(page.locator("html")).to_have_attribute("dir", "ltr")
+    expect(page.get_by_text("Bilingual account", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Copy password", exact=True)).to_have_count(0)
+    expect(page.locator("#records .record-open")).to_have_attribute("data-press-copy", "")
+    page.locator("#language").select_option("ar")
+    page.wait_for_function("() => navigator.serviceWorker.controller !== null", timeout=20000)
+    page.close()
+    context.set_offline(True)
+    page = context.new_page()
+    page.set_viewport_size({"width": 360, "height": 780})
+    page.goto(url, wait_until="domcontentloaded")
+    expect(page.locator("html")).to_have_attribute("dir", "rtl")
+    expect(page.locator("#language")).to_have_value("ar")
+    open_vault(page)
+    expect(page.get_by_text("Bilingual account", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    context.close()
+    print("Localization: English and Arabic, RTL and LTR, live switching, and saved preference offline passed")
+
+def device_backup_test(browser, url):
+    with browser.new_context() as context:
+        page = context.new_page()
+        # Substitute an isolated test filesystem for the native directory picker.
+        page.add_init_script("window.showDirectoryPicker = () => navigator.storage.getDirectory()")
+        page.goto(url)
+        open_vault(page, create=True)
+        page.locator("#security").click()
+        page.locator("#device-backup-choose").click()
+        expect(page.locator("#device-backup-status")).to_contain_text("Last backup:", timeout=20000)
+        page.locator("#security-settings .close").click()
+        save_record(page, "Automatic backup fixture")
+        page.wait_for_function("""async () => {
+          const root = await navigator.storage.getDirectory();
+          for await (const directory of root.values()) {
+            try {
+              const file = await (await directory.getFileHandle('hirz-backup-2.json')).getFile();
+              if (JSON.parse(await file.text()).records.length === 1) return true;
+            } catch {}
+          }
+          return false;
+        }""")
+        backup = page.evaluate("""async () => {
+          const root = await navigator.storage.getDirectory();
+          for await (const directory of root.values()) {
+            const oldFile = await (await directory.getFileHandle('hirz-backup-1.json')).getFile();
+            const newFile = await (await directory.getFileHandle('hirz-backup-2.json')).getFile();
+            return { old: await oldFile.text(), current: await newFile.text() };
+          }
+        }""")
+        assert len(json.loads(backup["old"])["records"]) == 0
+        assert "Automatic backup fixture" not in backup["current"]
+        page.locator("#security").click()
+        page.locator("#device-backup-stop").click()
+        expect(page.locator("#device-backup-choose")).to_be_visible()
+
+    with browser.new_context() as restored:
+        page = restored.new_page()
+        page.goto(url)
+        page.locator("#import").click()
+        page.locator("#restore [name=backup]").set_input_files({
+            "name": "hirz-backup-2.json", "mimeType": "application/json", "buffer": backup["current"].encode(),
+        })
+        page.locator("#restore [name=password]").fill(MASTER)
+        page.locator("#restore").get_by_role("button", name="Import", exact=True).click()
+        expect(page.get_by_text("Automatic backup fixture", exact=True)).to_be_visible(timeout=20000)
+    print("Device backup: automatic encrypted snapshots, previous copy retention, and clean-profile restore passed")
+
+
+def update_test(browser):
+    with tempfile.TemporaryDirectory() as folder, browser.new_context() as context:
+        directory = Path(folder)
+        shutil.copytree(ROOT / "dist", directory, dirs_exist_ok=True)
+        index = (directory / "index.html").read_text()
+        (directory / "index.html").write_text(index.replace("<body>", '<body data-release="old">'))
+        latest_worker = (directory / "sw.js").read_text()
+        (directory / "sw.js").write_text("""
+const cacheName = 'hirz-shell-legacy-test';
+self.addEventListener('install', event => event.waitUntil(
+  caches.open(cacheName).then(cache => cache.add('/index.html'))
+));
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', event => {
+  if (event.request.mode === 'navigate' && new URL(event.request.url).pathname === '/') {
+    event.respondWith(caches.open(cacheName).then(cache => cache.match('/index.html')));
+  }
+});
+""")
+        with serve(directory) as url:
+            page = context.new_page()
+            page.goto(url)
+            expect(page.locator("body")).to_have_attribute("data-release", "old")
+            page.wait_for_function("() => navigator.serviceWorker.controller !== null")
+            page.evaluate("""() => {
+              window.hirzUpdate = new Promise(resolve => {
+                navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+              });
+            }""")
+            (directory / "index.html").write_text(index)
+            worker_file = directory / "sw.js"
+            legacy_mtime = worker_file.stat().st_mtime
+            worker_file.write_text(latest_worker)
+            # SimpleHTTPRequestHandler validates only to whole-second precision.
+            os.utime(worker_file, (legacy_mtime + 2, legacy_mtime + 2))
+            opened = context.new_page()
+            opened.goto(url + "open")
+            expect(opened.locator("body")).not_to_have_attribute("data-release", "old")
+            page.evaluate("""async () => {
+              const registration = await navigator.serviceWorker.getRegistration();
+              await registration.update();
+              await Promise.race([
+                window.hirzUpdate,
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Update did not take control')), 20000))
+              ]);
+            }""")
+            page.reload()
+            expect(page.locator("body")).not_to_have_attribute("data-release", "old")
+            context.set_offline(True)
+            opened.reload(wait_until="domcontentloaded")
+            expect(opened.locator("#locked")).to_be_visible()
+    print("PWA updates: legacy bypass, activation with an open tab, and offline fallback passed")
+
+
+def passkey_test(browser, url):
+    with browser.new_context(viewport={"width": 390, "height": 844}) as context:
+        page = context.new_page()
+        cdp = context.new_cdp_session(page)
+        cdp.send("WebAuthn.enable")
+        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "ctap2Version": "ctap2_1", "transport": "internal",
+            "hasResidentKey": True, "hasUserVerification": True, "hasPrf": True,
+            "isUserVerified": True, "automaticPresenceSimulation": True,
+        }})
+        page.goto(url.replace("127.0.0.1", "localhost"))
+        page.locator("#vault-name").fill("Passkey vault")
+        open_vault(page, create=True)
+        save_record(page, "Passkey fixture")
+        page.locator("#security").click()
+        page.locator("#biometric-switch").check()
+        page.locator("#passkey-form input").fill(MASTER)
+        page.get_by_role("button", name="Enable passkey unlock").click()
+        expect(page.locator("#passkey-form")).to_be_hidden(timeout=20000)
+        page.locator("#security-settings .close").click()
+        page.wait_for_function("() => navigator.serviceWorker.controller !== null")
+        context.set_offline(True)
+        page.reload(wait_until="domcontentloaded")
+        page.locator("#passkey-unlock").click()
+        expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
+        page.locator("#security").click()
+        page.locator("#biometric-switch").uncheck()
+        expect(page.locator("#biometric-switch")).not_to_be_checked()
+        page.locator("#security-settings .close").click()
+        page.locator("#lock").click()
+        expect(page.locator("#passkey-unlock")).to_be_hidden()
+        open_vault(page)
+        expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible()
+        page.locator("#security").click()
+        page.locator("#biometric-switch").check()
+        page.locator("#passkey-form input").fill(MASTER)
+        page.get_by_role("button", name="Enable passkey unlock").click()
+        expect(page.locator("#passkey-form")).to_be_hidden()
+        page.locator("#security-settings .close").click()
+        forget_vault(page, "Passkey vault")
+    print("WebAuthn: local enrollment, offline passkey unlock, removal, and password fallback passed")
+
+
+def change_vault_password(page, new_password):
+    page.locator("#security").click()
+    page.locator("#change-master").click()
+    dialog = page.locator("#change-master-dialog")
+    dialog.locator("[name=current]").fill(MASTER)
+    dialog.locator("[name=next]").fill(new_password)
+    dialog.locator("[name=confirm]").fill(new_password)
+    dialog.get_by_role("button", name="Change master password").click()
+    expect(page.locator("#locked")).to_be_visible(timeout=20000)
+    page.locator("#master").fill(MASTER)
+    page.locator("#unlock-submit").click()
+    expect(page.locator("#notice")).to_contain_text("incorrect")
+    page.locator("#master").fill(new_password)
+    page.locator("#unlock-submit").click()
+    expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+
+
+def delete_vault_copy(page, scope, password):
+    page.locator("#security").click()
+    page.locator("#delete-vault").click()
+    dialog = page.locator("#delete-vault-dialog")
+    dialog.locator("[name=scope]").select_option(scope)
+    dialog.locator("[name=master]").fill(password)
+    dialog.locator("[name=confirm]").check()
+    dialog.get_by_role("button", name="Delete vault").click()
+    expect(page.locator("#locked")).to_be_visible(timeout=30000)
+
+
+def forget_vault(page, label):
+    page.locator("#lock").click()
+    page.locator("#profile-picker").click()
+    page.get_by_label(f"Options for {label}", exact=True).click()
+    page.locator("#profile-options").get_by_role("button", name="Sign out of vault").click()
+    dialog = page.locator("#forget-vault-dialog")
+    expect(dialog).to_contain_text("from this device only")
+    dialog.get_by_role("button", name="Sign out of vault").click()
+    expect(page.locator("#profile-field")).to_be_hidden()
+    expect(page.locator("#passkey-unlock")).to_be_hidden()
+
+
+def password_test(browser, url, admin):
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.goto(url)
+        page.locator("#access-sign-in").click()
+        form = page.locator("#email-sign-in")
+        form.locator("[name=email]").fill(PASSWORD_EMAIL)
+        form.locator("[name=password]").fill("Password fixture for Hirz")
+        form.get_by_role("button", name="Create sync account").click()
+        expect(page.locator("#auth-error")).to_contain_text("verification link", timeout=20000)
+        registration_feedback = page.locator("#auth-error").text_content()
+        form.locator("[name=password]").fill("Password fixture for Hirz")
+        form.get_by_role("button", name="Create sync account").click()
+        expect(page.locator("#auth-error")).to_have_text(registration_feedback, timeout=20000)
+        with urlopen("http://127.0.0.1:9099/emulator/v1/projects/demo-password-vault/oobCodes", timeout=10) as response:
+            codes = json.load(response)["oobCodes"]
+        verification = next(code["oobLink"] for code in codes if code["email"] == PASSWORD_EMAIL)
+        assert verification.startswith("http://127.0.0.1:9099/")
+        with urlopen(verification, timeout=10) as response:
+            assert response.status == 200
+        form.locator("[name=password]").fill("Password fixture for Hirz")
+        form.get_by_role("button", name="Sign in", exact=True).click()
+        expect(page).to_have_url(url, timeout=20000)
+        page.locator("#cloud").click()
+        recheck = page.get_by_role("button", name="Check access")
+        expect(recheck).to_be_visible(timeout=20000)
+        expect(page.locator("#unlock-form")).to_be_hidden()
+        admin.locator("#manage-form [name=email]").fill(PASSWORD_EMAIL)
+        admin.get_by_role("button", name="Approve email").click()
+        expect(admin.locator("#access-list")).to_contain_text(PASSWORD_EMAIL)
+        recheck.click()
+        expect(page.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
+        assert page.get_by_role("button", name="Manage access").count() == 0
+        page.locator("#sync").get_by_role("button", name="Close").click()
+        page.locator("#vault-name").fill("Shared maintenance vault")
+        open_vault(page, create=True)
+        for index in range(10):
+            save_record(page, "Vault maintenance fixture" if index == 0 else f"Cloud deletion fixture {index}")
+        page.locator("#cloud").click()
+        page.get_by_role("button", name="Link current vault").click()
+        expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+        new_password = "This is the changed vault passphrase"
+        change_vault_password(page, new_password)
+        expect(page.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible()
+        delete_vault_copy(page, "cloud", new_password)
+        page.locator("#master").fill(new_password)
+        page.locator("#unlock-submit").click()
+        expect(page.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible(timeout=20000)
+        page.locator("#cloud").click()
+        page.get_by_role("button", name="Link current vault").click()
+        expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+        delete_vault_copy(page, "local", new_password)
+        page.locator("#cloud").click()
+        page.get_by_role("button", name="Download cloud vault").click()
+        expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+        page.locator("#master").fill(new_password)
+        page.locator("#unlock-submit").click()
+        expect(page.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible(timeout=20000)
+        with browser.new_context(storage_state=context.storage_state(indexed_db=True)) as peer:
+            other = peer.new_page()
+            other.goto(url)
+            expect(other.locator("#profile-picker")).to_have_text("Shared maintenance vault")
+            delete_vault_copy(page, "both", new_password)
+            other.reload()
+            expect(other.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
+            expect(other.locator("#profile-field")).to_be_hidden()
+        page.locator("#cloud").click()
+        page.get_by_role("button", name="Download cloud vault").click()
+        expect(page.locator("#sync .form-message")).to_contain_text("no cloud vault", ignore_case=True)
+    print("Vault maintenance: cloud password rotation, individual copy deletion, and combined deletion passed")
+
+
+def windows_sign_in_test(browser, url, admin):
+    email = "desktop-google@example.test"
+    token = json.dumps({"sub": "hirz-desktop-fixture", "email": email, "email_verified": True})
+    with browser.new_context(viewport={"width": 980, "height": 700}) as context:
+        context.add_init_script('''(() => {
+          globalThis.isTauri = true;
+          globalThis.__TAURI_INTERNALS__ = {
+            transformCallback: () => 1,
+            async invoke(command, args) {
+              switch (command) {
+              case 'plugin:event|listen': return 1;
+              case 'set_capture_allowed': return;
+              case 'legacy_available': return false;
+              case 'hello_enroll':
+                if (typeof args.profileId !== 'string') throw Error('Missing vault ID');
+                return { credentialId: 'C'.repeat(43), protected: [8, 0, 2], secret: Array(32).fill(7) };
+              case 'hello_assert':
+                if (localStorage.getItem('fixture.cancelHello')) throw 'passkey.windowsCanceled';
+                if (typeof args.profileId !== 'string' || args.credentialId !== 'C'.repeat(43)) {
+                  throw Error('Missing Windows Hello credential');
+                }
+                return Array(32).fill(7);
+              case 'read_store':
+                return JSON.parse(localStorage.getItem('fixture.store') ||
+                  '{"revision":0,"data":{"vaults":[],"records":[],"outbox":[]}}');
+              case 'write_store':
+                localStorage.setItem('fixture.store', JSON.stringify({ revision: args.revision + 1, data: args.data }));
+                return true;
+              case 'sign_in_google':
+                if (!localStorage.getItem('fixture.desktopToken')) throw 'access.windowsGoogleMissing';
+                return localStorage.getItem('fixture.desktopToken');
+              default: throw Error('Unexpected Tauri command: ' + command);
+              }
+            }
+          };
+          localStorage.setItem('hirz-theme', 'dark');
+        })();''')
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("#lock-title")).to_have_text("Invitation required")
+        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#access-sign-in")).to_be_enabled()
+        page.locator("#cloud").click()
+        expect(page).to_have_url(url + "auth.html")
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        for label in ("Continue with Google", "Sign in", "Create sync account", "Reset sync password"):
+            expect(page.get_by_role("button", name=label, exact=True)).to_be_visible()
+        expect(page.get_by_label("Email address")).to_be_visible()
+        expect(page.get_by_label("Sync account password")).to_be_visible()
+        page.get_by_role("link", name="Back to HirzPass").click()
+        expect(page.locator("#lock-title")).to_have_text("Invitation required")
+        page.locator("#access-sign-in").click()
+        page.locator("#google-sign-in").click()
+        expect(page.locator("#auth-error")).to_contain_text("administrator must configure")
+        assert len(context.pages) == 1
+        page.evaluate("(token) => localStorage.setItem('fixture.desktopToken', token)", token)
+        page.locator("#google-sign-in").click()
+        expect(page).to_have_url(url, timeout=20000)
+        expect(page.locator("#desktop-check-access")).to_be_visible(timeout=20000)
+        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#sync")).to_be_hidden()
+
+        admin.locator("#manage-form [name=email]").fill(email)
+        admin.get_by_role("button", name="Approve email").click()
+        expect(admin.locator(".access-row").filter(has_text=email)).to_be_visible()
+        page.locator("#desktop-check-access").click()
+        expect(page.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
+        open_vault(page, create=True)
+        page.locator("#security").click()
+        page.locator("#biometric-switch").check()
+        page.locator("#passkey-form [name=master]").fill(MASTER)
+        page.locator("#passkey-form button[type=submit]").click()
+        expect(page.locator("#passkey-form")).to_be_hidden()
+        page.locator("#security-settings .dialog-title [data-close]").click()
+        page.reload()
+        expect(page.locator("#lock-title")).to_have_text("Unlock your vault", timeout=20000)
+        page.evaluate("localStorage.setItem('fixture.cancelHello', 'true')")
+        page.locator("#passkey-unlock").click()
+        expect(page.locator("#notice")).to_have_text("Windows Hello verification was canceled.")
+        expect(page.locator("#unlocked")).to_be_hidden()
+        page.evaluate("localStorage.removeItem('fixture.cancelHello')")
+        page.locator("#passkey-unlock").click()
+        expect(page.locator("#unlocked")).to_be_visible()
+        page.locator("#security").click()
+        page.locator("#biometric-switch").uncheck()
+        expect(page.locator("#biometric-switch")).not_to_be_checked()
+        page.locator("#security-settings .dialog-title [data-close]").click()
+        page.locator("#sign-out").click()
+        expect(page).to_have_url(url + "auth.html")
+        page.get_by_role("link", name="Back to HirzPass").click()
+        expect(page.locator("#lock-title")).to_have_text("Invitation required")
+        expect(page.locator("#unlock-form")).to_be_hidden()
+    print("Windows renderer: invitation gate, full sign-in, Desktop Google credential, approval, Windows Hello and sign-out passed")
+
+
+def cloud_test(browser, url):
+    uid = create_google_fixture(EMAIL, "hirz-customer-fixture")
+    admin_uid = create_google_fixture(OWNER_EMAIL, "hirz-owner-fixture")
+    admin_binding = Request(
+        "http://127.0.0.1:8187/v1/projects/demo-password-vault/databases/(default)/documents/accessAdmin/owner",
+        json.dumps({"fields": {"uid": {"stringValue": admin_uid}}}).encode(),
+        headers={"Authorization": "Bearer owner", "Content-Type": "application/json"},
+        method="PATCH",
+    )
+    with urlopen(admin_binding, timeout=10):
+        pass
+    one = browser.new_context()
+    two = browser.new_context()
+    owner = browser.new_context()
+    a, b, admin = one.new_page(), two.new_page(), owner.new_page()
+    google_login(a, url, EMAIL)
+    expect(a.get_by_role("button", name="Check access")).to_be_visible(timeout=20000)
+    expect(a.locator("#unlock-form")).not_to_be_visible()
+    expect(a.get_by_role("button", name="Manage access")).to_have_count(0)
+
+    google_login(admin, url, OWNER_EMAIL)
+    expect(admin.locator("#sync").get_by_role("button", name="Manage access")).to_have_count(0)
+    admin.locator("#sync").get_by_role("button", name="Close").click()
+    admin.get_by_role("button", name="Manage access").click()
+    admin.locator("#manage-form [name=email]").fill(EMAIL)
+    admin.get_by_role("button", name="Approve email").click()
+    invitation_row = admin.locator(".access-row").filter(has_text=EMAIL)
+    expect(invitation_row).to_contain_text("Invitation pending")
+    expect(admin.get_by_role("button", name="Revoke access")).to_be_visible()
+    a.get_by_role("button", name="Check access").click()
+    expect(a.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
+    a.get_by_role("button", name="Download cloud vault").click()
+    expect(a.locator("#sync .form-message")).to_contain_text("No cloud vault is saved")
+    admin.get_by_role("button", name="Refresh statuses").click()
+    expect(invitation_row).to_contain_text("First sign-in recorded")
+    a.locator("#sync").get_by_role("button", name="Close").click()
+    a.locator("#vault-name").fill("Hirz · خزنة العمل")
+    open_vault(a, create=True)
+    save_record(a, "Shared baseline", username="cloud-fixture")
+    a.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/vault-512.png"))
+    expect(a.locator("#profile-tab-photo img")).to_be_visible()
+    a.wait_for_function("document.querySelector('#profile-tab-photo img').naturalWidth === 512")
+    source_photo = a.locator("#profile-tab-photo img").get_attribute("src")
+    incomplete = {"version": {"integerValue": "1"}, "vaultId": {"stringValue": "a" * 32}}
+    cloud_header_fixture(uid, "PATCH", incomplete)
+    a.locator("#cloud").click()
+    a.get_by_role("button", name="Link current vault").click()
+    expect(a.locator("#sync .form-message")).to_have_text(
+        "The cloud vault contains incomplete or unsupported encrypted data."
+    )
+    replace = a.get_by_role("button", name="Replace broken cloud vault")
+    confirm = a.get_by_role("button", name="Confirm replacement")
+    expect(replace).to_be_visible()
+    replace.click()
+    a.locator("#sync-replace-cancel").click()
+    expect(confirm).not_to_be_visible()
+    assert cloud_header_fixture(uid, "GET")["fields"] == incomplete
+
+    replace.click()
+    intact = {**incomplete, "createdAt": {"timestampValue": "2026-01-01T00:00:00Z"}}
+    for field, size in (("salt", 16), ("nonce", 24), ("ciphertext", 48)):
+        intact[field] = {"bytesValue": b64encode(bytes(size)).decode()}
+    cloud_header_fixture(uid, "PATCH", intact)
+    confirm.click()
+    expect(a.locator("#sync .form-message")).to_contain_text("The cloud copy changed")
+    expect(replace).not_to_be_visible()
+    assert cloud_header_fixture(uid, "GET")["fields"] == intact
+
+    cloud_header_fixture(uid, "PATCH", incomplete)
+    for old in range(9):
+        cloud_header_fixture(uid, "PATCH", incomplete, suffix=f"/records/{old:032x}")
+    a.get_by_role("button", name="Link current vault").click()
+    replace.click()
+    confirm.click()
+    expect(a.locator("#sync")).not_to_be_visible(timeout=25000)
+
+    fields = cloud_header_fixture(uid, "GET")["fields"]
+    assert fields["vaultId"] != incomplete["vaultId"] and "repairing" not in fields
+    assert "name" not in fields and "bytesValue" in fields["nameEnvelope"]["mapValue"]["fields"]["ciphertext"]
+    assert len(cloud_header_fixture(uid, "GET", suffix="/records")["documents"]) == 2
+    for field in ("salt", "nonce", "ciphertext"):
+        fields[field] = {"stringValue": fields[field]["bytesValue"]}
+    cloud_header_fixture(uid, "PATCH", fields)
+    google_login(b, url, EMAIL)
+    b.get_by_role("button", name="Download cloud vault").click()
+    expect(b.locator("#sync")).not_to_be_visible(timeout=15000)
+    b.wait_for_function("() => navigator.serviceWorker.controller !== null", timeout=20000)
+    two.set_offline(True)
+    open_vault(b)
+    expect(b.get_by_text("Shared baseline", exact=True)).to_be_visible(timeout=25000)
+    expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة العمل")
+
+    expect(b.locator("#profile-tab-photo img")).to_have_attribute("src", source_photo)
+    one.set_offline(True)
+    two.set_offline(True)
+    save_record(a, "Device A edit", editing=True)
+    save_record(b, "Device B edit", editing=True)
+    one.set_offline(False)
+    sync_now(a)
+    two.set_offline(False)
+    sync_now(b)
+    expect(b.locator("#records").get_by_text("Sync conflict", exact=True)).to_be_visible()
+    b.locator("#language").select_option("ar")
+    expect(b.locator("#records").get_by_text(AR["conflict.title"], exact=True)).to_be_visible()
+    b.locator("#records .record-open").filter(has_text=AR["conflict.title"]).click()
+    expect(b.locator("#comparison")).to_contain_text("Device A edit")
+    expect(b.locator("#comparison")).to_contain_text("Device B edit")
+    b.get_by_role("button", name=AR["conflict.keepLocal"]).click()
+    expect(b.locator("#compare")).not_to_be_visible()
+    b.locator("#language").select_option("en")
+    sync_now(b)
+    sync_now(a)
+    expect(a.get_by_text("Device B edit", exact=True)).to_be_visible(timeout=15000)
+
+    one.set_offline(True)
+    a.locator("#security").click()
+    a.locator("#rename-vault").click()
+    a.locator("#rename-vault-dialog [name=name]").fill("Hirz · خزنة الفريق")
+    a.locator("#rename-vault-dialog button.primary").click()
+    expect(a.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق")
+    one.set_offline(False)
+    expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق", timeout=45000)
+    forget_vault(b, "Hirz · خزنة الفريق")
+    b.locator("#cloud").click()
+    b.get_by_role("button", name="Download cloud vault").click()
+    expect(b.locator("#sync")).not_to_be_visible(timeout=25000)
+    open_vault(b)
+    expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق")
+
+    b.locator("#security").click()
+    b.locator("#reset-recovery").click()
+    b.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    b.locator("#recovery-reset-submit").click()
+    expect(b.locator("#recovery-code")).not_to_have_text("", timeout=20000)
+    b.locator("#recovery-reset-dialog [data-close]").click()
+    expect(a.locator("#unlocked")).to_be_hidden(timeout=20000)
+    open_vault(a)
+    a.locator("#security").click()
+    a.locator("#reset-recovery").click()
+    a.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    a.locator("#recovery-reset-submit").click()
+    expect(a.locator("#recovery-code")).not_to_have_text("", timeout=20000)
+    a.locator("#recovery-reset-dialog [data-close]").click()
+    expect(b.locator("#unlocked")).to_be_hidden(timeout=20000)
+    expect(b.locator("#recover-vault")).to_be_hidden()
+    open_vault(b)
+    rotated_password = "Updated master password for both devices"
+    change_vault_password(a, rotated_password)
+    expect(b.locator("#unlocked")).to_be_hidden(timeout=20000)
+
+    a.locator("#sign-out").click()
+    expect(a).to_have_url(url + "auth.html")
+    expect(a.locator("#google-sign-in")).to_be_enabled()
+    expect(a.locator("#email-sign-in")).to_be_visible()
+    a.goto(url)
+    expect(a.locator("#access-sign-in")).to_be_enabled()
+    expect(a.locator("#sign-out")).to_be_hidden()
+    expect(a.locator("#unlock-form")).to_be_hidden()
+    b.wait_for_function("() => localStorage.getItem('hirz.approval.demo-password-vault') !== null")
+    b.wait_for_function("() => navigator.serviceWorker.controller !== null", timeout=20000)
+    two.set_offline(True)
+    b.wait_for_function("() => !navigator.onLine")
+    b.reload(wait_until="domcontentloaded")
+    b.locator("#master").fill(rotated_password)
+    b.locator("#unlock-submit").click()
+    expect(b.locator("#unlocked")).to_be_visible(timeout=20000)
+    expect(b.get_by_text("Device B edit", exact=True)).to_be_visible()
+    admin.get_by_role("button", name="Revoke access").click()
+    expect(admin.get_by_role("button", name="Restore access")).to_be_visible()
+    expect(invitation_row).to_contain_text("First sign-in recorded")
+    password_test(browser, url, admin)
+    windows_sign_in_test(browser, url, admin)
+    two.set_offline(False)
+    expect(b.locator("#unlocked")).to_be_hidden(timeout=45000)
+    expect(b.locator("#lock-title")).to_have_text("Invitation required")
+    expect(b.locator("#unlock-form")).to_be_hidden()
+    expect(b.locator("#records")).to_be_empty()
+    admin.locator("#manage-access").get_by_role("button", name="Close", exact=True).click()
+    open_vault(admin, create=True)
+    expect(admin.locator("#access-management")).to_be_hidden()
+    admin.locator("#lock").click()
+    expect(admin.locator("#access-management")).to_be_visible()
+
+    deleting_email = "delete-fixture@example.test"
+    create_google_fixture(deleting_email, "hirz-delete-fixture")
+    admin.locator("#access-management").click()
+    admin.locator("#manage-form [name=email]").fill(deleting_email)
+    admin.get_by_role("button", name="Approve email").click()
+    expect(admin.locator(".access-row").filter(has_text=deleting_email)).to_be_visible()
+    with browser.new_context() as deletion:
+        page = deletion.new_page()
+        google_login(page, url, deleting_email)
+        expect(page.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
+        page.locator("#sync [data-close]").click()
+        open_vault(page, create=True)
+        page.locator("#security").click()
+        page.locator("#settings-delete-account").click()
+        page.locator("#delete-account-form [name=confirm]").check()
+        page.locator("#delete-account-form button[type=submit]").click()
+        expect(page).to_have_url(url + "auth.html", timeout=20000)
+    one.close()
+    two.close()
+    owner.close()
+    print("Firebase: Google and email sign-in, owner invitation management, offline access, revocation, and sync passed")
+
+
+
+def workspace_test(browser, url):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True,
+                                  permissions=["clipboard-read", "clipboard-write"])
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    open_vault(page, create=True)
+    nav = page.locator(".workspace-nav")
+
+    def add_item(title, kind, **values):
+        page.locator("#add").click()
+        if kind != "folder":
+            page.locator(f"[data-create-item={kind}]").click()
+        editor = page.locator("#editor")
+        expect(editor.locator("[name=type]")).to_have_value(kind)
+        expect(editor.locator(".editor-organization")).to_have_count(0)
+        editor.locator("[name=title]").fill(title)
+        website = values.pop("extra_website", None)
+        for key, value in values.items():
+            if key == "totp":
+                editor.locator("#editor-add-totp").click()
+            editor.locator(f"[name={key}]").fill(value)
+        if website:
+            expect(editor.locator("#editor-generator-options")).not_to_have_attribute("open", "")
+            editor.locator("#editor-add-website").click()
+            editor.locator("[name=extraWebsite]").fill(website)
+        if "password" in values:
+            field = editor.locator("#editor-password")
+            toggle = editor.locator("#editor-reveal")
+            expect(field).to_have_attribute("type", "password")
+            toggle.click()
+            expect(field).to_have_attribute("type", "text")
+            expect(toggle).to_have_accessible_name("Hide")
+            toggle.click()
+            expect(field).to_have_attribute("type", "password")
+        editor.get_by_role("button", name="Save account").click()
+        expect(editor).to_be_hidden()
+
+    page.locator("#add").click()
+    expect(page.locator("#create-item .sheet-group button")).to_have_text(
+        ["Password", "Secure note", "Credit card", "Contact info", "Document"]
+    )
+    page.locator("#create-item [data-close]").click()
+    nav.get_by_role("button", name="Browse", exact=True).click()
+    page.get_by_role("button", name="Folders", exact=True).click()
+    for control in page.get_by_role("button", name="Add item", exact=True).all():
+        expect(control).to_have_text("")
+        expect(control.locator(".icon-plus")).to_be_visible()
+    add_item("Wander folder", "folder")
+    expect(page.locator(".folder-item-count")).to_have_text("0 items")
+    nav.get_by_role("button", name="Home", exact=True).click()
+    page.locator("#add").click()
+    page.locator("[data-create-item=document]").click()
+    expect(page.locator("#choose-document button[data-document-type]")).to_have_text(
+        ["ID card", "Driver’s license", "Passport", "Other document"]
+    )
+    page.locator("[data-document-type=passport]").click()
+    expect(page.locator("#editor-title")).to_have_text("Add Passport")
+    page.locator("#editor [name=title]").fill("Travel passport")
+    page.locator("#editor [name=documentNumber]").fill("P-EXAMPLE")
+    page.locator("#editor #editor-save").click()
+    expect(page.locator("#editor")).to_be_hidden()
+    expect(page.locator("#records").get_by_text("Travel passport")).to_have_count(0)
+    nav.get_by_role("button", name="Browse", exact=True).click()
+    page.get_by_role("button", name="Documents", exact=True).click()
+    page.locator("#records").get_by_text("Travel passport", exact=True).click()
+    expect(page.locator("#item-view")).not_to_contain_text("P-EXAMPLE")
+    page.locator("#item-view").get_by_role("button", name="Show", exact=True).click()
+    expect(page.locator("#item-view")).to_contain_text("P-EXAMPLE")
+    page.locator("#item-view").get_by_role("button", name="Back", exact=True).click()
+    nav.get_by_role("button", name="Home", exact=True).click()
+    add_item("Contact fixture", "contact", fullName="Example Person", city="Amman")
+    nav.get_by_role("button", name="Browse", exact=True).click()
+    page.get_by_role("button", name="Contact info", exact=True).click()
+    page.locator("#records").get_by_text("Contact fixture", exact=True).click()
+    expect(page.locator("#item-view")).to_contain_text("Amman")
+    page.locator("#item-view").get_by_role("button", name="Back", exact=True).click()
+    nav.get_by_role("button", name="Home", exact=True).click()
+    expect(page.locator("#records").get_by_text("Wander folder", exact=True)).to_have_count(0)
+    add_item("Private note", "note", notes="the fixture note body")
+    add_item("Travel card", "card", cardNumber="4111111111111111", cardCode="123", cardPin="0391", cardPostal="03103")
+    card = page.locator("#records article").filter(has_text="Travel card")
+    card.locator(".record-open").click()
+    expect(page.locator("#note-view-title")).to_have_text("Travel card")
+    fields = page.locator("#password-view-fields")
+    expect(fields).to_contain_text("•••• 1111")
+    expect(fields).not_to_contain_text("0391")
+    pin = fields.locator(".item-field").filter(has=page.get_by_text("PIN", exact=True))
+    pin.get_by_role("button", name="Show", exact=True).click()
+    expect(pin).to_contain_text("0391")
+    pin.get_by_role("button", name="Hide", exact=True).click()
+    expect(pin).not_to_contain_text("0391")
+    hold(pin.locator("p"))
+    page.wait_for_function("async () => (await navigator.clipboard.readText()) === '0391'")
+    page.locator("#note-back").click()
+    card.locator(".more-item").click()
+    expect(page.locator("#item-view-title")).to_have_text("Travel card")
+    expect(page.locator("#item-view")).to_contain_text("•••• 1111")
+    expect(page.locator("#item-view")).not_to_contain_text("4111111111111111")
+    expect(page.get_by_role("button", name="Copy PIN", exact=True)).to_have_count(0)
+    page.locator("#item-view").get_by_role("button", name="Close").click()
+    add_item("Weak site one", "password", password="password123", totp="JBSWY3DPEHPK3PXP", url="www.amazon.com", extra_website="https://extra.example.test/")
+    add_item("Weak site two", "password", password="password123")
+    account = page.locator("#records article").filter(has_text="Weak site one")
+    page.locator("#search").fill("extra.example.test")
+    expect(page.locator("#records article")).to_have_count(1)
+    page.locator("#search").clear()
+    account.locator(".record-open").click()
+    expect(page.locator("#note-view")).to_have_attribute("data-site-tone", "amber")
+    amazon = page.locator("#note-view").get_by_role("link", name="www.amazon.com")
+    expect(amazon).to_have_attribute("href", "https://www.amazon.com/")
+    expect(amazon).to_have_attribute("target", "_blank")
+    expect(page.locator("#note-view").get_by_role("link", name="https://extra.example.test/")).to_have_attribute("href", "https://extra.example.test/")
+    expect(page.locator("#password-view-fields")).not_to_contain_text("password123")
+    fields.locator(".item-field").filter(has=page.get_by_text("Password", exact=True)).get_by_role("button", name="Show", exact=True).click()
+    expect(page.locator("#password-view-fields")).to_contain_text("password123")
+    expect(fields.locator(".totp-value")).to_have_text("••••••")
+    expect(fields.get_by_role("button", name="Copy Verification code")).to_have_count(0)
+    hold(amazon)
+    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'www.amazon.com'")
+    assert len(context.pages) == 1
+    expect(page.locator("#password-view-fields")).to_contain_text("Weak")
+    page.locator("#note-more").click()
+    expect(page.locator("#item-view").get_by_role("button", name="Copy password")).to_have_count(0)
+    page.locator("#item-view").get_by_role("button", name="Close", exact=True).click()
+    page.locator("#note-back").click()
+    note = page.locator("#records article").filter(has_text="Private note")
+    hold(note.locator(".record-open"))
+    expect(page.locator("#note-view")).to_be_hidden()
+    expect(page.locator("#notice")).to_have_text("Copied to clipboard")
+    assert page.evaluate("navigator.clipboard.readText()") == "the fixture note body"
+    note.locator(".record-open").click()
+    expect(page.locator("#note-view-title")).to_have_text("Private note")
+    expect(page.locator("#note-view-text")).to_have_text("the fixture note body")
+    expect(page.locator("#workspace-records")).to_be_hidden()
+    expect(nav).to_be_in_viewport()
+    page.locator("#note-edit").click()
+    page.locator("#editor [name=notes]").fill("the updated fixture note body")
+    page.locator("#editor").get_by_role("button", name="Save account").click()
+    expect(page.locator("#note-view-text")).to_have_text("the updated fixture note body")
+    page.locator("#note-more").click()
+    expect(page.locator("#item-view").get_by_role("button", name="Copy note")).to_have_count(0)
+    page.locator("#item-view").get_by_role("button", name="Close", exact=True).click()
+    page.locator("#note-view").get_by_role("button", name="Back", exact=True).click()
+    expect(note.locator(".record-open")).to_be_focused()
+    expect(note.get_by_role("button", name="Edit")).to_have_count(0)
+    note.locator(".more-item").click()
+    page.locator("#item-view").get_by_role("button", name="Edit", exact=True).click()
+    form = page.locator("#record-form")
+    form.get_by_role("button", name="Save account").click()
+    expect(page.locator("#records .letter-divider")).to_have_text(["C", "P", "T", "W"])
+
+    note.locator(".more-item").click()
+    sheet = page.locator("#item-view")
+    sheet.get_by_role("button", name="Move to folder").click()
+    sheet.get_by_role("combobox").select_option(label="Wander folder")
+    previous_tile = note.element_handle()
+    sheet.get_by_role("button", name="Move to folder").click()
+    page.wait_for_function("tile => !tile.isConnected", arg=previous_tile)
+    note.locator(".more-item").click()
+    expect(sheet.get_by_role("button", name="Remove from folder")).to_be_visible()
+    sheet.get_by_role("button", name="Close").click()
+    expect(nav).to_be_in_viewport()
+    nav.get_by_role("button", name="Browse", exact=True).click()
+    expect(page.locator("#browse-panel .collection-card")).to_have_count(9)
+    expect(page.locator("#browse-panel").get_by_role("button", name="Passkeys", exact=True)).to_be_enabled()
+    expect(page.locator("#browse-panel small")).to_have_text(["Coming soon"])
+    page.get_by_role("button", name="Folders", exact=True).click()
+    expect(page.locator(".folder-item-count")).to_have_text("1 item")
+    page.locator("#records .record-open").filter(has_text="Wander folder").click()
+    expect(page.locator("#records")).to_contain_text("Private note")
+    expect(page.locator("#records")).not_to_contain_text("Travel card")
+    page.locator("#records .more-item").click()
+    page.get_by_role("button", name="Move to Trash", exact=True).click()
+    page.locator("#remove button.danger").click()
+    expect(page.locator("#records")).not_to_contain_text("Private note")
+    back = page.get_by_role("button", name="Back", exact=True)
+    back.click()
+    expect(page.locator("#records .record-open").filter(has_text="Wander folder")).to_be_visible()
+    expect(page.locator(".folder-item-count")).to_have_text("0 items")
+    back.click()
+    expect(page.locator("#workspace-records")).to_be_hidden()
+    page.get_by_role("button", name="Trash", exact=True).click()
+    expect(page.locator("#records")).to_contain_text("Private note")
+    page.locator("#records .more-item").click()
+    page.get_by_role("button", name="Restore", exact=True).click()
+    expect(page.locator("#records")).not_to_contain_text("Private note")
+    back.click()
+    page.get_by_role("button", name="Credit cards", exact=True).click()
+    expect(page.locator("#records")).to_contain_text("Travel card")
+    expect(page.locator("#records")).not_to_contain_text("4111111111111111")
+
+    nav.get_by_role("button", name="Tools", exact=True).click()
+    expect(page.locator("#tools-panel .collection-card")).to_have_count(5)
+    expect(page.locator("#tools-panel small")).to_have_count(3)
+    page.get_by_role("button", name="Password health").click()
+    expect(page.locator("#health-results")).to_contain_text("Weak site one")
+    expect(page.locator("#health-results")).to_contain_text("Reused")
+    expect(page.locator("#health-results")).not_to_contain_text("password123")
+    page.locator("#password-health [data-close]").click()
+    page.get_by_role("button", name="Password generator", exact=True).click()
+    page.locator("#tool-generator button[type=submit]").click()
+    expect(page.locator("#tool-generator [name=result]")).not_to_have_value("")
+    page.locator("#tool-generator [data-close]").click()
+
+    nav.get_by_role("button", name="Profile", exact=True).click()
+    page.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/vault-512.png"))
+    expect(page.locator("#profile-avatar img")).to_be_visible()
+    page.wait_for_function("document.querySelector('#profile-avatar img').naturalWidth === 512")
+    page.locator("#lock").click()
+    expect(page.locator("#lock-avatar img")).to_be_visible()
+    open_vault(page)
+    nav.get_by_role("button", name="Profile", exact=True).click()
+    expect(page.locator("#profile-tab-photo img")).to_be_visible()
+    page.locator("#profile-edit-photo").click()
+    expect(page.locator("#profile-image-sheet")).to_be_visible()
+    expect(page.locator("#profile-edit-cover")).to_have_count(0)
+    expect(page.locator("#vault-header-bar")).to_be_hidden()
+    expect(page.locator("#workspace-title-bar")).to_be_hidden()
+    page.locator("#profile-remove-image").click()
+    expect(page.locator("#header-avatar img")).to_have_count(0)
+    page.locator("#profile-settings").click()
+    expect(page.locator("#security-settings .setting-future small")).to_have_text(["Coming soon"])
+    expect(page.locator("#hide-identifiers")).to_be_hidden()
+    page.locator(".settings-privacy summary").click()
+    page.locator("#hide-identifiers").check()
+    expect(page.locator("#hide-identifiers")).to_be_checked()
+    page.locator("#hide-identifiers").uncheck()
+    page.locator(".settings-privacy summary").click()
+    page.locator("#autolock-minutes").select_option("1")
+    page.locator("#clipboard-seconds").select_option("30")
+    expect(page.locator("#allow-screenshots")).to_be_disabled()
+    page.locator("#settings-language").select_option("ar")
+    expect(page.locator("html")).to_have_attribute("dir", "rtl")
+    expect(page.locator("#security-title")).to_have_text("الإعدادات")
+    page.locator("#settings-language").select_option("en")
+    with page.expect_download() as result:
+        page.locator("#settings-export").click()
+    snapshot = result.value.path().read_text()
+    assert all(secret not in snapshot for secret in ["the updated fixture note body", "4111111111111111", "P-EXAMPLE", "Example Person"])
+
+    page.locator("#profile-settings").click()
+    page.locator("#settings-import").click()
+    page.locator("#restore input[type=file]").set_input_files({
+        "name": "workspace.json", "mimeType": "application/json", "buffer": snapshot.encode(),
+    })
+    page.locator("#restore [name=password]").fill(MASTER)
+    page.locator("#restore .primary").click()
+    expect(page.locator("#restore")).to_be_hidden()
+    nav.get_by_role("button", name="Home", exact=True).click()
+    expect(page.locator("#records .record-name").filter(has_text="Travel card")).to_have_count(2)
+
+    page.locator("#security").click()
+    page.locator("#reset-recovery").click()
+    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    page.locator("#recovery-reset-submit").click()
+    code = page.locator("#recovery-code")
+    expect(code).not_to_have_text("")
+    secret = code.text_content()
+    hold(code)
+    page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
+    page.locator("#recovery-reset-dialog [data-close]").click()
+    page.locator("#lock").click()
+    page.locator("#recover-vault").click()
+    recovered_password = "A different local vault passphrase"
+    page.locator("#recover-form [name=code]").fill(secret)
+    page.locator("#recover-form [name=password]").fill(recovered_password)
+    page.locator("#recover-form [name=confirm]").fill(recovered_password)
+    page.locator("#recover-form button[type=submit]").click()
+    expect(page.locator("#recover-dialog")).to_be_hidden(timeout=20000)
+    page.locator("#master").fill(recovered_password)
+    page.locator("#unlock-submit").click()
+    expect(page.locator("#records")).to_contain_text("Travel card")
+    assert not errors, errors
+    context.close()
+    print("Workspace: typed items, favorites, folders, trash, local password health, settings, import and recovery passed")
+
+
+def totp_test(browser, url):
+    with browser.new_context(has_touch=True, permissions=["clipboard-read", "clipboard-write"]) as context:
+        page = context.new_page()
+        cdp = context.new_cdp_session(page)
+        cdp.send("WebAuthn.enable")
+        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "ctap2Version": "ctap2_1", "transport": "internal",
+            "hasResidentKey": True, "hasUserVerification": True, "hasPrf": True,
+            "isUserVerified": True, "automaticPresenceSimulation": True,
+        }})
+        page.goto(url.replace("127.0.0.1", "localhost"))
+        page.clock.install()
+        open_vault(page, create=True)
+        page.locator("#add").click()
+        page.locator("[data-create-item=password]").click()
+        page.locator("#editor [name=title]").fill("Two-step account")
+        page.locator("#editor [name=username]").fill("alice@example.test")
+        page.locator("#editor [name=password]").fill("a strong account secret")
+        page.locator("#editor-add-totp").click()
+        page.locator("#editor [name=totp]").fill("JBSWY3DPEHPK3PXP")
+        page.get_by_role("button", name="Save account", exact=True).click()
+
+        account = page.locator("#records .record-open")
+        expect(account).to_be_visible()
+        box = account.bounding_box()
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+            {"x": box["x"] + 10, "y": box["y"] + 10},
+        ]})
+        page.clock.run_for(600)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'a strong account secret'")
+        expect(page.locator("#note-view")).to_be_hidden()
+        account.click()
+        username = page.locator("#password-view-fields .item-field").filter(has_text="alice@example.test")
+        username.focus()
+        username.press("Control+C")
+        page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'alice@example.test'")
+        card = page.locator(".totp-field")
+        value = card.locator(".totp-value")
+        show = card.get_by_role("button", name="Show", exact=True)
+        expect(value).to_have_text("••••••")
+        expect(card.locator(".totp-countdown")).to_be_hidden()
+        show.click()
+        expect(page.locator("#notice")).to_contain_text("Set up passkey unlock")
+        hold(value)
+        expect(value).to_have_text("••••••")
+        assert page.evaluate("navigator.clipboard.readText()") == "alice@example.test"
+
+        page.locator("#security").click()
+        expect(page.locator("#totp-verification")).to_be_checked()
+        page.locator("#biometric-switch").check()
+        page.locator("#passkey-form input").fill(MASTER)
+        page.get_by_role("button", name="Enable passkey unlock").click()
+        expect(page.locator("#passkey-form")).to_be_hidden(timeout=20000)
+        page.locator("#security-settings .close").click()
+
+        # Hold the browser assertion until the test releases it, then use the virtual device.
+        page.evaluate("""() => {
+            const get = navigator.credentials.get.bind(navigator.credentials);
+            navigator.credentials.get = async options => {
+                if (window.deferVerification) {
+                    await new Promise((resolve, reject) => {
+                        window.approveVerification = resolve;
+                        window.rejectVerification = () => reject(new DOMException('Canceled', 'NotAllowedError'));
+                    });
+                }
+                return get(options);
+            };
+            window.deferVerification = true;
+        }""")
+        show.click()
+        expect(show).to_be_disabled()
+        expect(value).to_have_text("••••••")
+        expect(card.locator(".totp-countdown")).to_be_hidden()
+        page.evaluate("window.rejectVerification()")
+        expect(show).to_be_enabled()
+        expect(value).to_have_text("••••••")
+
+        show.click()
+        expect(show).to_be_disabled()
+        page.evaluate("window.approveVerification()")
+        expect(value).to_have_text(re.compile(r"^\d{6}$"))
+        expect(card.locator(".totp-countdown")).to_be_visible()
+        page.clock.fast_forward(30_100)
+        expect(value).to_have_text("••••••")
+        expect(card.locator(".totp-countdown")).to_be_hidden()
+
+        hold(value)
+        assert page.evaluate("navigator.clipboard.readText()") == ""
+        expect(value).to_have_text("••••••")
+        page.evaluate("window.approveVerification()")
+        page.wait_for_function("async () => /^[0-9]{6}$/.test(await navigator.clipboard.readText())")
+        expect(value).to_have_text("••••••")
+
+        page.evaluate("window.deferVerification = false")
+        show.click()
+        expect(value).to_have_text(re.compile(r"^\d{6}$"))
+        page.locator("#note-back").click()
+        account.click()
+        expect(value).to_have_text("••••••")
+        page.locator("#security").click()
+        page.locator("#totp-verification").uncheck()
+        page.locator("#security-settings .close").click()
+        page.evaluate("window.deferVerification = true")
+        show.click()
+        expect(value).to_have_text(re.compile(r"^\d{6}$"))
+    print("TOTP: hidden by default, device verification before reveal and copy, expiry and reset passed")
+
+
+def android_autofill_test(browser, url):
+    # Exercise the real vault worker and picker with a simulated Capacitor request.
+    context = browser.new_context()
+    context.add_init_script("""(() => {
+        window.androidBridge = {};
+        const methods = ['autofillStatus', 'installedAutofillApps', 'autofillSigner', 'autofillTarget', 'completeAutofill',
+            'openAutofillSettings', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
+            'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser'];
+        window.Capacitor = {
+            PluginHeaders: [{ name: 'HirzDevice', methods: methods.map(name => ({ name, rtype: 'promise' })) }],
+            async nativePromise(plugin, method, options) {
+                if (method === 'autofillStatus') return { supported: true, enabled: true };
+                if (method === 'installedAutofillApps') return { apps: [
+                    { pkg: 'app.example', signature: 'fixture-signature', label: 'Example App' },
+                    { pkg: 'app.second', signature: 'second-signature', label: 'Second App' }
+                ] };
+                if (method === 'autofillSigner') return { signature: 'fixture-signature' };
+                if (method === 'autofillPending') {
+                    if (options.token) {
+                        const remaining = JSON.parse(sessionStorage.getItem('pending') || '[]').filter(c => c.token !== options.token);
+                        sessionStorage.setItem('pending', JSON.stringify(remaining));
+                    }
+                    return { changes: JSON.parse(sessionStorage.getItem('pending') || '[]') };
+                }
+                if (method === 'autofillTarget') return { target: JSON.parse(sessionStorage.getItem('target')) };
+                if (method === 'completeAutofill') {
+                    window.filled = options;
+                    document.body.dataset.delivered = 'yes';
+                }
+                if (method === 'openAutofillSettings') window.openedSettings = true;
+                if (method === 'autofillDomains') {
+                    window.requestedHosts = options.hosts;
+                    return { domains: options.hosts.includes('example.com') ? [{domain:'example.com', enabled:!window.domainDisabled}] : [] };
+                }
+                if (method === 'setAutofillDomain') window.domainDisabled = !options.enabled;
+                if (method === 'openAutofillBrowser') { window.openedBrowser = options.browser; return {opened:true}; }
+                return {};
+            }
+        };
+    })()""")
+    page = context.new_page()
+    page.goto(url)
+    open_vault(page, create=True)
+    page.locator("#security").click()
+    expect(page.locator("#fill-settings [data-i18n]")).to_have_text("Autofill")
+    expect(page.locator("#autofill-enabled-state")).to_have_text("Enabled")
+    page.locator("#fill-settings").click()
+    expect(page.locator("#autofill-settings")).to_be_visible()
+    expect(page.locator("#system-autofill")).to_be_checked()
+    page.locator("#system-autofill").click()
+    assert page.evaluate("window.openedSettings")
+    page.locator("#chrome-autofill").check()
+    page.locator("#autofill-guide-open").click()
+    assert page.evaluate("window.openedBrowser") == "chrome"
+    page.locator("#autofill-guide [data-close]").click()
+    page.locator("#open-autofill-domains").click()
+    expect(page.locator("#autofill-domain-status")).to_contain_text("Add a website")
+    page.locator("#autofill-domains [data-close]").click()
+    page.locator("#autofill-settings [data-close]").click()
+    page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
+    expect(page.locator("#security-settings")).to_be_hidden()
+    page.locator("#add").click()
+    page.locator("[data-create-item=password]").click()
+    page.locator("#editor [name=title]").fill("فيسبوك")
+    expect(page.locator("#editor [name=url]")).to_have_value("https://www.facebook.com")
+    for label in ["Example App", "Second App"]:
+        page.locator("#editor-add-app").click()
+        picker = page.locator("#editor-app-picker")
+        expect(picker).to_be_visible()
+        picker.locator("#editor-app-search").fill(label.lower())
+        expect(picker.locator("#editor-app-choices").get_by_role("button")).to_have_count(1)
+        picker.get_by_role("button", name=label).click()
+        expect(picker).to_be_hidden()
+    expect(page.locator("#editor-android-apps")).to_contain_text("Second App")
+    for key, value in dict(title="Demo login", username="fixture", password="autofill-test",
+                           url="https://example.com").items():
+        page.locator(f"#editor [name={key}]").fill(value)
+    page.locator("#editor-add-totp").click()
+    expect(page.locator("#editor-scan-totp")).to_be_visible()
+    page.locator("#editor [name=totp]").fill("otpauth://totp/Fixture?secret=JBSWY3DPEHPK3PXP&digits=8&period=60")
+    page.get_by_role("button", name="Save account").click()
+    expect(page.locator("#editor")).to_be_hidden()
+    page.locator("#security").click()
+    page.locator("#fill-settings").click()
+    expect(page.locator("#chrome-autofill")).to_be_checked()
+    page.locator("#open-autofill-domains").click()
+    domain = page.locator("#autofill-domain-list").get_by_role("switch", name="example.com")
+    expect(domain).to_be_checked()
+    assert page.evaluate("window.requestedHosts") == ["example.com"]
+    domain.uncheck()
+    expect(domain).to_be_enabled()
+    page.locator("#autofill-domains [data-close]").click()
+    page.locator("#open-autofill-domains").click()
+    expect(domain).not_to_be_checked()
+    page.locator("#autofill-domains [data-close]").click()
+    page.locator("#autofill-settings [data-close]").click()
+    page.locator("#authenticator-switch").uncheck()
+    page.locator("#security-settings [data-close]").first.click()
+    page.locator("#records .record-open").click()
+    expect(page.locator("#password-view-fields .totp-field")).to_have_count(0)
+    page.locator("#note-edit").click()
+    expect(page.locator("#editor-add-totp")).to_be_hidden()
+    expect(page.locator("#editor [name=totp]")).to_be_hidden()
+    page.get_by_role("button", name="Save account").click()
+    expect(page.locator("#editor")).to_be_hidden()
+    page.locator("#note-back").click()
+    page.locator("#security").click()
+    page.locator("#authenticator-switch").check()
+    page.locator("#totp-verification").uncheck()
+    page.locator("#security-settings [data-close]").first.click()
+    page.locator("#records .record-open").click()
+    page.locator(".totp-field").get_by_role("button", name="Show", exact=True).click()
+    expect(page.locator(".totp-value")).to_have_text(re.compile(r"^\d{8}$"))
+    expect(page.locator("#password-view-fields .totp-countdown")).to_contain_text("s remaining")
+    page.locator("#note-back").click()
+    record_id = page.locator("#records .record-open").get_attribute("data-record-id")
+    page.evaluate("id => sessionStorage.setItem('pending', JSON.stringify([{recordId:id, pkg:'app.third', signature:'third-signature', token:'pending.test'}]))", record_id)
+    for target, matches in [
+        ({"pkg": "app.third", "signature": "third-signature", "host": ""}, True),
+        ({"pkg": "app.example", "signature": "unrelated", "host": ""}, False),
+        ({"pkg": "com.android.chrome", "host": "example.com.unrelated.test"}, False),
+        ({"pkg": "app.example", "signature": "fixture-signature", "host": ""}, True),
+        ({"pkg": "app.second", "signature": "second-signature", "host": ""}, True),
+        ({"pkg": "com.microsoft.emmx", "host": "example.com"}, True),
+    ]:
+        page.evaluate("target => sessionStorage.setItem('target', JSON.stringify(target))", target)
+        page.reload()
+        expect(page.locator("#fill-picker")).to_be_hidden()
+        open_vault(page)
+        expect(page.locator("#fill-picker")).to_be_visible()
+        choice = page.locator("#fill-choices button")
+        expect(choice).to_have_count(1 if matches else 0)
+        assert page.evaluate("window.filled === undefined")
+        if matches:
+            choice.click()
+            expect(page.locator("body")).to_have_attribute("data-delivered", "yes")
+            filled = page.evaluate("window.filled")
+            assert filled["password"] == "autofill-test" and filled["username"] == "fixture"
+            assert len(filled["otp"]) == 8 and filled["otp"].isdigit()
+    # Apply a password update and a native-created passkey through the same pending queue.
+    changes = [
+        {"recordId": record_id, "token": "pending.update", "username": "fixture",
+         "password": "updated-fixture", "browser": True},
+        {"recordId": "a" * 32, "token": "passkey.fixture", "account": {
+            "type": "password", "title": "Fixture passkey", "username": "fixture-user",
+            "url": "https://example.org", "siteKey": {"rp": "amazon.com", "id": "fixture-id",
+                "scalar": "fixture-only", "createdAt": 1704067200000}}},
+    ]
+    page.evaluate("""changes => {
+        sessionStorage.setItem('pending', JSON.stringify(changes));
+        sessionStorage.setItem('target', JSON.stringify({pkg:'app.third', signature:'third-signature'}));
+    }""", changes)
+    page.reload()
+    open_vault(page)
+    page.locator("#fill-choices button").click()
+    expect(page.locator("body")).to_have_attribute("data-delivered", "yes")
+    assert page.evaluate("window.filled.password") == "updated-fixture"
+    page.evaluate("sessionStorage.removeItem('target')")
+    page.reload()
+    open_vault(page)
+    expect(page.locator("#records .record-open").filter(has_text="Demo login")).to_have_count(1)
+    page.locator('[data-tab="browse"]').click()
+    page.get_by_role("button", name="Passkeys", exact=True).click()
+    page.locator("#records .record-open").click()
+    expect(page.locator("#note-view-title")).to_have_text("amazon.com")
+    fields = page.locator("#password-view-fields")
+    expect(fields).to_contain_text("2024")
+    expect(fields).to_contain_text("fixture-user")
+    expect(fields.get_by_role("link")).to_have_attribute("href", "https://amazon.com/")
+    page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
+    expect(page.locator("#note-view")).to_be_hidden()
+    expect(page.locator("#records .record-open").filter(has_text="Fixture passkey")).to_be_visible()
+    page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
+    expect(page.locator("#browse-panel")).to_be_visible()
+    page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
+    expect(page.locator('[data-tab="home"]')).to_have_attribute("aria-current", "page")
+    context.close()
+    print("Android autofill bridge: credential and verification-code delivery to the bound app or browser origin passed")
+
+
+with ExitStack() as stack:
+    local_url = stack.enter_context(serve(ROOT / "dist"))
+    sync_url = stack.enter_context(serve(ROOT / "dist-emulator", emuls=True))
+    runner = stack.enter_context(sync_playwright())
+    browser = runner.chromium.launch(executable_path=os.getenv("HIRZ_CHROMIUM"))
+    local_test(browser, local_url)
+    workspace_test(browser, local_url)
+    android_autofill_test(browser, local_url)
+    totp_test(browser, local_url)
+    language_test(browser, local_url)
+    passkey_test(browser, local_url)
+    device_backup_test(browser, local_url)
+    update_test(browser)
+    cloud_test(browser, sync_url)
+    browser.close()

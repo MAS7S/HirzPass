@@ -1,0 +1,16 @@
+[package]
+name = "vault-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+vault-core = { path = "../vault-core" }
+wasm-bindgen.workspace = true
+zeroize.workspace = true

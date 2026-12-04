@@ -1,0 +1,223 @@
+rules_version = '2';
+
+// /invitations/{email}: Verified email allowlist with active (bool), updatedAt (timestamp), and optional firstAccessAt (timestamp).
+// /approvedUsers/{uid}: legacy approvals with active (bool).
+// /users/{uid}/vault/header: one header per approved owner, with immutable identity.
+// Password changes replace the wrapper. Deleting and repairing markers freeze record writes.
+// version (int 1), vaultId (32 lowercase hex characters), salt (16 bytes),
+// nonce (24 bytes), ciphertext (48 bytes), createdAt (server timestamp).
+//
+// /users/{uid}/vault/header/records/{recordId}: recordId is 32 lowercase hex characters.
+// version (int 1), revision (positive uint32), nonce (24 bytes),
+// ciphertext (17–32,785 bytes), createdAt and updatedAt (server timestamps).
+// Revisions advance by one. Deletions are authenticated encrypted records.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function verifiedAccount() {
+      return isAuthenticated()
+        && request.auth.token.firebase.sign_in_provider in ['google.com', 'password']
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function verifiedEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isAccessAdmin() {
+      return verifiedAccount() && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && get(/databases/$(database)/documents/accessAdmin/owner).data.uid == request.auth.uid;
+    }
+
+    function invitationPath(email) {
+      return /databases/$(database)/documents/invitations/$(email);
+    }
+
+    function hasInvitation(uid) {
+      return exists(invitationPath(verifiedEmail()))
+        ? get(invitationPath(verifiedEmail())).data.active == true
+        : get(/databases/$(database)/documents/approvedUsers/$(uid)).data.active == true;
+    }
+
+    function isApprovedOwner(uid) {
+      return isOwner(uid) && verifiedAccount()
+        && (isAccessAdmin() || hasInvitation(uid));
+    }
+
+    function validInvitation(email, data) {
+      return email.size() <= 254 && email.matches('^[a-z0-9._+%~-]+@[a-z0-9.-]+[.][a-z]{2,}$')
+        && data.keys().hasAll(['active', 'updatedAt'])
+        && data.keys().hasOnly(['active', 'updatedAt', 'firstAccessAt'])
+        && data.active is bool && data.updatedAt is timestamp
+        && (!('firstAccessAt' in data) || data.firstAccessAt is timestamp);
+    }
+
+    match /accessAdmin/owner {
+      allow get: if isAccessAdmin();
+    }
+
+    match /invitations/{email} {
+      allow get: if isAccessAdmin() || (verifiedAccount() && verifiedEmail() == email);
+      allow list: if isAccessAdmin();
+      allow create: if isAccessAdmin() && validInvitation(email, request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && !('firstAccessAt' in request.resource.data);
+      allow update: if validInvitation(email, request.resource.data) && (
+        (isAccessAdmin() && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'updatedAt']))
+        || (verifiedAccount() && verifiedEmail() == email && resource.data.active == true
+          && !('firstAccessAt' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstAccessAt'])
+          && request.resource.data.firstAccessAt == request.time)
+      );
+    }
+
+    match /approvedUsers/{uid} {
+      allow get: if isAccessAdmin() || (isOwner(uid) && verifiedAccount());
+      allow list: if isAccessAdmin();
+      allow update: if isAccessAdmin() && request.resource.data.keys().hasOnly(['active'])
+        && request.resource.data.active is bool;
+    }
+
+    function isOpaqueId(id) {
+      return id is string && id.matches('^[0-9a-f]{32}$');
+    }
+
+    function validHeader(data) {
+      let fields = ['version', 'vaultId', 'salt', 'nonce', 'ciphertext', 'createdAt'];
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields.concat(['nameEnvelope']))
+        && data.version is int && data.version == 1
+        && isOpaqueId(data.vaultId)
+        && data.salt is bytes && data.salt.size() == 16
+        && data.nonce is bytes && data.nonce.size() == 24
+        && data.ciphertext is bytes && data.ciphertext.size() == 48
+        && data.createdAt is timestamp
+        && (!('nameEnvelope' in data) || validNameEnvelope(data.nameEnvelope));
+    }
+
+    function validNameEnvelope(data) {
+      return data is map && data.keys().hasOnly(['revision', 'nonce', 'ciphertext'])
+        && data.revision is int && data.revision >= 1 && data.revision <= 4294967295
+        && data.nonce is bytes && data.nonce.size() == 24
+        && data.ciphertext is bytes && data.ciphertext.size() >= 17 && data.ciphertext.size() <= 512;
+    }
+
+    function updatesName(old, next) {
+      let prior = old.get('nameEnvelope', {'revision': 0, 'nonce': null});
+      return hasReadableHeader(old) && next.diff(old).affectedKeys().hasOnly(['nameEnvelope'])
+        && validNameEnvelope(next.nameEnvelope)
+        && next.nameEnvelope.revision == prior.revision + 1
+        && next.nameEnvelope.nonce != prior.nonce;
+    }
+
+    function readableHeaderBytes(value, size, textPattern) {
+      return (value is bytes && value.size() == size)
+        || (value is string && value.matches(textPattern));
+    }
+
+    // Readable legacy Base64 text is protected like the current bytes format.
+    function hasReadableHeader(data) {
+      return data.get('version', 0) == 1 && isOpaqueId(data.get('vaultId', ''))
+        && readableHeaderBytes(data.get('salt', null), 16, '^[A-Za-z0-9_+/-]{22}(==)?$')
+        && readableHeaderBytes(data.get('nonce', null), 24, '^[A-Za-z0-9_+/-]{32}$')
+        && readableHeaderBytes(data.get('ciphertext', null), 48, '^[A-Za-z0-9_+/-]{64}$');
+    }
+
+    function repairsHeader(old, next) {
+      return old.get('deleting', false) == false && !hasReadableHeader(old) && (
+        (!('repairing' in old)
+          && next.get('repairing', false) == true
+          && next.diff(old).affectedKeys().hasOnly(['repairing']))
+        || (old.get('repairing', false) == true
+          && validHeader(next) && next.createdAt == request.time)
+      );
+    }
+
+    function validRecord(data) {
+      let fields = ['version', 'revision', 'nonce', 'ciphertext', 'createdAt', 'updatedAt'];
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields)
+        && data.version is int && data.version == 1
+        && data.revision is int && data.revision >= 1 && data.revision <= 4294967295
+        && data.nonce is bytes && data.nonce.size() == 24
+        && data.ciphertext is bytes && data.ciphertext.size() >= 17
+        && data.ciphertext.size() <= 32785
+        && data.createdAt is timestamp && data.updatedAt is timestamp
+        && data.createdAt <= data.updatedAt && data.updatedAt == request.time;
+    }
+
+    function vaultPath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/vault/header;
+    }
+
+    function deletedVaultPath(uid, vaultId) {
+      return /databases/$(database)/documents/users/$(uid)/deletedVaults/$(vaultId);
+    }
+
+    match /users/{uid}/deletedVaults/{vaultId} {
+      allow get: if isApprovedOwner(uid);
+      allow create: if isApprovedOwner(uid) && isOpaqueId(vaultId)
+        && request.resource.data.keys().hasOnly(['deletedAt'])
+        && request.resource.data.deletedAt == request.time
+        && get(vaultPath(uid)).data.vaultId == vaultId
+        && get(vaultPath(uid)).data.get('deleting', false) == true
+        && !existsAfter(vaultPath(uid));
+    }
+
+    // Inspect the resulting parent once per record write, including in a batch
+    // that creates the vault and its first record together.
+    function writableVaultAfter(uid) {
+      let vault = getAfter(vaultPath(uid));
+      return vault != null && vault.data.get('deleting', false) == false
+        && vault.data.get('repairing', false) == false;
+    }
+
+    match /users/{uid}/vault/header {
+      allow get: if isApprovedOwner(uid);
+      allow create: if isApprovedOwner(uid) && validHeader(request.resource.data)
+        && !existsAfter(deletedVaultPath(uid, request.resource.data.vaultId))
+        && request.resource.data.createdAt == request.time;
+      allow update: if isApprovedOwner(uid) && !('deleting' in resource.data)
+        && !('repairing' in resource.data) && (
+        (request.resource.data.get('deleting', false) == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting']))
+        || updatesName(resource.data, request.resource.data)
+        || (validHeader(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['salt', 'nonce', 'ciphertext'])
+          && request.resource.data.salt != resource.data.salt
+          && request.resource.data.nonce != resource.data.nonce)
+      );
+      allow update: if isApprovedOwner(uid) && repairsHeader(resource.data, request.resource.data)
+        && (request.resource.data.get('repairing', false) == true
+          || !existsAfter(deletedVaultPath(uid, request.resource.data.vaultId)));
+      allow delete: if isApprovedOwner(uid) && resource.data.get('deleting', false) == true
+        && resource.data.get('repairing', false) == false;
+
+      match /records/{recordId} {
+        allow read: if isApprovedOwner(uid) && exists(vaultPath(uid));
+        allow delete: if isApprovedOwner(uid) && recordsCanBeRemoved(uid);
+        allow create: if isApprovedOwner(uid) && isOpaqueId(recordId) && writableVaultAfter(uid)
+          && validRecord(request.resource.data) && request.resource.data.revision == 1
+          && request.resource.data.createdAt == request.time;
+        allow update: if isApprovedOwner(uid) && isOpaqueId(recordId) && writableVaultAfter(uid)
+          && validRecord(request.resource.data)
+          && request.resource.data.revision == resource.data.revision + 1
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.nonce != resource.data.nonce;
+      }
+    }
+
+    function recordsCanBeRemoved(uid) {
+      let header = get(vaultPath(uid)).data;
+      return header.get('deleting', false) == true
+        || (header.get('repairing', false) == true && !hasReadableHeader(header));
+    }
+  }
+}

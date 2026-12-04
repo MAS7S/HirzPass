@@ -1,0 +1,304 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { VaultUiError } from '../errors.js';
+import { initializeApp } from 'firebase/app';
+import {
+  browserLocalPersistence, browserPopupRedirectResolver, connectAuthEmulator, createUserWithEmailAndPassword, deleteUser, GoogleAuthProvider,
+  indexedDBLocalPersistence, initializeAuth, onAuthStateChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword,
+  signInWithCredential, signInWithPopup, signOut,
+} from 'firebase/auth';
+import {
+  Bytes, Timestamp, collection, connectFirestoreEmulator, doc, documentId, getDocFromServer,
+  getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, where,
+} from 'firebase/firestore';
+import { sameEnvelope, sameHeader } from '../storage/vault-store.js';
+
+const nativeGoogle = registerPlugin('HirzGoogle');
+
+function parseBytes(value, errorKey, min, max = min) {
+  if (typeof value === 'string' && /^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) {
+    const base64 = value.replaceAll('-', '+').replaceAll('_', '/').replace(/=+$/, '');
+    try {
+      value = Bytes.fromBase64String(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
+    } catch {
+      throw new VaultUiError(errorKey);
+    }
+  }
+  if (!(value instanceof Bytes)) throw new VaultUiError(errorKey);
+  const size = value.toUint8Array().length;
+  if (size < min || size > max) throw new VaultUiError(errorKey);
+  return value;
+}
+
+const pack = (value, min, max) => parseBytes(value, 'error.localSyncFormat', min, max);
+const unpack = (value, min, max) => parseBytes(value, 'error.cloudSyncFormat', min, max)
+  .toBase64().replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+
+function packHeader(header) {
+  if (header?.version !== 1 || !/^[0-9a-f]{32}$/.test(header.vaultId)) {
+    throw new VaultUiError('error.localSyncFormat');
+  }
+  return {
+    salt: pack(header.salt, 16), nonce: pack(header.nonce, 24), ciphertext: pack(header.ciphertext, 48),
+  };
+}
+
+function readHeader(snapshot) {
+  if (!snapshot.exists()) return null;
+  const { version, vaultId, salt, nonce, ciphertext } = snapshot.data();
+  if (version !== 1 || !/^[0-9a-f]{32}$/.test(vaultId)) throw new VaultUiError('error.cloudSyncFormat');
+  return { version, vaultId, salt: unpack(salt, 16), nonce: unpack(nonce, 24), ciphertext: unpack(ciphertext, 48) };
+}
+function frame(snapshot) {
+  if (!snapshot.exists()) return null;
+  const { version, revision, nonce, ciphertext, updatedAt } = snapshot.data();
+  return {
+    id: snapshot.id, envelope: { version, revision, nonce: unpack(nonce, 24), ciphertext: unpack(ciphertext, 17, 32785) },
+    updatedAt: { seconds: updatedAt.seconds, nanoseconds: updatedAt.nanoseconds },
+  };
+}
+
+function readName(data) {
+  if (!data) return undefined;
+  return {
+    version: 1, revision: data.revision, nonce: unpack(data.nonce, 24), ciphertext: unpack(data.ciphertext, 17, 512),
+  };
+}
+
+function packName({ revision, nonce, ciphertext }) {
+  return { revision, nonce: pack(nonce, 24), ciphertext: pack(ciphertext, 17, 512) };
+}
+
+export function firebaseConnection(options, emulators) {
+  const app = initializeApp(options);
+  const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+  const db = getFirestore(app);
+  if (emulators) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(db, '127.0.0.1', 8187);
+  }
+  const headerRef = uid => doc(db, 'users', uid, 'vault', 'header');
+  const deletedRef = (uid, vaultId) => doc(db, 'users', uid, 'deletedVaults', vaultId);
+  async function getVault(uid) {
+    const snapshot = await getDocFromServer(headerRef(uid));
+    const data = snapshot.data();
+    if (data?.deleting) throw new VaultUiError('error.vaultDeleting');
+    return { header: readHeader(snapshot), nameEnvelope: readName(data?.nameEnvelope) };
+  }
+  async function clearVaultRecords(ref, canRemove) {
+    // Keep rule lookups and transaction sizes bounded for large vaults.
+    while (true) {
+      const page = await getDocsFromServer(query(collection(ref, 'records'), limit(8)));
+      if (page.empty) return;
+      const removed = await runTransaction(db, async tx => {
+        const snapshot = await tx.get(ref);
+        if (!canRemove(snapshot)) return false;
+        for (const record of page.docs) tx.delete(record.ref);
+        return true;
+      });
+      if (!removed) return;
+    }
+  }
+
+  return {
+    identity: user => `${options.projectId}:${user.uid}`,
+    currentUser: () => auth.currentUser,
+    observe: callback => onAuthStateChanged(auth, callback),
+    observeVault: (uid, changed) => onSnapshot(headerRef(uid), { includeMetadataChanges: true }, snapshot => {
+      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed();
+    }, () => {
+      // Access checks and foreground sync also reconcile the server header.
+    }),
+    signIn: async () => {
+      if (Capacitor.getPlatform() === 'android') {
+        const { idToken } = await nativeGoogle.signIn();
+        return signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      }
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      return signInWithPopup(auth, provider, browserPopupRedirectResolver);
+    },
+    signInWithGoogleToken: idToken => signInWithCredential(auth, GoogleAuthProvider.credential(idToken)),
+    signInWithPassword: (email, password) => signInWithEmailAndPassword(auth, email, password),
+    register: (email, password) => createUserWithEmailAndPassword(auth, email, password),
+    verifyEmail: user => sendEmailVerification(user),
+    resetPassword: email => sendPasswordResetEmail(auth, email),
+    access: async user => {
+      const claims = await user.getIdTokenResult(true);
+      if (!['google.com', 'password'].includes(claims.signInProvider) || !user.emailVerified || !user.email) {
+        return { approved: false, admin: false };
+      }
+      const admin = await getDocFromServer(doc(db, 'accessAdmin', 'owner')).then(() => true, error => {
+        if (error.code !== 'permission-denied') throw error;
+        return false;
+      });
+      if (admin) return { approved: true, admin };
+      const email = user.email.toLowerCase();
+      const invitation = await getDocFromServer(doc(db, 'invitations', email));
+      if (invitation.exists()) {
+        if (invitation.data().active !== true) return { approved: false, admin };
+        if (invitation.data().firstAccessAt) return { approved: true, admin };
+        const approved = await runTransaction(db, async transaction => {
+          const current = await transaction.get(invitation.ref);
+          if (current.data()?.active !== true) return false;
+          if (!current.data().firstAccessAt) transaction.update(invitation.ref, { firstAccessAt: serverTimestamp() });
+          return true;
+        });
+        return { approved, admin };
+      }
+      const legacy = await getDocFromServer(doc(db, 'approvedUsers', user.uid));
+      return { approved: legacy.data()?.active === true, admin };
+    },
+    listAccess: async () => {
+      const result = await Promise.all(['invitations', 'approvedUsers'].map(async name => {
+        const snapshot = await getDocsFromServer(collection(db, name));
+        return snapshot.docs.map(row => ({
+          id: row.id, active: row.data().active === true, legacy: name === 'approvedUsers',
+          firstAccess: row.data().firstAccessAt?.toDate(),
+        }));
+      }));
+      return result.flat().sort((a, b) => Number(b.active) - Number(a.active) || a.id.localeCompare(b.id));
+    },
+    setAccess: (id, active, legacy = false) => setDoc(doc(db, legacy ? 'approvedUsers' : 'invitations', id),
+      legacy ? { active } : { active, updatedAt: serverTimestamp() }, { merge: true }),
+    signOut: () => signOut(auth),
+    deleteAccount: account => {
+      if (auth.currentUser?.uid !== account.uid) throw new VaultUiError('access.required');
+      return deleteUser(auth.currentUser);
+    },
+    getVault,
+    getHeader: async uid => (await getVault(uid)).header,
+    isVaultDeleted: async (uid, vaultId) => (await getDocFromServer(deletedRef(uid, vaultId))).exists(),
+    publishVaultName: (uid, header, expectedRevision, envelope) => runTransaction(db, async tx => {
+      const ref = headerRef(uid);
+      const snapshot = await tx.get(ref);
+      if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
+      if (!sameHeader(readHeader(snapshot), header)) throw new VaultUiError('error.cloudMismatch');
+      if ((snapshot.data().nameEnvelope?.revision ?? 0) !== expectedRevision) return false;
+      tx.update(ref, { nameEnvelope: packName(envelope) });
+      return true;
+    }),
+
+    rotateHeader: (uid, previous, next) => runTransaction(db, async transaction => {
+      const ref = headerRef(uid);
+      const snapshot = await transaction.get(ref);
+      if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
+      if (sameHeader(readHeader(snapshot), next)) return;
+      if (!sameHeader(readHeader(snapshot), previous)) throw new VaultUiError('error.cloudMismatch');
+      transaction.update(ref, packHeader(next));
+    }),
+
+    removeVault: async (uid, header, permanent = false) => {
+      const ref = headerRef(uid);
+      const marked = await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists()) return false;
+        if (!sameHeader(readHeader(snapshot), header)) throw new VaultUiError('error.cloudMismatch');
+        if (!snapshot.data().deleting) transaction.update(ref, { deleting: true });
+        return true;
+      });
+      if (!marked) return;
+      await clearVaultRecords(ref, snapshot => {
+        if (!snapshot.exists()) return false;
+        if (!snapshot.data().deleting || !sameHeader(readHeader(snapshot), header)) {
+          throw new VaultUiError('error.cloudMismatch');
+        }
+        return true;
+      });
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists()) return;
+        if (!snapshot.data().deleting || !sameHeader(readHeader(snapshot), header)) {
+          throw new VaultUiError('error.cloudMismatch');
+        }
+        if (permanent) transaction.set(deletedRef(uid, header.vaultId), { deletedAt: serverTimestamp() });
+        transaction.delete(ref);
+      });
+    },
+
+    attach: (uid, candidate, nameEnvelope) => runTransaction(db, async tx => {
+      const wrapped = packHeader(candidate);
+      const ref = headerRef(uid);
+      const snapshot = await tx.get(ref);
+      if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
+      const header = readHeader(snapshot);
+      if (header) return sameHeader(header, candidate);
+      if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
+      tx.set(ref, {
+        version: candidate.version, vaultId: candidate.vaultId, ...wrapped, createdAt: serverTimestamp(),
+        ...(nameEnvelope && { nameEnvelope: packName(nameEnvelope) }),
+      });
+      return true;
+    }),
+
+    replaceBrokenVault: async (uid, candidate, isCurrent, nameEnvelope) => {
+      const wrapped = packHeader(candidate);
+      const ref = headerRef(uid);
+      const repairing = await runTransaction(db, async tx => {
+        const snapshot = await tx.get(ref);
+        if (!isCurrent()) throw new VaultUiError('error.locked');
+        if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
+        try {
+          const existing = readHeader(snapshot);
+          if (!sameHeader(existing, candidate)) throw new VaultUiError('error.cloudRepairChanged');
+          return false;
+        } catch (error) {
+          if (!(error instanceof VaultUiError) || error.key !== 'error.cloudSyncFormat') throw error;
+          if (snapshot.data().repairing !== true) tx.update(ref, { repairing: true });
+          return true;
+        }
+      });
+      if (!repairing) return true;
+      await clearVaultRecords(ref, snapshot => {
+        if (!isCurrent()) throw new VaultUiError('error.locked');
+        return snapshot.data()?.repairing === true;
+      });
+      await runTransaction(db, async tx => {
+        const snapshot = await tx.get(ref);
+        if (!isCurrent()) throw new VaultUiError('error.locked');
+        if (snapshot.data()?.repairing !== true) {
+          if (sameHeader(readHeader(snapshot), candidate)) return;
+          throw new VaultUiError('error.cloudRepairChanged');
+        }
+        if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
+        tx.set(ref, {
+          version: candidate.version, vaultId: candidate.vaultId, ...wrapped, createdAt: serverTimestamp(),
+          ...(nameEnvelope && { nameEnvelope: packName(nameEnvelope) }),
+        });
+      });
+      return true;
+    },
+
+    write: (uid, header, op) => runTransaction(db, async tx => {
+      const parent = headerRef(uid);
+      const ref = doc(parent, 'records', op.id);
+      if (!sameHeader(readHeader(await tx.get(parent)), header)) throw new VaultUiError('error.cloudMismatch');
+      const remote = frame(await tx.get(ref));
+      if (sameEnvelope(remote?.envelope, op.envelope)) return remote;
+      if (remote ? !sameEnvelope(remote.envelope, op.parent) : op.parent) {
+        if (!remote) throw new VaultUiError('error.parentMissing');
+        return remote;
+      }
+      const { version, revision, nonce, ciphertext } = op.envelope;
+      const fields = {
+        version, revision, nonce: pack(nonce, 24), ciphertext: pack(ciphertext, 17, 32785), updatedAt: serverTimestamp(),
+      };
+      if (remote) tx.update(ref, fields);
+      else tx.set(ref, { ...fields, createdAt: serverTimestamp() });
+      return { id: op.id, envelope: op.envelope, updatedAt: null };
+    }),
+
+    async *pull(uid, cursor) {
+      const ref = collection(headerRef(uid), 'records');
+      const constraints = [orderBy('updatedAt'), orderBy(documentId()), limit(100)];
+      if (cursor) constraints.push(where('updatedAt', '>=', new Timestamp(cursor.seconds, cursor.nanoseconds)));
+      let last;
+      while (true) {
+        const page = await getDocsFromServer(query(ref, ...constraints, ...(last ? [startAfter(last)] : [])));
+        if (page.empty) return;
+        yield page.docs.map(frame);
+        if (page.size < 100) return;
+        last = page.docs.at(-1);
+      }
+    },
+  };
+}

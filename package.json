@@ -1,0 +1,32 @@
+{
+  "name": "hirz-password-vault",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:wasm": "node --test --test-isolation=none tests/wasm-smoke.mjs tests/auth-security.test.mjs",
+    "test:firestore": "firebase emulators:exec --only firestore --project demo-password-vault 'node --test tests/firestore.rules.test.mjs'",
+    "build": "node scripts/build-web.mjs",
+    "build:emulator": "node scripts/build-web.mjs --emulators",
+    "test:e2e": "firebase emulators:exec --only auth,firestore --project demo-password-vault \"python3 tests/pwa-e2e.py\"",
+    "dev": "python3 scripts/serve-web.py",
+    "test:totp": "node --test tests/totp.test.mjs"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
+    "@firebase/rules-unit-testing": "6.0.0",
+    "@tauri-apps/cli": "2.13.0",
+    "esbuild": "0.27.3",
+    "firebase": "13.4.0",
+    "firebase-tools": "15.38.1"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "@capgo/capacitor-native-biometric": "^8.9.3",
+    "@tauri-apps/api": "2.13.0",
+    "jsqr": "1.4.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7"
+  }
+}

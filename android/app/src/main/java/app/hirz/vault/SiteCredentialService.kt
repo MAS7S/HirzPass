@@ -1,0 +1,79 @@
+package app.hirz.vault
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.CancellationSignal
+import android.os.OutcomeReceiver
+import androidx.annotation.RequiresApi
+import androidx.credentials.exceptions.*
+import androidx.credentials.provider.*
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
+internal fun JSONObject.permits(list: String, id: String): Boolean {
+    val entries = optJSONArray(list) ?: return true
+    return entries.length() == 0 || entries.objects().any { it.optString("type") == "public-key" && it.optString("id") == id }
+}
+
+@RequiresApi(34)
+class SiteCredentialService : CredentialProviderService() {
+    private val requestIds = java.util.concurrent.atomic.AtomicInteger()
+    private fun launch(profile: String, rp: String, record: String = "", password: Boolean = false): PendingIntent {
+        val intent = Intent(this, SiteCredentialAuth::class.java).setAction(UUID.randomUUID().toString())
+            .putExtra("profile", profile).putExtra("host", rp).putExtra("record", record).putExtra("password", password)
+        return PendingIntent.getActivity(this, requestIds.incrementAndGet(), intent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    override fun onBeginGetCredentialRequest(request: BeginGetCredentialRequest, cancellationSignal: CancellationSignal,
+        callback: OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException>) {
+        try {
+            val vault = NativeVault(this)
+            val profile = vault.profile
+            val entries = mutableListOf<CredentialEntry>()
+            if (profile != null) for (option in request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()) {
+                val options = JSONObject(option.requestJson)
+                val rp = options.getString("rpId")
+                for (row in vault.index().objects()) {
+                    if (cancellationSignal.isCanceled) return
+                    val key = row.optJSONObject("siteKey") ?: continue
+                    if (key.getString("rp") == rp && options.permits("allowCredentials", key.getString("id"))) {
+                        entries.add(PublicKeyCredentialEntry(this, row.getString("title"),
+                            launch(profile, rp, row.getString("id")), option))
+                    }
+                }
+            }
+            val caller = request.callingAppInfo
+            if (profile != null && caller != null) for (option in request.beginGetCredentialOptions.filterIsInstance<BeginGetPasswordOption>()) {
+                for (row in vault.index().objects()) {
+                    if (cancellationSignal.isCanceled) return
+                    val name = row.optString("login")
+                    if (name.isBlank() || option.allowedUserIds.isNotEmpty() && name !in option.allowedUserIds) continue
+                    // An unavailable password origin must not discard public-key entries
+                    // already collected for the same combined Credential Manager request.
+                    if (!runCatching { passwordMatches(caller, row) }.getOrDefault(false)) continue
+                    entries.add(PasswordCredentialEntry(this, name, launch(profile, caller.packageName, row.getString("id"), true), option))
+                }
+            }
+            callback.onResult(BeginGetCredentialResponse(entries))
+        } catch (e: Exception) { callback.onError(GetCredentialUnknownException("Credential index unavailable")) }
+    }
+
+    override fun onBeginCreateCredentialRequest(request: BeginCreateCredentialRequest, cancellationSignal: CancellationSignal,
+        callback: OutcomeReceiver<BeginCreateCredentialResponse, CreateCredentialException>) {
+        try {
+            val profile = NativeVault(this).profile
+            val entries = if (profile != null && request is BeginCreatePublicKeyCredentialRequest) {
+                val options = JSONObject(request.requestJson)
+                if (options.getJSONArray("pubKeyCredParams").objects().any { it.optString("type") == "public-key" && it.optInt("alg") == -7 }) {
+                    listOf(CreateEntry(getString(R.string.app_name), launch(profile, options.getJSONObject("rp").getString("id"))))
+                } else emptyList()
+            } else emptyList()
+            callback.onResult(BeginCreateCredentialResponse(entries))
+        } catch (e: Exception) { callback.onError(CreateCredentialUnknownException("Invalid creation request")) }
+    }
+
+    override fun onClearCredentialStateRequest(request: ProviderClearCredentialStateRequest, cancellationSignal: CancellationSignal,
+        callback: OutcomeReceiver<Void?, ClearCredentialException>) = callback.onResult(null)
+}

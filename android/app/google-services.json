@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "857411635674",
+    "project_id": "hirz-bd58e",
+    "storage_bucket": "hirz-bd58e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:857411635674:android:90dcce47dec92af7fd58e3",
+        "android_client_info": {
+          "package_name": "app.hirz.vault"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "857411635674-b29c098k0rt8vrkjgqus4v482ne7qre5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "app.hirz.vault",
+            "certificate_hash": "20e13252001e8f99f4731f965af6c8877d452fc8"
+          }
+        },
+        {
+          "client_id": "857411635674-j3mfn2jaure6dl0b0b1om55pmhd8a5mg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "app.hirz.vault",
+            "certificate_hash": "57c65c426e1cfebb36d37669bada787824462625"
+          }
+        },
+        {
+          "client_id": "857411635674-pbmj8292dletbb01mcd9f8v24cut09tg.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDS5Dx2qtbqTf5wyT_X-BBQzLhAmMSIAno"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "857411635674-pbmj8292dletbb01mcd9f8v24cut09tg.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

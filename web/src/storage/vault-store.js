@@ -1,0 +1,203 @@
+import { isTauri, runDesktopTransaction } from './desktop-store.js';
+import { VaultUiError } from '../errors.js';
+const RANGE = profile => IDBKeyRange.bound([profile], [profile, []]);
+
+function request(result) {
+  if (!(result instanceof IDBRequest)) return Promise.resolve(result);
+  return new Promise((resolve, reject) => {
+    result.onsuccess = () => resolve(result.result);
+    result.onerror = () => reject(result.error);
+  });
+}
+
+export const sameEnvelope = (a, b) => Boolean(a && b && a.version === b.version &&
+  a.revision === b.revision && a.nonce === b.nonce && a.ciphertext === b.ciphertext);
+
+export const sameHeader = (a, b) => Boolean(a && b && ['version', 'vaultId', 'salt', 'nonce', 'ciphertext']
+  .every(key => a[key] === b[key]));
+
+export async function openVaultStore() {
+  if (isTauri()) return new VaultStore(null);
+  const opening = indexedDB.open('password-vault', 1);
+  opening.onupgradeneeded = () => {
+    const db = opening.result;
+    db.createObjectStore('vaults', { keyPath: 'id' });
+    db.createObjectStore('records', { keyPath: ['profile', 'id'] });
+    db.createObjectStore('outbox', { keyPath: ['profile', 'id', 'revision'] });
+  };
+  const db = await request(opening);
+  db.onversionchange = () => db.close();
+  return new VaultStore(db);
+}
+
+class VaultStore {
+  constructor(db) {
+    this.db = db;
+  }
+
+  async run(names, mode, op) {
+    if (!this.db) return runDesktopTransaction(names, mode, op);
+    const tx = this.db.transaction(names, mode);
+    const finished = new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error ?? new VaultUiError('error.storageCanceled'));
+    });
+    try {
+      const result = await op(...names.map(name => tx.objectStore(name)));
+      await finished;
+      return result;
+    } catch (error) {
+      try { tx.abort(); } catch { /* Already complete. */ }
+      await finished.catch(() => {});
+      throw error;
+    }
+  }
+
+  profiles() {
+    return this.run(['vaults'], 'readonly', store => request(store.getAll()));
+  }
+
+  install(profile, initial = []) {
+    return this.run(['vaults', 'records', 'outbox'], 'readwrite', async (vaults, records, outbox) => {
+      await request(vaults.add(profile));
+      for (const row of initial) {
+        await request(records.add({ profile: profile.id, ...row }));
+        if (!row.synced) await request(outbox.add({
+          profile: profile.id, id: row.id, revision: row.envelope.revision, envelope: row.envelope, parent: null,
+        }));
+      }
+    });
+  }
+
+  installCloud(profile, initial) {
+    return this.run(['vaults', 'records'], 'readwrite', async (vaults, records) => {
+      const existing = (await request(vaults.getAll())).find(item =>
+        item.cloud === profile.cloud && item.header.vaultId === profile.header.vaultId);
+      if (existing) {
+        if (!sameHeader(existing.header, profile.header)) throw new VaultUiError('error.cloudMismatch');
+        return existing;
+      }
+      await request(vaults.add(profile));
+      for (const row of initial) await request(records.add({ ...row, profile: profile.id }));
+      return profile;
+    });
+  }
+
+  append(profile, initial) {
+    return this.run(['vaults', 'records', 'outbox'], 'readwrite', async (vaults, records, outbox) => {
+      if (!await request(vaults.getKey(profile))) throw new VaultUiError('error.missingLocal');
+      for (const row of initial) {
+        if (!row.id || row.envelope.revision !== 1) throw new VaultUiError('error.revision');
+        await request(records.add({ ...row, profile }));
+        await request(outbox.add({ profile, id: row.id, revision: 1, envelope: row.envelope, parent: null }));
+      }
+    });
+  }
+
+  list(profile) {
+    return this.run(['records'], 'readonly', store => request(store.getAll(RANGE(profile))));
+  }
+
+  pending(profile) {
+    return this.run(['outbox'], 'readonly', store => request(store.getAll(RANGE(profile))));
+  }
+
+  async updateProfile(profile, change) {
+    return this.run(['vaults'], 'readwrite', async store => {
+      const current = await request(store.get(profile));
+      if (!current) throw new VaultUiError('error.missingLocal');
+      const next = { ...current, ...change(current) };
+      await request(store.put(next));
+      return next;
+    });
+  }
+
+  removeProfile(profile, header) {
+    return this.removeProfileIf(profile, current => {
+      if (!sameHeader(current.header, header)) throw new VaultUiError('error.cloudMismatch');
+      return true;
+    });
+  }
+
+  removeProfileIf(profile, matches) {
+    return this.run(['vaults', 'records', 'outbox'], 'readwrite', async (vaults, records, outbox) => {
+      const current = await request(vaults.get(profile));
+      if (!current || !matches(current)) return;
+      await request(vaults.delete(profile));
+      await request(records.delete(RANGE(profile)));
+      await request(outbox.delete(RANGE(profile)));
+      return current;
+    });
+  }
+
+  detachProfile(profile, header, snapshot, initial) {
+    return this.run(['vaults', 'records', 'outbox'], 'readwrite', async (vaults, records, outbox) => {
+      const current = await request(vaults.get(profile));
+      if (!sameHeader(current?.header, header)) throw new VaultUiError('error.cloudMismatch');
+      const range = RANGE(profile);
+      const latest = await request(records.getAll(range));
+      if (latest.length !== snapshot.length || latest.some((row, index) => {
+        const prior = snapshot[index];
+        return row.id !== prior.id || !sameEnvelope(row.envelope, prior.envelope)
+          || (row.conflict || prior.conflict) && !sameEnvelope(row.conflict?.envelope, prior.conflict?.envelope);
+      })) throw new VaultUiError('error.recordChanged');
+      await request(records.delete(range));
+      await request(outbox.delete(range));
+      for (const row of initial) {
+        await request(records.add({ profile, ...row }));
+        await request(outbox.add({ profile, id: row.id, revision: 1, envelope: row.envelope, parent: null }));
+      }
+      await request(vaults.put({ ...current, cloud: undefined, linking: undefined, cursor: undefined }));
+    });
+  }
+
+  commit(profile, id, expected, envelope, resolving) {
+    return this.run(['records', 'outbox', 'vaults'], 'readwrite', async (records, outbox, vaults) => {
+      if (!await request(vaults.getKey(profile))) throw new VaultUiError('error.missingLocal');
+      const current = await request(records.get([profile, id]));
+      if (current ? !sameEnvelope(expected, current.envelope) : expected) throw new VaultUiError('error.recordChanged');
+      const conflict = current?.conflict;
+      if (resolving ? !sameEnvelope(resolving.envelope, conflict?.envelope) : conflict) {
+        throw new VaultUiError('error.conflictChanged');
+      }
+
+      let synced = current?.synced;
+      const parent = resolving?.envelope ?? current?.envelope;
+      if (resolving) {
+        synced = resolving;
+        await request(outbox.delete(IDBKeyRange.bound([profile, id], [profile, id, []])));
+      }
+      await request(records.put({ profile, id, envelope, synced }));
+      if (!sameEnvelope(envelope, resolving?.envelope)) {
+        if (envelope.revision !== (parent?.revision ?? 0) + 1) throw new VaultUiError('error.revision');
+        await request(outbox.add({ profile, id, revision: envelope.revision, envelope, parent }));
+      }
+    });
+  }
+
+  // Reconcile the server frame atomically with changes made by other tabs.
+  async receive(profile, frames) {
+    return this.run(['records', 'outbox', 'vaults'], 'readwrite', async (records, outbox, vaults) => {
+      if (!(await request(vaults.get(profile)))?.cloud) throw new VaultUiError('error.missingLocal');
+      for (const frame of frames) {
+        const { id, envelope } = frame;
+        const current = await request(records.get([profile, id]));
+        if (current && envelope.revision < Math.max(current.synced?.envelope.revision ?? 0,
+          current.conflict?.envelope.revision ?? 0)) continue;
+        const range = IDBKeyRange.bound([profile, id], [profile, id, []]);
+        const pending = await request(outbox.getAll(range));
+        const matching = pending.find(entry => sameEnvelope(entry.envelope, envelope));
+        if (matching) {
+          await request(outbox.delete(IDBKeyRange.bound([profile, id], [profile, id, matching.revision])));
+          await request(records.put({ ...current, synced: frame, conflict: undefined }));
+        } else if (pending.length) {
+          if (!sameEnvelope(pending[0].parent, envelope)) {
+            await request(records.put({ ...current, conflict: frame }));
+          }
+        } else {
+          await request(records.put({ profile, id, envelope, synced: frame }));
+        }
+      }
+    });
+  }
+}

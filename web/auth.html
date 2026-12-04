@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b2345">
+  <title data-i18n="app.title">HirzPass · Password Vault</title>
+  <link rel="icon" href="./icons/vault-192.png">
+  <link rel="stylesheet" href="./__ASSETS__/style.css">
+</head>
+<body>
+  <main class="auth-entry">
+    <section class="auth-entry-panel">
+      <div class="brand"><img src="./icons/vault-192.png" width="42" height="42" alt=""><b data-i18n="app.name">HirzPass</b></div>
+      <h1 data-i18n="access.googleTitle">Sign in to HirzPass</h1>
+      <p class="muted" data-i18n="access.description">Sign in with an account approved by HirzPass.</p>
+      <button id="google-sign-in" class="google-button" type="button" disabled>
+        <img src="./__ASSETS__/icon-google.svg" width="20" height="20" alt="">
+        <span data-i18n="access.google">Continue with Google</span>
+      </button>
+      <form id="email-sign-in">
+        <label><span data-i18n="sync.email">Email address</span>
+          <input name="email" type="email" autocomplete="username" required maxlength="254">
+        </label>
+        <label><span data-i18n="sync.password">Sync account password</span>
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p class="muted" data-i18n="sync.separate">Use a separate password for your sync account.</p>
+        <div class="auth-actions">
+          <button class="primary" value="login" data-i18n="sync.signIn" disabled>Sign in</button>
+          <button class="plain" value="register" data-i18n="sync.register" disabled>Create sync account</button>
+          <button class="link" value="reset" formnovalidate data-i18n="sync.reset" disabled>Reset sync password</button>
+        </div>
+      </form>
+      <p id="auth-error" class="form-message" role="status"></p>
+      <a class="link" href="./" data-i18n="access.back">Back to HirzPass</a>
+    </section>
+  </main>
+  <script type="module" src="./__ASSETS__/auth.js"></script>
+</body>
+</html>

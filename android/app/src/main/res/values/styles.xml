@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Base application theme. -->
+    <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+        <!-- Customize your theme here. -->
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+        <item name="colorAccent">@color/colorAccent</item>
+    </style>
+
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:background">@null</item>
+    </style>
+
+
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="android:background">@drawable/splash</item>
+    </style>
+    <style name="HirzQuickPicker" parent="Theme.AppCompat.DayNight.Dialog">
+        <item name="windowNoTitle">true</item>
+    </style>
+    <color name="fill_panel">#0F172A</color>
+    <color name="fill_primary">#F8FAFC</color>
+    <color name="fill_secondary">#94A3B8</color>
+    <color name="fill_accent">#3B82F6</color>
+
+    <style name="HirzAutofillPicker" parent="android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:windowBackground">@drawable/autofill_panel</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:windowMinWidthMajor">62%</item>
+        <item name="android:windowMinWidthMinor">90%</item>
+        <item name="android:colorAccent">@color/fill_accent</item>
+        <item name="android:textColorPrimary">@color/fill_primary</item>
+        <item name="android:textColorSecondary">@color/fill_secondary</item>
+        <item name="android:alertDialogTheme">@style/HirzAutofillAlert</item>
+    </style>
+    <style name="HirzAutofillAlert" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/autofill_panel</item>
+        <item name="android:colorBackground">@color/fill_panel</item>
+        <item name="android:colorAccent">@color/fill_accent</item>
+        <item name="android:textColorPrimary">@color/fill_primary</item>
+        <item name="android:textColorSecondary">@color/fill_secondary</item>
+    </style>
+</resources>

@@ -1,0 +1,27 @@
+[package]
+name = "hirz-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arboard = { version = "3.6", default-features = false }
+sha2 = "0.11"
+webbrowser = "1.2"
+base64 = "0.22"
+getrandom = "0.4.3"
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11"] }
+serde.workspace = true
+serde_json.workspace = true
+vault-core = { path = "../vault-core" }
+vault-desktop-store = { path = "../vault-desktop-store" }
+zeroize = { workspace = true, features = ["serde"] }
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+ed25519-dalek = "2.2"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+rfd = { version = "0.15", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices", "Win32_UI_Input_KeyboardAndMouse"] }

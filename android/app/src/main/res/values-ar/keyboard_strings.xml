@@ -1,0 +1,18 @@
+<resources>
+    <string name="keyboard_name">كيبورد حرز</string>
+    <string name="keyboard_clipboard">لصق من الحافظة</string>
+    <string name="keyboard_language">تبديل اللغة</string>
+    <string name="keyboard_settings">إعدادات الكيبورد</string>
+    <string name="keyboard_switch">تبديل الكيبورد</string>
+    <string name="keyboard_shift">تبديل الحروف</string>
+    <string name="keyboard_delete">حذف</string>
+    <string name="keyboard_enter">إدخال</string>
+    <string name="keyboard_enable">تفعيل كيبورد حرز</string>
+    <string name="keyboard_select">اختيار الكيبورد</string>
+    <string name="keyboard_username">تعبئة اسم المستخدم</string>
+    <string name="keyboard_password">تعبئة كلمة المرور</string>
+    <string name="keyboard_otp">تعبئة رمز التحقق</string>
+    <string name="keyboard_fill_all">تعبئة الكل</string>
+    <string name="keyboard_return_after_fill">العودة إلى لوحة المفاتيح السابقة بعد التعبئة</string>
+    <string name="keyboard_enable_automatic_switching">تفعيل التبديل التلقائي للوحة المفاتيح</string>
+</resources>

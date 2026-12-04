@@ -1,0 +1,33 @@
+package app.hirz.vault
+
+import androidx.credentials.exceptions.*
+import androidx.credentials.exceptions.domerrors.*
+import androidx.credentials.exceptions.publickeycredential.*
+
+internal class CredentialFailure(val reason: PasskeyFailure) : Exception()
+
+internal enum class PasskeyFailure {
+    BIOMETRIC_CANCELLED, UNLOCK_FAILED, ORIGIN_NOT_ALLOWED, RPID_INVALID,
+    ALG_UNSUPPORTED, INVALID_REQUEST, CREDENTIAL_EXISTS, SAVE_FAILED, UNKNOWN;
+
+    fun error() = CredentialFailure(this)
+
+    private fun domError(): DomError? = when (this) {
+        UNLOCK_FAILED -> NotAllowedError()
+        ORIGIN_NOT_ALLOWED, RPID_INVALID -> SecurityError()
+        ALG_UNSUPPORTED -> NotSupportedError()
+        INVALID_REQUEST -> DataError()
+        CREDENTIAL_EXISTS -> InvalidStateError()
+        else -> null
+    }
+
+    fun createException(): CreateCredentialException {
+        if (this == BIOMETRIC_CANCELLED) return CreateCredentialCancellationException()
+        return domError()?.let { CreatePublicKeyCredentialDomException(it) } ?: CreateCredentialUnknownException()
+    }
+
+    fun getException(): GetCredentialException {
+        if (this == BIOMETRIC_CANCELLED) return GetCredentialCancellationException()
+        return domError()?.let { GetPublicKeyCredentialDomException(it) } ?: GetCredentialUnknownException()
+    }
+}

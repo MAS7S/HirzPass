@@ -1,0 +1,41 @@
+<resources>
+    <string-array name="autofill_package_domains" translatable="false">
+        <item>com.facebook.lite=facebook.com</item>
+        <item>com.facebook.orca=facebook.com</item>
+        <item>com.instagram.lite=instagram.com</item>
+        <item>com.whatsapp.w4b=whatsapp.com</item>
+        <item>com.zhiliaoapp.musically=tiktok.com</item>
+        <item>com.zhiliaoapp.musically.go=tiktok.com</item>
+        <item>com.google.android.apps.youtube.music=youtube.com</item>
+        <item>com.google.android.apps.docs=google.com</item>
+        <item>com.microsoft.office=microsoft.com</item>
+        <item>com.microsoft.office.officehubrow=microsoft.com</item>
+        <item>com.microsoft.office.word=microsoft.com</item>
+        <item>com.amazon.avod.thirdpartyclient=primevideo.com</item>
+        <item>org.telegram.messenger=telegram.org</item>
+        <item>com.reddit.frontpage=reddit.com</item>
+        <item>com.discord=discord.com</item>
+        <item>com.pinterest=pinterest.com</item>
+        <item>com.ubercab=uber.com</item>
+        <item>com.amazon.mShop.android.shopping=amazon.com</item>
+        <item>com.amazon.mShop.android.shopping.tv=amazon.com</item>
+        <item>com.instagram.android=instagram.com</item>
+        <item>com.facebook.katana=facebook.com</item>
+        <item>com.whatsapp=whatsapp.com</item>
+        <item>com.twitter.android=x.com</item>
+        <item>com.google.android.youtube=youtube.com</item>
+        <item>com.google.android.apps.tachyon=meet.google.com</item>
+        <item>com.linkedin.android=linkedin.com</item>
+        <item>com.stc=stc.com.sa</item>
+        <item>com.careem.acma=careem.com</item>
+        <item>com.noon.buyerapp=noon.com</item>
+        <item>com.paypal.android.p2pmobile=paypal.com</item>
+        <item>com.netflix.mediaclient=netflix.com</item>
+        <item>com.spotify.music=spotify.com</item>
+        <item>com.tiktok.android=tiktok.com</item>
+        <item>com.snapchat.android=snapchat.com</item>
+        <item>com.microsoft.office.outlook=outlook.com</item>
+        <item>com.microsoft.teams=teams.microsoft.com</item>
+        <item>com.google.android.gm=mail.google.com</item>
+    </string-array>
+</resources>
