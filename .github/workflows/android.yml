@@ -106,7 +106,7 @@ jobs:
           sha256sum HirzPass.apk > SHA256SUMS-Android.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: HirzPass-Android
+          name: HirzPass
           path: |
             HirzPass.apk
             SHA256SUMS-Android.txt
