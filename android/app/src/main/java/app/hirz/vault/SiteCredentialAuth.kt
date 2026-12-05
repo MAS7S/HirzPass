@@ -145,7 +145,9 @@ class SiteCredentialAuth : Activity() {
 
     private fun verifyAppLink(caller: CallingAppInfo, rp: String, hash: ByteArray) {
         val fingerprint = hash.joinToString(":") { "%02X".format(it) }
-        requirePasskeyAppLink { relation ->
+        requirePasskeyAppLink(
+            directCheck = { checkPasskeyStatementList(rp, caller.packageName, fingerprint) },
+        ) { relation ->
             checkPasskeyAppLink(passkeyAppLinkEndpoint(rp, caller.packageName, fingerprint, relation))
         }
     }

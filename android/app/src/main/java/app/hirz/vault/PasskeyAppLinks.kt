@@ -9,21 +9,32 @@ import org.json.JSONObject
 
 internal enum class AppLinkStatus { LINKED, NOT_LINKED, UNAVAILABLE }
 
-private const val LOGIN_CREDENTIALS = "delegate_permission/common.get_login_creds"
-private const val HANDLE_URLS = "delegate_permission/common.handle_all_urls"
+internal val PASSKEY_APP_LINK_RELATIONS = listOf(
+    "delegate_permission/common.get_login_creds",
+    "delegate_permission/common.handle_all_urls",
+)
 
-internal fun requirePasskeyAppLink(check: (relation: String) -> AppLinkStatus) {
+internal fun requirePasskeyAppLink(
+    directCheck: () -> AppLinkStatus = { AppLinkStatus.UNAVAILABLE },
+    check: (relation: String) -> AppLinkStatus,
+) {
     var unavailable = false
     // Android's Credential Provider sample also uses the verified App Links relation for passkeys.
     // Both checks use the exact RP, Android package and current signing certificate.
-    for (relation in listOf(LOGIN_CREDENTIALS, HANDLE_URLS)) {
+    for (relation in PASSKEY_APP_LINK_RELATIONS) {
         when (check(relation)) {
             AppLinkStatus.LINKED -> return
             AppLinkStatus.UNAVAILABLE -> unavailable = true
             AppLinkStatus.NOT_LINKED -> Unit
         }
     }
-    if (unavailable) throw PasskeyFailure.UNKNOWN.error(PasskeyFailureDetail.APP_LINK_UNAVAILABLE)
+    if (unavailable) {
+        when (directCheck()) {
+            AppLinkStatus.LINKED -> return
+            AppLinkStatus.NOT_LINKED -> Unit
+            AppLinkStatus.UNAVAILABLE -> throw PasskeyFailure.UNKNOWN.error(PasskeyFailureDetail.APP_LINK_UNAVAILABLE)
+        }
+    }
     throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_LINK_MISSING)
 }
 
