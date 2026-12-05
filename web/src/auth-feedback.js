@@ -13,3 +13,10 @@ export async function requestPasswordReset(send) {
   }
   return 'sync.resetSent';
 }
+
+const revokedSessionErrors = new Set([
+  'auth/user-token-expired', 'auth/invalid-user-token', 'auth/invalid-refresh-token',
+  'auth/user-disabled', 'auth/user-not-found', 'auth/requires-recent-login',
+]);
+
+export const isRevokedSession = code => revokedSessionErrors.has(code);
