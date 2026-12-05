@@ -15,9 +15,14 @@ internal val PASSKEY_APP_LINK_RELATIONS = listOf(
 )
 
 internal fun requirePasskeyAppLink(
-    directCheck: () -> AppLinkStatus = { AppLinkStatus.UNAVAILABLE },
+    directCheck: (() -> AppLinkStatus)? = null,
     check: (relation: String) -> AppLinkStatus,
 ) {
+    when (directCheck?.invoke()) {
+        AppLinkStatus.LINKED -> return
+        AppLinkStatus.NOT_LINKED -> throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_LINK_MISSING)
+        else -> Unit
+    }
     var unavailable = false
     // Android's Credential Provider sample also uses the verified App Links relation for passkeys.
     // Both checks use the exact RP, Android package and current signing certificate.
@@ -28,13 +33,7 @@ internal fun requirePasskeyAppLink(
             AppLinkStatus.NOT_LINKED -> Unit
         }
     }
-    if (unavailable) {
-        when (directCheck()) {
-            AppLinkStatus.LINKED -> return
-            AppLinkStatus.NOT_LINKED -> Unit
-            AppLinkStatus.UNAVAILABLE -> throw PasskeyFailure.UNKNOWN.error(PasskeyFailureDetail.APP_LINK_UNAVAILABLE)
-        }
-    }
+    if (unavailable) throw PasskeyFailure.UNKNOWN.error(PasskeyFailureDetail.APP_LINK_UNAVAILABLE)
     throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_LINK_MISSING)
 }
 

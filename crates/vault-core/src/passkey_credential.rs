@@ -361,10 +361,15 @@ mod tests {
         }
         assert_eq!(87 + cose.position(), data.len());
         let verifying = VerifyingKey::from_sec1_bytes(&point).unwrap();
+        let native_origin = format!("android:apk-key-hash:{}", B64.encode([0xfc; 32]));
+        c.origin = &native_origin;
         c.user_verified = false;
         let assertion = vault
             .assert_passkey_credential(&id, &r.envelope, &r.credential_id, &c)
             .unwrap();
+        let assertion_client: serde_json::Value =
+            serde_json::from_slice(&assertion.client_data_json).unwrap();
+        assert_eq!(assertion_client["origin"], native_origin);
         assert_eq!(assertion.authenticator_data.len(), 37);
         assert_eq!(&assertion.authenticator_data[32..], &[0x19, 0, 0, 0, 0]);
         c.user_present = false;

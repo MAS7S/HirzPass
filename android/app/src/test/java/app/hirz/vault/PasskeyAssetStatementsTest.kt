@@ -1,6 +1,7 @@
 package app.hirz.vault
 
 import java.net.InetAddress
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,7 +12,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PasskeyAssetStatementsTest {
-    @Test fun fallsBackToTheExactRpWhenGoogleCannotVerify() {
+    @Test fun readsTheExactRpBeforeConsultingGoogle() {
         requirePasskeyAppLink(
             directCheck = {
                 checkPasskeyStatementList("login.example.org", "app.example", "AB:CD") { url ->
@@ -19,16 +20,34 @@ class PasskeyAssetStatementsTest {
                     statements("app.example", "ab:cd")
                 }
             },
-            check = { AppLinkStatus.UNAVAILABLE },
+            check = { error("A verified direct statement needs no Google check") },
         )
     }
 
-    @Test fun aDefinitiveGoogleResultDoesNotUseTheDirectCheck() {
-        requirePasskeyAppLink({ error("Unexpected direct request") }) { AppLinkStatus.LINKED }
+    @Test fun unavailableDirectCheckCanUseGoogleButADenialCannot() {
+        requirePasskeyAppLink({ AppLinkStatus.UNAVAILABLE }) { AppLinkStatus.LINKED }
         val denial = assertThrows(CredentialFailure::class.java) {
-            requirePasskeyAppLink({ error("Unexpected direct request") }) { AppLinkStatus.NOT_LINKED }
+            requirePasskeyAppLink({ AppLinkStatus.NOT_LINKED }) { error("Must not override a direct denial") }
         }
         assertEquals(PasskeyFailureDetail.APP_LINK_MISSING, denial.detail)
+    }
+
+    @Test fun followsOnlyHttpsRedirectsOnTheSameOrigin() {
+        val current = "https://example.org/.well-known/assetlinks.json".toHttpUrl()
+        assertEquals("https://example.org/links.json", statementRedirect(current, "/links.json").toString())
+        for (location in listOf("https://other.example.org/links.json", "http://example.org/links.json",
+            "https://example.org:8443/links.json", "https://user@example.org/links.json")) {
+            assertNull(location, statementRedirect(current, location))
+        }
+    }
+
+    @Test fun clientDataKeepsTheNativeApkOriginAfterVerification() {
+        val apkOrigin = "android:apk-key-hash:" + NativePasskeys.encode(ByteArray(32) { 0xfc.toByte() })
+        val origin = passkeyOrigin(null, "example.org", { apkOrigin }) {
+            requirePasskeyAppLink({ AppLinkStatus.LINKED }) { error("unexpected Google request") }
+        }
+        val data = org.json.JSONObject(passkeyClientData(true, "YQ", origin).decodeToString())
+        assertEquals(apkOrigin, data.getString("origin"))
     }
 
     @Test fun directStatementsMustMatchThePackageSignerAndRelation() {
@@ -40,7 +59,7 @@ class PasskeyAssetStatementsTest {
             val denial = assertThrows(CredentialFailure::class.java) {
                 requirePasskeyAppLink(
                     directCheck = { checkPasskeyStatementList("example.org", "app.example", "AB:CD") { document } },
-                    check = { AppLinkStatus.UNAVAILABLE },
+                    check = { error("Must not override a direct denial") },
                 )
             }
             assertEquals(PasskeyFailureDetail.APP_LINK_MISSING, denial.detail)
