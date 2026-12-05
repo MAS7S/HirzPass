@@ -63,6 +63,16 @@ public final class HirzDevicePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void invalidateFillSnapshot(PluginCall call) {
+        try {
+            NativeVault.Companion.invalidateSnapshot(getContext(), call.getString("profile", ""));
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not invalidate autofill snapshot");
+        }
+    }
+
+    @PluginMethod
     public void autofillSuggestions(PluginCall call) {
         if (Build.VERSION.SDK_INT >= 26 && !(getActivity() instanceof FillPicker)) {
             NativeVault vault = new NativeVault(getContext());

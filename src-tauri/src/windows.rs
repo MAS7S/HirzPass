@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::{io, path::PathBuf};
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use vault_desktop_store::{
-    DesktopVault,
+    DesktopVault, StoreError,
     client::{ClientData, ClientSnapshot, ClientStore},
 };
 use windows_sys::Win32::{
@@ -71,8 +71,10 @@ fn legacy_available(store: State<'_, ClientStore>) -> Result<bool, String> {
 async fn legacy_backup(password: Vec<u8>) -> Result<String, String> {
     let password = Zeroizing::new(password);
     tauri::async_runtime::spawn_blocking(move || {
-        let vault = DesktopVault::open(&legacy_path()?, &password)
-            .map_err(|_| "error.legacyUnlock".to_owned())?;
+        let vault = DesktopVault::open(&legacy_path()?, &password).map_err(|error| match error {
+            StoreError::Vault(cause) => cause.to_string(),
+            _ => "error.legacyUnlock".to_owned(),
+        })?;
         serde_json::to_string(&vault.verified_backup().map_err(storage_error)?)
             .map_err(storage_error)
     })

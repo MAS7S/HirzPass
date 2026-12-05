@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import java.lang.ref.WeakReference
 import org.json.JSONArray
 
 /** Process-local cache. A lock also invalidates decryptions already in flight. */
@@ -18,7 +19,7 @@ internal object FillMemory {
     private var profile: String? = null
     private var deadline = 0L
     private var generation = 0L
-    private var installed = false
+    private var watchedApplication = WeakReference<Context>(null)
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable { clear() }
 
@@ -27,11 +28,12 @@ internal object FillMemory {
             context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
 
     private fun watchScreen(context: Context) {
-        if (installed) return
-        ContextCompat.registerReceiver(context.applicationContext, object : BroadcastReceiver() {
+        val application = context.applicationContext
+        if (watchedApplication.get() === application) return
+        ContextCompat.registerReceiver(application, object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) { clear() }
         }, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
-        installed = true
+        watchedApplication = WeakReference(application)
     }
 
     @Synchronized fun authorize(context: Context) {
