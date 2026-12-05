@@ -272,18 +272,29 @@ function watchVault(account) {
 
 async function applyRemoteHeader(item, header, account) {
   const cloud = connection.identity(account);
-  if (user !== account || !rotatedHeaderPatch(item, header, cloud).header ||
-      (maintenance && profile?.id === item.id)) return item;
-  let registration;
+  if (user !== account || (maintenance && profile?.id === item.id)) return item;
+  if (!rotatedHeaderPatch(item, header, cloud).header) {
+    if (profile?.id === item.id && sameHeader(item.header, header) && !sameUnlockState(profile, item)) {
+      lock('vault.credentialsChanged');
+    }
+    return item;
+  }
+  let rotated;
   const updated = await store.updateProfile(item.id, current => {
     if (user !== account || (maintenance && profile?.id === item.id) || !sameHeader(item.header, current.header)) return {};
     const patch = rotatedHeaderPatch(current, header, cloud);
-    if (patch.header) registration = current.passkey;
+    if (patch.header) rotated = current;
     return patch;
   });
   if (profile?.id === item.id && !sameUnlockState(profile, updated)) lock('vault.credentialsChanged');
-  if (registration) void removeVaultPasskey(registration).catch(() => {});
+  if (rotated) invalidateLocalUnlock(rotated);
   return updated;
+}
+
+function invalidateLocalUnlock(previous) {
+  credentialChanges?.postMessage(previous.id);
+  void removeVaultPasskey(previous.passkey).catch(() => {});
+  if (android) void devicePlugin.invalidateFillSnapshot({ profile: previous.id }).catch(() => {});
 }
 
 async function reconcileVaultHeaders(account) {
@@ -422,7 +433,11 @@ function activate(worker, item) {
 
 function lock(reason = '') {
   if (android) void devicePlugin.lockFillMemory?.().catch(() => {});
-  if (android && !['vault.locked', 'vault.idle', 'pagehide'].includes(reason)) void devicePlugin.autofillSuggestions({ clear: true }).catch(() => {});
+  if (android && reason === 'vault.credentialsChanged' && profile) {
+    void devicePlugin.invalidateFillSnapshot({ profile: profile.id }).catch(() => {});
+  } else if (android && !['vault.locked', 'vault.idle', 'pagehide'].includes(reason)) {
+    void devicePlugin.autofillSuggestions({ clear: true }).catch(() => {});
+  }
   const old = session;
   passkeyRequest?.abort();
   totpRequest?.abort();
@@ -546,9 +561,11 @@ el('unlock-form').onsubmit = event => {
         const nativePassword = Array.from(password);
         let json;
         try {
-          json = await invoke('legacy_backup', { password: nativePassword });
+          json = await attemptUnlock('legacy-windows', 'master',
+            () => invoke('legacy_backup', { password: nativePassword }));
         } catch (error) {
-          throw new VaultUiError(error === 'error.legacyUnlock' ? error : 'error.storageCanceled');
+          if (error instanceof VaultUiError) throw error;
+          throw new VaultUiError(error === 'error.storageCanceled' ? error : 'error.legacyUnlock');
         } finally {
           nativePassword.fill(0);
         }
@@ -2747,15 +2764,18 @@ async function downloadVault() {
       local = await store.installCloud({ id: crypto.randomUUID(), header, nameEnvelope, created: Date.now(), cloud }, records);
     } else {
       const previous = local.header;
+      let rotated;
       local = await store.updateProfile(local.id, stored => {
         if (!sameHeader(stored.header, previous) || (stored.rotation && !sameHeader(stored.rotation, header))) {
           throw new VaultUiError('error.cloudMismatch');
         }
         const metadata = !stored.nameEdit && nameEnvelope ? { nameEnvelope } : {};
         const binding = { cloud, linking: undefined, rotation: undefined, ...metadata };
-        return sameHeader(stored.header, header) ? binding :
-          { ...binding, header, recovery: undefined, passkey: undefined, resetRecovery: undefined };
+        if (sameHeader(stored.header, header)) return binding;
+        rotated = stored;
+        return { ...binding, header, recovery: undefined, passkey: undefined, resetRecovery: undefined };
       });
+      if (rotated) invalidateLocalUnlock(rotated);
     }
     if (ticket !== generation || current !== user) return;
     selectedId = local.id;

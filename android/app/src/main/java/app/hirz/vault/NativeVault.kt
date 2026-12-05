@@ -32,13 +32,13 @@ internal class NativeVault(private val context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
         return JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
     }
-    fun clear() {
+    fun clear() = synchronized(queueLock) {
         FillMemory.clear()
         val edit = prefs.edit()
         for (name in prefs.all.keys) if (!name.startsWith("passkey.") && !name.startsWith("passkey-index.")) edit.remove(name)
         check(edit.commit())
     }
-    fun replace(profile: String, index: JSONArray, records: JSONArray) {
+    fun replace(profile: String, index: JSONArray, records: JSONArray) = synchronized(queueLock) {
         val generation = FillMemory.beginSnapshot(context)
         if (!store.containsAlias(indexAlias)) {
             KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
@@ -64,17 +64,15 @@ internal class NativeVault(private val context: Context) {
         val encryptedIndex = seal(store.getKey(indexAlias, null) as SecretKey, index)
         check(prefs.edit().putString("profile", profile).putString("keys", encryptedIndex).putString("records", seal(key, records))
             .putString("wrapped", encode(wrap.doFinal(key.encoded))).commit())
-        synchronized(queueLock) {
-            val edit = prefs.edit()
-            for (record in records.objects()) {
-                val name = "passkey." + record.optString("id")
-                val pending = prefs.getString(name, null) ?: continue
-                val old = org.json.JSONObject(pending)
-                if (old.optString("profile") == profile && record.optJSONObject("siteKey") != null)
-                    edit.remove(name).remove("passkey-index." + record.getString("id"))
-            }
-            check(edit.commit())
+        val edit = prefs.edit()
+        for (record in records.objects()) {
+            val name = "passkey." + record.optString("id")
+            val pending = prefs.getString(name, null) ?: continue
+            val old = org.json.JSONObject(pending)
+            if (old.optString("profile") == profile && record.optJSONObject("siteKey") != null)
+                edit.remove(name).remove("passkey-index." + record.getString("id"))
         }
+        check(edit.commit())
         FillMemory.put(context, profile, records, generation)
     }
     val profile: String? get() = prefs.getString("profile", null)
@@ -174,6 +172,14 @@ internal class NativeVault(private val context: Context) {
     }
     companion object {
         private val queueLock = Any()
+        fun invalidateSnapshot(context: Context, profile: String) {
+            val prefs = context.getSharedPreferences("autofill-v1", Context.MODE_PRIVATE)
+            synchronized(queueLock) {
+                if (profile != prefs.getString("profile", null)) return
+                FillMemory.clear()
+                check(prefs.edit().remove("profile").remove("keys").remove("records").remove("wrapped").commit())
+            }
+        }
         private val oaep = javax.crypto.spec.OAEPParameterSpec("SHA-256", "MGF1",
             java.security.spec.MGF1ParameterSpec.SHA1, javax.crypto.spec.PSource.PSpecified.DEFAULT)
     }

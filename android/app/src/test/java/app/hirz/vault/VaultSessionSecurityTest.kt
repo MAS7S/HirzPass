@@ -15,6 +15,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class VaultSessionSecurityTest {
+    @Test fun synchronizedRotationClearsOnlyTheAffectedSnapshot() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("autofill-v1", android.content.Context.MODE_PRIVATE)
+        val edit = prefs.edit().putString("profile", "active")
+        for (key in listOf("keys", "records", "wrapped", "pending.save", "passkey.site")) edit.putString(key, "fixture")
+        assertTrue(edit.commit())
+        val generation = FillMemory.beginSnapshot(context)
+        assertTrue(FillMemory.put(context, "active", JSONArray().put("fixture"), generation))
+        NativeVault.invalidateSnapshot(context, "other")
+        assertTrue(prefs.contains("wrapped"))
+        assertNotNull(FillMemory.read("active"))
+        NativeVault.invalidateSnapshot(context, "active")
+        assertEquals(setOf("pending.save", "passkey.site"), prefs.all.keys)
+        assertNull(FillMemory.read("active"))
+        assertFalse(FillMemory.put(context, "active", JSONArray(), generation))
+    }
+
     @Test fun screenOffRevokesCachedRowsAndInFlightDecryptions() {
         val context = RuntimeEnvironment.getApplication()
         val generation = FillMemory.beginSnapshot(context)

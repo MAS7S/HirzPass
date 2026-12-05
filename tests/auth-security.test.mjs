@@ -56,6 +56,46 @@ test('unlock delays grow, persist across reloads, and reset after authentication
   assert.equal(await attempt('vault', 'master', success), 'unlocked');
 });
 
+test('readable storage with rejected writes still limits retries in this window', async () => {
+  let now = 10_000;
+  let stored = JSON.stringify({ failures: 1, until: 0 });
+  let writable = false;
+  const storage = () => ({
+    getItem: () => stored,
+    setItem: (_, value) => {
+      if (!writable) throw new Error('quota exceeded');
+      stored = value;
+    },
+    removeItem: () => {
+      if (!writable) throw new Error('read-only');
+      stored = null;
+    },
+  });
+  const attempt = vaultAttempts(storage, undefined, () => now);
+  // Tauri rejects IPC calls with strings, while WASM rejects with Error objects.
+  const wrong = () => Promise.reject('vault authentication failed');
+  const verify = callback => attempt('legacy-windows', 'master', callback);
+  await assert.rejects(verify(wrong), /authentication failed/);
+  await assert.rejects(verify(wrong), /authentication failed/);
+  await assert.rejects(verify(() => true), /tryAgainLater/);
+  now += 1_000;
+  assert.equal(await verify(() => true), true);
+  writable = true;
+  await assert.rejects(verify(wrong), /authentication failed/);
+  assert.equal(JSON.parse(stored).failures, 1);
+});
+
+test('without Web Locks only one verification per vault and method runs at a time', async () => {
+  const attempt = vaultAttempts(() => { throw new Error('unavailable'); });
+  let finish;
+  const pending = attempt('vault', 'recovery', () => new Promise(resolve => { finish = resolve; }));
+  await assert.rejects(attempt('vault', 'recovery', () => assert.fail('duplicate verification')), /tryAgainLater/);
+  assert.equal(await attempt('other', 'recovery', () => true), true);
+  finish(true);
+  assert.equal(await pending, true);
+  assert.equal(await attempt('vault', 'recovery', () => true), true);
+});
+
 test('synced header rotation invalidates the active session and local unlock wrappers', () => {
   const header = { version: 1, vaultId: 'vault', salt: 'salt', nonce: 'nonce', ciphertext: 'wrapped' };
   const recovery = { version: 1, nonce: 'recoveryNonce', ciphertext: 'recovery' };
