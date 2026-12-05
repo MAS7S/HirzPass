@@ -11,15 +11,18 @@ const relyingParty = () => location.hostname;
 const isAndroid = () => Capacitor.getPlatform() === 'android';
 
 const toHex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-const fromHex = hex => new Uint8Array(hex.match(/.{2}/g).map(h => parseInt(h, 16)));
 
 export const supportsPasskeys = () => isTauri() || isAndroid() || Boolean(window.isSecureContext
   && window.PublicKeyCredential && navigator.credentials?.create && navigator.credentials?.get);
 
+const androidMethod = 'android-keystore-per-use';
 const windowsMethod = 'windows-consent';
 
 export function isVaultPasskeyUsable(registration) {
-  return Boolean(registration && (!isTauri() || registration.method === windowsMethod));
+  if (!registration) return false;
+  if (isTauri()) return registration.method === windowsMethod;
+  if (isAndroid()) return registration.native && registration.method === androidMethod;
+  return true;
 }
 
 async function windowsConsent(command, parameters) {
@@ -53,7 +56,7 @@ export async function createVaultPasskey(vaultId, signal) {
       await device.removeVaultUnlock({ id: credentialId });
       throw new VaultUiError('passkey.failed');
     }
-    return { registration: { credentialId, native: true, method: 'android-keystore' }, secret: decodeNativeSecret(result.secret) };
+    return { registration: { credentialId, native: true, method: androidMethod }, secret: decodeNativeSecret(result.secret) };
   }
 
   const salt = random(32);
@@ -85,18 +88,11 @@ export async function readVaultPasskey(registration, signal, profileId) {
     secret.fill(0);
     return bytes;
   }
-  if (isAndroid() && registration?.native) {
-    if (registration.method === 'android-keystore') {
-      const result = await device.vaultUnlock({ id: registration.credentialId });
-      if (signal.aborted) throw new VaultUiError('passkey.failed');
-      return decodeNativeSecret(result.secret);
-    }
-    if (!registration.server) throw new VaultUiError('passkey.unsupported');
-    const creds = await NativeBiometric.getSecureCredentials({ server: registration.server, title: 'HirzPass' });
-    if (signal.aborted || creds.username !== registration.credentialId || !/^[a-f0-9]{64}$/.test(creds.password)) {
-      throw new VaultUiError('passkey.failed');
-    }
-    return fromHex(creds.password);
+  if (isAndroid()) {
+    if (!isVaultPasskeyUsable(registration)) throw new VaultUiError('passkey.androidRenew');
+    const result = await device.vaultUnlock({ id: registration.credentialId });
+    if (signal.aborted) throw new VaultUiError('passkey.failed');
+    return decodeNativeSecret(result.secret);
   }
 
   const credential = await navigator.credentials.get({
@@ -117,7 +113,7 @@ export async function readVaultPasskey(registration, signal, profileId) {
 }
 export async function removeVaultPasskey(registration) {
   if (isAndroid() && registration?.native) {
-    if (registration.method === 'android-keystore') return device.removeVaultUnlock({ id: registration.credentialId });
+    if ([androidMethod, 'android-keystore'].includes(registration.method)) return device.removeVaultUnlock({ id: registration.credentialId });
     await NativeBiometric.deleteCredentials({ server: registration.server ?? 'app.hirz.vault' });
   }
 }

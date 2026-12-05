@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "capacitor:copy:after": "node scripts/android-csp.mjs",
     "test:wasm": "node --test --test-isolation=none tests/wasm-smoke.mjs tests/auth-security.test.mjs",
     "test:firestore": "firebase emulators:exec --only firestore --project demo-password-vault 'node --test tests/firestore.rules.test.mjs'",
     "build": "node scripts/build-web.mjs",

@@ -40,29 +40,20 @@ public final class HirzDevicePlugin extends Plugin {
         notifyListeners("serviceSettingsChanged", new JSObject(), true);
     }
 
+    private VaultUnlockPrompt unlockPrompt;
+
     @PluginMethod
     public void vaultUnlock(PluginCall call) {
-        startActivityForResult(call, new Intent(getContext(), VaultUnlockActivity.class), "deviceVerified");
+        getActivity().runOnUiThread(() -> {
+            if (unlockPrompt == null) unlockPrompt = new VaultUnlockPrompt(getActivity());
+            unlockPrompt.start(call);
+        });
     }
 
-    @ActivityCallback
-    private void deviceVerified(PluginCall call, ActivityResult result) {
-        if (call == null) return;
-        if (result.getResultCode() != Activity.RESULT_OK) { call.reject("Authentication cancelled"); return; }
-        byte[] secret = null;
-        try {
-            String id = call.getString("id", "");
-            VaultUnlockKey keys = new VaultUnlockKey(getContext());
-            JSObject response = new JSObject();
-            if (call.getBoolean("enroll", false)) {
-                secret = new byte[32];
-                new java.security.SecureRandom().nextBytes(secret);
-                keys.enroll(id, secret);
-            } else secret = keys.unlock(id);
-            response.put("secret", android.util.Base64.encodeToString(secret, android.util.Base64.NO_WRAP));
-            call.resolve(response);
-        } catch (Exception error) { call.reject("Device unlock unavailable"); }
-        finally { if (secret != null) java.util.Arrays.fill(secret, (byte) 0); }
+    @Override
+    protected void handleOnDestroy() {
+        if (unlockPrompt != null) unlockPrompt.cancel();
+        super.handleOnDestroy();
     }
 
     @PluginMethod
