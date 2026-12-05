@@ -7,6 +7,18 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     @Override
+    protected void load() {
+        config = com.getcapacitor.CapConfig.loadDefault(this);
+        String[] navigation = config.getAllowNavigation();
+        if (!"https".equals(config.getAndroidScheme()) || !"localhost".equals(config.getHostname())
+                || config.getServerUrl() != null || (navigation != null && navigation.length != 0)
+                || config.isUsingLegacyBridge()) {
+            throw new IllegalStateException("Vault bridge requires the local origin");
+        }
+        super.load();
+    }
+
+    @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(HirzGooglePlugin.class);
         registerPlugin(HirzDevicePlugin.class);
@@ -20,6 +32,12 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+    }
+
+    @Override
+    public void onStop() {
+        FillMemory.INSTANCE.clear();
+        super.onStop();
     }
 
     @Override

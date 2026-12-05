@@ -479,6 +479,7 @@
   "access.windowsGoogleBusy": "Google sign-in is already open in your browser.",
   "access.windowsGoogleWaiting": "Continue in your browser, then return to HirzPass.",
   "access.windowsGoogleRejected": "Firebase rejected the Windows Google credential. The HirzPass administrator should verify the desktop client ID is authorized for Google sign-in.",
+  "passkey.androidRenew": "Unlock with your master password and set up biometric unlock again on this device.",
   "passkey.windowsRenew": "Set up Windows Hello again using your master password.",
   "passkey.windowsUnavailable": "Windows Hello is unavailable. Set up a Windows Hello PIN or biometrics on a supported version of Windows and try again.",
   "passkey.windowsCanceled": "Windows Hello verification was canceled.",

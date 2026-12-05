@@ -479,6 +479,7 @@
   "access.windowsGoogleBusy": "تسجيل الدخول بحساب Google مفتوح بالفعل في متصفحك.",
   "access.windowsGoogleWaiting": "أكمل تسجيل الدخول في متصفحك ثم عد إلى HirzPass.",
   "access.windowsGoogleRejected": "رفض Firebase بيانات دخول Google لنسخة ويندوز. على مسؤول HirzPass التحقق من اعتماد معرّف عميل سطح المكتب لتسجيل Google.",
+  "passkey.androidRenew": "افتح الخزنة بكلمة المرور الرئيسية، ثم أعد إعداد الفتح بالبصمة على هذا الجهاز.",
   "passkey.windowsRenew": "أعد إعداد Windows Hello باستخدام كلمة المرور الرئيسية.",
   "passkey.windowsUnavailable": "Windows Hello غير متاح. اضبط رمز PIN أو البصمة على إصدار ويندوز مدعوم، ثم حاول مجددًا.",
   "passkey.windowsCanceled": "أُلغي التحقق عبر Windows Hello.",
