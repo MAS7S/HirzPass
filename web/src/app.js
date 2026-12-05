@@ -3572,15 +3572,15 @@ el('recovery-reset-form').onsubmit = event => {
     const account = user;
     if (item.cloud || item.linking) requireCloudAccount(item, account);
     if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
+    const fresh = await freshUnlockProfile(item.id, true);
+    if (session !== worker || maintenance || !el('recovery-reset-dialog').open) return;
+    if (!sameUnlockState(item, fresh)) throw new VaultUiError('vault.credentialsChanged');
     const password = encoder.encode(form.elements.password.value);
     const reopenPassword = password.slice();
     form.elements.password.value = '';
     maintenance = worker;
     let startedRotation = false;
     try {
-      const fresh = await freshUnlockProfile(item.id, true);
-      if (!sameUnlockState(item, fresh)) throw new VaultUiError('vault.credentialsChanged');
-      if (session !== worker || !el('recovery-reset-dialog').open) return;
       const issued = await worker.call('prepareRecoveryReset', password, item.header);
       if (session !== worker || !el('recovery-reset-dialog').open) return;
       let updated = await store.updateProfile(item.id, current => {
