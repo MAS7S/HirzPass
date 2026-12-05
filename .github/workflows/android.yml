@@ -124,6 +124,10 @@ jobs:
         timeout-minutes: 15
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hirz-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-30;default;x86_64'
           sdkmanager emulator platform-tools "$image"
           echo no | avdmanager create avd --name hirz-test --package "$image"
