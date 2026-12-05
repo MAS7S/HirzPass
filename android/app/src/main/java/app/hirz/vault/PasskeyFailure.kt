@@ -4,13 +4,17 @@ import androidx.credentials.exceptions.*
 import androidx.credentials.exceptions.domerrors.*
 import androidx.credentials.exceptions.publickeycredential.*
 
-internal class CredentialFailure(val reason: PasskeyFailure) : Exception()
+internal enum class PasskeyFailureDetail {
+    CALLER_NOT_PRIVILEGED, WEB_ORIGIN_MISMATCH, APP_SIGNER_MISMATCH, APP_LINK_MISSING, APP_LINK_UNAVAILABLE,
+}
+
+internal class CredentialFailure(val reason: PasskeyFailure, val detail: PasskeyFailureDetail?) : Exception()
 
 internal enum class PasskeyFailure {
     BIOMETRIC_CANCELLED, UNLOCK_FAILED, ORIGIN_NOT_ALLOWED, RPID_INVALID,
     ALG_UNSUPPORTED, INVALID_REQUEST, CREDENTIAL_EXISTS, SAVE_FAILED, UNKNOWN;
 
-    fun error() = CredentialFailure(this)
+    fun error(detail: PasskeyFailureDetail? = null) = CredentialFailure(this, detail)
 
     private fun domError(): DomError? = when (this) {
         UNLOCK_FAILED -> NotAllowedError()
