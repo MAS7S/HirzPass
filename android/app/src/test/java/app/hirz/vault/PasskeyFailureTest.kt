@@ -43,6 +43,31 @@ class PasskeyFailureTest {
         }
     }
 
+    @Test fun preservesExactDelegatedOriginInClientData() {
+        val delegated = "https://login.example.org:443/"
+        val origin = passkeyOrigin(delegated, "example.org",
+            { error("web origin must not derive an APK identity") },
+            { error("web origin must not require an APK association") })
+        for (create in listOf(true, false)) {
+            val json = org.json.JSONObject(passkeyClientData(create, "YQ", origin).decodeToString())
+            assertEquals(delegated, json.getString("origin"))
+        }
+    }
+
+    @Test fun acceptsOnlyTheLinkedSigningIdentityForNativeOrigins() {
+        val expected = "android:apk-key-hash:fixture"
+        var checks = 0
+        assertEquals(expected, passkeyOrigin(null, "example.org", { expected }, { checks++ }))
+        assertEquals(expected, passkeyOrigin(expected, "example.org", { expected }, { checks++ }))
+        assertEquals(2, checks)
+        for (origin in listOf("android:apk-key-hash:another", "https://example.org.attacker.test")) {
+            val error = assertThrows(CredentialFailure::class.java) {
+                passkeyOrigin(origin, "example.org", { expected }, { error("mismatched origin") })
+            }
+            assertEquals(PasskeyFailure.ORIGIN_NOT_ALLOWED, error.reason)
+        }
+    }
+
     @Test @Config(sdk = [27])
     fun rejectsUnlistedCallerAndWrongChromeCertificate() {
         for (pkg in listOf("example.browser", "com.android.chrome")) {

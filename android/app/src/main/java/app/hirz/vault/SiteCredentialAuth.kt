@@ -35,6 +35,32 @@ internal fun Context.browserOrigin(caller: CallingAppInfo): String? {
 internal fun checkedBrowserOrigin(resolve: () -> String?): String? =
     try { resolve() } catch (_: IllegalStateException) { throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error() }
 
+// Validate without rebuilding the origin string: its bytes are part of the signed ceremony.
+internal fun passkeyOrigin(
+    delegated: String?, rp: String, apkOrigin: () -> String,
+    verifyAppLink: () -> Unit,
+): String {
+    if (delegated != null && !delegated.startsWith("android:apk-key-hash:")) {
+        val uri = runCatching { URI(delegated) }.getOrNull()
+        if (uri == null || uri.scheme != "https" || uri.userInfo != null ||
+            uri.query != null || uri.fragment != null ||
+            (!uri.path.isNullOrEmpty() && uri.path != "/") ||
+            (uri.host != rp && uri.host?.endsWith(".$rp") != true)) {
+            throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
+        }
+        return delegated
+    }
+    val expected = apkOrigin()
+    if (delegated != null && delegated != expected) throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
+    verifyAppLink()
+    return delegated ?: expected
+}
+
+internal fun passkeyClientData(create: Boolean, challenge: String, origin: String): ByteArray =
+    JSONObject().put("type", if (create) "webauthn.create" else "webauthn.get")
+        .put("challenge", challenge).put("origin", origin).put("crossOrigin", false)
+        .toString().toByteArray(Charsets.UTF_8)
+
 @RequiresApi(34)
 internal fun Context.passwordMatches(caller: CallingAppInfo, row: JSONObject): Boolean {
     val web = browserOrigin(caller)
@@ -115,17 +141,7 @@ class SiteCredentialAuth : Activity() {
         finish()
     }
 
-    private fun origin(caller: CallingAppInfo, rp: String): Pair<String, Boolean> {
-        if (!InternetDomainName.isValid(rp) || !InternetDomainName.from(rp).isUnderPublicSuffix || InternetDomainName.from(rp).toString() != rp) throw PasskeyFailure.RPID_INVALID.error()
-        val web = browserOrigin(caller)
-        if (web != null) {
-            val uri = URI(web)
-            if (!(uri.scheme == "https" && uri.userInfo == null && uri.query == null && uri.fragment == null &&
-                (uri.path.isNullOrEmpty() || uri.path == "/") && (uri.host == rp || uri.host?.endsWith(".$rp") == true))) throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
-            return web to true
-        }
-        val signer = requireNotNull(caller.signingInfo.apkContentsSigners).single()
-        val hash = digest(signer.toByteArray())
+    private fun verifyAppLink(caller: CallingAppInfo, rp: String, hash: ByteArray) {
         val endpoint = Uri.parse("https://digitalassetlinks.googleapis.com/v1/assetlinks:check").buildUpon()
             .appendQueryParameter("source.web.site", "https://$rp")
             .appendQueryParameter("relation", "delegate_permission/common.get_login_creds")
@@ -138,7 +154,6 @@ class SiteCredentialAuth : Activity() {
             connection.instanceFollowRedirects = false
             if (connection.responseCode != 200 || !connection.inputStream.bufferedReader().use { JSONObject(it.readText()).optBoolean("linked") }) throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
         } finally { connection.disconnect() }
-        return "android:apk-key-hash:" + b64(hash) to false
     }
 
     private fun openPicker() {
@@ -181,12 +196,22 @@ class SiteCredentialAuth : Activity() {
                     suppliedHash = pk.clientDataHash
                 }
                 stage = "ORIGIN"
-                val (origin, browser) = origin(caller, rp)
-                require(suppliedHash == null || browser && suppliedHash.size == 32)
+                if (!InternetDomainName.isValid(rp) || !InternetDomainName.from(rp).isUnderPublicSuffix ||
+                    InternetDomainName.from(rp).toString() != rp) throw PasskeyFailure.RPID_INVALID.error()
+                val delegatedOrigin = browserOrigin(caller)
+                val signerHash by lazy {
+                    val signer = caller.signingInfo.apkContentsSigners?.singleOrNull()
+                        ?: throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
+                    digest(signer.toByteArray())
+                }
+                val origin = passkeyOrigin(delegatedOrigin, rp,
+                    { "android:apk-key-hash:" + b64(signerHash) },
+                    { verifyAppLink(caller, rp, signerHash) })
+                require(suppliedHash == null || delegatedOrigin != null && suppliedHash.size == 32)
                 val challenge = options.getString("challenge")
                 require(challenge.isNotEmpty() && b64(Base64.decode(challenge, Base64.URL_SAFE)) == challenge)
-                val client = JSONObject().put("type", if (create) "webauthn.create" else "webauthn.get")
-                    .put("challenge", challenge).put("origin", origin).put("crossOrigin", false).toString().toByteArray()
+                val client = passkeyClientData(create, challenge, origin)
+                val clientHash = digest(client)
                 stage = "VAULT"
                 val vault = NativeVault(this)
                 val profile = requireNotNull(intent.getStringExtra("profile"))
@@ -214,10 +239,13 @@ class SiteCredentialAuth : Activity() {
                     val key = vault.passkey(requireNotNull(intent.getStringExtra("record")), profile)
                     id = key.getString("id")
                     require(options.permits("allowCredentials", id))
-                    response = NativePasskeys.sign(key, rp, suppliedHash ?: digest(client))
+                    response = NativePasskeys.sign(key, rp, suppliedHash ?: clientHash)
                 }
                 stage = "RESPONSE"
-                response.put("clientDataJSON", if (suppliedHash == null) b64(client) else "")
+                // A privileged caller that supplied a different hash has its own original JSON.
+                // Returning locally generated bytes in that case would break signature verification.
+                response.put("clientDataJSON",
+                    if (suppliedHash == null || MessageDigest.isEqual(suppliedHash, clientHash)) b64(client) else "")
                 val json = JSONObject().put("id",id).put("rawId",id).put("type","public-key")
                     .put("response",response).put("clientExtensionResults",JSONObject()).toString()
                 require(vault.profile == profile)

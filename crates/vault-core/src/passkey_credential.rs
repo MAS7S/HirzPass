@@ -283,6 +283,28 @@ mod tests {
     use p256::ecdsa::{VerifyingKey, signature::Verifier};
 
     #[test]
+    fn client_data_preserves_delegated_web_and_android_origins() {
+        for origin in [
+            "https://login.example.org:443/",
+            "android:apk-key-hash:AbCd_012-xyz",
+        ] {
+            let ceremony = Ceremony {
+                origin,
+                challenge: b"challenge",
+                rp_id: "example.org",
+                user_present: true,
+                user_verified: true,
+                cross_origin: false,
+            };
+            for kind in ["webauthn.create", "webauthn.get"] {
+                let value: serde_json::Value =
+                    serde_json::from_slice(&ceremony.client_data(kind).unwrap()).unwrap();
+                assert_eq!(value["origin"], origin);
+            }
+        }
+    }
+
+    #[test]
     fn synced_registration_and_assertion() {
         let vault = Vault::create(b"fixture passphrase for unit tests").unwrap();
         let id = Vault::new_record_id().unwrap();
