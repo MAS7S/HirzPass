@@ -160,7 +160,7 @@ export function firebaseConnection(options, emulators) {
     },
     setAccess: (id, active, legacy = false) => setDoc(doc(db, legacy ? 'approvedUsers' : 'invitations', id),
       legacy ? { active } : { active, updatedAt: serverTimestamp() }, { merge: true }),
-    signOut: () => signOut(auth),
+    signOut: account => !account || auth.currentUser === account ? signOut(auth) : Promise.resolve(),
     deleteAccount: account => {
       if (auth.currentUser?.uid !== account.uid) throw new VaultUiError('access.required');
       return deleteUser(auth.currentUser);

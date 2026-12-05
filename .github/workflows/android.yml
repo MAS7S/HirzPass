@@ -83,6 +83,7 @@ jobs:
           ' "$snapshot" > /dev/null
           cp "$snapshot" android/app/src/main/res/raw/privileged_apps.json
       - name: Assemble and verify the release APK
+        shell: bash
         env:
           HIRZ_ANDROID_KEYSTORE: ${{ secrets.HIRZ_ANDROID_KEYSTORE }}
           HIRZ_ANDROID_STORE_PASSWORD: ${{ secrets.HIRZ_ANDROID_STORE_PASSWORD }}
@@ -106,17 +107,47 @@ jobs:
             any(.client[]; .client_info.android_client_info.package_name == "app.hirz.vault")
           ' > /dev/null android/app/google-services.json
           if [ "$GITHUB_REF_NAME" = "passkeys-create-fix" ]; then
-            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease
+            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
             apk="android/app/build/outputs/apk/release/app-release.apk"
           elif [ "${{ inputs.skip_tests }}" = "true" ]; then
             gradle -p android --no-daemon :app:assembleRelease
           else
-            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease
+            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
           fi
           apk="${apk:-android/app/build/outputs/apk/release/app-release.apk}"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
           cp "$apk" HirzPass.apk
           sha256sum HirzPass.apk > SHA256SUMS-Android.txt
+      - name: Run connected Android tests on manual full builds
+        shell: bash
+        if: github.event_name == 'workflow_dispatch' && !inputs.skip_tests
+        timeout-minutes: 15
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          image='system-images;android-30;default;x86_64'
+          sdkmanager emulator platform-tools "$image"
+          echo no | avdmanager create avd --name hirz-test --package "$image"
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd hirz-test -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader -partition-size 2048 > "$RUNNER_TEMP/hirz-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          for ((i=0; i<150; i++)); do
+            if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null || (( i == 149 )); then
+              tail -12 "$RUNNER_TEMP/hirz-emulator.log" | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+              exit 1
+            fi
+            sleep 2
+          done
+          gradle -p android --no-daemon :app:connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
+      - name: Report Android verification failures
+        if: failure()
+        run: |
+          if [[ -f "$RUNNER_TEMP/hirz-gradle.log" ]]; then
+            grep -E '^e: |^.*: error: | > .* FAILED$|^> ' "$RUNNER_TEMP/hirz-gradle.log" | grep -v '^> Task ' | tail -15 |
+              while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: HirzPass
