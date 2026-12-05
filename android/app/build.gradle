@@ -4,11 +4,29 @@ apply plugin: 'org.jetbrains.kotlin.android'
 
 kotlin { jvmToolchain(21) }
 
+// Resolve the SDKs through Gradle so Robolectric can run without network access.
+def robolectricSdks = [
+    '8.1.0-robolectric-4611349-i7',
+    '14-robolectric-10818077-i7',
+    '15-robolectric-12650502-i7',
+].collect { version ->
+    configurations.detachedConfiguration(
+        dependencies.create("org.robolectric:android-all-instrumented:${version}")
+    ).tap { transitive = false }
+}
+def robolectricSdkDir = layout.buildDirectory.dir('robolectric-sdks')
+def prepareRobolectricSdks = tasks.register('prepareRobolectricSdks', Sync) {
+    from(robolectricSdks)
+    into(robolectricSdkDir)
+}
+
 android {
     buildFeatures { aidl true }
     testOptions.unitTests.includeAndroidResources = true
     testOptions.unitTests.all {
-        systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        dependsOn(prepareRobolectricSdks)
+        systemProperty 'robolectric.offline', 'true'
+        systemProperty 'robolectric.dependency.dir', robolectricSdkDir.get().asFile.absolutePath
         testLogging.exceptionFormat = 'full'
     }
     namespace = "app.hirz.vault"
