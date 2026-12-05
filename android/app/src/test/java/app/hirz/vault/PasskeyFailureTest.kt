@@ -68,6 +68,40 @@ class PasskeyFailureTest {
         }
     }
 
+    @Test fun verifiesTheSameRpPackageAndSignerWithTheAndroidAppLinkRelation() {
+        val relations = mutableListOf<String>()
+        requirePasskeyAppLink { relation ->
+            relations.add(relation)
+            val endpoint = passkeyAppLinkEndpoint("login.example.org", "app.example", "12:34", relation)
+            assertEquals("digitalassetlinks.googleapis.com", endpoint.host)
+            assertEquals("https://login.example.org", endpoint.getQueryParameter("source.web.site"))
+            assertEquals("app.example", endpoint.getQueryParameter("target.android_app.package_name"))
+            assertEquals("12:34", endpoint.getQueryParameter("target.android_app.certificate.sha256_fingerprint"))
+            assertEquals(relation, endpoint.getQueryParameter("relation"))
+            if (relation.endsWith("/common.handle_all_urls")) AppLinkStatus.LINKED else AppLinkStatus.NOT_LINKED
+        }
+        assertEquals(listOf("delegate_permission/common.get_login_creds", "delegate_permission/common.handle_all_urls"), relations)
+    }
+
+    @Test fun distinguishesUnverifiedLinksFromMissingLinksAndRejectsBoth() {
+        val missing = assertThrows(CredentialFailure::class.java) {
+            requirePasskeyAppLink { AppLinkStatus.NOT_LINKED }
+        }
+        assertEquals(PasskeyFailure.ORIGIN_NOT_ALLOWED, missing.reason)
+        assertEquals(PasskeyFailureDetail.APP_LINK_MISSING, missing.detail)
+        val unavailable = assertThrows(CredentialFailure::class.java) {
+            requirePasskeyAppLink { AppLinkStatus.UNAVAILABLE }
+        }
+        assertEquals(PasskeyFailureDetail.APP_LINK_UNAVAILABLE, unavailable.detail)
+    }
+
+    @Test fun acceptsOnlyAnExplicitPositiveDigitalAssetLinksResponse() {
+        assertEquals(AppLinkStatus.LINKED, appLinkStatus(org.json.JSONObject("""{"linked":true}""")))
+        assertEquals(AppLinkStatus.NOT_LINKED, appLinkStatus(org.json.JSONObject("""{"maxAge":"60s"}""")))
+        assertEquals(AppLinkStatus.UNAVAILABLE, appLinkStatus(org.json.JSONObject("""{"errorCode":["ERROR_CODE_FETCH_ERROR"]}""")))
+        assertEquals(AppLinkStatus.UNAVAILABLE, appLinkStatus(org.json.JSONObject("""{"linked":"true"}""")))
+    }
+
     @Test @Config(sdk = [27])
     fun rejectsUnlistedCallerAndWrongChromeCertificate() {
         for (pkg in listOf("example.browser", "com.android.chrome")) {

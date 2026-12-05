@@ -9,16 +9,13 @@ import android.os.CancellationSignal
 import android.view.WindowManager
 import android.widget.Toast
 import android.content.Intent
-import android.net.Uri
 import android.util.Base64
 import androidx.annotation.RequiresApi
 import androidx.credentials.*
 import androidx.credentials.provider.*
 import com.google.common.net.InternetDomainName
 import java.net.URI
-import java.net.URL
 import java.security.MessageDigest
-import javax.net.ssl.HttpsURLConnection
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,7 +30,9 @@ internal fun Context.browserOrigin(caller: CallingAppInfo): String? {
 }
 
 internal fun checkedBrowserOrigin(resolve: () -> String?): String? =
-    try { resolve() } catch (_: IllegalStateException) { throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error() }
+    try { resolve() } catch (_: IllegalStateException) {
+        throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.CALLER_NOT_PRIVILEGED)
+    }
 
 // Validate without rebuilding the origin string: its bytes are part of the signed ceremony.
 internal fun passkeyOrigin(
@@ -46,12 +45,14 @@ internal fun passkeyOrigin(
             uri.query != null || uri.fragment != null ||
             (!uri.path.isNullOrEmpty() && uri.path != "/") ||
             (uri.host != rp && uri.host?.endsWith(".$rp") != true)) {
-            throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
+            throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.WEB_ORIGIN_MISMATCH)
         }
         return delegated
     }
     val expected = apkOrigin()
-    if (delegated != null && delegated != expected) throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
+    if (delegated != null && delegated != expected) {
+        throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_SIGNER_MISMATCH)
+    }
     verifyAppLink()
     return delegated ?: expected
 }
@@ -126,10 +127,11 @@ class SiteCredentialAuth : Activity() {
         else PendingIntentHandler.setGetCredentialException(it, reason.getException())
     }
 
-    internal fun fail(reason: PasskeyFailure) {
-        passkeyTrace("FAIL", reason.name)
+    internal fun fail(reason: PasskeyFailure, detail: PasskeyFailureDetail? = null) {
+        val code = if (detail == null) reason.name else "${reason.name} (${detail.name})"
+        passkeyTrace("FAIL", code)
         if (create && !isFinishing && !isDestroyed) {
-            Toast.makeText(this, "Passkey creation failed: ${reason.name}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Passkey creation failed: $code", Toast.LENGTH_SHORT).show()
         }
         complete(failureResult(reason))
     }
@@ -142,18 +144,10 @@ class SiteCredentialAuth : Activity() {
     }
 
     private fun verifyAppLink(caller: CallingAppInfo, rp: String, hash: ByteArray) {
-        val endpoint = Uri.parse("https://digitalassetlinks.googleapis.com/v1/assetlinks:check").buildUpon()
-            .appendQueryParameter("source.web.site", "https://$rp")
-            .appendQueryParameter("relation", "delegate_permission/common.get_login_creds")
-            .appendQueryParameter("target.android_app.package_name", caller.packageName)
-            .appendQueryParameter("target.android_app.certificate.sha256_fingerprint", hash.joinToString(":") { "%02X".format(it) }).build()
-        val connection = URL(endpoint.toString()).openConnection() as HttpsURLConnection
-        try {
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
-            connection.instanceFollowRedirects = false
-            if (connection.responseCode != 200 || !connection.inputStream.bufferedReader().use { JSONObject(it.readText()).optBoolean("linked") }) throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
-        } finally { connection.disconnect() }
+        val fingerprint = hash.joinToString(":") { "%02X".format(it) }
+        requirePasskeyAppLink { relation ->
+            checkPasskeyAppLink(passkeyAppLinkEndpoint(rp, caller.packageName, fingerprint, relation))
+        }
     }
 
     private fun openPicker() {
@@ -201,7 +195,7 @@ class SiteCredentialAuth : Activity() {
                 val delegatedOrigin = browserOrigin(caller)
                 val signerHash by lazy {
                     val signer = caller.signingInfo.apkContentsSigners?.singleOrNull()
-                        ?: throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error()
+                        ?: throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_SIGNER_MISMATCH)
                     digest(signer.toByteArray())
                 }
                 val origin = passkeyOrigin(delegatedOrigin, rp,
@@ -261,7 +255,7 @@ class SiteCredentialAuth : Activity() {
                     is android.security.keystore.UserNotAuthenticatedException -> PasskeyFailure.UNLOCK_FAILED
                     else -> PasskeyFailure.UNKNOWN
                 }
-                runOnUiThread { fail(reason) }
+                runOnUiThread { fail(reason, (e as? CredentialFailure)?.detail) }
             }
         }.start()
     }
