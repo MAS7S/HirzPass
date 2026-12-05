@@ -2,6 +2,7 @@ package app.hirz.vault
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
@@ -61,6 +62,29 @@ internal fun passkeyClientData(create: Boolean, challenge: String, origin: Strin
     JSONObject().put("type", if (create) "webauthn.create" else "webauthn.get")
         .put("challenge", challenge).put("origin", origin).put("crossOrigin", false)
         .toString().toByteArray(Charsets.UTF_8)
+
+@RequiresApi(34)
+private fun Context.passkeyCallerSigningHash(caller: CallingAppInfo): ByteArray {
+    val frameworkSigner = caller.signingInfo.apkContentsSigners?.singleOrNull()
+        ?: throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_SIGNER_MISMATCH)
+    val frameworkHash = digest(frameworkSigner.toByteArray())
+    val pkg = try {
+        packageManager.getPackageInfo(
+            caller.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+        )
+    } catch (_: PackageManager.NameNotFoundException) {
+        // Android package visibility can hide the app from this lookup. Credential Manager
+        // already supplied SigningInfo for the calling package in the framework request.
+        return frameworkHash
+    }
+    val installedSigner = pkg.signingInfo?.apkContentsSigners?.singleOrNull()
+        ?: throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_SIGNER_MISMATCH)
+    val installedHash = digest(installedSigner.toByteArray())
+    if (!MessageDigest.isEqual(frameworkHash, installedHash)) {
+        throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_SIGNER_MISMATCH)
+    }
+    return installedHash
+}
 
 @RequiresApi(34)
 internal fun Context.passwordMatches(caller: CallingAppInfo, row: JSONObject): Boolean {
@@ -195,11 +219,7 @@ class SiteCredentialAuth : Activity() {
                 if (!InternetDomainName.isValid(rp) || !InternetDomainName.from(rp).isUnderPublicSuffix ||
                     InternetDomainName.from(rp).toString() != rp) throw PasskeyFailure.RPID_INVALID.error()
                 val delegatedOrigin = browserOrigin(caller)
-                val signerHash by lazy {
-                    val signer = caller.signingInfo.apkContentsSigners?.singleOrNull()
-                        ?: throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.APP_SIGNER_MISMATCH)
-                    digest(signer.toByteArray())
-                }
+                val signerHash by lazy { passkeyCallerSigningHash(caller) }
                 val origin = passkeyOrigin(delegatedOrigin, rp,
                     { "android:apk-key-hash:" + b64(signerHash) },
                     { verifyAppLink(caller, rp, signerHash) })

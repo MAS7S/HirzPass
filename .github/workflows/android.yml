@@ -69,6 +69,19 @@ jobs:
             npm run build -- --production
           fi
           npx cap sync android
+      - name: Refresh Google Credential Manager privileged apps
+        run: |
+          snapshot=$(mktemp)
+          trap 'rm -f "$snapshot"' EXIT
+          curl --fail --silent --show-error --retry 3 --max-time 30 --proto '=https' \
+            'https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json' -o "$snapshot"
+          jq -e '
+            (.apps | type == "array" and length > 0) and
+            any(.apps[]; .type == "android" and
+              (.info.package_name | type == "string" and length > 0) and
+              (.info.signatures | type == "array" and length > 0))
+          ' "$snapshot" > /dev/null
+          cp "$snapshot" android/app/src/main/res/raw/privileged_apps.json
       - name: Assemble and verify the release APK
         env:
           HIRZ_ANDROID_KEYSTORE: ${{ secrets.HIRZ_ANDROID_KEYSTORE }}

@@ -57,26 +57,43 @@ private fun isStatementUrl(url: HttpUrl): Boolean =
         url.fragment == null && InternetDomainName.isValid(url.host) &&
         InternetDomainName.from(url.host).isUnderPublicSuffix
 
+internal fun statementRedirect(current: HttpUrl, location: String?): HttpUrl? {
+    val next = location?.let(current::resolve) ?: return null
+    return next.takeIf { isStatementUrl(it) && it.host == current.host && it.port == current.port }
+}
+
 private fun readStatementDocument(url: HttpUrl, deadline: Long): JSONArray? {
-    if (System.nanoTime() >= deadline) return null
-    // Leave proxy-only networks to the Google API. The direct path must use the vetted DNS results.
-    if (ProxySelector.getDefault()?.select(url.toUri())?.none { it == Proxy.NO_PROXY } == true) return null
-    val call = statementClient.newCall(Request.Builder().url(url).header("Accept", "application/json").build())
-    call.timeout().deadlineNanoTime(deadline)
-    return try {
-        call.execute().use { response ->
-            val body = response.body
-            val contentType = body.contentType()
-            if (response.code != 200 || contentType?.type != "application" || contentType.subtype != "json") return null
-            val source = body.source()
-            if (source.request(MAX_DOCUMENT_BYTES + 1)) return null
-            JSONArray(source.readUtf8())
+    var current = url
+    repeat(4) {
+        if (System.nanoTime() >= deadline) return null
+        // A proxy resolves hosts itself, so proxy-only networks continue through the Google API.
+        if (ProxySelector.getDefault()?.select(current.toUri())?.none { it == Proxy.NO_PROXY } == true) return null
+        val request = Request.Builder().url(current)
+            .header("Accept", "application/json")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android) HirzPass/0.2")
+            .build()
+        val call = statementClient.newCall(request)
+        call.timeout().deadlineNanoTime(deadline)
+        try {
+            call.execute().use { response ->
+                if (response.code in listOf(301, 302, 303, 307, 308)) {
+                    current = statementRedirect(current, response.header("Location")) ?: return null
+                    return@use
+                }
+                val body = response.body
+                val contentType = body.contentType()
+                if (response.code != 200 || contentType?.type != "application" || contentType.subtype != "json") return null
+                val source = body.source()
+                if (source.request(MAX_DOCUMENT_BYTES + 1)) return null
+                return JSONArray(source.readUtf8())
+            }
+        } catch (_: IOException) {
+            return null
+        } catch (_: JSONException) {
+            return null
         }
-    } catch (_: IOException) {
-        null
-    } catch (_: JSONException) {
-        null
     }
+    return null
 }
 
 internal fun checkPasskeyStatementList(rp: String, packageName: String, fingerprint: String): AppLinkStatus {
