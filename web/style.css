@@ -1,3 +1,4 @@
+#unlock-splash { position:fixed;inset:0;z-index:99999;background:#090a0c;display:grid;place-items:center }
 :root {
   color-scheme: light;
   font-family: Inter, "Segoe UI", system-ui, sans-serif;

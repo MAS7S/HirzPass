@@ -1,21 +1,18 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Capacitor dispatches JS methods and activity/permission results by annotation.
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+-keep @interface com.getcapacitor.annotation.** { *; }
+-keep @interface com.getcapacitor.PluginMethod { *; }
+-keep @com.getcapacitor.annotation.CapacitorPlugin class * extends com.getcapacitor.Plugin {
+    public <init>();
+    @com.getcapacitor.PluginMethod <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
+}
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Android generates keep rules for components in the manifest. These names are
+# also used by system settings, Credential Manager or the Shizuku process.
+-keep,allowoptimization class app.hirz.vault.HirzAutofillService { public <init>(); }
+-keep,allowoptimization class app.hirz.vault.SiteCredentialService { public <init>(); }
+-keep,allowoptimization class app.hirz.vault.KeyboardPermissionService { public <init>(); }
+-keep,allowoptimization class app.hirz.vault.HirzKeyboardSettingsActivity { public <init>(); }
+-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }

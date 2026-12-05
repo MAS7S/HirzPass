@@ -1,28 +1,62 @@
 package app.hirz.vault
 
-import android.content.*
-import android.os.*
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 
-/** Process-local, bounded secret bytes. Never persisted. */
+/** Process-local cache. A lock also invalidates decryptions already in flight. */
 internal object FillMemory {
     private var bytes: ByteArray? = null
     private var profile: String? = null
     private var deadline = 0L
+    private var generation = 0L
     private var installed = false
-    private var authorizedUntil = 0L
-    @Synchronized fun authorize() { authorizedUntil = SystemClock.elapsedRealtime() + 60000 }
-    @Synchronized fun requireAuthorization() {
-        if (SystemClock.elapsedRealtime() >= authorizedUntil) throw android.security.keystore.UserNotAuthenticatedException()
-    }
     private val handler = Handler(Looper.getMainLooper())
     private val timeout = Runnable { clear() }
+
+    private fun interactive(context: Context) =
+        context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+            context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+
+    private fun watchScreen(context: Context) {
+        if (installed) return
+        ContextCompat.registerReceiver(context.applicationContext, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { clear() }
+        }, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        installed = true
+    }
+
+    @Synchronized fun authorize(context: Context) {
+        watchScreen(context)
+        clear()
+        if (interactive(context)) startTimeout()
+    }
+    private fun startTimeout() {
+        deadline = SystemClock.elapsedRealtime() + 60000
+        handler.removeCallbacks(timeout)
+        handler.postDelayed(timeout, 60000)
+    }
+    @Synchronized fun requireAuthorization(): Long {
+        if (SystemClock.elapsedRealtime() >= deadline) {
+            clear()
+            throw android.security.keystore.UserNotAuthenticatedException()
+        }
+        return generation
+    }
     @Synchronized fun clear() {
         bytes?.fill(0)
         bytes = null
         profile = null
         deadline = 0
-        authorizedUntil = 0
+        generation++
         handler.removeCallbacks(timeout)
     }
     @Synchronized fun read(id: String?): JSONArray? {
@@ -30,19 +64,18 @@ internal object FillMemory {
         if (SystemClock.elapsedRealtime() >= deadline || id != profile) { clear(); return null }
         return bytes?.let { JSONArray(String(it, Charsets.UTF_8)) }
     }
-    @Synchronized fun put(context: Context, id: String?, rows: JSONArray) {
+    @Synchronized fun beginSnapshot(context: Context): Long {
+        watchScreen(context)
         clear()
-        if (id == null) return
-        if (!installed) {
-            androidx.core.content.ContextCompat.registerReceiver(context.applicationContext, object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) { clear() }
-            }, IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-            installed = true
-        }
-        authorize()
+        return generation
+    }
+    @Synchronized fun put(context: Context, id: String?, rows: JSONArray, expected: Long): Boolean {
+        if (generation != expected || id == null || !interactive(context)) return false
+        if (deadline != 0L && SystemClock.elapsedRealtime() >= deadline) { clear(); return false }
+        bytes?.fill(0)
         profile = id
         bytes = rows.toString().toByteArray(Charsets.UTF_8)
-        deadline = SystemClock.elapsedRealtime() + 60000
-        handler.postDelayed(timeout, 60000)
+        if (deadline == 0L) startTimeout()
+        return true
     }
 }
