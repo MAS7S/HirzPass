@@ -475,7 +475,7 @@ document.addEventListener('visibilitychange', () => {
     hideRecordCode?.(true);
     hideItemCode?.(true);
   }
-  if (document.hidden && session && preference('lockOnHide', 'false') === 'true' && !passkeyRequest && !totpRequest) {
+  if (document.hidden && session && preference('lockOnHide', 'true') === 'true' && !passkeyRequest && !totpRequest) {
     lock('vault.locked');
   } else {
     checkIdle();
@@ -583,7 +583,7 @@ function renderSecurity() {
   const registration = profile?.passkey;
   const enabled = isVaultPasskeyUsable(registration);
   const status = enabled ? 'passkey.active' : registration && desktop ? 'passkey.windowsRenew' :
-    supported ? 'passkey.inactive' : 'passkey.unsupported';
+    registration && android ? 'passkey.androidRenew' : supported ? 'passkey.inactive' : 'passkey.unsupported';
   el('passkey-status').textContent = t(status);
   if (enabled) enrollingBiometrics = false;
   el('biometric-switch').checked = enabled || enrollingBiometrics;
@@ -654,6 +654,7 @@ passkeyForm.onsubmit = event => {
         return { passkey: { ...registration, envelope } };
       });
       registered = true;
+      if (android && current.passkey) await removeVaultPasskey(current.passkey).catch(() => {});
       if (session === worker) {
         profile = next;
         profiles = profiles.map(item => item.id === next.id ? next : item);
@@ -2893,7 +2894,9 @@ async function start() {
   renderLocked();
   renderConnection();
   el('unlock-submit').disabled = false;
-  if (!desktop && 'serviceWorker' in navigator) {
+  if (android && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistration().then(old => old?.unregister()).catch(() => {});
+  } else if (!desktop && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register(new URL('../../sw.js', import.meta.url)).catch(() => {
       message('error.offlineSetup');
     });
@@ -3294,7 +3297,7 @@ function renderPreferences() {
   el('allow-screenshots').disabled = !desktop && !android;
   el('allow-screenshots').checked = preference('screenshots', 'false') === 'true';
   el('screenshots-help').hidden = desktop || android;
-  el('lock-on-hide').checked = preference('lockOnHide', 'false') === 'true';
+  el('lock-on-hide').checked = preference('lockOnHide', 'true') === 'true';
   el('hide-identifiers').checked = preference('hideIdentifiers', 'false') === 'true';
   el('settings-logout').hidden = !authUser;
   el('settings-delete-account').hidden = !user;

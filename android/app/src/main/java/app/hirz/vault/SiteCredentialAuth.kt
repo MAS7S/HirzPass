@@ -129,7 +129,7 @@ class SiteCredentialAuth : Activity() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         if (completed || isFinishing || isDestroyed) return
                         passkeyTrace("AUTH", "VERIFIED")
-                        FillMemory.authorize()
+                        FillMemory.authorize(this@SiteCredentialAuth)
                         openPicker()
                     }
                     override fun onAuthenticationError(code: Int, message: CharSequence) {

@@ -16,3 +16,4 @@ zeroize = "1.8"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+strip = true

@@ -39,7 +39,7 @@ internal class NativeVault(private val context: Context) {
         check(edit.commit())
     }
     fun replace(profile: String, index: JSONArray, records: JSONArray) {
-        FillMemory.clear()
+        val generation = FillMemory.beginSnapshot(context)
         if (!store.containsAlias(indexAlias)) {
             KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
                 init(KeyGenParameterSpec.Builder(indexAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setKeySize(256)
@@ -75,7 +75,7 @@ internal class NativeVault(private val context: Context) {
             }
             check(edit.commit())
         }
-        FillMemory.put(context, profile, records)
+        FillMemory.put(context, profile, records, generation)
     }
     val profile: String? get() = prefs.getString("profile", null)
     fun stage(expectedProfile: String, change: org.json.JSONObject) {
@@ -159,8 +159,11 @@ internal class NativeVault(private val context: Context) {
     }
     fun records(): JSONArray {
         FillMemory.read(profile)?.let { return it }
-        FillMemory.requireAuthorization()
-        return records(prefs.all).also { FillMemory.put(context, profile, it) }
+        val generation = FillMemory.requireAuthorization()
+        val snapshot = prefs.all
+        return records(snapshot).also {
+            check(FillMemory.put(context, snapshot["profile"] as? String, it, generation))
+        }
     }
     private fun records(snapshot: Map<String, *>): JSONArray {
         val wrapped = snapshot["wrapped"] as? String ?: return JSONArray()

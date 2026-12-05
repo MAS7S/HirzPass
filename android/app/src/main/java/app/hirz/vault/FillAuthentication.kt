@@ -30,7 +30,7 @@ open class FillAuthentication : Activity() {
                 .build()
             prompt.authenticate(cancel, mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
-                    if (!isFinishing && !isDestroyed) { FillMemory.authorize(); openPicker() }
+                    if (!isFinishing && !isDestroyed) { FillMemory.authorize(this@FillAuthentication); openPicker() }
                 }
                 override fun onAuthenticationError(code: Int, message: CharSequence) { finish() }
             })
@@ -52,7 +52,7 @@ open class FillAuthentication : Activity() {
     @Deprecated("Framework activity result")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
-        if (request == 1 && result == RESULT_OK) { FillMemory.authorize(); openPicker() } else finish()
+        if (request == 1 && result == RESULT_OK) { FillMemory.authorize(this@FillAuthentication); openPicker() } else finish()
     }
 
     protected open fun openPicker() {
