@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { credentialFeedback, requestPasswordReset } from '../web/src/auth-feedback.js';
+import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
-import { rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
+import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
 
 const rejected = code => () => Promise.reject(Object.assign(new Error(code), { code }));
 
@@ -14,6 +14,16 @@ test('sign-in and reset give the same feedback for different account states', as
     assert.equal(await requestPasswordReset(rejected(code)), success);
   }
   await assert.rejects(requestPasswordReset(rejected('auth/network-request-failed')), /network-request-failed/);
+});
+
+test('revocation is distinguished from loss of network or Firestore access', () => {
+  for (const code of ['auth/user-token-expired', 'auth/invalid-refresh-token', 'auth/invalid-user-token',
+    'auth/user-disabled', 'auth/user-not-found', 'auth/requires-recent-login']) {
+    assert.equal(isRevokedSession(code), true);
+  }
+  for (const code of ['auth/network-request-failed', 'unavailable', 'permission-denied']) {
+    assert.equal(isRevokedSession(code), false);
+  }
 });
 
 test('unlock delays grow, persist across reloads, and reset after authentication', async () => {
@@ -60,4 +70,14 @@ test('synced header rotation invalidates the active session and local unlock wra
   assert.deepEqual(rotatedHeaderPatch(profile, nextHeader, 'other'), {});
   assert.deepEqual(rotatedHeaderPatch(profile, { ...nextHeader, vaultId: 'other' }, 'account'), {});
   assert.deepEqual(rotatedHeaderPatch({ ...profile, rotation: nextHeader }, nextHeader, 'account'), {});
+});
+
+test('cloud recovery requires the exact confirmed header and no pending rotation', () => {
+  const header = { version: 1, vaultId: 'vault', salt: 'salt', nonce: 'nonce', ciphertext: 'wrapped' };
+  const updated = { ...header, nonce: 'nextNonce', ciphertext: 'nextWrapped' };
+  assert.equal(isRecoveryHeaderCurrent({ header }, structuredClone(header)), true);
+  assert.equal(isRecoveryHeaderCurrent({ header }, undefined), false);
+  assert.equal(isRecoveryHeaderCurrent({ header }, updated), false);
+  assert.equal(isRecoveryHeaderCurrent({ header: updated }, header), false);
+  assert.equal(isRecoveryHeaderCurrent({ header, rotation: updated }, header), false);
 });

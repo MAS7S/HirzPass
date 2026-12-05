@@ -526,6 +526,31 @@ def password_test(browser, url, admin):
         page.locator("#master").fill(new_password)
         page.locator("#unlock-submit").click()
         expect(page.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible(timeout=20000)
+        with browser.new_context(storage_state=context.storage_state(indexed_db=True)) as revoked:
+            other = revoked.new_page()
+            other.goto(url)
+            expect(other.locator("#profile-picker")).to_have_text("Shared maintenance vault")
+            other.locator("#master").fill(new_password)
+            other.locator("#unlock-submit").click()
+            expect(other.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible(timeout=20000)
+
+            # Simulate Firebase rejecting the refresh token after an account password reset.
+            refresh_url = "**/securetoken.googleapis.com/v1/token?*"
+            revoked.route(refresh_url, lambda route: route.fulfill(
+                status=400, json={"error": {"code": 400, "message": "INVALID_ID_TOKEN"}},
+                headers={"Access-Control-Allow-Origin": "*"},
+            ))
+            with other.expect_request(refresh_url):
+                other.evaluate("""() => {
+                    localStorage.setItem('hirz.lockOnHide', 'false');
+                    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+                    document.dispatchEvent(new Event('visibilitychange'));
+                }""")
+            expect(other.locator("#unlocked")).to_be_hidden(timeout=10000)
+            expect(other.locator("#unlock-form")).to_be_hidden()
+            expect(other.locator("#sign-out")).to_be_hidden()
+            assert other.evaluate("localStorage.getItem('hirz.approval.demo-password-vault')") is None
+
         with browser.new_context(storage_state=context.storage_state(indexed_db=True)) as peer:
             other = peer.new_page()
             other.goto(url)

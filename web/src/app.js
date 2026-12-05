@@ -8,11 +8,11 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { accountCount, applyLanguage, language, loadLanguage, number, setLanguage, t } from './i18n.js';
 import { VaultUiError } from './errors.js';
-import { credentialFeedback } from './auth-feedback.js';
+import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import { CryptoSession } from './crypto/session.js';
 import { vaultAttempts } from './crypto/attempts.js';
-import { rotatedHeaderPatch, sameUnlockState } from './crypto/vault-revision.js';
+import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from './crypto/vault-revision.js';
 import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
 import {
   backupLock, chooseBackupDirectory, exportEncryptedSnapshot, requestBackupPermission, saveDeviceBackup,
@@ -60,6 +60,7 @@ const authForm = el('sync-form');
 const manageForm = el('manage-form');
 let store, connection, authUser, user, session, profile, draft, removal;
 let accessCheck = 0;
+let accessRequest;
 let accessPending = false;
 let accessAdmin = false;
 let profiles = [], rows = [];
@@ -177,7 +178,14 @@ async function checkAccess(account) {
   let admin = false;
   try {
     if (navigator.onLine) {
-      const access = await connection.access(account);
+      if (accessRequest?.account !== account) {
+        const request = { account };
+        request.result = connection.access(account).finally(() => {
+          if (accessRequest === request) accessRequest = undefined;
+        });
+        accessRequest = request;
+      }
+      const access = await accessRequest.result;
       allowed = access.approved;
       admin = access.admin;
       if (ticket !== accessCheck || account !== authUser) return;
@@ -187,8 +195,13 @@ async function checkAccess(account) {
     }
   } catch (error) {
     if (ticket !== accessCheck || account !== authUser) return;
-    if (['permission-denied', 'unauthenticated', 'auth/user-token-expired', 'auth/invalid-user-token',
-      'auth/user-disabled'].includes(error.code)) {
+    if (isRevokedSession(error.code)) {
+      cachedApproval(account, false);
+      updateAuth(null, false);
+      await connection.signOut(account).catch(() => {});
+      return;
+    }
+    if (['permission-denied', 'unauthenticated'].includes(error.code)) {
       cachedApproval(account, false);
     } else if (['unavailable', 'auth/network-request-failed'].includes(error.code) || !navigator.onLine) {
       allowed = Boolean(cachedApproval(account));
@@ -283,15 +296,25 @@ async function reconcileVaultHeaders(account) {
   if (account === user) await reloadProfiles();
 }
 
-async function freshUnlockProfile(id) {
+async function freshUnlockProfile(id, requireServerHeader = false) {
   const item = (await store.profiles()).find(value => value.id === id);
   if (!item) throw new VaultUiError('error.missingLocal');
   const account = user;
+  if (requireServerHeader && (item.cloud || item.linking)) {
+    requireCloudAccount(item, account);
+    if (!item.cloud) throw new VaultUiError('error.cloudMismatch');
+  }
   if (!item.rotation && navigator.onLine && account && item.cloud === connection.identity(account)) {
     try {
-      return await applyRemoteHeader(item, await connection.getHeader(account.uid), account);
+      const header = await connection.getHeader(account.uid);
+      const updated = await applyRemoteHeader(item, header, account);
+      if (requireServerHeader && (account !== user || !isRecoveryHeaderCurrent(updated, header))) {
+        throw new VaultUiError('vault.credentialsChanged');
+      }
+      return updated;
     } catch (error) {
-      if (error.code !== 'unavailable' && error.key !== 'error.cloudSyncFormat' && navigator.onLine) throw error;
+      if (requireServerHeader ||
+        (error.code !== 'unavailable' && error.key !== 'error.cloudSyncFormat' && navigator.onLine)) throw error;
     }
   }
   return item;
@@ -479,7 +502,10 @@ document.addEventListener('visibilitychange', () => {
     lock('vault.locked');
   } else {
     checkIdle();
-    if (!document.hidden && (!firebaseOptions || user)) void resumeVault();
+    if (!document.hidden) {
+      if (navigator.onLine && authUser) void checkAccess(authUser).then(resumeVault).catch(() => {});
+      else if (!firebaseOptions || user) void resumeVault();
+    }
   }
 });
 window.addEventListener('pagehide', () => { if (session) lock('vault.locked'); });
@@ -2818,8 +2844,8 @@ async function syncVaultName(worker, account, item, envelope, isCurrent) {
   return true;
 }
 
-function updateAuth(next) {
-  if (!next && !navigator.onLine && !desktop) next = cachedApproval(null);
+function updateAuth(next, allowCachedApproval = true) {
+  if (!next && !authUser && allowCachedApproval && !navigator.onLine && !desktop) next = cachedApproval(null);
   if (authUser && next?.uid !== authUser.uid) {
     accessAdmin = false;
     el('access-list').replaceChildren();
@@ -3532,6 +3558,9 @@ el('recovery-reset-form').onsubmit = event => {
     maintenance = worker;
     let startedRotation = false;
     try {
+      const fresh = await freshUnlockProfile(item.id, true);
+      if (!sameUnlockState(item, fresh)) throw new VaultUiError('vault.credentialsChanged');
+      if (session !== worker || !el('recovery-reset-dialog').open) return;
       const issued = await worker.call('prepareRecoveryReset', password, item.header);
       if (session !== worker || !el('recovery-reset-dialog').open) return;
       let updated = await store.updateProfile(item.id, current => {
@@ -3577,7 +3606,7 @@ el('recover-form').onsubmit = event => {
     const id = selectedId;
     const ticket = generation;
     if (!id) return;
-    const item = await freshUnlockProfile(id);
+    const item = await freshUnlockProfile(id, true);
     if (ticket !== generation || id !== selectedId || !el('recover-dialog').open) return;
     if (!item.recovery || item.rotation) {
       el('recover-dialog').close();
