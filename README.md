@@ -161,3 +161,4 @@ The workflow verifies pull requests. After successful tests, it deploys Hosting 
 | `FIREBASE_DEPLOY_ACCOUNT` | Service account email authorized to deploy Hosting and Firestore rules |
 
 The workflow uses short-lived GitHub OIDC credentials. The production build uses the public Web SDK configuration in `web/firebase.production.json`. Run `npm run build -- --production` to build it locally. Configure the service account through the identity provider and grant it deployment permissions in the target Firebase project.
+. 
