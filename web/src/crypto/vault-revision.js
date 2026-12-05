@@ -10,3 +10,7 @@ export function rotatedHeaderPatch(profile, header, cloud) {
       !header || profile.header.vaultId !== header.vaultId || sameHeader(profile.header, header)) return {};
   return { header, recovery: undefined, passkey: undefined };
 }
+
+export function isRecoveryHeaderCurrent(profile, header) {
+  return !profile.rotation && sameHeader(profile.header, header);
+}
