@@ -83,6 +83,7 @@ jobs:
           ' "$snapshot" > /dev/null
           cp "$snapshot" android/app/src/main/res/raw/privileged_apps.json
       - name: Run connected Android tests on manual full builds
+        shell: bash
         if: github.event_name == 'workflow_dispatch' && !inputs.skip_tests
         timeout-minutes: 15
         run: |
@@ -101,6 +102,7 @@ jobs:
           }
           gradle -p android --no-daemon :app:connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
       - name: Assemble and verify the release APK
+        shell: bash
         env:
           HIRZ_ANDROID_KEYSTORE: ${{ secrets.HIRZ_ANDROID_KEYSTORE }}
           HIRZ_ANDROID_STORE_PASSWORD: ${{ secrets.HIRZ_ANDROID_STORE_PASSWORD }}
@@ -139,7 +141,7 @@ jobs:
         if: failure()
         run: |
           if [[ -f "$RUNNER_TEMP/hirz-gradle.log" ]]; then
-            grep -E '^e: |^.*: error: | > .* FAILED$|^> .*' "$RUNNER_TEMP/hirz-gradle.log" | tail -12 |
+            grep -E '^e: |^.*: error: | > .* FAILED$|^> ' "$RUNNER_TEMP/hirz-gradle.log" | grep -v '^> Task ' | tail -15 |
               while IFS= read -r line; do echo "::error::${line//%/%25}"; done
           fi
       - uses: actions/upload-artifact@v4
