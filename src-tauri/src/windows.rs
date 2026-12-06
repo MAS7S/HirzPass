@@ -1,10 +1,31 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::Serialize;
-use std::{io, path::PathBuf};
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::OsString,
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    os::windows::ffi::OsStringExt,
+    path::{Component, Path, PathBuf, Prefix},
+};
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use vault_desktop_store::{
     DesktopVault, StoreError,
     client::{ClientData, ClientSnapshot, ClientStore},
+};
+use windows::{
+    Win32::{
+        Foundation::{ERROR_CANCELLED, HWND as WIN_HWND},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+        },
+        UI::Shell::{
+            Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+            FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+            FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
+        },
+    },
+    core::{HRESULT, HSTRING, PCWSTR, PWSTR},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
@@ -194,6 +215,358 @@ async fn sign_in_google() -> Result<String, &'static str> {
     .map_err(|_| "access.googleFailed")?
 }
 
+const MAX_BACKUP_BYTES: usize = 128 * 1024 * 1024;
+const WINDOWS_DIR_KIND: &str = "windows-dir";
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowsBackupDirectory {
+    kind: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChooseBackupDirectoryResult {
+    canceled: bool,
+    directory: Option<WindowsBackupDirectory>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupPermissionResult {
+    state: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteDeviceBackupResult {
+    ok: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveBackupResult {
+    canceled: bool,
+}
+
+struct ComApartment;
+
+impl ComApartment {
+    fn initialize() -> Result<Self, &'static str> {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        if hr.is_ok() {
+            Ok(Self)
+        } else {
+            Err("backup.deviceFailed")
+        }
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+struct CoTaskStr(PWSTR);
+
+impl Drop for CoTaskStr {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CoTaskMemFree(Some(self.0.0.cast())) };
+        }
+    }
+}
+
+fn random_bytes<const N: usize>() -> Result<[u8; N], &'static str> {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes).map_err(|_| "backup.deviceFailed")?;
+    Ok(bytes)
+}
+
+fn random_uuid() -> Result<String, &'static str> {
+    let mut bytes = random_bytes::<16>()?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    ))
+}
+
+fn random_hex() -> Result<String, &'static str> {
+    let bytes = random_bytes::<16>()?;
+    let mut out = String::with_capacity(32);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    Ok(out)
+}
+
+fn shell_dialog_path(dialog: &IFileDialog, hwnd: isize) -> Result<Option<PathBuf>, &'static str> {
+    match unsafe { dialog.Show(WIN_HWND(hwnd as *mut _)) } {
+        Ok(()) => {}
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
+        Err(_) => return Err("backup.deviceFailed"),
+    }
+    let item = unsafe { dialog.GetResult() }.map_err(|_| "backup.deviceFailed")?;
+    let raw = CoTaskStr(
+        unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }.map_err(|_| "backup.deviceFailed")?,
+    );
+    if raw.0.is_null() {
+        return Err("backup.deviceFailed");
+    }
+    let wide = unsafe { raw.0.as_wide() };
+    Ok(Some(PathBuf::from(OsString::from_wide(wide))))
+}
+
+fn run_sta<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, &'static str> {
+    std::thread::spawn(move || {
+        let _com = ComApartment::initialize()?;
+        task()
+    })
+    .join()
+    .map_err(|_| "backup.deviceFailed")?
+}
+
+fn validate_backup_directory(directory: &WindowsBackupDirectory) -> Result<PathBuf, &'static str> {
+    if directory.kind != WINDOWS_DIR_KIND
+        || directory.path.is_empty()
+        || directory.path.contains('\0')
+    {
+        return Err("backup.devicePermission");
+    }
+    let path = PathBuf::from(&directory.path);
+    let mut components = path.components();
+    if !path.is_absolute()
+        || !matches!(
+            components.next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+        )
+        || !matches!(components.next(), Some(Component::RootDir))
+        || components.any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err("backup.devicePermission");
+    }
+    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        return Err("backup.devicePermission");
+    };
+    if !name.starts_with("Hirz-") || name.len() <= 5 {
+        return Err("backup.devicePermission");
+    }
+    let meta = fs::symlink_metadata(&path).map_err(|_| "backup.devicePermission")?;
+    if !meta.is_dir() {
+        return Err("backup.devicePermission");
+    }
+    Ok(path)
+}
+
+fn is_directory_writable(dir: &Path) -> bool {
+    let Ok(token) = random_hex() else {
+        return false;
+    };
+    let probe = dir.join(format!(".hirz-check-{token}.tmp"));
+    match OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(file) => {
+            drop(file);
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn atomic_write_file(destination: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+    let temp_path = destination.with_file_name(format!(".hirz-{}.tmp", random_hex()?));
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+        .map_err(|_| "backup.deviceFailed")?;
+    let result = (|| -> io::Result<()> {
+        output.write_all(bytes)?;
+        output.sync_all()?;
+        drop(output);
+        fs::rename(&temp_path, destination)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return Err("backup.deviceFailed");
+    }
+    Ok(())
+}
+
+fn safe_backup_name(name: &str) -> Result<String, &'static str> {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    if !base.starts_with("hirz-")
+        || !base.ends_with(".json")
+        || base.len() > 128
+        || base.contains("..")
+        || !base
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err("backup.deviceFailed");
+    }
+    Ok(base.to_owned())
+}
+
+#[tauri::command]
+async fn choose_backup_directory(
+    window: WebviewWindow,
+) -> Result<ChooseBackupDirectoryResult, &'static str> {
+    let hwnd = window.hwnd().map_err(|_| "backup.deviceFailed")?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        run_sta(move || {
+            let dialog: IFileOpenDialog =
+                unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }
+                    .map_err(|_| "backup.deviceFailed")?;
+            let options = unsafe { dialog.GetOptions() }.map_err(|_| "backup.deviceFailed")?;
+            unsafe {
+                dialog.SetOptions(
+                    options
+                        | FOS_PICKFOLDERS
+                        | FOS_FORCEFILESYSTEM
+                        | FOS_PATHMUSTEXIST
+                        | FOS_NOCHANGEDIR,
+                )
+            }
+            .map_err(|_| "backup.deviceFailed")?;
+            let Some(parent) = shell_dialog_path(&dialog.into(), hwnd)? else {
+                return Ok(ChooseBackupDirectoryResult {
+                    canceled: true,
+                    directory: None,
+                });
+            };
+            let parent_meta = fs::metadata(&parent).map_err(|_| "backup.deviceFailed")?;
+            if !parent_meta.is_dir() {
+                return Err("backup.deviceFailed");
+            }
+            let target = parent.join(format!("Hirz-{}", random_uuid()?));
+            fs::create_dir(&target).map_err(|_| "backup.deviceFailed")?;
+            let path = target
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "backup.deviceFailed")?;
+            Ok(ChooseBackupDirectoryResult {
+                canceled: false,
+                directory: Some(WindowsBackupDirectory {
+                    kind: WINDOWS_DIR_KIND.to_owned(),
+                    path,
+                }),
+            })
+        })
+    })
+    .await
+    .map_err(|_| "backup.deviceFailed")?
+}
+
+#[tauri::command]
+async fn backup_directory_permission(
+    directory: WindowsBackupDirectory,
+) -> Result<BackupPermissionResult, &'static str> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = match validate_backup_directory(&directory) {
+            Ok(path) if is_directory_writable(&path) => "granted",
+            _ => "prompt",
+        };
+        Ok(BackupPermissionResult { state })
+    })
+    .await
+    .map_err(|_| "backup.deviceFailed")?
+}
+
+#[tauri::command]
+async fn write_device_backup(
+    directory: WindowsBackupDirectory,
+    file_name: String,
+    encrypted: String,
+) -> Result<WriteDeviceBackupResult, &'static str> {
+    if file_name != "hirz-backup-1.json" && file_name != "hirz-backup-2.json" {
+        return Err("backup.deviceFailed");
+    }
+    if encrypted.len() > MAX_BACKUP_BYTES {
+        return Err("error.backupTooLarge");
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = validate_backup_directory(&directory)?;
+        atomic_write_file(&dir.join(&file_name), encrypted.as_bytes())?;
+        Ok(WriteDeviceBackupResult { ok: true })
+    })
+    .await
+    .map_err(|_| "backup.deviceFailed")?
+}
+
+#[tauri::command]
+async fn save_backup(
+    window: WebviewWindow,
+    name: String,
+    encrypted: String,
+) -> Result<SaveBackupResult, &'static str> {
+    let safe_name = safe_backup_name(&name)?;
+    if encrypted.len() > MAX_BACKUP_BYTES {
+        return Err("error.backupTooLarge");
+    }
+    let hwnd = window.hwnd().map_err(|_| "backup.deviceFailed")?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let destination = run_sta(move || {
+            let dialog: IFileSaveDialog =
+                unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }
+                    .map_err(|_| "backup.deviceFailed")?;
+            let options = unsafe { dialog.GetOptions() }.map_err(|_| "backup.deviceFailed")?;
+            unsafe {
+                dialog.SetOptions(
+                    options
+                        | FOS_OVERWRITEPROMPT
+                        | FOS_FORCEFILESYSTEM
+                        | FOS_PATHMUSTEXIST
+                        | FOS_NOCHANGEDIR,
+                )
+            }
+            .map_err(|_| "backup.deviceFailed")?;
+            let filter_name = HSTRING::from("JSON (*.json)");
+            let filter_spec = HSTRING::from("*.json");
+            let filters = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(filter_name.as_ptr()),
+                pszSpec: PCWSTR(filter_spec.as_ptr()),
+            }];
+            unsafe { dialog.SetFileTypes(&filters) }.map_err(|_| "backup.deviceFailed")?;
+            unsafe { dialog.SetDefaultExtension(&HSTRING::from("json")) }
+                .map_err(|_| "backup.deviceFailed")?;
+            unsafe { dialog.SetFileName(&HSTRING::from(safe_name.as_str())) }
+                .map_err(|_| "backup.deviceFailed")?;
+            shell_dialog_path(&dialog.into(), hwnd)
+        })?;
+        let Some(path) = destination else {
+            return Ok(SaveBackupResult { canceled: true });
+        };
+        atomic_write_file(&path, encrypted.as_bytes())?;
+        Ok(SaveBackupResult { canceled: false })
+    })
+    .await
+    .map_err(|_| "backup.deviceFailed")?
+}
+
 const SESSION_SUBCLASS: usize = 1;
 
 unsafe extern "system" fn session_notification(
@@ -272,6 +645,10 @@ pub fn run() {
             clear_clipboard,
             set_capture_allowed,
             sign_in_google,
+            choose_backup_directory,
+            backup_directory_permission,
+            write_device_backup,
+            save_backup,
         ])
         .run(tauri::generate_context!())
         .expect("could not start Hirz");

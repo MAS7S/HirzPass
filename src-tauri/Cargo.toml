@@ -15,7 +15,14 @@ serde.workspace = true
 serde_json.workspace = true
 vault-desktop-store = { path = "../crates/vault-desktop-store" }
 zeroize = { workspace = true, features = ["serde"] }
-windows = { version = "0.62.2", features = ["Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+windows = { version = "0.62.2", features = [
+    "Security_Credentials_UI",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
 windows-future = "0.3.2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
