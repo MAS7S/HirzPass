@@ -4,21 +4,27 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.UriPermission;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
+import android.provider.DocumentsContract;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.annotation.ActivityCallback;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -234,19 +240,18 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void openAutofillSettings(PluginCall call) {
         if (Build.VERSION.SDK_INT < 26) { call.reject("Unavailable"); return; }
-        try {
-            if (call.getBoolean("manage", false)) {
-                try {
-                    getActivity().startActivity(new Intent("android.settings.AUTOFILL_SETTINGS"));
-                } catch (android.content.ActivityNotFoundException ignored) {
-                    getActivity().startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
-                }
-            } else {
-                getActivity().startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,
-                    Uri.parse("package:" + getContext().getPackageName())));
+        boolean manage = call.getBoolean("manage", false);
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("Settings unavailable"); return; }
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("Settings unavailable");
+                return;
             }
-            call.resolve();
-        } catch (android.content.ActivityNotFoundException e) { call.reject("Settings unavailable"); }
+            String route = AutofillSettingsRouter.open(activity, getContext(), manage);
+            if (route == null) call.reject("Settings unavailable");
+            else call.resolve(new JSObject().put("opened", true).put("route", route));
+        });
     }
 
     @PluginMethod
@@ -451,5 +456,249 @@ public final class HirzDevicePlugin extends Plugin {
             }
             call.resolve(new JSObject().put("saved", true));
         });
+    }
+
+    static Uri parseContentUri(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        Uri uri = Uri.parse(raw);
+        return "content".equals(uri.getScheme()) ? uri : null;
+    }
+
+    static Intent buildBackupTreeIntent(Uri initialUri) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        );
+        if (initialUri != null && "content".equals(initialUri.getScheme())
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                Uri target = DocumentsContract.isTreeUri(initialUri)
+                    ? DocumentsContract.buildDocumentUriUsingTree(
+                        initialUri, DocumentsContract.getTreeDocumentId(initialUri))
+                    : initialUri;
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, target);
+            } catch (IllegalArgumentException ignored) { /* Skip malformed initial URI hint. */ }
+        }
+        return intent;
+    }
+
+    static boolean hasBackupTreePermission(ContentResolver resolver, Uri treeUri) {
+        if (resolver == null || treeUri == null) return false;
+        List<UriPermission> permissions = resolver.getPersistedUriPermissions();
+        for (UriPermission item : permissions) {
+            if (treeUri.equals(item.getUri()) && item.isReadPermission() && item.isWritePermission()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @PluginMethod
+    public void chooseBackupDirectory(PluginCall call) {
+        Uri initialUri = parseContentUri(call.getString("initialUri"));
+        startActivityForResult(call, buildBackupTreeIntent(initialUri), "handleBackupDirectory");
+    }
+
+    @ActivityCallback
+    private void handleBackupDirectory(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null
+                || result.getData().getData() == null) {
+            call.resolve(new JSObject().put("canceled", true));
+            return;
+        }
+        Intent data = result.getData();
+        Uri treeUri = data.getData();
+        if (treeUri == null || !"content".equals(treeUri.getScheme())) {
+            call.reject("Invalid backup folder");
+            return;
+        }
+        int takeFlags = data.getFlags()
+            & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if (takeFlags == 0) {
+            takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        }
+        ContentResolver resolver = getContext().getContentResolver();
+        try {
+            resolver.takePersistableUriPermission(treeUri, takeFlags);
+        } catch (SecurityException error) {
+            call.reject("Could not persist backup folder permission");
+            return;
+        }
+        if (!hasBackupTreePermission(resolver, treeUri)) {
+            call.reject("Could not persist backup folder permission");
+            return;
+        }
+        if (!call.getBoolean("createSubfolder", true)) {
+            JSObject directory = new JSObject()
+                .put("kind", "android-saf")
+                .put("treeUri", treeUri.toString());
+            call.resolve(new JSObject().put("canceled", false).put("directory", directory));
+            return;
+        }
+        execute(() -> {
+            String folderName = "Hirz-" + UUID.randomUUID();
+            try {
+                String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
+                Uri folderUri = DocumentsContract.createDocument(
+                    resolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, folderName);
+                if (folderUri == null) {
+                    call.reject("Could not create backup folder");
+                    return;
+                }
+                String folderId = DocumentsContract.getDocumentId(folderUri);
+                JSObject directory = new JSObject()
+                    .put("kind", "android-saf")
+                    .put("treeUri", treeUri.toString())
+                    .put("folderId", folderId)
+                    .put("folderName", folderName);
+                call.resolve(new JSObject().put("canceled", false).put("directory", directory));
+            } catch (Exception error) {
+                call.reject("Could not create backup folder");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void backupDirectoryPermission(PluginCall call) {
+        JSObject directory = call.getObject("directory");
+        Uri treeUri = parseContentUri(directory == null ? null : directory.optString("treeUri", ""));
+        String state = hasBackupTreePermission(getContext().getContentResolver(), treeUri) ? "granted" : "prompt";
+        call.resolve(new JSObject().put("state", state));
+    }
+
+    @PluginMethod
+    public void writeDeviceBackup(PluginCall call) {
+        JSObject directory = call.getObject("directory");
+        String fileName = call.getString("fileName");
+        String encrypted = call.getString("encrypted");
+        if (directory == null || !"android-saf".equals(directory.optString("kind", ""))
+                || fileName == null || !fileName.matches("hirz-backup-[12][.]json")
+                || encrypted == null) {
+            call.reject("Invalid backup destination");
+            return;
+        }
+        Uri treeUri = parseContentUri(directory.optString("treeUri", ""));
+        String folderName = directory.optString("folderName", "");
+        String folderId = directory.optString("folderId", "");
+        if (treeUri == null || !folderName.matches("Hirz-[A-Za-z0-9-]+")) {
+            call.reject("Invalid backup destination");
+            return;
+        }
+        ContentResolver resolver = getContext().getContentResolver();
+        if (!hasBackupTreePermission(resolver, treeUri)) {
+            call.reject("Backup folder permission required", "PERMISSION_REQUIRED");
+            return;
+        }
+        execute(() -> {
+            try {
+                String resolvedFolderId = ensureBackupFolderId(resolver, treeUri, folderId, folderName);
+                if (resolvedFolderId == null) {
+                    call.reject("The encrypted backup could not be saved");
+                    return;
+                }
+                writeBackupFile(resolver, treeUri, resolvedFolderId, fileName,
+                    encrypted.getBytes(StandardCharsets.UTF_8));
+                call.resolve(new JSObject().put("saved", true).put("folderId", resolvedFolderId));
+            } catch (SecurityException error) {
+                call.reject("Backup folder permission required", "PERMISSION_REQUIRED");
+            } catch (Exception error) {
+                call.reject("The encrypted backup could not be saved");
+            }
+        });
+    }
+
+    private static String ensureBackupFolderId(ContentResolver resolver, Uri treeUri, String folderId, String folderName)
+            throws IOException {
+        if (folderId != null && !folderId.isEmpty() && isBackupDirectory(resolver, treeUri, folderId)) {
+            return folderId;
+        }
+        String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+        String existing = queryChildDocument(resolver, treeUri, treeDocId, folderName, true);
+        if (existing != null) return existing;
+        Uri parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
+        Uri created = DocumentsContract.createDocument(
+            resolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, folderName);
+        return created == null ? null : DocumentsContract.getDocumentId(created);
+    }
+
+    private static boolean isBackupDirectory(ContentResolver resolver, Uri treeUri, String docId) {
+        Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+        String[] projection = {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = resolver.query(docUri, projection, null, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) return false;
+            int mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
+            return mimeIdx >= 0 && DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(mimeIdx));
+        } catch (SecurityException error) {
+            throw error;
+        } catch (RuntimeException error) {
+            return false;
+        }
+    }
+
+    private static String queryChildDocument(ContentResolver resolver, Uri treeUri, String parentDocId,
+            String displayName, boolean wantDir) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        String[] projection = {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
+            if (cursor == null) return null;
+            int idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+            int nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+            int mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
+            if (idIdx < 0 || nameIdx < 0 || mimeIdx < 0) return null;
+            while (cursor.moveToNext()) {
+                String name = cursor.getString(nameIdx);
+                String mime = cursor.getString(mimeIdx);
+                boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                if (displayName.equals(name) && isDir == wantDir) {
+                    return cursor.getString(idIdx);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void writeBackupFile(ContentResolver resolver, Uri treeUri, String folderId,
+            String fileName, byte[] bytes) throws IOException {
+        String existingId = queryChildDocument(resolver, treeUri, folderId, fileName, false);
+        if (existingId != null) {
+            Uri existingUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingId);
+            try {
+                writeStream(resolver, existingUri, "wt", bytes);
+                return;
+            } catch (IllegalArgumentException | UnsupportedOperationException | FileNotFoundException ignored) {
+                // Some SAF providers do not support "wt" truncation or hold a stale file reference.
+                // Recreating this slot is safe because the alternate slot retains the prior snapshot.
+                try {
+                    DocumentsContract.deleteDocument(resolver, existingUri);
+                } catch (Exception deleteError) {
+                    // Proceed to create a fresh document when removal is unnecessary or unsupported.
+                }
+            }
+        }
+        Uri folderUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, folderId);
+        Uri createdUri = DocumentsContract.createDocument(resolver, folderUri, "application/json", fileName);
+        if (createdUri == null) throw new IOException("Could not create backup file");
+        writeStream(resolver, createdUri, "w", bytes);
+    }
+
+    private static void writeStream(ContentResolver resolver, Uri targetUri, String mode, byte[] bytes)
+            throws IOException {
+        try (OutputStream stream = resolver.openOutputStream(targetUri, mode)) {
+            if (stream == null) throw new IOException("Missing backup destination");
+            stream.write(bytes);
+            stream.flush();
+        }
     }
 }
