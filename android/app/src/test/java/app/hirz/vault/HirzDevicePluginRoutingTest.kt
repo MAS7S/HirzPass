@@ -1,0 +1,112 @@
+package app.hirz.vault
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.Settings
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+class HirzDevicePluginRoutingTest {
+    @Test
+    @Config(sdk = [34])
+    fun autofillCandidatesPrioritizePickerWhenDisabledAndDefaultAppsWhenManaging() {
+        val enable = AutofillSettingsRouter.candidates("app.hirz.vault", 34, false)
+        assertEquals(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, enable[0].intent.action)
+        assertEquals("package:app.hirz.vault", enable[0].intent.dataString)
+        assertEquals("autofill", enable[0].route)
+        assertEquals(
+            listOf("autofill", "autofill", "defaultApps", "privacy", "settings"),
+            enable.map { it.route }
+        )
+
+        val manage = AutofillSettingsRouter.candidates("app.hirz.vault", 34, true)
+        assertEquals(AutofillSettingsRouter.ACTION_AUTOFILL_SETTINGS, manage[0].intent.action)
+        assertEquals(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, manage[1].intent.action)
+        assertEquals(Settings.ACTION_PRIVACY_SETTINGS, manage[2].intent.action)
+        assertEquals(Settings.ACTION_SETTINGS, manage[3].intent.action)
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun manageAutofillFallsBackToDefaultAppsInsteadOfGenericSettings() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val context = RuntimeEnvironment.getApplication()
+        val shadowPm = shadowOf(context.packageManager)
+
+        val defaultApps = ComponentName("com.android.settings", "com.android.settings.DefaultAppsActivity")
+        shadowPm.addActivityIfNotPresent(defaultApps)
+        shadowPm.addIntentFilterForActivity(
+            defaultApps,
+            IntentFilter(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+            }
+        )
+
+        val settings = ComponentName("com.android.settings", "com.android.settings.Settings")
+        shadowPm.addActivityIfNotPresent(settings)
+        shadowPm.addIntentFilterForActivity(
+            settings,
+            IntentFilter(Settings.ACTION_SETTINGS).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+            }
+        )
+
+        val route = AutofillSettingsRouter.open(activity, context, true)
+        assertEquals("defaultApps", route)
+        val launched = shadowOf(activity).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, launched.action)
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun enableAutofillLaunchesSetServiceIntentWithPackageUri() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val context = RuntimeEnvironment.getApplication()
+        val shadowPm = shadowOf(context.packageManager)
+
+        val picker = ComponentName("com.android.settings", "com.android.settings.AutofillPicker")
+        shadowPm.addActivityIfNotPresent(picker)
+        shadowPm.addIntentFilterForActivity(
+            picker,
+            IntentFilter(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addDataScheme("package")
+            }
+        )
+
+        val route = AutofillSettingsRouter.open(activity, context, false)
+        assertEquals("autofill", route)
+        val launched = shadowOf(activity).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, launched.action)
+        assertEquals("package:${context.packageName}", launched.dataString)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun backupTreeIntentRequestsPersistableReadWriteAndInitialUri() {
+        val initial = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
+        val intent = HirzDevicePlugin.buildBackupTreeIntent(initial)
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)
+        val expectedFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        assertEquals(expectedFlags, intent.flags and expectedFlags)
+        assertNotNull(intent.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri::class.java))
+        assertNull(HirzDevicePlugin.parseContentUri("file:///sdcard/Download"))
+        assertNotNull(HirzDevicePlugin.parseContentUri(initial.toString()))
+    }
+}
