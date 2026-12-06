@@ -532,6 +532,13 @@ public final class HirzDevicePlugin extends Plugin {
             call.reject("Could not persist backup folder permission");
             return;
         }
+        if (!call.getBoolean("createSubfolder", true)) {
+            JSObject directory = new JSObject()
+                .put("kind", "android-saf")
+                .put("treeUri", treeUri.toString());
+            call.resolve(new JSObject().put("canceled", false).put("directory", directory));
+            return;
+        }
         execute(() -> {
             String folderName = "Hirz-" + UUID.randomUUID();
             try {
@@ -562,22 +569,6 @@ public final class HirzDevicePlugin extends Plugin {
         Uri treeUri = parseContentUri(directory == null ? null : directory.optString("treeUri", ""));
         String state = hasBackupTreePermission(getContext().getContentResolver(), treeUri) ? "granted" : "prompt";
         call.resolve(new JSObject().put("state", state));
-    }
-
-    @PluginMethod
-    public void releaseBackupDirectory(PluginCall call) {
-        JSObject directory = call.getObject("directory");
-        Uri treeUri = parseContentUri(directory == null ? null : directory.optString("treeUri", ""));
-        if (treeUri != null) {
-            ContentResolver resolver = getContext().getContentResolver();
-            if (hasBackupTreePermission(resolver, treeUri)) {
-                try {
-                    resolver.releasePersistableUriPermission(treeUri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                } catch (SecurityException ignored) { /* Already released. */ }
-            }
-        }
-        call.resolve();
     }
 
     @PluginMethod
