@@ -342,6 +342,34 @@ main { min-width: 0; }
   margin-block-start: 14px;
 }
 
+.auth-panel[data-quick-unlock="true"] .lock-actions {
+  gap: 10px 18px;
+  align-items: center;
+}
+
+.auth-panel[data-quick-unlock="true"] #unlock-form[hidden] + .lock-actions {
+  margin-block-start: 6px;
+}
+
+.auth-panel[data-quick-unlock="true"] #passkey-unlock {
+  flex: 1 1 100%;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 16px;
+  border-color: transparent;
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 2px 5px #3e78b62b;
+}
+
+.auth-panel[data-quick-unlock="true"] #passkey-unlock:hover {
+  background: var(--accent-hover);
+}
+
+.auth-panel[data-quick-unlock="true"] #unlock-password-toggle {
+  text-align: start;
+}
+
 .vault-art {
   position: relative;
   overflow: hidden;
@@ -1186,6 +1214,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 }
 
 /* Keep the three native fill options aligned without affecting other settings. */
+section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .fill-settings-group > button { direction: ltr; text-align: start; gap: 12px; }
 .fill-settings-group > button > span:nth-child(2) { overflow-wrap: anywhere; }
 .fill-settings-group > button > small { flex: 0 0 auto; color: var(--muted); font-size: .75rem; }
