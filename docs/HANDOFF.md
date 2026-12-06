@@ -1,9 +1,10 @@
 # HirzPass — AI Handoff Board
 
-- **Last Updated By:** Antigravity (UI & Settings Layout)
-- **Active Branch:** `ui/settings-icons-and-card-layout` (PR #6 -> `main`)
-- **Active Goal:** Update Settings (gear) and Tools (wrench) icons and reorganize Settings into dedicated Auto-lock, Display & Screen Privacy, and Website Icons cards.
-- **Changed Files:** `web/icons/ui/icon-settings.svg`, `web/icons/ui/icon-tools.svg`, `web/style.css`, `web/index.html`, `tests/pwa-e2e.py`
-- **Status:** PR #6 opened (`https://github.com/MAS7S/HirzPass/pull/6`). Awaiting `Verify and deploy HirzPass` CI completion.
+- **Last Updated By:** Release Manager (PR & CI Delivery)
+- **Active Branch:** `feat/unify-windows-web-ux` -> `main`
+- **Active Goal:** Unify Windows and Web quick unlock (Windows Hello / passkey), automatic device backup, theme sync, and Settings UX with Android.
+- **Changed Files:** `web/index.html`, `web/style.css`, `web/src/app.js`, `web/src/auth.js`, `web/src/locales/*.json`, `web/src/storage/device-backup.js`, `src-tauri/*`, `tests/pwa-e2e.py`
+- **Security Audit:** APPROVED (`@security-auditor`) + Visual Approval (`User`)
+- **Status:** Staging PR to `main` and running CI verification (`firebase.yml`), followed by Web, Windows, and Android release builds.
 - **Open Blockers:** None (Firebase config/rules and `crates/` untouched).
-- **Next Recommended Tier:** Tier 4 (`Antigravity`) to verify PR #6 CI (`verify` + E2E) and merge to `main`.
+- **Next State:** Merge PR to `main` after `verify` passes and deliver Web Hosting URL, Windows `.exe`, and Android `.apk`.

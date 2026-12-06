@@ -20,6 +20,10 @@
     "allow-copy-secret",
     "allow-clear-clipboard",
     "allow-set-capture-allowed",
-    "allow-sign-in-google"
+    "allow-sign-in-google",
+    "allow-choose-backup-directory",
+    "allow-backup-directory-permission",
+    "allow-write-device-backup",
+    "allow-save-backup"
   ]
 }

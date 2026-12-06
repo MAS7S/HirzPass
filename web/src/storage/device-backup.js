@@ -1,23 +1,42 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { VaultUiError } from '../errors.js';
 import { sameHeader } from './vault-store.js';
 
 const permission = { mode: 'readwrite' };
 const devicePlugin = registerPlugin('HirzDevice');
 const isAndroidNative = () => !isTauri() && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+const mapNativeBackupError = (error, fallback = 'backup.deviceFailed') => (
+  typeof error === 'string' && (error.startsWith('backup.') || error.startsWith('error.'))
+    ? new VaultUiError(error)
+    : error instanceof Error ? error : new VaultUiError(fallback)
+);
 
 export const isAndroidBackupDirectory = directory => Boolean(
   directory && typeof directory === 'object' && directory.kind === 'android-saf'
   && typeof directory.treeUri === 'string' && directory.treeUri.startsWith('content://'),
 );
 
-export const supportsDeviceBackup = () => !isTauri() && Boolean(navigator.locks)
-  && (isAndroidNative() || Boolean(window.showDirectoryPicker));
+export const isWindowsBackupDirectory = directory => Boolean(
+  directory && typeof directory === 'object' && directory.kind === 'windows-dir'
+  && typeof directory.path === 'string' && directory.path.length > 0,
+);
+
+export const supportsDeviceBackup = () => Boolean(navigator.locks)
+  && (isTauri() || isAndroidNative() || Boolean(window.showDirectoryPicker));
 
 export const backupLock = id => `hirz-device-backup:${id}`;
 
 export async function chooseBackupDirectory() {
+  if (isTauri()) {
+    const result = await invoke('choose_backup_directory').catch(error => {
+      throw mapNativeBackupError(error);
+    });
+    if (result?.canceled || !result?.directory) {
+      throw Object.assign(new Error('Backup folder selection canceled'), { name: 'AbortError' });
+    }
+    return result.directory;
+  }
   if (isAndroidNative()) {
     const result = await devicePlugin.chooseBackupDirectory();
     if (result?.canceled || !result?.directory) {
@@ -31,16 +50,27 @@ export async function chooseBackupDirectory() {
 }
 
 export async function backupPermission(directory) {
+  if (isWindowsBackupDirectory(directory)) {
+    if (!isTauri()) return 'prompt';
+    const result = await invoke('backup_directory_permission', { directory });
+    return result?.state ?? 'prompt';
+  }
   if (isAndroidBackupDirectory(directory)) {
     if (!isAndroidNative()) return 'prompt';
     const result = await devicePlugin.backupDirectoryPermission({ directory });
     return result?.state ?? 'prompt';
   }
-  return directory.queryPermission(permission);
+  return typeof directory?.queryPermission === 'function' ? directory.queryPermission(permission) : 'prompt';
 }
 
 export async function requestBackupPermission(directory) {
-  if (!isAndroidBackupDirectory(directory)) return directory.requestPermission(permission);
+  if (isWindowsBackupDirectory(directory)) {
+    if (!isTauri()) return 'prompt';
+    return backupPermission(directory);
+  }
+  if (!isAndroidBackupDirectory(directory)) {
+    return typeof directory?.requestPermission === 'function' ? directory.requestPermission(permission) : 'prompt';
+  }
   if (await backupPermission(directory) === 'granted') return 'granted';
   if (!isAndroidNative()) return 'prompt';
   try {
@@ -83,7 +113,17 @@ export function saveDeviceBackup(store, item, worker, isCurrent) {
     // Keep the last committed snapshot while replacing the other one.
     const slot = backup.slot === 1 ? 2 : 1;
     let nextDirectory = backup.directory;
-    if (isAndroidBackupDirectory(backup.directory)) {
+    if (isWindowsBackupDirectory(backup.directory)) {
+      if (!isTauri()) throw new VaultUiError('backup.devicePermission');
+      await invoke('write_device_backup', {
+        directory: backup.directory,
+        fileName: `hirz-backup-${slot}.json`,
+        encrypted: json,
+      }).catch(error => {
+        throw mapNativeBackupError(error);
+      });
+      if (!isCurrent()) return;
+    } else if (isAndroidBackupDirectory(backup.directory)) {
       try {
         const result = await devicePlugin.writeDeviceBackup({
           directory: backup.directory,

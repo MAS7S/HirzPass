@@ -47,7 +47,7 @@
           <button class="header-button" id="install" type="button" hidden data-i18n-label="action.install" data-i18n-title="action.install" aria-label="Install app"><span class="icon icon-download" aria-hidden="true"></span></button>
           <button class="header-button" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
           <button class="header-button" id="lock" type="button" hidden data-i18n-label="action.lock" data-i18n-title="action.lock" aria-label="Lock vault"><span class="icon icon-lock" aria-hidden="true"></span></button>
-          <button class="header-button" id="security" type="button" hidden data-i18n-label="passkey.security" data-i18n-title="passkey.security" aria-label="Security"><span class="icon icon-settings" aria-hidden="true"></span></button>
+          <button class="header-button" id="security" type="button" hidden data-i18n-label="profile.settings" data-i18n-title="profile.settings" aria-label="Settings"><span class="icon icon-settings" aria-hidden="true"></span></button>
           <button class="header-button" id="sign-out" type="button" hidden data-i18n-label="sync.signOut" data-i18n-title="sync.signOut" aria-label="Sign out"><span class="icon icon-logout" aria-hidden="true"></span></button>
           <button class="header-button" id="access-management" type="button" hidden data-i18n-label="admin.title" data-i18n-title="admin.title" aria-label="Manage access"><span class="icon icon-users" aria-hidden="true"></span></button>
           <div class="language-control" data-i18n-title="language.label">
@@ -80,6 +80,7 @@
             </form>
             <div class="lock-actions">
               <button type="button" class="plain" id="passkey-unlock" data-i18n="passkey.unlock" hidden>Unlock with passkey</button>
+              <button type="button" class="link" id="unlock-password-toggle" data-i18n="passkey.usePassword" hidden>Use master password</button>
               <button class="link" id="new-vault" type="button" hidden data-i18n="vault.createAnother">Create another vault</button>
               <button type="button" class="link" id="recover-vault" data-i18n="recovery.use" hidden>Use recovery code</button>
               <button class="link" id="import" type="button" hidden data-i18n="backup.importTitle">Import encrypted backup</button>
@@ -418,13 +419,13 @@
         <button id="reset-recovery" type="button" class="plain"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="recovery.reset">Reset recovery code</span></button>
         <div class="setting-future"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="settings.mfa"></span><small data-i18n="workspace.soon"></small></div>
         <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="totp.requireVerification">Require device verification for verification codes</span><input id="totp-verification" type="checkbox" role="switch" checked></label>
-        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
-        <p class="muted" data-i18n="passkey.description">Use your device’s fingerprint, face, or screen lock to open this vault.</p>
+        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
+        <p id="passkey-description" class="muted" data-i18n="passkey.description">Use your device’s fingerprint, face, or screen lock to open this vault.</p>
         <p id="passkey-status" class="muted" role="status"></p>
         <form id="passkey-form">
           <label><span data-i18n="vault.master">Master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
           <p class="form-message" role="status"></p>
-          <button type="submit" class="primary" data-i18n="passkey.enable">Enable passkey unlock</button>
+          <button type="submit" id="passkey-submit" class="primary" data-i18n="passkey.enable">Enable passkey unlock</button>
         </form>
         <button type="button" id="passkey-remove" class="plain" data-i18n="passkey.remove" hidden>Remove passkey unlock</button>
       </section>
