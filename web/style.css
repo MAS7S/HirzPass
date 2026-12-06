@@ -362,6 +362,11 @@ main { min-width: 0; }
   box-shadow: 0 2px 5px #3e78b62b;
 }
 
+.auth-panel[data-quick-unlock="true"] #passkey-unlock .icon {
+  width: 18px;
+  height: 18px;
+}
+
 .auth-panel[data-quick-unlock="true"] #passkey-unlock:hover {
   background: var(--accent-hover);
 }

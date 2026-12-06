@@ -1,5 +1,7 @@
 use std::io;
 
+const DEFAULT_MAGIC: &[u8] = b"HIRZ-DPAPI-1\0";
+
 #[cfg(not(windows))]
 pub fn protect(data: Vec<u8>) -> io::Result<Vec<u8>> {
     Ok(data)
@@ -10,9 +12,28 @@ pub fn unprotect(data: Vec<u8>) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+#[cfg(not(windows))]
+pub fn protect_with_magic(magic: &[u8], data: Vec<u8>) -> io::Result<Vec<u8>> {
+    if magic == DEFAULT_MAGIC {
+        return Ok(data);
+    }
+    Ok([magic, &data].concat())
+}
+
+#[cfg(not(windows))]
+pub fn unprotect_with_magic(magic: &[u8], data: Vec<u8>) -> io::Result<Vec<u8>> {
+    if magic == DEFAULT_MAGIC && !data.starts_with(magic) {
+        return Ok(data);
+    }
+    let Some(rest) = data.strip_prefix(magic) else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    Ok(rest.to_vec())
+}
+
 #[cfg(windows)]
 mod windows {
-    use super::io;
+    use super::{DEFAULT_MAGIC, io};
     use std::{ptr, slice};
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -22,22 +43,30 @@ mod windows {
     };
     use zeroize::{Zeroize, Zeroizing};
 
-    const MAGIC: &[u8] = b"HIRZ-DPAPI-1\0";
-
     pub fn protect(data: Vec<u8>) -> io::Result<Vec<u8>> {
-        let mut data = Zeroizing::new(data);
-        apply(&mut data, true).map(|protected| [MAGIC, &protected].concat())
+        protect_with_magic(DEFAULT_MAGIC, data)
     }
 
-    pub fn unprotect_required(mut data: Vec<u8>) -> io::Result<Vec<u8>> {
-        if !data.starts_with(MAGIC) {
+    pub fn protect_with_magic(magic: &[u8], data: Vec<u8>) -> io::Result<Vec<u8>> {
+        let mut data = Zeroizing::new(data);
+        apply(&mut data, true).map(|protected| [magic, &protected].concat())
+    }
+
+    pub fn unprotect_with_magic(magic: &[u8], mut data: Vec<u8>) -> io::Result<Vec<u8>> {
+        if !data.starts_with(magic) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        apply(&mut data[MAGIC.len()..], false)
+        let result = apply(&mut data[magic.len()..], false);
+        data.zeroize();
+        result
+    }
+
+    pub fn unprotect_required(data: Vec<u8>) -> io::Result<Vec<u8>> {
+        unprotect_with_magic(DEFAULT_MAGIC, data)
     }
 
     pub fn unprotect(data: Vec<u8>) -> io::Result<Vec<u8>> {
-        if !data.starts_with(MAGIC) {
+        if !data.starts_with(DEFAULT_MAGIC) {
             return Ok(data);
         }
         unprotect_required(data)
@@ -97,7 +126,9 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::{protect, unprotect, unprotect_required};
+pub use windows::{
+    protect, protect_with_magic, unprotect, unprotect_required, unprotect_with_magic,
+};
 
 #[cfg(not(windows))]
 pub use unprotect as unprotect_required;

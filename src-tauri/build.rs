@@ -13,6 +13,7 @@ fn main() {
                 "legacy_backup",
                 "hello_enroll",
                 "hello_assert",
+                "hello_remove",
                 "verify_device",
                 "copy_secret",
                 "clear_clipboard",

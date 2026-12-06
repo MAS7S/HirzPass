@@ -9,6 +9,8 @@ mod google_oauth;
 mod windows;
 #[cfg(windows)]
 mod windows_consent;
+#[cfg(windows)]
+mod windows_hello;
 
 #[cfg(windows)]
 fn main() {
