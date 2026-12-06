@@ -8,11 +8,9 @@ const desktop = isTauri();
 window.addEventListener('hirz-android-back', () => document.querySelector('[data-i18n="access.back"]')?.click());
 loadLanguage();
 applyLanguage();
-if (desktop) {
-  const mode = localStorage.getItem('hirz-theme');
-  const system = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  document.documentElement.dataset.theme = ['light', 'dark'].includes(mode) ? mode : system;
-}
+const mode = localStorage.getItem('hirz-theme');
+const system = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+document.documentElement.dataset.theme = ['light', 'dark'].includes(mode) ? mode : system;
 
 const google = document.getElementById('google-sign-in');
 const form = document.getElementById('email-sign-in');

@@ -28,19 +28,27 @@ const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const devicePlugin = registerPlugin('HirzDevice');
 const android = Capacitor.getPlatform() === 'android';
+const supportsAutoUnlock = android || desktop;
 const splash = el('unlock-splash');
 const showSplash = visible => { splash.style.display = visible ? 'grid' : 'none'; };
-let automaticUnlock = android;
-showSplash(android);
+let automaticUnlock = supportsAutoUnlock;
+showSplash(supportsAutoUnlock);
 async function resumeVault() {
-  if (!android || document.hidden || !automaticUnlock || passkeyRequest) return;
+  if (!supportsAutoUnlock || document.hidden || !automaticUnlock || passkeyRequest) {
+    if (passkeyRequest) automaticUnlock = false;
+    showSplash(false);
+    return;
+  }
   automaticUnlock = false;
   const chosen = profiles.find(item => item.id === selectedId);
-  if (!session && chosen?.passkey?.native && !el('passkey-unlock').hidden) {
-    showSplash(true);
-    await unlockWithDevice();
+  try {
+    if (!session && isVaultPasskeyUsable(chosen?.passkey) && !el('passkey-unlock').hidden) {
+      showSplash(true);
+      await unlockWithDevice();
+    }
+  } finally {
+    showSplash(false);
   }
-  showSplash(false);
 }
 const preference = (key, fallback) => localStorage.getItem(`hirz.${key}`) ?? fallback;
 const savePreference = (key, value) => localStorage.setItem(`hirz.${key}`, value);
@@ -65,6 +73,7 @@ let accessPending = false;
 let accessAdmin = false;
 let profiles = [], rows = [];
 let selectedId = '', filter = '', generation = 0, renderVersion = 0;
+let showPasswordFallback = false;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
 const notice = el('notice');
 const noticeHome = notice.parentElement;
@@ -256,8 +265,13 @@ async function reloadProfiles(selectLatest = false) {
     return !(desktop || firebaseOptions) || (owner ? owner === identity : Boolean(identity));
   })
     .sort((a, b) => b.created - a.created);
-  if (selectLatest) selectedId = profiles[0]?.id ?? '';
-  else if (selectedId && !profiles.some(item => item.id === selectedId)) selectedId = '';
+  if (selectLatest) {
+    selectedId = profiles[0]?.id ?? '';
+    showPasswordFallback = false;
+  } else if (selectedId && !profiles.some(item => item.id === selectedId)) {
+    selectedId = '';
+    showPasswordFallback = false;
+  }
   renderLocked();
 }
 
@@ -354,15 +368,23 @@ function renderLocked() {
   const blocked = Boolean((desktop || firebaseOptions) && !user);
   const migrating = desktop && legacyPending && !selectedId;
   const creating = !selectedId && !migrating;
+  const recoveryProfile = profiles.find(item => item.id === selectedId);
+  const quickUnlock = !blocked && !creating && !migrating && supportsPasskeys()
+    && !recoveryProfile?.rotation && isVaultPasskeyUsable(recoveryProfile?.passkey);
   el('access-sign-in').hidden = !blocked;
   el('access-sign-in').disabled = !connection || (desktop && accessPending);
   el('desktop-check-access').hidden = !(desktop && blocked && authUser && !accessPending);
-  el('unlock-form').hidden = blocked;
-  el('passkey-unlock').hidden = blocked || !supportsPasskeys() || !isVaultPasskeyUsable(profiles.find(item => item.id === selectedId && !item.rotation)?.passkey);
+  const authPanel = el('locked').querySelector('.auth-panel');
+  if (authPanel) authPanel.dataset.quickUnlock = quickUnlock && !showPasswordFallback ? 'true' : 'false';
+  el('unlock-form').hidden = blocked || (quickUnlock && !showPasswordFallback);
+  const unlockKey = desktop ? 'passkey.unlockWindows' : android ? 'passkey.unlockAndroid' : 'passkey.unlockWeb';
+  el('passkey-unlock').dataset.i18n = unlockKey;
+  el('passkey-unlock').textContent = t(unlockKey);
+  el('passkey-unlock').hidden = !quickUnlock;
+  if (el('unlock-password-toggle')) el('unlock-password-toggle').hidden = !quickUnlock || showPasswordFallback;
   el('import').hidden = blocked;
-  const recoveryProfile = profiles.find(item => item.id === selectedId);
   el('recover-vault').hidden = blocked || !recoveryProfile?.recovery || Boolean(recoveryProfile.rotation);
-  void lockedPhoto(recoveryProfile);
+  void lockedPhoto(recoveryProfile, blocked);
   el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t('vault.new');
   const options = el('profile-options');
   options.replaceChildren(button(t('vault.new'), () => selectVault(''), 'plain'));
@@ -417,6 +439,7 @@ function activate(worker, item) {
   session = worker;
   profile = item;
   selectedId = item.id;
+  showPasswordFallback = false;
   ++generation;
   el('locked').hidden = true;
   el('unlocked').hidden = false;
@@ -469,6 +492,7 @@ function lock(reason = '') {
   el('nav-count').textContent = '';
   for (const dialog of dialogs) if (dialog.open) dialog.close();
   for (const form of document.forms) form.reset();
+  showPasswordFallback = false;
   el('locked').hidden = false;
   el('unlocked').hidden = true;
   el('lock').hidden = true;
@@ -480,10 +504,12 @@ function lock(reason = '') {
   void old?.close();
   void clearClipboard();
   message(reason);
-  if (android && (reason === 'vault.idle' || document.hidden && reason === 'vault.locked')) {
+  if (supportsAutoUnlock && (reason === 'vault.idle' || (document.hidden && reason === 'vault.locked'))) {
     automaticUnlock = true;
     showSplash(true);
     void resumeVault();
+  } else {
+    showSplash(false);
   }
 }
 
@@ -518,8 +544,9 @@ document.addEventListener('visibilitychange', () => {
   } else {
     checkIdle();
     if (!document.hidden) {
-      if (navigator.onLine && authUser) void checkAccess(authUser).then(resumeVault).catch(() => {});
+      if (navigator.onLine && authUser) void checkAccess(authUser).then(resumeVault).catch(() => showSplash(false));
       else if (!firebaseOptions || user) void resumeVault();
+      else showSplash(false);
     }
   }
 });
@@ -527,16 +554,25 @@ window.addEventListener('pagehide', () => { if (session) lock('vault.locked'); }
 el('lock').onclick = () => lock('vault.locked');
 function selectVault(id) {
   selectedId = id;
+  showPasswordFallback = false;
   el('profile-field').open = false;
   el('unlock-form').reset();
   renderLocked();
 }
 el('new-vault').onclick = () => {
   selectedId = '';
+  showPasswordFallback = false;
   el('unlock-form').reset();
   renderLocked();
   el('master').focus();
 };
+if (el('unlock-password-toggle')) {
+  el('unlock-password-toggle').onclick = () => {
+    showPasswordFallback = true;
+    renderLocked();
+    el('master').focus();
+  };
+}
 
 el('unlock-form').onsubmit = event => {
   event.preventDefault();
@@ -625,9 +661,28 @@ function renderSecurity() {
   const supported = supportsPasskeys();
   const registration = profile?.passkey;
   const enabled = isVaultPasskeyUsable(registration);
-  const status = enabled ? 'passkey.active' : registration && desktop ? 'passkey.windowsRenew' :
-    registration && android ? 'passkey.androidRenew' : supported ? 'passkey.inactive' : 'passkey.unsupported';
+  const activeKey = desktop ? 'passkey.activeWindows' : android ? 'passkey.activeAndroid' : 'passkey.active';
+  const inactiveKey = desktop ? 'passkey.inactiveWindows' : android ? 'passkey.inactiveAndroid' : 'passkey.inactive';
+  const enableKey = desktop ? 'passkey.enableWindows' : android ? 'passkey.enableAndroid' : 'passkey.enable';
+  const descriptionKey = desktop ? 'passkey.descriptionWindows' : 'passkey.description';
+  const status = enabled ? activeKey : registration && desktop ? 'passkey.windowsRenew' :
+    registration && android ? 'passkey.androidRenew' : supported ? inactiveKey : 'passkey.unsupported';
   el('passkey-status').textContent = t(status);
+  const switchLabel = el('biometric-switch-label');
+  if (switchLabel) {
+    switchLabel.dataset.i18n = enableKey;
+    switchLabel.textContent = t(enableKey);
+  }
+  const passkeyDescription = el('passkey-description');
+  if (passkeyDescription) {
+    passkeyDescription.dataset.i18n = descriptionKey;
+    passkeyDescription.textContent = t(descriptionKey);
+  }
+  const passkeySubmit = el('passkey-submit');
+  if (passkeySubmit) {
+    passkeySubmit.dataset.i18n = enableKey;
+    passkeySubmit.textContent = t(enableKey);
+  }
   if (enabled) enrollingBiometrics = false;
   el('biometric-switch').checked = enabled || enrollingBiometrics;
   el('totp-verification').checked = requireTotpVerification();
@@ -730,37 +785,47 @@ const unlockWithDevice = () => action(null, async () => {
   const ticket = generation;
   const selected = profiles.find(value => value.id === selectedId);
   if (!selected?.passkey || passkeyRequest) return;
-  const item = await freshUnlockProfile(selected.id);
-  if (!isVaultPasskeyUsable(item?.passkey) || passkeyRequest || (owner && item.owner !== owner)) return;
-  const controller = new AbortController();
-  passkeyRequest = controller;
-  const worker = new CryptoSession();
-  let secret;
+  let controller;
+  let attempted = false;
   try {
-    secret = await readVaultPasskey(item.passkey, controller.signal, item.id);
-    if (ticket !== generation || item.id !== selectedId || session) return;
-    const fresh = (await store.profiles()).find(value => value.id === item.id);
-    if (fresh?.rotation || fresh?.passkey?.envelope.ciphertext !== item.passkey.envelope.ciphertext) {
-      await reloadProfiles();
-      throw new VaultUiError('passkey.failed');
-    }
-    await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
-    if (ticket !== generation || item.id !== selectedId || session) return;
-    lastActivity = 0;
-    const named = await readLocalName(worker, fresh);
-    await verifyUnlockState(item);
-    if (ticket !== generation || item.id !== selectedId || session) return;
-    activate(worker, named);
-    await refresh();
-    void runSync();
-  } catch (error) {
-    if (!controller.signal.aborted) {
-      throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
+    attempted = true;
+    const item = await freshUnlockProfile(selected.id);
+    if (!isVaultPasskeyUsable(item?.passkey) || passkeyRequest || (owner && item.owner !== owner)) return;
+    controller = new AbortController();
+    passkeyRequest = controller;
+    const worker = new CryptoSession();
+    let secret;
+    try {
+      secret = await readVaultPasskey(item.passkey, controller.signal, item.id);
+      if (ticket !== generation || item.id !== selectedId || session) return;
+      const fresh = (await store.profiles()).find(value => value.id === item.id);
+      if (fresh?.rotation || fresh?.passkey?.envelope.ciphertext !== item.passkey.envelope.ciphertext) {
+        await reloadProfiles();
+        throw new VaultUiError('passkey.failed');
+      }
+      await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
+      if (ticket !== generation || item.id !== selectedId || session) return;
+      lastActivity = 0;
+      const named = await readLocalName(worker, fresh);
+      await verifyUnlockState(item);
+      if (ticket !== generation || item.id !== selectedId || session) return;
+      activate(worker, named);
+      await refresh();
+      void runSync();
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
+      }
+    } finally {
+      if (secret?.byteLength) secret.fill(0);
+      if (session !== worker) void worker.close();
+      passkeyRequest = undefined;
     }
   } finally {
-    if (secret?.byteLength) secret.fill(0);
-    if (session !== worker) void worker.close();
-    passkeyRequest = undefined;
+    if (attempted && !session && !controller?.signal.aborted) {
+      showPasswordFallback = true;
+      renderLocked();
+    }
   }
 }, el('passkey-unlock'));
 el('passkey-unlock').onclick = unlockWithDevice;
@@ -1592,11 +1657,11 @@ function renderPhoto(data) {
     el(id).replaceChildren(image);
   }
 }
-async function lockedPhoto(item) {
+async function lockedPhoto(item, blocked = Boolean((desktop || firebaseOptions) && !user)) {
   const ticket = ++previewVersion;
   const region = el('lock-avatar');
   region.replaceChildren(node('span', '', 'icon icon-lock'));
-  if (!item || session || el('unlock-form').hidden) return;
+  if (!item || session || blocked) return;
   const data = await loadPreview(item.id).catch(() => '');
   if (ticket === previewVersion && !session && selectedId === item.id && data.startsWith('data:image/webp;base64,')) {
     region.replaceChildren(photoImage(data));
@@ -2422,7 +2487,14 @@ const exportBackup = () => void action(null, async () => {
   const json = await exportEncryptedSnapshot(worker, all);
   if (session !== worker) return;
   const name = `hirz-${new Date().toISOString().slice(0, 10)}.json`;
-  if (android) {
+  if (desktop) {
+    const result = await invoke('save_backup', { name, encrypted: json }).catch(error => {
+      throw typeof error === 'string' && (error.startsWith('backup.') || error.startsWith('error.'))
+        ? new VaultUiError(error)
+        : new VaultUiError('backup.deviceFailed');
+    });
+    if (result?.canceled || session !== worker) return;
+  } else if (android) {
     const { saved } = await devicePlugin.saveBackup({ name, encrypted: json });
     if (!saved || session !== worker) return;
   } else {
@@ -2931,7 +3003,10 @@ async function start() {
   el('unlock-submit').disabled = true;
   store = await openVaultStore();
   if (desktop) {
-    await listen('hirz-session-lock', () => lock('vault.locked'));
+    await listen('hirz-session-lock', () => {
+      if (session) lock('vault.locked');
+      else showSplash(false);
+    });
     legacyPending = await invoke('legacy_available');
   }
   await applyScreenshotPreference().catch(() => message('preference.screenshotsFailed'));

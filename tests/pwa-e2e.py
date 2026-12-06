@@ -408,6 +408,11 @@ def passkey_test(browser, url):
         page.wait_for_function("() => navigator.serviceWorker.controller !== null")
         context.set_offline(True)
         page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#unlock-password-toggle")).to_be_visible()
+        page.locator("#unlock-password-toggle").click()
+        expect(page.locator("#unlock-form")).to_be_visible()
+        expect(page.locator("#unlock-password-toggle")).to_be_hidden()
         page.locator("#passkey-unlock").click()
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
         page.locator("#security").click()
@@ -596,6 +601,24 @@ def windows_sign_in_test(browser, url, admin):
               case 'sign_in_google':
                 if (!localStorage.getItem('fixture.desktopToken')) throw 'access.windowsGoogleMissing';
                 return localStorage.getItem('fixture.desktopToken');
+              case 'choose_backup_directory':
+                if (localStorage.getItem('fixture.cancelChooseBackup')) return { canceled: true, directory: null };
+                return { canceled: false, directory: { kind: 'windows-dir', path: 'C:\\Users\\Fixture\\Documents\\Hirz-fixture' } };
+              case 'backup_directory_permission':
+                return { state: args?.directory?.kind === 'windows-dir' && args?.directory?.path ? 'granted' : 'prompt' };
+              case 'write_device_backup': {
+                if (args?.directory?.kind !== 'windows-dir' || !['hirz-backup-1.json', 'hirz-backup-2.json'].includes(args?.fileName)) {
+                  throw 'backup.deviceFailed';
+                }
+                const writes = JSON.parse(localStorage.getItem('fixture.deviceBackups') || '{}');
+                writes[args.fileName] = args.encrypted;
+                localStorage.setItem('fixture.deviceBackups', JSON.stringify(writes));
+                return { ok: true };
+              }
+              case 'save_backup':
+                if (localStorage.getItem('fixture.cancelSaveBackup')) return { canceled: true };
+                localStorage.setItem('fixture.savedBackup', JSON.stringify({ name: args.name, encrypted: args.encrypted }));
+                return { canceled: false };
               default: throw Error('Unexpected Tauri command: ' + command);
               }
             }
@@ -639,15 +662,42 @@ def windows_sign_in_test(browser, url, admin):
         page.locator("#passkey-form button[type=submit]").click()
         expect(page.locator("#passkey-form")).to_be_hidden()
         page.locator("#security-settings .dialog-title [data-close]").click()
+        page.evaluate("localStorage.setItem('fixture.cancelHello', 'true')")
         page.reload()
         expect(page.locator("#lock-title")).to_have_text("Unlock your vault", timeout=20000)
-        page.evaluate("localStorage.setItem('fixture.cancelHello', 'true')")
-        page.locator("#passkey-unlock").click()
         expect(page.locator("#notice")).to_have_text("Windows Hello verification was canceled.")
+        expect(page.locator("#unlock-splash")).to_be_hidden()
+        expect(page.locator("#unlock-form")).to_be_visible()
+        expect(page.locator("#passkey-unlock")).to_be_visible()
         expect(page.locator("#unlocked")).to_be_hidden()
         page.evaluate("localStorage.removeItem('fixture.cancelHello')")
         page.locator("#passkey-unlock").click()
         expect(page.locator("#unlocked")).to_be_visible()
+        page.reload()
+        expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+        expect(page.locator("#unlock-splash")).to_be_hidden()
+        page.locator("#lock").click()
+        expect(page.locator("#unlocked")).to_be_hidden()
+        expect(page.locator("#unlock-splash")).to_be_hidden()
+        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#passkey-unlock")).to_be_visible()
+        page.locator("#passkey-unlock").click()
+        expect(page.locator("#unlocked")).to_be_visible()
+        page.locator("#security").click()
+        page.locator("#device-backup-choose").click()
+        expect(page.locator("#device-backup-status")).to_contain_text("Last backup:", timeout=20000)
+        assert json.loads(page.evaluate("localStorage.getItem('fixture.deviceBackups')"))["hirz-backup-1.json"]
+        page.locator("#device-backup-stop").click()
+        expect(page.locator("#device-backup-choose")).to_be_visible()
+        page.evaluate("localStorage.setItem('fixture.cancelSaveBackup', 'true')")
+        page.locator("#settings-export").click()
+        assert page.evaluate("localStorage.getItem('fixture.savedBackup')") is None
+        page.evaluate("localStorage.removeItem('fixture.cancelSaveBackup')")
+        page.locator("#security").click()
+        page.locator("#settings-export").click()
+        saved_backup = json.loads(page.evaluate("localStorage.getItem('fixture.savedBackup')"))
+        assert saved_backup["name"].startswith("hirz-") and saved_backup["name"].endswith(".json")
+        assert "records" in json.loads(saved_backup["encrypted"])
         page.locator("#security").click()
         page.locator("#biometric-switch").uncheck()
         expect(page.locator("#biometric-switch")).not_to_be_checked()
