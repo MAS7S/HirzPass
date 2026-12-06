@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
 import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
+import { isVaultOwnedBy, isWebQuickUnlockGestureBlock, shouldAutoQuickUnlock } from '../web/src/crypto/quick-unlock.js';
 
 const rejected = code => () => Promise.reject(Object.assign(new Error(code), { code }));
 
@@ -120,4 +121,48 @@ test('cloud recovery requires the exact confirmed header and no pending rotation
   assert.equal(isRecoveryHeaderCurrent({ header }, updated), false);
   assert.equal(isRecoveryHeaderCurrent({ header: updated }, header), false);
   assert.equal(isRecoveryHeaderCurrent({ header, rotation: updated }, header), false);
+});
+
+test('web quick unlock silently handles browser user-gesture blocks only during automatic attempts', () => {
+  const notAllowed = Object.assign(new Error('NotAllowed'), { name: 'NotAllowedError' });
+  const securityErr = Object.assign(new Error('Security'), { name: 'SecurityError' });
+  const otherErr = Object.assign(new Error('Failed'), { name: 'UnknownError' });
+
+  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: true, desktop: false, android: false }), true);
+  assert.equal(isWebQuickUnlockGestureBlock(securityErr, { automatic: true, desktop: false, android: false }), true);
+  assert.equal(isWebQuickUnlockGestureBlock(otherErr, { automatic: true, desktop: false, android: false }), false);
+  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: false, desktop: false, android: false }), false);
+  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: true, desktop: true, android: false }), false);
+  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: true, desktop: false, android: true }), false);
+});
+
+test('auto quick unlock respects visibility, windows session lock, and active requests', () => {
+  const base = {
+    hidden: false,
+    automaticUnlock: true,
+    passkeyRequest: null,
+    desktop: false,
+    windowsSessionLocked: false,
+    session: null,
+    usable: true,
+    buttonHidden: false,
+  };
+  assert.equal(shouldAutoQuickUnlock(base), true);
+  assert.equal(shouldAutoQuickUnlock({ ...base, desktop: true, windowsSessionLocked: true }), false);
+  assert.equal(shouldAutoQuickUnlock({ ...base, desktop: false, windowsSessionLocked: true }), true);
+  assert.equal(shouldAutoQuickUnlock({ ...base, hidden: true }), false);
+  assert.equal(shouldAutoQuickUnlock({ ...base, automaticUnlock: false }), false);
+  assert.equal(shouldAutoQuickUnlock({ ...base, usable: false }), false);
+  assert.equal(shouldAutoQuickUnlock({ ...base, buttonHidden: true }), false);
+  assert.equal(shouldAutoQuickUnlock({ ...base, session: {} }), false);
+  assert.equal(shouldAutoQuickUnlock({ ...base, passkeyRequest: {} }), false);
+});
+
+test('vault ownership check unifies item.owner and item.cloud', () => {
+  assert.equal(isVaultOwnedBy({ owner: 'alice' }, 'alice'), true);
+  assert.equal(isVaultOwnedBy({ cloud: 'alice' }, 'alice'), true);
+  assert.equal(isVaultOwnedBy({ owner: 'bob', cloud: 'alice' }, 'alice'), false);
+  assert.equal(isVaultOwnedBy({ cloud: 'bob' }, 'alice'), false);
+  assert.equal(isVaultOwnedBy({}, 'alice'), false);
+  assert.equal(isVaultOwnedBy({}, undefined), true);
 });

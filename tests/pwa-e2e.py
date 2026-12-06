@@ -408,6 +408,9 @@ def passkey_test(browser, url):
         page.wait_for_function("() => navigator.serviceWorker.controller !== null")
         context.set_offline(True)
         page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#unlock-splash")).to_be_hidden()
+        expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
+        page.locator("#lock").click()
         expect(page.locator("#unlock-form")).to_be_hidden()
         expect(page.locator("#unlock-password-toggle")).to_be_visible()
         page.locator("#unlock-password-toggle").click()
@@ -592,6 +595,9 @@ def windows_sign_in_test(browser, url, admin):
                   throw Error('Missing Windows Hello credential');
                 }
                 return Array(32).fill(7);
+              case 'hello_remove':
+                if (typeof args.profileId !== 'string') throw Error('Missing vault ID');
+                return;
               case 'read_store':
                 return JSON.parse(localStorage.getItem('fixture.store') ||
                   '{"revision":0,"data":{"vaults":[],"records":[],"outbox":[]}}');
