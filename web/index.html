@@ -24,7 +24,7 @@
       <nav class="workspace-nav" data-i18n-label="workspace.navigation" aria-label="Vault navigation">
         <button type="button" data-tab="home"><span class="icon icon-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
         <button type="button" data-tab="browse"><span class="icon icon-grid" aria-hidden="true"></span><span data-i18n="tab.browse">Browse</span></button>
-        <button type="button" data-tab="tools"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
+        <button type="button" data-tab="tools"><span class="icon icon-tools" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
         <button type="button" data-tab="profile"><span id="profile-tab-photo" class="profile-tab-photo" aria-hidden="true"><span class="icon icon-users"></span></span><span data-i18n="tab.profile">Profile</span></button>
       </nav>
       <nav id="nav" class="nav" data-i18n-label="app.subtitle" aria-label="Password Vault">
@@ -47,7 +47,7 @@
           <button class="header-button" id="install" type="button" hidden data-i18n-label="action.install" data-i18n-title="action.install" aria-label="Install app"><span class="icon icon-download" aria-hidden="true"></span></button>
           <button class="header-button" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
           <button class="header-button" id="lock" type="button" hidden data-i18n-label="action.lock" data-i18n-title="action.lock" aria-label="Lock vault"><span class="icon icon-lock" aria-hidden="true"></span></button>
-          <button class="header-button" id="security" type="button" hidden data-i18n-label="passkey.security" data-i18n-title="passkey.security" aria-label="Security"><span class="icon icon-shield" aria-hidden="true"></span></button>
+          <button class="header-button" id="security" type="button" hidden data-i18n-label="passkey.security" data-i18n-title="passkey.security" aria-label="Security"><span class="icon icon-settings" aria-hidden="true"></span></button>
           <button class="header-button" id="sign-out" type="button" hidden data-i18n-label="sync.signOut" data-i18n-title="sync.signOut" aria-label="Sign out"><span class="icon icon-logout" aria-hidden="true"></span></button>
           <button class="header-button" id="access-management" type="button" hidden data-i18n-label="admin.title" data-i18n-title="admin.title" aria-label="Manage access"><span class="icon icon-users" aria-hidden="true"></span></button>
           <div class="language-control" data-i18n-title="language.label">
@@ -125,7 +125,7 @@
           </div>
           <div class="profile-menu">
             <button id="switch-account" type="button"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="profile.switch">Switch account</span></button>
-            <button id="profile-settings" type="button"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
+            <button id="profile-settings" type="button"><span class="icon icon-settings" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
             <button id="profile-lock" type="button"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span></button>
           </div>
         </section>
@@ -415,7 +415,6 @@
       </section>
       <section class="setting-group">
         <button type="button" id="change-master" class="plain"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="vault.changeMaster">Change master password</span></button>
-        <label><span class="icon icon-lock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.autolock">Autolock</span><small data-i18n="settings.autolockHelp"></small></span><select id="autolock-minutes"></select></label>
         <button id="reset-recovery" type="button" class="plain"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="recovery.reset">Reset recovery code</span></button>
         <div class="setting-future"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="settings.mfa"></span><small data-i18n="workspace.soon"></small></div>
         <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="totp.requireVerification">Require device verification for verification codes</span><input id="totp-verification" type="checkbox" role="switch" checked></label>
@@ -428,19 +427,23 @@
           <button type="submit" class="primary" data-i18n="passkey.enable">Enable passkey unlock</button>
         </form>
         <button type="button" id="passkey-remove" class="plain" data-i18n="passkey.remove" hidden>Remove passkey unlock</button>
+      </section>
+      <section class="setting-group">
+        <label><span class="icon icon-lock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.autolock">Autolock</span><small data-i18n="settings.autolockHelp"></small></span><select id="autolock-minutes"></select></label>
+        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="preference.background">Lock when leaving the app</span><input type="checkbox" id="lock-on-hide"></label>
+      </section>
+      <section class="setting-group">
         <label class="check-setting"><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="preference.screenshots">Allow in-app screenshots</span><input type="checkbox" id="allow-screenshots"></label>
         <p class="muted" id="screenshots-help" data-i18n="preference.screenshotsWeb" hidden>Screenshot controls are available in the installed Android and Windows apps.</p>
+        <label class="check-setting"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="preference.identifiers">Hide usernames and websites in lists</span><input type="checkbox" id="hide-identifiers"></label>
+      </section>
+      <section class="setting-group">
+        <label class="check-setting"><span class="icon icon-globe" aria-hidden="true"></span><span data-i18n="item.favicons"></span><input type="checkbox" id="site-icons"></label>
+      </section>
+      <section class="setting-group">
         <label><span class="icon icon-trash" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.clipboard">Clipboard clear delay</span><small data-i18n="settings.clipboardHelp"></small></span><select id="clipboard-seconds"></select></label>
         <button id="clear-clipboard-btn" class="plain" type="button"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="clipboard.clear">Clear clipboard</span></button>
       </section>
-      <details class="settings-privacy">
-        <summary><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="preference.privacy"></span></summary>
-      <section class="setting-group">
-        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="preference.background">Lock when leaving the app</span><input type="checkbox" id="lock-on-hide"></label>
-        <label class="check-setting"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="preference.identifiers">Hide usernames and websites in lists</span><input type="checkbox" id="hide-identifiers"></label>
-        <label class="check-setting"><span class="icon icon-globe" aria-hidden="true"></span><input type="checkbox" id="site-icons"><span data-i18n="item.favicons"></span></label>
-      </section>
-      </details>
       <section class="setting-group">
         <button id="settings-import" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.import">Import items</span></button>
         <button id="settings-export" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.export">Export items</span></button>

@@ -149,6 +149,8 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
 .icon-logout { --icon: url("./icon-logout.svg"); }
 .icon-users { --icon: url("./icon-users.svg"); }
 .icon-plus { --icon: url("./icon-plus.png"); }
+.icon-settings { --icon: url("./icon-settings.svg"); }
+.icon-tools { --icon: url("./icon-tools.svg"); }
 
 .shell { min-height: 100dvh; }
 
