@@ -16,6 +16,7 @@
     "allow-legacy-backup",
     "allow-hello-enroll",
     "allow-hello-assert",
+    "allow-hello-remove",
     "allow-verify-device",
     "allow-copy-secret",
     "allow-clear-clipboard",

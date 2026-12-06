@@ -10,6 +10,7 @@ import { accountCount, applyLanguage, language, loadLanguage, number, setLanguag
 import { VaultUiError } from './errors.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
+import { isVaultOwnedBy, isWebQuickUnlockGestureBlock, shouldAutoQuickUnlock } from './crypto/quick-unlock.js';
 import { CryptoSession } from './crypto/session.js';
 import { vaultAttempts } from './crypto/attempts.js';
 import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from './crypto/vault-revision.js';
@@ -28,24 +29,32 @@ const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const devicePlugin = registerPlugin('HirzDevice');
 const android = Capacitor.getPlatform() === 'android';
-const supportsAutoUnlock = android || desktop;
+const nativeAutoSplash = android || desktop;
 const splash = el('unlock-splash');
-const showSplash = visible => { splash.style.display = visible ? 'grid' : 'none'; };
-let automaticUnlock = supportsAutoUnlock;
-showSplash(supportsAutoUnlock);
+const showSplash = visible => { splash.style.display = nativeAutoSplash && visible ? 'grid' : 'none'; };
+let automaticUnlock = true;
+let windowsSessionLocked = false;
+showSplash(nativeAutoSplash);
 async function resumeVault() {
-  if (!supportsAutoUnlock || document.hidden || !automaticUnlock || passkeyRequest) {
-    if (passkeyRequest) automaticUnlock = false;
+  const chosen = profiles.find(item => item.id === selectedId);
+  if (!shouldAutoQuickUnlock({
+    hidden: document.hidden,
+    automaticUnlock,
+    passkeyRequest,
+    desktop,
+    windowsSessionLocked,
+    session,
+    usable: isVaultPasskeyUsable(chosen?.passkey),
+    buttonHidden: el('passkey-unlock').hidden,
+  })) {
+    if (passkeyRequest || !document.hidden) automaticUnlock = false;
     showSplash(false);
     return;
   }
   automaticUnlock = false;
-  const chosen = profiles.find(item => item.id === selectedId);
   try {
-    if (!session && isVaultPasskeyUsable(chosen?.passkey) && !el('passkey-unlock').hidden) {
-      showSplash(true);
-      await unlockWithDevice();
-    }
+    showSplash(true);
+    await unlockWithDevice({ automatic: true });
   } finally {
     showSplash(false);
   }
@@ -252,7 +261,7 @@ async function reconcileDeletedVaults(account) {
     const removed = await store.removeProfileIf(item.id, current =>
       current.header.vaultId === id && (current.cloud ?? current.linking) === cloud);
     if (removed) await removePreview(item.id).catch(() => {});
-    if (removed) await removeVaultPasskey(removed.passkey).catch(() => {});
+    if (removed) await removeVaultPasskey(removed.passkey, removed.id).catch(() => {});
   }
 }
 
@@ -307,7 +316,7 @@ async function applyRemoteHeader(item, header, account) {
 
 function invalidateLocalUnlock(previous) {
   credentialChanges?.postMessage(previous.id);
-  void removeVaultPasskey(previous.passkey).catch(() => {});
+  void removeVaultPasskey(previous.passkey, previous.id).catch(() => {});
   if (android) void devicePlugin.invalidateFillSnapshot({ profile: previous.id }).catch(() => {});
 }
 
@@ -378,8 +387,14 @@ function renderLocked() {
   if (authPanel) authPanel.dataset.quickUnlock = quickUnlock && !showPasswordFallback ? 'true' : 'false';
   el('unlock-form').hidden = blocked || (quickUnlock && !showPasswordFallback);
   const unlockKey = desktop ? 'passkey.unlockWindows' : android ? 'passkey.unlockAndroid' : 'passkey.unlockWeb';
-  el('passkey-unlock').dataset.i18n = unlockKey;
-  el('passkey-unlock').textContent = t(unlockKey);
+  const unlockLabel = el('passkey-unlock-label');
+  if (unlockLabel) {
+    unlockLabel.dataset.i18n = unlockKey;
+    unlockLabel.textContent = t(unlockKey);
+  } else {
+    el('passkey-unlock').dataset.i18n = unlockKey;
+    el('passkey-unlock').textContent = t(unlockKey);
+  }
   el('passkey-unlock').hidden = !quickUnlock;
   if (el('unlock-password-toggle')) el('unlock-password-toggle').hidden = !quickUnlock || showPasswordFallback;
   el('import').hidden = blocked;
@@ -504,7 +519,7 @@ function lock(reason = '') {
   void old?.close();
   void clearClipboard();
   message(reason);
-  if (supportsAutoUnlock && (reason === 'vault.idle' || (document.hidden && reason === 'vault.locked'))) {
+  if (reason === 'vault.idle' || (document.hidden && reason === 'vault.locked')) {
     automaticUnlock = true;
     showSplash(true);
     void resumeVault();
@@ -558,6 +573,19 @@ function selectVault(id) {
   el('profile-field').open = false;
   el('unlock-form').reset();
   renderLocked();
+  const chosen = profiles.find(item => item.id === selectedId);
+  if (shouldAutoQuickUnlock({
+    hidden: document.hidden,
+    automaticUnlock: true,
+    passkeyRequest,
+    desktop,
+    windowsSessionLocked,
+    session,
+    usable: isVaultPasskeyUsable(chosen?.passkey),
+    buttonHidden: el('passkey-unlock').hidden,
+  })) {
+    void unlockWithDevice({ automatic: true });
+  }
 }
 el('new-vault').onclick = () => {
   selectedId = '';
@@ -752,7 +780,7 @@ passkeyForm.onsubmit = event => {
         return { passkey: { ...registration, envelope } };
       });
       registered = true;
-      if (android && current.passkey) await removeVaultPasskey(current.passkey).catch(() => {});
+      if ((android || desktop) && current.passkey) await removeVaultPasskey(current.passkey, current.id).catch(() => {});
       if (session === worker) {
         profile = next;
         profiles = profiles.map(item => item.id === next.id ? next : item);
@@ -761,7 +789,7 @@ passkeyForm.onsubmit = event => {
     } finally {
       if (secret?.byteLength) secret.fill(0);
       if (password.byteLength) password.fill(0);
-      if (!registered && registration) await removeVaultPasskey(registration).catch(() => {});
+      if (!registered && registration) await removeVaultPasskey(registration, current.id).catch(() => {});
       passkeyRequest = undefined;
     }
   }, event.submitter);
@@ -771,7 +799,7 @@ el('passkey-remove').onclick = () => void action(null, async () => {
   const worker = session;
   if (!worker || !profile) return;
   const item = profile;
-  await removeVaultPasskey(item.passkey);
+  await removeVaultPasskey(item.passkey, item.id);
   const next = await store.updateProfile(item.id, () => ({ passkey: undefined }));
   if (session === worker) {
     profile = next;
@@ -780,17 +808,20 @@ el('passkey-remove').onclick = () => void action(null, async () => {
   }
 }, el('passkey-remove'));
 
-const unlockWithDevice = () => action(null, async () => {
+const unlockWithDevice = ({ automatic = false } = {}) => action(null, async () => {
+  const isAutomatic = automatic === true;
+  if (isAutomatic && desktop && windowsSessionLocked) return;
   const owner = requireAccess();
   const ticket = generation;
   const selected = profiles.find(value => value.id === selectedId);
   if (!selected?.passkey || passkeyRequest) return;
   let controller;
   let attempted = false;
+  let gestureBlocked = false;
   try {
     attempted = true;
     const item = await freshUnlockProfile(selected.id);
-    if (!isVaultPasskeyUsable(item?.passkey) || passkeyRequest || (owner && item.owner !== owner)) return;
+    if (!isVaultPasskeyUsable(item?.passkey) || passkeyRequest || !isVaultOwnedBy(item, owner)) return;
     controller = new AbortController();
     passkeyRequest = controller;
     const worker = new CryptoSession();
@@ -813,6 +844,10 @@ const unlockWithDevice = () => action(null, async () => {
       await refresh();
       void runSync();
     } catch (error) {
+      if (isWebQuickUnlockGestureBlock(error, { automatic: isAutomatic, desktop, android })) {
+        gestureBlocked = true;
+        return;
+      }
       if (!controller.signal.aborted) {
         throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
       }
@@ -822,13 +857,13 @@ const unlockWithDevice = () => action(null, async () => {
       passkeyRequest = undefined;
     }
   } finally {
-    if (attempted && !session && !controller?.signal.aborted) {
+    if (attempted && !session && !controller?.signal.aborted && !gestureBlocked) {
       showPasswordFallback = true;
       renderLocked();
     }
   }
 }, el('passkey-unlock'));
-el('passkey-unlock').onclick = unlockWithDevice;
+el('passkey-unlock').onclick = () => void unlockWithDevice();
 
 function requireCloudAccount(item, account) {
   const identity = item.cloud ?? item.linking;
@@ -859,7 +894,7 @@ async function completeRotation(item, account, patch = {}) {
       ...(item.resetRecovery && { recovery: undefined }), ...patch,
     };
   });
-  void removeVaultPasskey(item.passkey).catch(() => {});
+  void removeVaultPasskey(item.passkey, item.id).catch(() => {});
   credentialChanges?.postMessage(item.id);
   profiles = profiles.map(value => value.id === updated.id ? updated : value);
   return updated;
@@ -919,7 +954,7 @@ forgetForm.onsubmit = event => {
       ++generation;
       passkeyRequest?.abort();
     }
-    await removeVaultPasskey(item.passkey);
+    await removeVaultPasskey(item.passkey, item.id);
     await store.removeProfile(item.id, item.header);
     await removePreview(item.id).catch(() => {});
     forgetDialog.close();
@@ -976,7 +1011,7 @@ changeForm.onsubmit = event => {
         }
       }
       if (!next.rotation) {
-        void removeVaultPasskey(item.passkey).catch(() => {});
+        void removeVaultPasskey(item.passkey, item.id).catch(() => {});
         credentialChanges?.postMessage(item.id);
       }
       if (session !== worker) return;
@@ -1019,7 +1054,7 @@ deleteForm.onsubmit = event => {
       }
       if (scope === 'cloud') await store.detachProfile(item.id, item.header, snapshot, retained);
       else {
-        await removeVaultPasskey(item.passkey);
+        await removeVaultPasskey(item.passkey, item.id);
         await store.removeProfile(item.id, item.header);
         await removePreview(item.id).catch(() => {});
       }
@@ -1103,9 +1138,21 @@ el('device-backup-choose').onclick = () => void action(null, async () => {
 }, el('device-backup-choose'));
 
 el('device-backup-permit').onclick = () => void action(null, async () => {
-  const backup = profile?.deviceBackup;
-  if (!backup) return;
-  if (await requestBackupPermission(backup.directory) === 'granted') await queueDeviceBackup();
+  const worker = session;
+  const item = profile;
+  const backup = item?.deviceBackup;
+  if (!worker || !backup) return;
+  const state = await requestBackupPermission(backup.directory, async directory => {
+    const next = await navigator.locks.request(backupLock(item.id), () =>
+      store.updateProfile(item.id, current =>
+        current.deviceBackup ? { deviceBackup: { ...current.deviceBackup, directory } } : {}));
+    if (session === worker && profile?.id === item.id) setDeviceBackup(next.deviceBackup);
+  });
+  if (state === 'granted' && session === worker && profile?.id === item.id) {
+    backupIssue = undefined;
+    renderBackupSettings();
+    await queueDeviceBackup();
+  }
 }, el('device-backup-permit'));
 
 el('device-backup-stop').onclick = () => void action(null, async () => {
@@ -3004,8 +3051,12 @@ async function start() {
   store = await openVaultStore();
   if (desktop) {
     await listen('hirz-session-lock', () => {
+      windowsSessionLocked = true;
       if (session) lock('vault.locked');
       else showSplash(false);
+    });
+    await listen('hirz-session-unlock', () => {
+      windowsSessionLocked = false;
     });
     legacyPending = await invoke('legacy_available');
   }
@@ -3668,7 +3719,7 @@ el('recovery-reset-form').onsubmit = event => {
       startedRotation = true;
       if (updated.rotation) updated = await completeRotation(updated, account, { recovery: issued.envelope });
       else {
-        void removeVaultPasskey(item.passkey).catch(() => {});
+        void removeVaultPasskey(item.passkey, item.id).catch(() => {});
         credentialChanges?.postMessage(item.id);
       }
       if (session !== worker) return;
@@ -3726,7 +3777,7 @@ el('recover-form').onsubmit = event => {
       });
       if (next.rotation) await completeRotation(next, user);
       else credentialChanges?.postMessage(item.id);
-      await removeVaultPasskey(item.passkey).catch(() => {});
+      await removeVaultPasskey(item.passkey, item.id).catch(() => {});
       await reloadProfiles();
       el('recover-dialog').close();
       message('vault.masterChanged');

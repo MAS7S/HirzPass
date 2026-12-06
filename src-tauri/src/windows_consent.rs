@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use windows::{
     Security::Credentials::UI::{
         UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
@@ -29,9 +29,27 @@ impl Drop for Apartment {
     }
 }
 
+fn acquire_prompt_guard(mutex: &Mutex<()>) -> Result<MutexGuard<'_, ()>, &'static str> {
+    match mutex.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => Err("passkey.windowsBusy"),
+    }
+}
+
+pub fn is_available() -> bool {
+    let Ok(_apartment) = Apartment::initialize() else {
+        return false;
+    };
+    UserConsentVerifier::CheckAvailabilityAsync()
+        .and_then(|operation| operation.join())
+        .map(|availability| availability == UserConsentVerifierAvailability::Available)
+        .unwrap_or(false)
+}
+
 pub fn verify(hwnd: isize, arabic: bool) -> Result<(), &'static str> {
     static PROMPT: Mutex<()> = Mutex::new(());
-    let _prompt = PROMPT.try_lock().map_err(|_| "passkey.windowsBusy")?;
+    let _prompt = acquire_prompt_guard(&PROMPT)?;
     let _apartment = Apartment::initialize()?;
     let availability = UserConsentVerifier::CheckAvailabilityAsync()
         .and_then(|operation| operation.join())
@@ -55,5 +73,30 @@ pub fn verify(hwnd: isize, arabic: bool) -> Result<(), &'static str> {
         UserConsentVerificationResult::Canceled => Err("passkey.windowsCanceled"),
         UserConsentVerificationResult::DeviceBusy => Err("passkey.windowsBusy"),
         _ => Err("passkey.failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::acquire_prompt_guard;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn prompt_mutex_returns_busy_when_held_and_recovers_when_poisoned() {
+        let mutex = Arc::new(Mutex::new(()));
+        {
+            let _guard = acquire_prompt_guard(&mutex).unwrap();
+            assert_eq!(acquire_prompt_guard(&mutex).unwrap_err(), "passkey.windowsBusy");
+        }
+
+        let poisoned = Arc::clone(&mutex);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("simulated prompt panic");
+        })
+        .join();
+
+        assert!(mutex.is_poisoned());
+        assert!(acquire_prompt_guard(&mutex).is_ok());
     }
 }
