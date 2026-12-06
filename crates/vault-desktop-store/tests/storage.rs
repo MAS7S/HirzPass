@@ -329,3 +329,92 @@ fn hello_key_is_bound_to_its_profile_and_removed_with_enrollment() {
     assert!(store.write(2, removed).unwrap());
     assert!(store.open_hello_key(first, &credential).is_err());
 }
+
+#[test]
+fn hello_v2_envelope_and_clear_hello_protected_preserve_legacy_dpapi_compat() {
+    use vault_desktop_store::client::{ClientStore, HELLO_V2_MAGIC};
+
+    let directory = TestDirectory::new();
+    let store = ClientStore(directory.0.clone());
+    let first = "00000000-0000-4000-8000-000000000001";
+    let cred_a = "A".repeat(43);
+    let cred_b = "B".repeat(43);
+    let initial = serde_json::from_value(serde_json::json!({
+        "vaults": [{"id": first}], "records": [], "outbox": []
+    }))
+    .unwrap();
+    assert!(store.write(0, initial).unwrap());
+
+    let envelope_json = br#"{"version":2,"provider":"ngc"}"#.to_vec();
+    let sealed = store
+        .seal_hello_v2(first, &cred_a, envelope_json.clone())
+        .unwrap();
+    assert!(sealed.starts_with(HELLO_V2_MAGIC));
+    assert_eq!(
+        store.open_hello_v2_envelope(&sealed).unwrap().as_slice(),
+        envelope_json.as_slice()
+    );
+    assert!(store.open_hello_v2_envelope(b"HIRZ-DPAPI-1\0bad").is_err());
+
+    let registered = serde_json::from_value(serde_json::json!({
+        "vaults": [{
+            "id": first,
+            "passkey": {
+                "method": "windows-consent",
+                "credentialId": cred_a,
+                "protected": sealed
+            }
+        }],
+        "records": [], "outbox": []
+    }))
+    .unwrap();
+    assert!(store.write(1, registered).unwrap());
+    assert_eq!(store.read_hello_protected(first, &cred_a).unwrap(), sealed);
+
+    // Clearing with mismatched credentialId must not touch the active passkey.
+    assert_eq!(
+        store.clear_hello_protected(first, Some(&cred_b)).unwrap(),
+        None
+    );
+    assert!(store.read_hello_protected(first, &cred_a).is_ok());
+
+    // Clearing with matching credentialId removes passkey.protected and is idempotent.
+    assert_eq!(
+        store.clear_hello_protected(first, Some(&cred_a)).unwrap(),
+        Some(cred_a.clone())
+    );
+    assert!(store.read_hello_protected(first, &cred_a).is_err());
+    assert_eq!(
+        store.clear_hello_protected(first, Some(&cred_a)).unwrap(),
+        Some(cred_a)
+    );
+}
+
+#[test]
+fn backup_directory_pins_are_persisted_outside_profiles_dat() {
+    use vault_desktop_store::client::ClientStore;
+
+    let store_dir = TestDirectory::new();
+    let backup_dir = TestDirectory::new();
+    let other_dir = TestDirectory::new();
+    fs::create_dir_all(&backup_dir.0).unwrap();
+    fs::create_dir_all(&other_dir.0).unwrap();
+
+    let store = ClientStore(store_dir.0.clone());
+    assert!(!store.is_backup_directory_pinned(&backup_dir.0).unwrap());
+    store.pin_backup_directory(&backup_dir.0).unwrap();
+    assert!(store.is_backup_directory_pinned(&backup_dir.0).unwrap());
+    assert!(!store.is_backup_directory_pinned(&other_dir.0).unwrap());
+
+    #[cfg(windows)]
+    {
+        let upper = PathBuf::from(backup_dir.0.to_string_lossy().to_uppercase());
+        assert!(store.is_backup_directory_pinned(&upper).unwrap());
+        let pins_bytes = fs::read(store_dir.0.join("backup-pins.dat")).unwrap();
+        assert!(pins_bytes.starts_with(b"HIRZ-DPAPI-1\0"));
+    }
+
+    // profiles.dat schema remains intact and readable after pinning.
+    let snapshot = store.read().unwrap();
+    assert_eq!(snapshot.revision, 0);
+}

@@ -1,28 +1,30 @@
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
     io::{self, Write},
     os::windows::ffi::OsStringExt,
+    os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use vault_desktop_store::{
     DesktopVault, StoreError,
-    client::{ClientData, ClientSnapshot, ClientStore},
+    client::{ClientData, ClientSnapshot, ClientStore, strip_verbatim_prefix},
 };
 use windows::{
     Win32::{
         Foundation::{ERROR_CANCELLED, HWND as WIN_HWND},
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
         },
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
             FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
-            FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
+            FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
+            SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
         },
     },
     core::{HRESULT, HSTRING, PCWSTR, PWSTR},
@@ -34,10 +36,25 @@ use windows_sys::Win32::{
     },
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::{WM_NCDESTROY, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK},
+        WindowsAndMessaging::{
+            WM_NCDESTROY, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        },
     },
 };
 use zeroize::Zeroizing;
+
+use crate::windows_hello::HelloEnrollment;
+
+struct AppDataDir(PathBuf);
+
+static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
+
+fn ensure_session_unlocked() -> Result<(), &'static str> {
+    if SESSION_LOCKED.load(Ordering::SeqCst) {
+        return Err("passkey.windowsUnavailable");
+    }
+    Ok(())
+}
 
 fn storage_error(error: impl std::fmt::Display) -> String {
     eprintln!("Hirz storage: {error}");
@@ -103,14 +120,6 @@ async fn legacy_backup(password: Vec<u8>) -> Result<String, String> {
     .map_err(storage_error)?
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HelloEnrollment {
-    credential_id: String,
-    protected: Vec<u8>,
-    secret: Zeroizing<[u8; 32]>,
-}
-
 #[tauri::command]
 async fn hello_enroll(
     window: WebviewWindow,
@@ -118,23 +127,12 @@ async fn hello_enroll(
     profile_id: String,
     arabic: bool,
 ) -> Result<HelloEnrollment, &'static str> {
+    ensure_session_unlocked()?;
     let hwnd = window.hwnd().map_err(|_| "passkey.windowsUnavailable")?.0 as isize;
     let store = ClientStore(store.0.clone());
     tauri::async_runtime::spawn_blocking(move || {
-        crate::windows_consent::verify(hwnd, arabic)?;
-        let mut secret = Zeroizing::new([0; 32]);
-        getrandom::fill(secret.as_mut_slice()).map_err(|_| "passkey.failed")?;
-        let mut id = [0; 32];
-        getrandom::fill(&mut id).map_err(|_| "passkey.failed")?;
-        let credential_id = URL_SAFE_NO_PAD.encode(id);
-        let protected = store
-            .protect_hello_key(&profile_id, &credential_id, &secret)
-            .map_err(|_| "passkey.failed")?;
-        Ok(HelloEnrollment {
-            credential_id,
-            protected,
-            secret,
-        })
+        ensure_session_unlocked()?;
+        crate::windows_hello::enroll(&store, hwnd, &profile_id, arabic)
     })
     .await
     .map_err(|_| "passkey.failed")?
@@ -148,13 +146,26 @@ async fn hello_assert(
     credential_id: String,
     arabic: bool,
 ) -> Result<Zeroizing<[u8; 32]>, &'static str> {
+    ensure_session_unlocked()?;
     let hwnd = window.hwnd().map_err(|_| "passkey.windowsUnavailable")?.0 as isize;
     let store = ClientStore(store.0.clone());
     tauri::async_runtime::spawn_blocking(move || {
-        crate::windows_consent::verify(hwnd, arabic)?;
-        store
-            .open_hello_key(&profile_id, &credential_id)
-            .map_err(|_| "passkey.failed")
+        ensure_session_unlocked()?;
+        crate::windows_hello::open(&store, hwnd, &profile_id, &credential_id, arabic)
+    })
+    .await
+    .map_err(|_| "passkey.failed")?
+}
+
+#[tauri::command]
+async fn hello_remove(
+    store: State<'_, ClientStore>,
+    profile_id: String,
+    credential_id: Option<String>,
+) -> Result<(), &'static str> {
+    let store = ClientStore(store.0.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::windows_hello::remove(&store, &profile_id, credential_id.as_deref())
     })
     .await
     .map_err(|_| "passkey.failed")?
@@ -162,10 +173,14 @@ async fn hello_assert(
 
 #[tauri::command]
 async fn verify_device(window: WebviewWindow, arabic: bool) -> Result<(), &'static str> {
+    ensure_session_unlocked()?;
     let hwnd = window.hwnd().map_err(|_| "passkey.windowsUnavailable")?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || crate::windows_consent::verify(hwnd, arabic))
-        .await
-        .map_err(|_| "passkey.failed")?
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_session_unlocked()?;
+        crate::windows_consent::verify(hwnd, arabic)
+    })
+    .await
+    .map_err(|_| "passkey.failed")?
 }
 
 #[tauri::command]
@@ -348,14 +363,98 @@ fn run_sta<T: Send + 'static>(
     .map_err(|_| "backup.deviceFailed")?
 }
 
-fn validate_backup_directory(directory: &WindowsBackupDirectory) -> Result<PathBuf, &'static str> {
-    if directory.kind != WINDOWS_DIR_KIND
-        || directory.path.is_empty()
-        || directory.path.contains('\0')
-    {
-        return Err("backup.devicePermission");
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+}
+
+fn reject_reparse_ancestors(
+    path: &Path,
+    require_leaf_exists: bool,
+    err: &'static str,
+) -> Result<(), &'static str> {
+    let mut acc = PathBuf::new();
+    let components: Vec<Component<'_>> = path.components().collect();
+    for (idx, component) in components.iter().enumerate() {
+        match component {
+            Component::ParentDir | Component::CurDir => return Err(err),
+            Component::Prefix(_) | Component::RootDir => {
+                acc.push(component.as_os_str());
+            }
+            Component::Normal(part) => {
+                acc.push(part);
+                let is_last = idx + 1 == components.len();
+                match fs::symlink_metadata(&acc) {
+                    Ok(meta) => {
+                        if is_reparse_or_symlink(&meta) {
+                            return Err(err);
+                        }
+                        if !is_last && !meta.is_dir() {
+                            return Err(err);
+                        }
+                    }
+                    Err(error)
+                        if !require_leaf_exists
+                            && is_last
+                            && error.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(err),
+                }
+            }
+        }
     }
-    let path = PathBuf::from(&directory.path);
+    Ok(())
+}
+
+fn canonical_normal_path(path: &Path) -> Result<PathBuf, &'static str> {
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return Ok(strip_verbatim_prefix(canonical));
+    }
+    let mut tail: Vec<OsString> = Vec::new();
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        let Some(name) = probe.file_name() else {
+            return Err("backup.devicePermission");
+        };
+        tail.push(name.to_os_string());
+        if !probe.pop() {
+            return Err("backup.devicePermission");
+        }
+    }
+    let mut resolved = strip_verbatim_prefix(
+        fs::canonicalize(&probe).map_err(|_| "backup.devicePermission")?,
+    );
+    for segment in tail.into_iter().rev() {
+        resolved.push(segment);
+    }
+    Ok(resolved)
+}
+
+fn path_starts_with_case_insensitive(candidate: &Path, prefix: &Path) -> bool {
+    let mut cand_comps = candidate.components();
+    for prefix_comp in prefix.components() {
+        let Some(cand_comp) = cand_comps.next() else {
+            return false;
+        };
+        if cand_comp.as_os_str().to_string_lossy().to_lowercase()
+            != prefix_comp.as_os_str().to_string_lossy().to_lowercase()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_inside_app_data_dir(candidate: &Path, app_data_dir: &Path) -> Result<bool, &'static str> {
+    let cand_norm = canonical_normal_path(candidate)?;
+    let app_norm = canonical_normal_path(app_data_dir)?;
+    Ok(path_starts_with_case_insensitive(&cand_norm, &app_norm))
+}
+
+fn validate_backup_directory_path(
+    path: &Path,
+    app_data_dir: &Path,
+) -> Result<PathBuf, &'static str> {
     let mut components = path.components();
     if !path.is_absolute()
         || !matches!(
@@ -363,7 +462,7 @@ fn validate_backup_directory(directory: &WindowsBackupDirectory) -> Result<PathB
             Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
         )
         || !matches!(components.next(), Some(Component::RootDir))
-        || components.any(|component| matches!(component, Component::ParentDir))
+        || components.any(|component| matches!(component, Component::ParentDir | Component::CurDir))
     {
         return Err("backup.devicePermission");
     }
@@ -373,11 +472,28 @@ fn validate_backup_directory(directory: &WindowsBackupDirectory) -> Result<PathB
     if !name.starts_with("Hirz-") || name.len() <= 5 {
         return Err("backup.devicePermission");
     }
-    let meta = fs::symlink_metadata(&path).map_err(|_| "backup.devicePermission")?;
-    if !meta.is_dir() {
+    reject_reparse_ancestors(path, true, "backup.devicePermission")?;
+    let meta = fs::symlink_metadata(path).map_err(|_| "backup.devicePermission")?;
+    if !meta.is_dir() || is_reparse_or_symlink(&meta) {
         return Err("backup.devicePermission");
     }
-    Ok(path)
+    if is_inside_app_data_dir(path, app_data_dir)? {
+        return Err("backup.devicePermission");
+    }
+    Ok(path.to_path_buf())
+}
+
+fn validate_backup_directory(
+    directory: &WindowsBackupDirectory,
+    app_data_dir: &Path,
+) -> Result<PathBuf, &'static str> {
+    if directory.kind != WINDOWS_DIR_KIND
+        || directory.path.is_empty()
+        || directory.path.contains('\0')
+    {
+        return Err("backup.devicePermission");
+    }
+    validate_backup_directory_path(Path::new(&directory.path), app_data_dir)
 }
 
 fn is_directory_writable(dir: &Path) -> bool {
@@ -396,16 +512,46 @@ fn is_directory_writable(dir: &Path) -> bool {
 }
 
 fn atomic_write_file(destination: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() > MAX_BACKUP_BYTES {
+        return Err("error.backupTooLarge");
+    }
+    let Some(parent) = destination.parent() else {
+        return Err("backup.deviceFailed");
+    };
+    let Some(file_name) = destination.file_name().and_then(|value| value.to_str()) else {
+        return Err("backup.deviceFailed");
+    };
+    if file_name.is_empty() || file_name.contains(['/', '\\', '\0']) {
+        return Err("backup.deviceFailed");
+    }
+    reject_reparse_ancestors(destination, false, "backup.deviceFailed")?;
+    let parent_meta = fs::symlink_metadata(parent).map_err(|_| "backup.deviceFailed")?;
+    if !parent_meta.is_dir() || is_reparse_or_symlink(&parent_meta) {
+        return Err("backup.deviceFailed");
+    }
+    match fs::symlink_metadata(destination) {
+        Ok(meta) => {
+            if !meta.is_file() || is_reparse_or_symlink(&meta) {
+                return Err("backup.deviceFailed");
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err("backup.deviceFailed"),
+    }
     let temp_path = destination.with_file_name(format!(".hirz-{}.tmp", random_hex()?));
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)
-        .map_err(|_| "backup.deviceFailed")?;
     let result = (|| -> io::Result<()> {
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
         output.write_all(bytes)?;
         output.sync_all()?;
         drop(output);
+        if let Ok(meta) = fs::symlink_metadata(destination)
+            && (!meta.is_file() || is_reparse_or_symlink(&meta))
+        {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
         fs::rename(&temp_path, destination)?;
         Ok(())
     })();
@@ -417,27 +563,37 @@ fn atomic_write_file(destination: &Path, bytes: &[u8]) -> Result<(), &'static st
 }
 
 fn safe_backup_name(name: &str) -> Result<String, &'static str> {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    if !base.starts_with("hirz-")
-        || !base.ends_with(".json")
-        || base.len() > 128
-        || base.contains("..")
-        || !base
+    if name.is_empty()
+        || name.len() > 128
+        || name.contains(['/', '\\', ':', '\0'])
+        || name.contains("..")
+        || !name.starts_with("hirz-")
+        || !name.ends_with(".json")
+        || name == "hirz-.json"
+        || !name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     {
         return Err("backup.deviceFailed");
     }
-    Ok(base.to_owned())
+    Ok(name.to_owned())
 }
 
 #[tauri::command]
 async fn choose_backup_directory(
     window: WebviewWindow,
+    store: State<'_, ClientStore>,
+    app_data_dir: State<'_, AppDataDir>,
+    initial_path: Option<String>,
+    create_subfolder: Option<bool>,
 ) -> Result<ChooseBackupDirectoryResult, &'static str> {
     let hwnd = window.hwnd().map_err(|_| "backup.deviceFailed")?.0 as isize;
+    let store = ClientStore(store.0.clone());
+    let app_data_dir = app_data_dir.0.clone();
+    let create_subfolder = create_subfolder.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
-        run_sta(move || {
+        let app_dir_for_dialog = app_data_dir.clone();
+        let selected = run_sta(move || {
             let dialog: IFileOpenDialog =
                 unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }
                     .map_err(|_| "backup.deviceFailed")?;
@@ -452,29 +608,73 @@ async fn choose_backup_directory(
                 )
             }
             .map_err(|_| "backup.deviceFailed")?;
-            let Some(parent) = shell_dialog_path(&dialog.into(), hwnd)? else {
-                return Ok(ChooseBackupDirectoryResult {
-                    canceled: true,
-                    directory: None,
-                });
-            };
-            let parent_meta = fs::metadata(&parent).map_err(|_| "backup.deviceFailed")?;
-            if !parent_meta.is_dir() {
-                return Err("backup.deviceFailed");
+            if let Some(initial) = initial_path.as_deref()
+                && !initial.is_empty()
+                && !initial.contains('\0')
+            {
+                let mut probe = Path::new(initial);
+                if !probe.is_dir()
+                    && let Some(parent) = probe.parent()
+                {
+                    probe = parent;
+                }
+                if probe.is_dir()
+                    && reject_reparse_ancestors(probe, true, "backup.deviceFailed").is_ok()
+                    && !is_inside_app_data_dir(probe, &app_dir_for_dialog).unwrap_or(true)
+                    && let Some(probe_str) = probe.to_str()
+                    && let Ok(item) = unsafe {
+                        SHCreateItemFromParsingName::<_, _, IShellItem>(
+                            &HSTRING::from(probe_str),
+                            None::<&IBindCtx>,
+                        )
+                    }
+                {
+                    let _ = unsafe { dialog.SetFolder(&item) };
+                }
             }
-            let target = parent.join(format!("Hirz-{}", random_uuid()?));
-            fs::create_dir(&target).map_err(|_| "backup.deviceFailed")?;
-            let path = target
-                .into_os_string()
-                .into_string()
-                .map_err(|_| "backup.deviceFailed")?;
-            Ok(ChooseBackupDirectoryResult {
-                canceled: false,
-                directory: Some(WindowsBackupDirectory {
-                    kind: WINDOWS_DIR_KIND.to_owned(),
-                    path,
-                }),
-            })
+            shell_dialog_path(&dialog.into(), hwnd)
+        })?;
+        let Some(parent) = selected else {
+            return Ok(ChooseBackupDirectoryResult {
+                canceled: true,
+                directory: None,
+            });
+        };
+        reject_reparse_ancestors(&parent, true, "backup.deviceFailed")?;
+        let parent_meta = fs::symlink_metadata(&parent).map_err(|_| "backup.deviceFailed")?;
+        if !parent_meta.is_dir() || is_reparse_or_symlink(&parent_meta) {
+            return Err("backup.deviceFailed");
+        }
+        if is_inside_app_data_dir(&parent, &app_data_dir).map_err(|_| "backup.deviceFailed")? {
+            return Err("backup.deviceFailed");
+        }
+        let target = if !create_subfolder
+            && parent
+                .file_name()
+                .and_then(|value| value.to_str())
+                .is_some_and(|name| name.starts_with("Hirz-") && name.len() > 5)
+        {
+            parent
+        } else {
+            let sub = parent.join(format!("Hirz-{}", random_uuid()?));
+            fs::create_dir(&sub).map_err(|_| "backup.deviceFailed")?;
+            sub
+        };
+        let validated =
+            validate_backup_directory_path(&target, &app_data_dir).map_err(|_| "backup.deviceFailed")?;
+        store
+            .pin_backup_directory(&validated)
+            .map_err(|_| "backup.deviceFailed")?;
+        let path = validated
+            .into_os_string()
+            .into_string()
+            .map_err(|_| "backup.deviceFailed")?;
+        Ok(ChooseBackupDirectoryResult {
+            canceled: false,
+            directory: Some(WindowsBackupDirectory {
+                kind: WINDOWS_DIR_KIND.to_owned(),
+                path,
+            }),
         })
     })
     .await
@@ -483,11 +683,20 @@ async fn choose_backup_directory(
 
 #[tauri::command]
 async fn backup_directory_permission(
+    store: State<'_, ClientStore>,
+    app_data_dir: State<'_, AppDataDir>,
     directory: WindowsBackupDirectory,
 ) -> Result<BackupPermissionResult, &'static str> {
+    let store = ClientStore(store.0.clone());
+    let app_data_dir = app_data_dir.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let state = match validate_backup_directory(&directory) {
-            Ok(path) if is_directory_writable(&path) => "granted",
+        let state = match validate_backup_directory(&directory, &app_data_dir) {
+            Ok(path)
+                if store.is_backup_directory_pinned(&path).unwrap_or(false)
+                    && is_directory_writable(&path) =>
+            {
+                "granted"
+            }
             _ => "prompt",
         };
         Ok(BackupPermissionResult { state })
@@ -498,6 +707,8 @@ async fn backup_directory_permission(
 
 #[tauri::command]
 async fn write_device_backup(
+    store: State<'_, ClientStore>,
+    app_data_dir: State<'_, AppDataDir>,
     directory: WindowsBackupDirectory,
     file_name: String,
     encrypted: String,
@@ -508,8 +719,16 @@ async fn write_device_backup(
     if encrypted.len() > MAX_BACKUP_BYTES {
         return Err("error.backupTooLarge");
     }
+    let store = ClientStore(store.0.clone());
+    let app_data_dir = app_data_dir.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = validate_backup_directory(&directory)?;
+        let dir = validate_backup_directory(&directory, &app_data_dir)?;
+        if !store
+            .is_backup_directory_pinned(&dir)
+            .map_err(|_| "backup.devicePermission")?
+        {
+            return Err("backup.devicePermission");
+        }
         atomic_write_file(&dir.join(&file_name), encrypted.as_bytes())?;
         Ok(WriteDeviceBackupResult { ok: true })
     })
@@ -520,6 +739,7 @@ async fn write_device_backup(
 #[tauri::command]
 async fn save_backup(
     window: WebviewWindow,
+    app_data_dir: State<'_, AppDataDir>,
     name: String,
     encrypted: String,
 ) -> Result<SaveBackupResult, &'static str> {
@@ -528,6 +748,7 @@ async fn save_backup(
         return Err("error.backupTooLarge");
     }
     let hwnd = window.hwnd().map_err(|_| "backup.deviceFailed")?.0 as isize;
+    let app_data_dir = app_data_dir.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let destination = run_sta(move || {
             let dialog: IFileSaveDialog =
@@ -560,6 +781,10 @@ async fn save_backup(
         let Some(path) = destination else {
             return Ok(SaveBackupResult { canceled: true });
         };
+        reject_reparse_ancestors(&path, false, "backup.deviceFailed")?;
+        if is_inside_app_data_dir(&path, &app_data_dir).map_err(|_| "backup.deviceFailed")? {
+            return Err("backup.deviceFailed");
+        }
         atomic_write_file(&path, encrypted.as_bytes())?;
         Ok(SaveBackupResult { canceled: false })
     })
@@ -577,11 +802,17 @@ unsafe extern "system" fn session_notification(
     id: usize,
     data: usize,
 ) -> LRESULT {
-    if message == WM_WTSSESSION_CHANGE && wparam == WTS_SESSION_LOCK as usize {
-        let _ = crate::clipboard::clear(hwnd as isize, None);
+    if message == WM_WTSSESSION_CHANGE {
         // The registration owns this handle until WM_NCDESTROY on the window thread.
         let app = unsafe { &*(data as *const tauri::AppHandle) };
-        let _ = app.emit_to("main", "hirz-session-lock", ());
+        if wparam == WTS_SESSION_LOCK as usize {
+            SESSION_LOCKED.store(true, Ordering::SeqCst);
+            let _ = crate::clipboard::clear(hwnd as isize, None);
+            let _ = app.emit_to("main", "hirz-session-lock", ());
+        } else if wparam == WTS_SESSION_UNLOCK as usize {
+            SESSION_LOCKED.store(false, Ordering::SeqCst);
+            let _ = app.emit_to("main", "hirz-session-unlock", ());
+        }
     }
     if message == WM_NCDESTROY {
         let _ = crate::clipboard::clear(hwnd as isize, None);
@@ -621,8 +852,9 @@ fn install_session_lock(window: &WebviewWindow) -> Result<(), Box<dyn std::error
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let path = app.path().app_local_data_dir()?.join("vault-store");
-            app.manage(ClientStore(path));
+            let app_data_dir = app.path().app_local_data_dir()?;
+            app.manage(AppDataDir(app_data_dir.clone()));
+            app.manage(ClientStore(app_data_dir.join("vault-store")));
             let window = app
                 .get_webview_window("main")
                 .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
@@ -640,6 +872,7 @@ pub fn run() {
             legacy_backup,
             hello_enroll,
             hello_assert,
+            hello_remove,
             verify_device,
             copy_secret,
             clear_clipboard,
@@ -652,4 +885,158 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("could not start Hirz");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MAX_BACKUP_BYTES, SESSION_LOCKED, WINDOWS_DIR_KIND, WindowsBackupDirectory,
+        atomic_write_file, ensure_session_unlocked, is_inside_app_data_dir,
+        reject_reparse_ancestors, safe_backup_name, validate_backup_directory,
+    };
+    use std::{
+        fs,
+        path::PathBuf,
+        process::Command,
+        sync::atomic::Ordering,
+    };
+    use vault_desktop_store::client::ClientStore;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "hirz-win-test-{label}-{}",
+                super::random_hex().unwrap()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn safe_backup_name_rejects_traversal_separators_and_malformed_names() {
+        assert_eq!(safe_backup_name("hirz-vault.json").unwrap(), "hirz-vault.json");
+        assert_eq!(safe_backup_name("hirz-2026_12.json").unwrap(), "hirz-2026_12.json");
+
+        for bad in [
+            "",
+            "hirz-.json",
+            "../hirz-vault.json",
+            "..\\hirz-vault.json",
+            "dir/hirz-vault.json",
+            "dir\\hirz-vault.json",
+            "C:hirz-vault.json",
+            "hirz-a..b.json",
+            "hirz-vault\0.json",
+            "other.json",
+            "hirz-vault.txt",
+        ] {
+            assert!(safe_backup_name(bad).is_err(), "expected error for {bad:?}");
+        }
+        assert!(safe_backup_name(&format!("hirz-{}.json", "a".repeat(130))).is_err());
+    }
+
+    #[test]
+    fn app_data_dir_containment_is_case_insensitive_and_boundary_aware() {
+        let root = TempDir::new("appdata");
+        let app_dir = root.0.join("app.hirz.vault");
+        let inside = app_dir.join("Hirz-12345");
+        let sibling = root.0.join("app.hirz.vault2").join("Hirz-12345");
+        fs::create_dir_all(&inside).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+
+        assert!(is_inside_app_data_dir(&app_dir, &app_dir).unwrap());
+        assert!(is_inside_app_data_dir(&inside, &app_dir).unwrap());
+        let upper_inside = PathBuf::from(inside.to_string_lossy().to_uppercase());
+        assert!(is_inside_app_data_dir(&upper_inside, &app_dir).unwrap());
+        assert!(!is_inside_app_data_dir(&sibling, &app_dir).unwrap());
+    }
+
+    #[test]
+    fn backup_directory_validation_rejects_app_data_dir_and_unpinned_dirs() {
+        let root = TempDir::new("backup");
+        let app_dir = root.0.join("app.hirz.vault");
+        let store = ClientStore(app_dir.join("vault-store"));
+        let outside = root.0.join("Backups").join("Hirz-abc123");
+        let inside = app_dir.join("Hirz-abc123");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&inside).unwrap();
+
+        let inside_dir = WindowsBackupDirectory {
+            kind: WINDOWS_DIR_KIND.to_owned(),
+            path: inside.to_string_lossy().into_owned(),
+        };
+        assert!(validate_backup_directory(&inside_dir, &app_dir).is_err());
+
+        let outside_dir = WindowsBackupDirectory {
+            kind: WINDOWS_DIR_KIND.to_owned(),
+            path: outside.to_string_lossy().into_owned(),
+        };
+        let validated = validate_backup_directory(&outside_dir, &app_dir).unwrap();
+        assert!(!store.is_backup_directory_pinned(&validated).unwrap());
+
+        store.pin_backup_directory(&validated).unwrap();
+        assert!(store.is_backup_directory_pinned(&validated).unwrap());
+    }
+
+    #[test]
+    fn reparse_point_junction_ancestor_is_rejected() {
+        let root = TempDir::new("junction");
+        let target = root.0.join("RealTarget");
+        let backup_inside_target = target.join("Hirz-12345");
+        fs::create_dir_all(&backup_inside_target).unwrap();
+
+        let junction = root.0.join("JunctionDir");
+        let status = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &junction.to_string_lossy(),
+                &target.to_string_lossy(),
+            ])
+            .status();
+        if let Ok(exit) = status
+            && exit.success()
+        {
+            let via_junction = junction.join("Hirz-12345");
+            assert!(reject_reparse_ancestors(&via_junction, true, "backup.devicePermission").is_err());
+            let _ = fs::remove_dir(&junction);
+        }
+    }
+
+    #[test]
+    fn atomic_write_file_writes_and_rejects_oversized_or_directory_targets() {
+        let root = TempDir::new("atomic");
+        let dest = root.0.join("hirz-backup-1.json");
+        atomic_write_file(&dest, br#"{"ok":1}"#).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), br#"{"ok":1}"#);
+        atomic_write_file(&dest, br#"{"ok":2}"#).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), br#"{"ok":2}"#);
+
+        let subdir = root.0.join("subdir");
+        fs::create_dir(&subdir).unwrap();
+        assert!(atomic_write_file(&subdir, b"data").is_err());
+
+        let too_big = vec![b'a'; MAX_BACKUP_BYTES + 1];
+        assert_eq!(atomic_write_file(&dest, &too_big).unwrap_err(), "error.backupTooLarge");
+    }
+
+    #[test]
+    fn session_lock_guard_blocks_only_while_locked() {
+        SESSION_LOCKED.store(false, Ordering::SeqCst);
+        assert!(ensure_session_unlocked().is_ok());
+        SESSION_LOCKED.store(true, Ordering::SeqCst);
+        assert_eq!(ensure_session_unlocked().unwrap_err(), "passkey.windowsUnavailable");
+        SESSION_LOCKED.store(false, Ordering::SeqCst);
+        assert!(ensure_session_unlocked().is_ok());
+    }
 }

@@ -111,7 +111,15 @@ export async function readVaultPasskey(registration, signal, profileId) {
   }
   return extractSecret(credential);
 }
-export async function removeVaultPasskey(registration) {
+export async function removeVaultPasskey(registration, profileId) {
+  if (isTauri()) {
+    if (registration?.method !== windowsMethod || !profileId || !registration?.credentialId) return;
+    await windowsConsent('hello_remove', {
+      profileId,
+      credentialId: registration.credentialId,
+    });
+    return;
+  }
   if (isAndroid() && registration?.native) {
     if ([androidMethod, 'android-keystore'].includes(registration.method)) return device.removeVaultUnlock({ id: registration.credentialId });
     await NativeBiometric.deleteCredentials({ server: registration.server ?? 'app.hirz.vault' });

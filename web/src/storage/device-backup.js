@@ -27,9 +27,16 @@ export const supportsDeviceBackup = () => Boolean(navigator.locks)
 
 export const backupLock = id => `hirz-device-backup:${id}`;
 
-export async function chooseBackupDirectory() {
+export async function chooseBackupDirectory(options = {}) {
   if (isTauri()) {
-    const result = await invoke('choose_backup_directory').catch(error => {
+    const parameters = {};
+    if (typeof options.initialPath === 'string' && options.initialPath.length > 0) {
+      parameters.initialPath = options.initialPath;
+    }
+    if (typeof options.createSubfolder === 'boolean') {
+      parameters.createSubfolder = options.createSubfolder;
+    }
+    const result = await invoke('choose_backup_directory', parameters).catch(error => {
       throw mapNativeBackupError(error);
     });
     if (result?.canceled || !result?.directory) {
@@ -63,10 +70,23 @@ export async function backupPermission(directory) {
   return typeof directory?.queryPermission === 'function' ? directory.queryPermission(permission) : 'prompt';
 }
 
-export async function requestBackupPermission(directory) {
+export async function requestBackupPermission(directory, onDirectory) {
   if (isWindowsBackupDirectory(directory)) {
     if (!isTauri()) return 'prompt';
-    return backupPermission(directory);
+    if (await backupPermission(directory) === 'granted') return 'granted';
+    try {
+      const selected = await chooseBackupDirectory({
+        initialPath: directory.path,
+        createSubfolder: false,
+      });
+      if (selected?.path && selected.path !== directory.path && typeof onDirectory === 'function') {
+        await onDirectory(selected);
+      }
+      return backupPermission(selected);
+    } catch (error) {
+      if (error?.name === 'AbortError') return 'prompt';
+      throw error instanceof VaultUiError ? error : new VaultUiError('backup.deviceFailed');
+    }
   }
   if (!isAndroidBackupDirectory(directory)) {
     return typeof directory?.requestPermission === 'function' ? directory.requestPermission(permission) : 'prompt';
