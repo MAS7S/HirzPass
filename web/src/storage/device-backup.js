@@ -17,9 +17,9 @@ export const supportsDeviceBackup = () => !isTauri() && Boolean(navigator.locks)
 
 export const backupLock = id => `hirz-device-backup:${id}`;
 
-export async function chooseBackupDirectory(initialUri) {
+export async function chooseBackupDirectory() {
   if (isAndroidNative()) {
-    const result = await devicePlugin.chooseBackupDirectory(initialUri ? { initialUri } : {});
+    const result = await devicePlugin.chooseBackupDirectory();
     if (result?.canceled || !result?.directory) {
       throw Object.assign(new Error('Backup folder selection canceled'), { name: 'AbortError' });
     }
@@ -40,37 +40,19 @@ export async function backupPermission(directory) {
 }
 
 export async function requestBackupPermission(directory) {
-  if (isAndroidBackupDirectory(directory)) return backupPermission(directory);
-  return directory.requestPermission(permission);
-}
-
-export async function requestBackupAccess(store, item) {
-  const backup = item?.deviceBackup;
-  if (!backup) return { state: 'prompt', backup };
-  if (!isAndroidBackupDirectory(backup.directory)) {
-    const state = await backup.directory.requestPermission(permission);
-    return { state, backup };
-  }
-  if (await backupPermission(backup.directory) === 'granted') {
-    return { state: 'granted', backup };
-  }
-  const nextDirectory = await chooseBackupDirectory(backup.directory.treeUri).catch(error => {
-    if (error.name !== 'AbortError') throw new VaultUiError('backup.deviceFailed');
-    return null;
-  });
-  if (!nextDirectory) return { state: 'prompt', backup };
-  const next = await store.updateProfile(item.id, () => ({ deviceBackup: { directory: nextDirectory } }));
-  return { state: 'granted', backup: next.deviceBackup };
-}
-
-export async function releaseBackupDirectory(store, itemId, directory) {
-  if (!isAndroidNative() || !isAndroidBackupDirectory(directory)) return;
-  const profiles = await store.profiles();
-  const stillUsed = profiles.some(row => row.id !== itemId
-    && isAndroidBackupDirectory(row.deviceBackup?.directory)
-    && row.deviceBackup.directory.treeUri === directory.treeUri);
-  if (!stillUsed) {
-    await devicePlugin.releaseBackupDirectory({ directory }).catch(() => {});
+  if (!isAndroidBackupDirectory(directory)) return directory.requestPermission(permission);
+  if (await backupPermission(directory) === 'granted') return 'granted';
+  if (!isAndroidNative()) return 'prompt';
+  try {
+    const result = await devicePlugin.chooseBackupDirectory({
+      initialUri: directory.treeUri,
+      createSubfolder: false,
+    });
+    if (result?.canceled || !result?.directory) return 'prompt';
+    return backupPermission(directory);
+  } catch (error) {
+    if (error?.name === 'AbortError') return 'prompt';
+    throw new VaultUiError('backup.deviceFailed');
   }
 }
 
