@@ -1,20 +1,78 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { isTauri } from '@tauri-apps/api/core';
 import { VaultUiError } from '../errors.js';
 import { sameHeader } from './vault-store.js';
 
 const permission = { mode: 'readwrite' };
+const devicePlugin = registerPlugin('HirzDevice');
+const isAndroidNative = () => !isTauri() && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
-export const supportsDeviceBackup = () => !isTauri() && Boolean(window.showDirectoryPicker && navigator.locks);
+export const isAndroidBackupDirectory = directory => Boolean(
+  directory && typeof directory === 'object' && directory.kind === 'android-saf'
+  && typeof directory.treeUri === 'string' && directory.treeUri.startsWith('content://'),
+);
+
+export const supportsDeviceBackup = () => !isTauri() && Boolean(navigator.locks)
+  && (isAndroidNative() || Boolean(window.showDirectoryPicker));
+
 export const backupLock = id => `hirz-device-backup:${id}`;
 
-export async function chooseBackupDirectory() {
+export async function chooseBackupDirectory(initialUri) {
+  if (isAndroidNative()) {
+    const result = await devicePlugin.chooseBackupDirectory(initialUri ? { initialUri } : {});
+    if (result?.canceled || !result?.directory) {
+      throw Object.assign(new Error('Backup folder selection canceled'), { name: 'AbortError' });
+    }
+    return result.directory;
+  }
   const parent = await window.showDirectoryPicker(permission);
   const name = `Hirz-${crypto.randomUUID()}`;
   return parent.getDirectoryHandle(name, { create: true });
 }
 
-export const backupPermission = directory => directory.queryPermission(permission);
-export const requestBackupPermission = directory => directory.requestPermission(permission);
+export async function backupPermission(directory) {
+  if (isAndroidBackupDirectory(directory)) {
+    if (!isAndroidNative()) return 'prompt';
+    const result = await devicePlugin.backupDirectoryPermission({ directory });
+    return result?.state ?? 'prompt';
+  }
+  return directory.queryPermission(permission);
+}
+
+export async function requestBackupPermission(directory) {
+  if (isAndroidBackupDirectory(directory)) return backupPermission(directory);
+  return directory.requestPermission(permission);
+}
+
+export async function requestBackupAccess(store, item) {
+  const backup = item?.deviceBackup;
+  if (!backup) return { state: 'prompt', backup };
+  if (!isAndroidBackupDirectory(backup.directory)) {
+    const state = await backup.directory.requestPermission(permission);
+    return { state, backup };
+  }
+  if (await backupPermission(backup.directory) === 'granted') {
+    return { state: 'granted', backup };
+  }
+  const nextDirectory = await chooseBackupDirectory(backup.directory.treeUri).catch(error => {
+    if (error.name !== 'AbortError') throw new VaultUiError('backup.deviceFailed');
+    return null;
+  });
+  if (!nextDirectory) return { state: 'prompt', backup };
+  const next = await store.updateProfile(item.id, () => ({ deviceBackup: { directory: nextDirectory } }));
+  return { state: 'granted', backup: next.deviceBackup };
+}
+
+export async function releaseBackupDirectory(store, itemId, directory) {
+  if (!isAndroidNative() || !isAndroidBackupDirectory(directory)) return;
+  const profiles = await store.profiles();
+  const stillUsed = profiles.some(row => row.id !== itemId
+    && isAndroidBackupDirectory(row.deviceBackup?.directory)
+    && row.deviceBackup.directory.treeUri === directory.treeUri);
+  if (!stillUsed) {
+    await devicePlugin.releaseBackupDirectory({ directory }).catch(() => {});
+  }
+}
 
 export function exportEncryptedSnapshot(worker, records) {
   const snapshot = records.map(({ id, envelope }) => ({ id, envelope }));
@@ -42,20 +100,40 @@ export function saveDeviceBackup(store, item, worker, isCurrent) {
 
     // Keep the last committed snapshot while replacing the other one.
     const slot = backup.slot === 1 ? 2 : 1;
-    const file = await backup.directory.getFileHandle(`hirz-backup-${slot}.json`, { create: true });
-    const output = await file.createWritable();
-    try {
-      await output.write(json);
-      if (!isCurrent()) {
-        await output.abort();
-        return;
+    let nextDirectory = backup.directory;
+    if (isAndroidBackupDirectory(backup.directory)) {
+      try {
+        const result = await devicePlugin.writeDeviceBackup({
+          directory: backup.directory,
+          fileName: `hirz-backup-${slot}.json`,
+          encrypted: json,
+        });
+        if (result?.folderId && result.folderId !== backup.directory.folderId) {
+          nextDirectory = { ...backup.directory, folderId: result.folderId };
+        }
+      } catch (error) {
+        if (error?.code === 'PERMISSION_REQUIRED') {
+          throw new VaultUiError('backup.devicePermission');
+        }
+        throw error;
       }
-      await output.close();
-    } catch (error) {
-      await output.abort().catch(() => {});
-      throw error;
+      if (!isCurrent()) return;
+    } else {
+      const file = await backup.directory.getFileHandle(`hirz-backup-${slot}.json`, { create: true });
+      const output = await file.createWritable();
+      try {
+        await output.write(json);
+        if (!isCurrent()) {
+          await output.abort();
+          return;
+        }
+        await output.close();
+      } catch (error) {
+        await output.abort().catch(() => {});
+        throw error;
+      }
     }
-    const next = { ...backup, fingerprint, slot, savedAt: Date.now() };
+    const next = { ...backup, directory: nextDirectory, fingerprint, slot, savedAt: Date.now() };
     await store.updateProfile(item.id, () => ({ deviceBackup: next }));
     return next;
   });
