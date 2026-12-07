@@ -1,9 +1,8 @@
 # HirzPass — AI Handoff Board
 
 - **Last Updated By:** `@core-engineer`
-- **Active Branch:** `fix/windows-hello-null-mut` -> `main`
-- **Active Goal:** Fix `E0308` pointer mutability mismatch in `src-tauri/src/windows_hello.rs` (`run_decrypt` `match` arms `*const c_void` vs `*mut c_void`) so `desktop.yml` `npx tauri build --ci --bundles nsis` passes.
-- **Changed Files:** `src-tauri/src/windows_hello.rs`, `docs/HANDOFF.md`
-- **Status:** Hotfix committed locally on `fix/windows-hello-null-mut` (unpushed); PR #9 hardening already merged to `main` (`1783de0`).
-- **Open Blockers:** Local Rust/MSVC toolchain unavailable on this host; verify via GitHub Actions `verify` + `desktop.yml`.
-- **Next Recommended Tier:** `@security-auditor` / `@release-manager` to push, open PR, merge after `verify`, and publish the Windows `.exe`.
+- **Active Branch:** `feat/web-quick-unlock-splash` -> `main`
+- **Active Goal:** Match Web/PWA biometric Quick Unlock splash screen (`#unlock-splash`) to Android's `#000000` UX and eliminate `"Invitation required"` / `"Unlock your vault"` flashes and auth/visibility race conditions.
+- **Changed Files:** `web/style.css`, `web/src/crypto/quick-unlock.js`, `web/src/app.js`, `tests/auth-security.test.mjs`, `tests/pwa-e2e.py`, `docs/HANDOFF.md`
+- **Status:** Implemented and locally verified (unit tests, esbuild check, Python compile) on `feat/web-quick-unlock-splash` (unpushed).
+- **Next Recommended Tier:** `@security-auditor` / `@release-manager` to review, push, and verify CI (`verify` + `pwa-e2e.py`).

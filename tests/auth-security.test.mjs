@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
 import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
-import { isVaultOwnedBy, isWebQuickUnlockGestureBlock, shouldAutoQuickUnlock } from '../web/src/crypto/quick-unlock.js';
+import {
+  hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
+  shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
+} from '../web/src/crypto/quick-unlock.js';
 
 const rejected = code => () => Promise.reject(Object.assign(new Error(code), { code }));
 
@@ -165,4 +168,67 @@ test('vault ownership check unifies item.owner and item.cloud', () => {
   assert.equal(isVaultOwnedBy({ cloud: 'bob' }, 'alice'), false);
   assert.equal(isVaultOwnedBy({}, 'alice'), false);
   assert.equal(isVaultOwnedBy({}, undefined), true);
+});
+
+test('auto quick unlock candidate checks platform support, lock state, rotation, ownership, and usability', () => {
+  const usable = { id: 'ok' };
+  const unusable = { id: 'bad' };
+  const isUsable = passkey => passkey?.id === 'ok';
+  const aliceVault = { owner: 'alice', passkey: usable };
+  const aliceCloud = { cloud: 'alice', passkey: usable };
+  const bobVault = { owner: 'bob', passkey: usable };
+  const rotatingVault = { owner: 'alice', passkey: usable, rotation: { nonce: 'n' } };
+  const unownedVault = { passkey: usable };
+
+  assert.equal(hasAutoQuickUnlockCandidate([], { supportsPasskeys: true, isUsable }), false);
+  assert.equal(hasAutoQuickUnlockCandidate(null, { supportsPasskeys: true, isUsable }), false);
+  assert.equal(hasAutoQuickUnlockCandidate([aliceVault], { supportsPasskeys: false, isUsable }), false);
+  assert.equal(
+    hasAutoQuickUnlockCandidate([aliceVault], { supportsPasskeys: true, desktop: true, windowsSessionLocked: true, isUsable }),
+    false,
+  );
+  assert.equal(
+    hasAutoQuickUnlockCandidate([aliceVault], { supportsPasskeys: true, desktop: false, windowsSessionLocked: true, isUsable }),
+    true,
+  );
+  assert.equal(
+    hasAutoQuickUnlockCandidate([{ owner: 'alice', passkey: unusable }, rotatingVault], { supportsPasskeys: true, isUsable }),
+    false,
+  );
+  assert.equal(
+    hasAutoQuickUnlockCandidate([bobVault, unownedVault], { supportsPasskeys: true, owner: 'alice', isUsable }),
+    false,
+  );
+  assert.equal(
+    hasAutoQuickUnlockCandidate([bobVault, aliceCloud], { supportsPasskeys: true, owner: 'alice', isUsable }),
+    true,
+  );
+  assert.equal(
+    hasAutoQuickUnlockCandidate([unownedVault], { supportsPasskeys: true, owner: undefined, isUsable }),
+    true,
+  );
+});
+
+test('hidden splash retention requires hidden state, automatic mode, unblocked access, and usable passkey', () => {
+  const base = {
+    hidden: true,
+    automaticUnlock: true,
+    blocked: false,
+    desktop: false,
+    windowsSessionLocked: false,
+    session: null,
+    supportsPasskeys: true,
+    usable: true,
+    buttonHidden: false,
+  };
+  assert.equal(shouldKeepSplashOnHidden(base), true);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, hidden: false }), false);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, automaticUnlock: false }), false);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, blocked: true }), false);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, desktop: true, windowsSessionLocked: true }), false);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, desktop: false, windowsSessionLocked: true }), true);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, session: {} }), false);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, supportsPasskeys: false }), false);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, usable: false }), false);
+  assert.equal(shouldKeepSplashOnHidden({ ...base, buttonHidden: true }), false);
 });
