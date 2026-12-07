@@ -737,10 +737,12 @@ def windows_sign_in_test(browser, url, admin):
         expect(page.locator("#device-backup-choose")).to_be_visible()
         page.evaluate("localStorage.setItem('fixture.cancelSaveBackup', 'true')")
         page.locator("#settings-export").click()
+        expect(page.locator("#settings-export")).to_be_enabled(timeout=20000)
         assert page.evaluate("localStorage.getItem('fixture.savedBackup')") is None
         page.evaluate("localStorage.removeItem('fixture.cancelSaveBackup')")
         page.locator("#security").click()
         page.locator("#settings-export").click()
+        page.wait_for_function("() => Boolean(localStorage.getItem('fixture.savedBackup'))", timeout=20000)
         saved_backup = json.loads(page.evaluate("localStorage.getItem('fixture.savedBackup')"))
         assert saved_backup["name"].startswith("hirz-") and saved_backup["name"].endswith(".json")
         assert "records" in json.loads(saved_backup["encrypted"])
