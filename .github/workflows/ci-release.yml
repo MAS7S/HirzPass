@@ -359,10 +359,16 @@ jobs:
             .project_info.project_id == "hirz-bd58e" and
             any(.client[]; .client_info.android_client_info.package_name == "app.hirz.vault")
           ' > /dev/null android/app/google-services.json
+          export HIRZ_ANDROID_VERSION_CODE=$(( $(date -u +%s) - 1700000000 ))
+          echo "Android versionCode=$HIRZ_ANDROID_VERSION_CODE"
           if [ "$SKIP_ANDROID_TESTS" = "true" ]; then
             gradle -p android --no-daemon :app:assembleRelease
           else
             gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
+          fi
+          if [ -f android/app/build/outputs/apk/release/output-metadata.json ]; then
+            built_vc=$(jq -r '.elements[0].versionCode // empty' android/app/build/outputs/apk/release/output-metadata.json)
+            echo "Built APK versionCode=${built_vc:-unknown}"
           fi
           apk="android/app/build/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/hirz-apksigner.log"
@@ -471,7 +477,29 @@ jobs:
             next_tag="v0.2.0"
           fi
 
-          win_note="Built in this run"
+          changed_list=()
+          if [ "$WEB_RESULT" = "success" ]; then
+            changed_list+=("Web")
+          fi
+          if [ "$WIN_RESULT" = "success" ]; then
+            changed_list+=("Windows")
+          fi
+          if [ "$AND_RESULT" = "success" ]; then
+            changed_list+=("Android")
+          fi
+          changed_platforms=""
+          for p in "${changed_list[@]}"; do
+            if [ -n "$changed_platforms" ]; then
+              changed_platforms="${changed_platforms}, ${p}"
+            else
+              changed_platforms="$p"
+            fi
+          done
+          if [ -z "$changed_platforms" ]; then
+            changed_platforms="None"
+          fi
+
+          win_note="Newly built in this run"
           if [ "$WIN_RESULT" != "success" ]; then
             win_source="$prev_tag"
             if [ -z "$win_source" ]; then
@@ -482,10 +510,10 @@ jobs:
               exit 1
             fi
             gh release download "$win_source" --dir release-assets -p 'HirzPass-Setup-x64.exe' -p 'SHA256SUMS-Windows.txt'
-            win_note="Carried over from \`${win_source}\`"
+            win_note="Copied from previous release \`${win_source}\` (no Windows changes)"
           fi
 
-          and_note="Built in this run"
+          and_note="Newly built in this run"
           if [ "$AND_RESULT" != "success" ]; then
             and_source="$prev_tag"
             if [ -z "$and_source" ]; then
@@ -496,7 +524,7 @@ jobs:
               exit 1
             fi
             gh release download "$and_source" --dir release-assets -p 'HirzPass.apk' -p 'SHA256SUMS-Android.txt'
-            and_note="Carried over from \`${and_source}\`"
+            and_note="Copied from previous release \`${and_source}\` (no Android changes)"
           fi
 
           for f in HirzPass-Setup-x64.exe SHA256SUMS-Windows.txt HirzPass.apk SHA256SUMS-Android.txt; do
@@ -507,12 +535,20 @@ jobs:
           done
 
           web_url="https://${FIREBASE_PROJECT}.web.app"
+          if [ "$WEB_RESULT" = "success" ]; then
+            web_note="Deployed to ${web_url} in this run"
+          else
+            web_note="Not deployed in this run (status: \`${WEB_RESULT}\`)"
+          fi
+
           cat > release-notes.md <<EOF
           ## HirzPass ${next_tag}
 
-          - **Web App:** ${web_url} (deploy: \`${WEB_RESULT}\`)
-          - **Windows Installer:** ${win_note}
-          - **Android APK:** ${and_note}
+          **Changed platforms:** ${changed_platforms}
+
+          - **Web App:** ${web_url} (${web_note})
+          - **Windows Installer (\`HirzPass-Setup-x64.exe\`):** ${win_note}
+          - **Android APK (\`HirzPass.apk\`):** ${and_note}
 
           ### SHA256 Checksums
           \`\`\`
@@ -523,7 +559,7 @@ jobs:
 
           gh release create "$next_tag" release-assets/* \
             --target "$GITHUB_SHA" \
-            --title "HirzPass $next_tag" \
+            --title "HirzPass ${next_tag} (${changed_platforms})" \
             --notes-file release-notes.md
 
           mapfile -t old_tags < <(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr | tail -n +4)
