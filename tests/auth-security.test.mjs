@@ -4,7 +4,7 @@ import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../w
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
 import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
 import {
-  hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
+  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
 } from '../web/src/crypto/quick-unlock.js';
 
@@ -231,4 +231,22 @@ test('hidden splash retention requires hidden state, automatic mode, unblocked a
   assert.equal(shouldKeepSplashOnHidden({ ...base, supportsPasskeys: false }), false);
   assert.equal(shouldKeepSplashOnHidden({ ...base, usable: false }), false);
   assert.equal(shouldKeepSplashOnHidden({ ...base, buttonHidden: true }), false);
+});
+
+test('findAutoQuickUnlockCandidate selects newest owned usable passkey vault', () => {
+  const usable = { id: 'p', envelope: { ciphertext: 'c' } };
+  const older = { id: 'v1', owner: 'alice', created: 100, passkey: usable };
+  const newer = { id: 'v2', cloud: 'alice', created: 200, passkey: usable };
+  const other = { id: 'v3', owner: 'bob', created: 300, passkey: usable };
+  const rotating = { id: 'v4', owner: 'alice', created: 400, rotation: {}, passkey: usable };
+  const isUsable = p => Boolean(p?.id);
+
+  assert.equal(
+    findAutoQuickUnlockCandidate([older, newer, other, rotating], { supportsPasskeys: true, owner: 'alice', isUsable })?.id,
+    'v2',
+  );
+  assert.equal(
+    findAutoQuickUnlockCandidate([other, rotating], { supportsPasskeys: true, owner: 'alice', isUsable }),
+    undefined,
+  );
 });

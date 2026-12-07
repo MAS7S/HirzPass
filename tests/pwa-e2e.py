@@ -336,7 +336,7 @@ def update_test(browser):
         directory = Path(folder)
         shutil.copytree(ROOT / "dist", directory, dirs_exist_ok=True)
         index = (directory / "index.html").read_text()
-        (directory / "index.html").write_text(index.replace("<body>", '<body data-release="old">'))
+        (directory / "index.html").write_text(index.replace("<body", '<body data-release="old"', 1))
         latest_worker = (directory / "sw.js").read_text()
         (directory / "sw.js").write_text("""
 const cacheName = 'hirz-shell-legacy-test';

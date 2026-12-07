@@ -11,7 +11,7 @@ import { VaultUiError } from './errors.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import {
-  hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
+  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
 } from './crypto/quick-unlock.js';
 import { CryptoSession } from './crypto/session.js';
@@ -35,12 +35,27 @@ const android = Capacitor.getPlatform() === 'android';
 const splash = el('unlock-splash');
 const showSplash = visible => { splash.style.display = visible ? 'grid' : 'none'; };
 let automaticUnlock = true;
+let autoUnlockActive = false;
 let windowsSessionLocked = false;
-async function runAutoQuickUnlock() {
+let initialAccessResolve;
+let initialAccessDone = !firebaseOptions;
+const initialAccessPromise = firebaseOptions
+  ? new Promise(resolve => { initialAccessResolve = resolve; })
+  : Promise.resolve(true);
+
+function finishInitialAccess(allowed = false) {
+  if (initialAccessDone) return;
+  initialAccessDone = true;
+  initialAccessResolve?.(allowed);
+}
+
+async function runAutoQuickUnlock(earlyItem = null) {
+  autoUnlockActive = true;
   try {
     showSplash(true);
-    await unlockWithDevice({ automatic: true });
+    await unlockWithDevice({ automatic: true, earlyItem });
   } finally {
+    autoUnlockActive = false;
     showSplash(false);
   }
 }
@@ -49,7 +64,7 @@ async function resumeVault() {
   const usable = isVaultPasskeyUsable(chosen?.passkey);
   const blocked = Boolean((desktop || firebaseOptions) && !user);
   const buttonHidden = el('passkey-unlock').hidden;
-  if (!shouldAutoQuickUnlock({
+  if (autoUnlockActive || !shouldAutoQuickUnlock({
     hidden: document.hidden,
     automaticUnlock,
     passkeyRequest,
@@ -60,7 +75,7 @@ async function resumeVault() {
     buttonHidden,
   })) {
     if (passkeyRequest || !document.hidden) automaticUnlock = false;
-    if (!shouldKeepSplashOnHidden({
+    if (!passkeyRequest && !autoUnlockActive && !shouldKeepSplashOnHidden({
       hidden: document.hidden,
       automaticUnlock,
       blocked,
@@ -209,7 +224,10 @@ async function checkAccess(account) {
   const ticket = ++accessCheck;
   accessPending = Boolean(account);
   if (desktop) renderLocked();
-  if (!account) return ticket === accessCheck && account === authUser;
+  if (!account) {
+    finishInitialAccess(false);
+    return ticket === accessCheck && account === authUser;
+  }
   if (!user && el('sync').open) renderCloud();
   let allowed = false;
   let admin = false;
@@ -236,6 +254,7 @@ async function checkAccess(account) {
       cachedApproval(account, false);
       updateAuth(null, false);
       await connection.signOut(account).catch(() => {});
+      finishInitialAccess(false);
       return false;
     }
     if (['permission-denied', 'unauthenticated'].includes(error.code)) {
@@ -248,9 +267,14 @@ async function checkAccess(account) {
   accessPending = false;
   accessAdmin = admin;
   if (!accessAdmin && el('manage-access').open) el('manage-access').close();
-  if (!allowed && user) {
-    user = undefined;
-    lock('access.required');
+  if (!allowed) {
+    if (user) {
+      user = undefined;
+      lock('access.required');
+    } else if (passkeyRequest) {
+      passkeyRequest.abort();
+      showSplash(false);
+    }
   }
   const firstApproval = allowed && !user;
   user = allowed ? account : undefined;
@@ -262,6 +286,7 @@ async function checkAccess(account) {
   renderConnection();
   if (el('sync').open) renderCloud();
   void runSync();
+  finishInitialAccess(allowed);
   return ticket === accessCheck && account === authUser;
 }
 
@@ -294,9 +319,12 @@ async function reloadProfiles(selectLatest = false) {
     return !(desktop || firebaseOptions) || (owner ? owner === identity : Boolean(identity));
   })
     .sort((a, b) => b.created - a.created);
-  if (selectLatest) {
-    selectedId = profiles[0]?.id ?? '';
-    showPasswordFallback = false;
+  const nextId = profiles[0]?.id ?? '';
+  if (selectLatest && !(passkeyRequest && profiles.some(item => item.id === selectedId))) {
+    if (selectedId !== nextId) {
+      selectedId = nextId;
+      showPasswordFallback = false;
+    }
   } else if (selectedId && !profiles.some(item => item.id === selectedId)) {
     selectedId = '';
     showPasswordFallback = false;
@@ -832,19 +860,25 @@ el('passkey-remove').onclick = () => void action(null, async () => {
   }
 }, el('passkey-remove'));
 
-const unlockWithDevice = ({ automatic = false } = {}) => action(null, async () => {
+const unlockWithDevice = ({ automatic = false, earlyItem = null } = {}) => action(null, async () => {
   const isAutomatic = automatic === true;
   if (isAutomatic && desktop && windowsSessionLocked) return;
-  const owner = requireAccess();
+  const cached = !earlyItem || !firebaseOptions ? null : cachedApproval(null);
+  if (earlyItem && firebaseOptions && !cached) return;
+  const owner = earlyItem
+    ? (firebaseOptions ? `${firebaseOptions.projectId}:${cached.uid}` : undefined)
+    : requireAccess();
   const ticket = generation;
-  const selected = profiles.find(value => value.id === selectedId);
+  const selected = earlyItem ?? profiles.find(value => value.id === selectedId);
   if (!selected?.passkey || passkeyRequest) return;
   let controller;
   let attempted = false;
   let gestureBlocked = false;
   try {
     attempted = true;
-    const item = await freshUnlockProfile(selected.id);
+    const item = earlyItem
+      ? ((await store.profiles()).find(value => value.id === selected.id) ?? selected)
+      : await freshUnlockProfile(selected.id);
     if (!isVaultPasskeyUsable(item?.passkey) || passkeyRequest || !isVaultOwnedBy(item, owner)) return;
     controller = new AbortController();
     passkeyRequest = controller;
@@ -853,17 +887,27 @@ const unlockWithDevice = ({ automatic = false } = {}) => action(null, async () =
     try {
       secret = await readVaultPasskey(item.passkey, controller.signal, item.id);
       if (ticket !== generation || item.id !== selectedId || session) return;
-      const fresh = (await store.profiles()).find(value => value.id === item.id);
-      if (fresh?.rotation || fresh?.passkey?.envelope.ciphertext !== item.passkey.envelope.ciphertext) {
+      await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
+      if (ticket !== generation || item.id !== selectedId || session) return;
+      if (earlyItem && (desktop || firebaseOptions)) {
+        const approved = await initialAccessPromise;
+        if (!approved || ticket !== generation || item.id !== selectedId || session) return;
+      }
+      const verifiedOwner = requireAccess();
+      const verifiedItem = earlyItem ? await freshUnlockProfile(item.id) : item;
+      if (!isVaultPasskeyUsable(verifiedItem?.passkey) || !isVaultOwnedBy(verifiedItem, verifiedOwner)) {
+        throw new VaultUiError('passkey.failed');
+      }
+      const fresh = (await store.profiles()).find(value => value.id === verifiedItem.id);
+      if (fresh?.rotation || fresh?.passkey?.envelope.ciphertext !== verifiedItem.passkey.envelope.ciphertext) {
         await reloadProfiles();
         throw new VaultUiError('passkey.failed');
       }
-      await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
-      if (ticket !== generation || item.id !== selectedId || session) return;
+      if (ticket !== generation || verifiedItem.id !== selectedId || session) return;
       lastActivity = 0;
       const named = await readLocalName(worker, fresh);
-      await verifyUnlockState(item);
-      if (ticket !== generation || item.id !== selectedId || session) return;
+      await verifyUnlockState(verifiedItem);
+      if (ticket !== generation || verifiedItem.id !== selectedId || session) return;
       activate(worker, named);
       await refresh();
       void runSync();
@@ -3020,14 +3064,16 @@ function updateAuth(next, allowCachedApproval = true) {
     lock();
   }
   authUser = next;
+  if (!next && !user) passkeyRequest?.abort();
   el('sign-out').hidden = !next;
   const accessPromise = checkAccess(next)
     .then(current => { if (current !== false) return resumeVault(); })
     .catch(error => {
+      finishInitialAccess(false);
       if (next === authUser) showSplash(false);
       message(errorKey(error));
     });
-  if (next && splash.style.display !== 'none') {
+  if (next && splash.style.display !== 'none' && !passkeyRequest) {
     const owner = connection?.identity(next);
     void store.profiles().then(available => {
       if (next !== authUser || session) return;
@@ -3116,12 +3162,27 @@ async function start() {
   selectedId = profiles[0]?.id ?? '';
   renderLocked();
   const rawProfiles = await store.profiles();
-  if (!hasAutoQuickUnlockCandidate(rawProfiles, {
+  const cached = firebaseOptions ? cachedApproval(null) : null;
+  const cachedOwner = firebaseOptions ? (cached ? `${firebaseOptions.projectId}:${cached.uid}` : null) : undefined;
+  const earlyCandidate = (!desktop && (!firebaseOptions || cachedOwner))
+    ? findAutoQuickUnlockCandidate(rawProfiles, {
+      supportsPasskeys: supportsPasskeys(),
+      desktop,
+      windowsSessionLocked,
+      owner: cachedOwner ?? undefined,
+      isUsable: isVaultPasskeyUsable,
+    })
+    : undefined;
+  if (earlyCandidate && !document.hidden && automaticUnlock && !passkeyRequest && !session) {
+    automaticUnlock = false;
+    selectedId = earlyCandidate.id;
+    void runAutoQuickUnlock(earlyCandidate);
+  } else if (desktop ? !hasAutoQuickUnlockCandidate(rawProfiles, {
     supportsPasskeys: supportsPasskeys(),
     desktop,
     windowsSessionLocked,
     isUsable: isVaultPasskeyUsable,
-  })) {
+  }) : !earlyCandidate) {
     showSplash(false);
   }
   renderConnection();
@@ -3145,7 +3206,7 @@ async function start() {
   }
 }
 
-void start().then(() => { if (!firebaseOptions) void resumeVault(); }).catch(error => { showSplash(false); message(errorKey(error, 'error.setup')); });
+void start().then(() => { if (!firebaseOptions) void resumeVault(); }).catch(error => { finishInitialAccess(false); showSplash(false); message(errorKey(error, 'error.setup')); });
 
 function applyThemeMode(mode) {
   const resolved = mode === 'system'
