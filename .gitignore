@@ -15,6 +15,7 @@ gha-creds-*.json
 /android/.gradle/
 /android/app/build/
 /android/app/src/main/jniLibs/
+/android/app/assets-integrity.sha256
 /android/local.properties
 /android/app/**/google-services.json
 /android/*.jks

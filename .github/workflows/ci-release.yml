@@ -100,8 +100,22 @@ jobs:
           if ! wasm-bindgen --version 2>/dev/null | grep -q '0.2.130'; then
             cargo install wasm-bindgen-cli --version 0.2.130 --locked
           fi
+      - name: Install Binaryen (wasm-opt)
+        run: |
+          version="version_134.a"
+          archive="binaryen-${version}-x86_64-linux.tar.gz"
+          expected_sha256="1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
+          curl --fail --silent --show-error --retry 3 --proto '=https' -L \
+            "https://github.com/WebAssembly/binaryen/releases/download/${version}/${archive}" \
+            -o "$RUNNER_TEMP/$archive"
+          echo "${expected_sha256}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/binaryen"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/binaryen" --strip-components=1
+          rm -f "$RUNNER_TEMP/$archive"
+          echo "$RUNNER_TEMP/binaryen/bin" >> "$GITHUB_PATH"
       - run: npm ci
       - run: npm run test:totp
+      - run: node --test tests/android-csp.test.mjs
       - name: Test native Rust and browser-target WebAssembly
         run: |
           cargo test --release --locked -p vault-core -p vault-wasm
@@ -181,6 +195,27 @@ jobs:
       - name: Test vault storage, recovery, and Windows data protection
         run: cargo test --locked --release -p vault-core -p vault-desktop-store -p hirz-desktop
       - run: npm ci
+      - name: Install Binaryen (wasm-opt)
+        shell: pwsh
+        run: |
+          $version = 'version_134.a'
+          $archive = "binaryen-$version-x86_64-windows.tar.gz"
+          $expectedSha256 = 'ef0abc38c2ff255e767709ee8796597bfb728f3eb5715eed9041b6398ac7ed16'
+          $archivePath = Join-Path $env:RUNNER_TEMP $archive
+          $installDir = Join-Path $env:RUNNER_TEMP 'binaryen'
+          Invoke-WebRequest -Uri "https://github.com/WebAssembly/binaryen/releases/download/$version/$archive" -OutFile $archivePath
+          $actualSha256 = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Binaryen SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+          tar.exe -xzf $archivePath -C $installDir --strip-components=1
+          Remove-Item $archivePath -Force
+          $binDir = Join-Path $installDir 'bin'
+          if (-not (Test-Path (Join-Path $binDir 'wasm-opt.exe'))) {
+            throw 'wasm-opt.exe was not extracted'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
       - name: Build the shared WebAssembly and web bundle
         shell: bash
         run: |
@@ -289,6 +324,7 @@ jobs:
           HIRZ_ANDROID_STORE_PASSWORD: ${{ secrets.HIRZ_ANDROID_STORE_PASSWORD }}
           HIRZ_ANDROID_KEY_ALIAS: ${{ secrets.HIRZ_ANDROID_KEY_ALIAS }}
           HIRZ_ANDROID_KEY_PASSWORD: ${{ secrets.HIRZ_ANDROID_KEY_PASSWORD }}
+          EXPECTED_VAR_CERT_SHA256: ${{ vars.HIRZ_ANDROID_SIGNING_CERT_SHA256 }}
           SKIP_ANDROID_TESTS: ${{ inputs.skip_android_tests }}
         run: |
           for setting in HIRZ_ANDROID_KEYSTORE HIRZ_ANDROID_STORE_PASSWORD HIRZ_ANDROID_KEY_ALIAS HIRZ_ANDROID_KEY_PASSWORD; do
@@ -300,9 +336,25 @@ jobs:
           umask 077
           export HIRZ_KEYSTORE_PATH
           HIRZ_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/hirz-release.XXXXXXXX.p12")
-          trap 'rm -f "$HIRZ_KEYSTORE_PATH"' EXIT
+          cert_pem=$(mktemp "$RUNNER_TEMP/hirz-cert.XXXXXXXX.pem")
+          trap 'rm -f "$HIRZ_KEYSTORE_PATH" "$cert_pem"' EXIT
           printf '%s' "$HIRZ_ANDROID_KEYSTORE" | tr -d '[:space:]' | base64 -d > "$HIRZ_KEYSTORE_PATH"
           unset HIRZ_ANDROID_KEYSTORE
+          keytool -exportcert -rfc \
+            -keystore "$HIRZ_KEYSTORE_PATH" \
+            -storepass:env HIRZ_ANDROID_STORE_PASSWORD \
+            -alias "$HIRZ_ANDROID_KEY_ALIAS" > "$cert_pem"
+          export HIRZ_ANDROID_SIGNING_CERT_SHA256
+          HIRZ_ANDROID_SIGNING_CERT_SHA256=$(openssl x509 -in "$cert_pem" -outform DER | sha256sum | awk '{print tolower($1)}')
+          if [[ ! "$HIRZ_ANDROID_SIGNING_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to extract signing certificate SHA-256"
+            exit 1
+          fi
+          expected_var_cert=$(printf '%s' "${EXPECTED_VAR_CERT_SHA256:-}" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          if [[ -n "$expected_var_cert" && "$expected_var_cert" != "$HIRZ_ANDROID_SIGNING_CERT_SHA256" ]]; then
+            echo "::error::Keystore certificate SHA-256 does not match vars.HIRZ_ANDROID_SIGNING_CERT_SHA256"
+            exit 1
+          fi
           jq -e '
             .project_info.project_id == "hirz-bd58e" and
             any(.client[]; .client_info.android_client_info.package_name == "app.hirz.vault")
@@ -313,7 +365,12 @@ jobs:
             gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
           fi
           apk="android/app/build/outputs/apk/release/app-release.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/hirz-apksigner.log"
+          if ! grep -qiF "SHA-256 digest: $HIRZ_ANDROID_SIGNING_CERT_SHA256" "$RUNNER_TEMP/hirz-apksigner.log"; then
+            echo "::error::APK signing certificate SHA-256 did not match expected HIRZ_ANDROID_SIGNING_CERT_SHA256"
+            exit 1
+          fi
+          test -s android/app/build/outputs/mapping/release/mapping.txt
           cp "$apk" HirzPass.apk
           sha256sum HirzPass.apk > SHA256SUMS-Android.txt
       - name: Run connected Android tests on manual full builds
@@ -356,6 +413,12 @@ jobs:
           path: |
             HirzPass.apk
             SHA256SUMS-Android.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HirzPass-Android-Mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          retention-days: 90
           if-no-files-found: error
 
   release:
