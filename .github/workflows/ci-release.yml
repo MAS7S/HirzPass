@@ -1,0 +1,471 @@
+name: HirzPass CI & Unified Release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_android_tests:
+        description: Build Android APK without running unit tests
+        type: boolean
+        default: false
+      force_windows:
+        description: Force Windows build even if no Windows/shared files changed
+        type: boolean
+        default: false
+      force_android:
+        description: Force Android build even if no Android/shared files changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.filter.outputs.windows }}
+      android: ${{ steps.filter.outputs.android }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            windows:
+              - '.github/workflows/ci-release.yml'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'web/**'
+              - 'scripts/**'
+              - 'crates/vault-core/**'
+              - 'crates/vault-wasm/**'
+              - 'crates/hirz-desktop/**'
+              - 'crates/vault-desktop-store/**'
+              - 'desktop/**'
+              - 'src-tauri/**'
+            android:
+              - '.github/workflows/ci-release.yml'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'web/**'
+              - 'scripts/**'
+              - 'crates/vault-core/**'
+              - 'crates/vault-wasm/**'
+              - 'capacitor.config.json'
+              - 'android/**'
+
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Cache Rust toolchain and Cargo artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-verify-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-verify-
+      - name: Install Rust and the WASM toolchain
+        run: |
+          rustup show
+          if ! wasm-bindgen --version 2>/dev/null | grep -q '0.2.130'; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          fi
+      - run: npm ci
+      - run: npm run test:totp
+      - name: Test native Rust and browser-target WebAssembly
+        run: |
+          cargo test --release --locked -p vault-core -p vault-wasm
+          ./scripts/build-wasm.sh
+          npm run test:wasm
+      - run: npm run test:firestore
+      - name: Test offline reopen, backups, and two-device sync
+        run: |
+          pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          npm run build
+          npm run build:emulator
+          npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-wasm
+          path: web/wasm/
+          if-no-files-found: error
+
+  deploy_web:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.FIREBASE_PROJECT_ID != '' && vars.FIREBASE_WIF_PROVIDER != '' && vars.FIREBASE_DEPLOY_ACCOUNT != ''
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    concurrency: firebase-live
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-wasm
+          path: web/wasm/
+      - run: npm ci
+      - name: Build the production app
+        env:
+          FIREBASE_WEB_CONFIG: ${{ vars.FIREBASE_WEB_CONFIG }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: npm run build -- --production
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.FIREBASE_WIF_PROVIDER }}
+          service_account: ${{ vars.FIREBASE_DEPLOY_ACCOUNT }}
+      - name: Deploy Firestore rules and Hosting
+        env:
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: npx --no-install firebase deploy --non-interactive --only firestore:rules,hosting --project "$FIREBASE_PROJECT_ID"
+
+  build_windows:
+    needs: [changes, verify]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.changes.outputs.windows == 'true' || inputs.force_windows)
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Rust Cargo and target artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\bin
+            ~\.cargo\registry\index
+            ~\.cargo\registry\cache
+            ~\.cargo\git\db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-windows-
+      - name: Test vault storage, recovery, and Windows data protection
+        run: cargo test --locked --release -p vault-core -p vault-desktop-store -p hirz-desktop
+      - run: npm ci
+      - name: Build the shared WebAssembly and web bundle
+        shell: bash
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q '0.2.130'; then
+            cargo install wasm-bindgen-cli --locked --version 0.2.130
+          fi
+          bash scripts/build-wasm.sh
+          npm run build -- --production
+      - name: Build the Tauri installer
+        env:
+          HIRZ_WINDOWS_GOOGLE_CLIENT_JSON: ${{ secrets.HIRZ_WINDOWS_GOOGLE_CLIENT_JSON }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:HIRZ_WINDOWS_GOOGLE_CLIENT_JSON)) {
+            Write-Host '::notice::The Windows Google Desktop OAuth client is unconfigured. This build supports email and password.'
+          }
+          npx tauri build --ci --bundles nsis
+      - name: Install and start HirzPass
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'HirzPass installer was not built' }
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\HirzPass-Tauri-Test'
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$installed" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Installation exited with code $($process.ExitCode)" }
+          $binary = Join-Path $installed 'hirz-windows.exe'
+          if (-not (Test-Path $binary)) { throw 'HirzPass executable was not installed' }
+          $app = Start-Process -FilePath $binary -PassThru
+          Start-Sleep -Seconds 8
+          if ($app.HasExited) { throw "HirzPass exited with code $($app.ExitCode)" }
+          Stop-Process -Id $app.Id
+          Copy-Item $setup.FullName HirzPass-Setup-x64.exe
+          Get-FileHash HirzPass-Setup-x64.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  HirzPass-Setup-x64.exe" } |
+            Set-Content -Encoding ascii SHA256SUMS-Windows.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HirzPass-Windows-x64
+          path: |
+            HirzPass-Setup-x64.exe
+            SHA256SUMS-Windows.txt
+          if-no-files-found: error
+
+  build_android:
+    needs: [changes, verify]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.changes.outputs.android == 'true' || inputs.force_android)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache Gradle and Robolectric dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2
+          key: ${{ runner.os }}-${{ runner.arch }}-android-deps-${{ hashFiles('android/**/build.gradle', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-deps-
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.13
+          cache-disabled: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-wasm
+          path: web/wasm/
+      - name: Install Node dependencies and build unified web app
+        env:
+          FIREBASE_WEB_CONFIG: ${{ secrets.FIREBASE_WEB_CONFIG || vars.FIREBASE_WEB_CONFIG }}
+        run: |
+          npm ci
+          if [ -n "$FIREBASE_WEB_CONFIG" ]; then
+            npm run build
+          else
+            npm run build -- --production
+          fi
+          npx cap sync android
+      - name: Refresh Google Credential Manager privileged apps
+        run: |
+          snapshot=$(mktemp)
+          trap 'rm -f "$snapshot"' EXIT
+          curl --fail --silent --show-error --retry 3 --max-time 30 --proto '=https' \
+            'https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json' -o "$snapshot"
+          jq -e '
+            (.apps | type == "array" and length > 0) and
+            any(.apps[]; .type == "android" and
+              (.info.package_name | type == "string" and length > 0) and
+              (.info.signatures | type == "array" and length > 0))
+          ' "$snapshot" > /dev/null
+          cp "$snapshot" android/app/src/main/res/raw/privileged_apps.json
+      - name: Assemble and verify the release APK
+        shell: bash
+        env:
+          HIRZ_ANDROID_KEYSTORE: ${{ secrets.HIRZ_ANDROID_KEYSTORE }}
+          HIRZ_ANDROID_STORE_PASSWORD: ${{ secrets.HIRZ_ANDROID_STORE_PASSWORD }}
+          HIRZ_ANDROID_KEY_ALIAS: ${{ secrets.HIRZ_ANDROID_KEY_ALIAS }}
+          HIRZ_ANDROID_KEY_PASSWORD: ${{ secrets.HIRZ_ANDROID_KEY_PASSWORD }}
+          SKIP_ANDROID_TESTS: ${{ inputs.skip_android_tests }}
+        run: |
+          for setting in HIRZ_ANDROID_KEYSTORE HIRZ_ANDROID_STORE_PASSWORD HIRZ_ANDROID_KEY_ALIAS HIRZ_ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!setting}" ]]; then
+              echo "::error::Missing release signing secret: $setting"
+              exit 1
+            fi
+          done
+          umask 077
+          export HIRZ_KEYSTORE_PATH
+          HIRZ_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/hirz-release.XXXXXXXX.p12")
+          trap 'rm -f "$HIRZ_KEYSTORE_PATH"' EXIT
+          printf '%s' "$HIRZ_ANDROID_KEYSTORE" | tr -d '[:space:]' | base64 -d > "$HIRZ_KEYSTORE_PATH"
+          unset HIRZ_ANDROID_KEYSTORE
+          jq -e '
+            .project_info.project_id == "hirz-bd58e" and
+            any(.client[]; .client_info.android_client_info.package_name == "app.hirz.vault")
+          ' > /dev/null android/app/google-services.json
+          if [ "$SKIP_ANDROID_TESTS" = "true" ]; then
+            gradle -p android --no-daemon :app:assembleRelease
+          else
+            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
+          fi
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          cp "$apk" HirzPass.apk
+          sha256sum HirzPass.apk > SHA256SUMS-Android.txt
+      - name: Run connected Android tests on manual full builds
+        shell: bash
+        if: github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests
+        timeout-minutes: 15
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hirz-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-30;default;x86_64'
+          sdkmanager emulator platform-tools "$image"
+          echo no | avdmanager create avd --name hirz-test --package "$image"
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd hirz-test -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader -partition-size 2048 > "$RUNNER_TEMP/hirz-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          for ((i=0; i<150; i++)); do
+            if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null || (( i == 149 )); then
+              tail -12 "$RUNNER_TEMP/hirz-emulator.log" | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+              exit 1
+            fi
+            sleep 2
+          done
+          gradle -p android --no-daemon :app:connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
+      - name: Report Android verification failures
+        if: failure()
+        run: |
+          if [[ -f "$RUNNER_TEMP/hirz-gradle.log" ]]; then
+            grep -E '^e: |^.*: error: | > .* FAILED$|^> ' "$RUNNER_TEMP/hirz-gradle.log" | grep -v '^> Task ' | tail -15 |
+              while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HirzPass-Android
+          path: |
+            HirzPass.apk
+            SHA256SUMS-Android.txt
+          if-no-files-found: error
+
+  release:
+    needs: [verify, deploy_web, build_windows, build_android]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      needs.verify.result == 'success' &&
+      (needs.deploy_web.result == 'success' || needs.deploy_web.result == 'skipped') &&
+      (needs.build_windows.result == 'success' || needs.build_windows.result == 'skipped') &&
+      (needs.build_android.result == 'success' || needs.build_android.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: github-release-main
+      cancel-in-progress: false
+    steps:
+      - name: Prepare release assets directory
+        run: mkdir -p release-assets
+      - name: Download newly built Windows assets
+        if: needs.build_windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: HirzPass-Windows-x64
+          path: release-assets
+      - name: Download newly built Android assets
+        if: needs.build_android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: HirzPass-Android
+          path: release-assets
+      - name: Gather unchanged platform assets, publish unified release, and prune old releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WIN_RESULT: ${{ needs.build_windows.result }}
+          AND_RESULT: ${{ needs.build_android.result }}
+          WEB_RESULT: ${{ needs.deploy_web.result }}
+          FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT_ID || 'hirz-bd58e' }}
+        run: |
+          set -euo pipefail
+
+          prev_tag="$(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr | head -n 1 || true)"
+          if [ -n "$prev_tag" ]; then
+            IFS='.' read -r major minor patch <<< "${prev_tag#v}"
+            next_tag="v${major}.${minor}.$((patch + 1))"
+          else
+            next_tag="v0.2.0"
+          fi
+
+          win_note="Built in this run"
+          if [ "$WIN_RESULT" != "success" ]; then
+            win_source="$prev_tag"
+            if [ -z "$win_source" ]; then
+              win_source="$(gh release list --limit 50 --json tagName --jq '.[].tagName' | grep -E '^windows-v' | head -n 1 || true)"
+            fi
+            if [ -z "$win_source" ]; then
+              echo "::error::No previous release found to carry over Windows assets"
+              exit 1
+            fi
+            gh release download "$win_source" --dir release-assets -p 'HirzPass-Setup-x64.exe' -p 'SHA256SUMS-Windows.txt'
+            win_note="Carried over from \`${win_source}\`"
+          fi
+
+          and_note="Built in this run"
+          if [ "$AND_RESULT" != "success" ]; then
+            and_source="$prev_tag"
+            if [ -z "$and_source" ]; then
+              and_source="$(gh release list --limit 50 --json tagName --jq '.[].tagName' | grep -E '^android-v' | head -n 1 || true)"
+            fi
+            if [ -z "$and_source" ]; then
+              echo "::error::No previous release found to carry over Android assets"
+              exit 1
+            fi
+            gh release download "$and_source" --dir release-assets -p 'HirzPass.apk' -p 'SHA256SUMS-Android.txt'
+            and_note="Carried over from \`${and_source}\`"
+          fi
+
+          for f in HirzPass-Setup-x64.exe SHA256SUMS-Windows.txt HirzPass.apk SHA256SUMS-Android.txt; do
+            if [ ! -f "release-assets/$f" ]; then
+              echo "::error::Missing required release asset: $f"
+              exit 1
+            fi
+          done
+
+          web_url="https://${FIREBASE_PROJECT}.web.app"
+          cat > release-notes.md <<EOF
+          ## HirzPass ${next_tag}
+
+          - **Web App:** ${web_url} (deploy: \`${WEB_RESULT}\`)
+          - **Windows Installer:** ${win_note}
+          - **Android APK:** ${and_note}
+
+          ### SHA256 Checksums
+          \`\`\`
+          $(cat release-assets/SHA256SUMS-Windows.txt)
+          $(cat release-assets/SHA256SUMS-Android.txt)
+          \`\`\`
+          EOF
+
+          gh release create "$next_tag" release-assets/* \
+            --target "$GITHUB_SHA" \
+            --title "HirzPass $next_tag" \
+            --notes-file release-notes.md
+
+          mapfile -t old_tags < <(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr | tail -n +4)
+          for old_tag in "${old_tags[@]}"; do
+            if [ -n "$old_tag" ]; then
+              gh release delete "$old_tag" --yes --cleanup-tag
+            fi
+          done
