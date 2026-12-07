@@ -24,3 +24,29 @@ export function isVaultOwnedBy(item, owner) {
   if (!owner) return true;
   return (item?.owner || item?.cloud) === owner;
 }
+
+export function hasAutoQuickUnlockCandidate(items = [], {
+  supportsPasskeys = false,
+  desktop = false,
+  windowsSessionLocked = false,
+  owner,
+  isUsable = () => false,
+} = {}) {
+  if (!Array.isArray(items) || !supportsPasskeys || (desktop && windowsSessionLocked)) return false;
+  return items.some(item => Boolean(item && !item.rotation && isVaultOwnedBy(item, owner) && isUsable(item.passkey)));
+}
+
+export function shouldKeepSplashOnHidden({
+  hidden = false,
+  automaticUnlock = false,
+  blocked = false,
+  desktop = false,
+  windowsSessionLocked = false,
+  session = null,
+  supportsPasskeys = false,
+  usable = false,
+  buttonHidden = false,
+} = {}) {
+  if (desktop && windowsSessionLocked) return false;
+  return Boolean(hidden && automaticUnlock && !blocked && !session && supportsPasskeys && usable && !buttonHidden);
+}
