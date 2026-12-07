@@ -173,7 +173,7 @@ fn ncrypt_encrypt_with_padding(
     key: NCRYPT_KEY_HANDLE,
     plaintext: &[u8],
 ) -> Result<(String, Vec<u8>), HelloWrapError> {
-    let mut oaep = BCRYPT_OAEP_PADDING_INFO {
+    let oaep = BCRYPT_OAEP_PADDING_INFO {
         pszAlgId: ALG_SHA256,
         pbLabel: ptr::null_mut(),
         cbLabel: 0,
@@ -181,7 +181,7 @@ fn ncrypt_encrypt_with_padding(
     match run_encrypt(
         key,
         plaintext,
-        (&mut oaep as *mut BCRYPT_OAEP_PADDING_INFO).cast::<c_void>(),
+        (&oaep as *const BCRYPT_OAEP_PADDING_INFO).cast::<c_void>(),
         NCRYPT_PAD_OAEP_FLAG,
     ) {
         Ok(bytes) => return Ok((PADDING_OAEP_SHA256.to_owned(), bytes)),
@@ -245,14 +245,14 @@ fn run_decrypt(
     padding: &str,
 ) -> Result<Zeroizing<Vec<u8>>, i32> {
     let input_len = u32::try_from(ciphertext.len()).map_err(|_| -1)?;
-    let mut oaep = BCRYPT_OAEP_PADDING_INFO {
+    let oaep = BCRYPT_OAEP_PADDING_INFO {
         pszAlgId: ALG_SHA256,
         pbLabel: ptr::null_mut(),
         cbLabel: 0,
     };
     let (padding_info, flags) = match padding {
         PADDING_OAEP_SHA256 => (
-            (&mut oaep as *mut BCRYPT_OAEP_PADDING_INFO).cast::<c_void>(),
+            (&oaep as *const BCRYPT_OAEP_PADDING_INFO).cast::<c_void>(),
             NCRYPT_PAD_OAEP_FLAG,
         ),
         PADDING_PKCS1 => (ptr::null(), NCRYPT_PAD_PKCS1_FLAG),
