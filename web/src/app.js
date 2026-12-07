@@ -72,7 +72,7 @@ async function resumeVault() {
     buttonHidden,
   })) {
     if (passkeyRequest || !document.hidden) automaticUnlock = false;
-    if (!shouldKeepSplashOnHidden({
+    if (!passkeyRequest && !shouldKeepSplashOnHidden({
       hidden: document.hidden,
       automaticUnlock,
       blocked,
