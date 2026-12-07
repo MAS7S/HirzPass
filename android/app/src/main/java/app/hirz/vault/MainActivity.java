@@ -6,8 +6,19 @@ import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private boolean abortIfTampered() {
+        if (!BuildConfig.DEBUG && !AppIntegrity.verify(this)) {
+            FillMemory.INSTANCE.clear();
+            finishAndRemoveTask();
+            android.os.Process.killProcess(android.os.Process.myPid());
+            return true;
+        }
+        return false;
+    }
+
     @Override
     protected void load() {
+        if (abortIfTampered()) return;
         config = com.getcapacitor.CapConfig.loadDefault(this);
         String[] navigation = config.getAllowNavigation();
         if (!"https".equals(config.getAndroidScheme()) || !"localhost".equals(config.getHostname())
@@ -20,6 +31,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        if (abortIfTampered()) return;
         registerPlugin(HirzGooglePlugin.class);
         registerPlugin(HirzDevicePlugin.class);
         super.onCreate(savedInstanceState);

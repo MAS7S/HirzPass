@@ -21,7 +21,10 @@ def prepareRobolectricSdks = tasks.register('prepareRobolectricSdks', Sync) {
 }
 
 android {
-    buildFeatures { aidl true }
+    buildFeatures {
+        aidl true
+        buildConfig true
+    }
     testOptions.unitTests.includeAndroidResources = true
     testOptions.unitTests.all {
         dependsOn(prepareRobolectricSdks)
@@ -44,6 +47,24 @@ android {
         }
     }
 
+    def rawExpectedCertSha256 = providers.gradleProperty("hirz.signingCertSha256")
+        .orElse(providers.environmentVariable("HIRZ_ANDROID_SIGNING_CERT_SHA256"))
+        .orElse("")
+        .get()
+    def expectedCertSha256 = rawExpectedCertSha256.replaceAll(/[:\s]/, '').toLowerCase(java.util.Locale.ROOT)
+    if (!expectedCertSha256.isEmpty() && !(expectedCertSha256 ==~ /[0-9a-f]{64}/)) {
+        throw new GradleException("Expected signing certificate SHA-256 must be 64 hex characters")
+    }
+    def expectedAssetsSha256 = providers.fileContents(layout.projectDirectory.file("assets-integrity.sha256"))
+        .asText
+        .orElse("")
+        .get()
+        .trim()
+        .toLowerCase(java.util.Locale.ROOT)
+    if (!expectedAssetsSha256.isEmpty() && !(expectedAssetsSha256 ==~ /[0-9a-f]{64}/)) {
+        throw new GradleException("Expected assets integrity SHA-256 must be 64 hex characters")
+    }
+
     defaultConfig {
         applicationId "app.hirz.vault"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -54,14 +75,29 @@ android {
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+        buildConfigField("String", "EXPECTED_SIGNING_CERT_SHA256", "\"${expectedCertSha256}\"")
+        buildConfigField("String", "EXPECTED_ASSETS_SHA256", "\"${expectedAssetsSha256}\"")
     }
 
     buildTypes {
         release {
             minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (signingConfigs.release.storeFile != null) {
                 signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    def hasReleaseSigning = signingConfigs.release.storeFile != null
+    tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+        doFirst {
+            if (!(expectedAssetsSha256 ==~ /[0-9a-f]{64}/)) {
+                throw new GradleException("Missing or invalid assets-integrity.sha256; run `npx cap sync android` before building release.")
+            }
+            if (hasReleaseSigning && !(expectedCertSha256 ==~ /[0-9a-f]{64}/)) {
+                throw new GradleException("Missing or invalid hirz.signingCertSha256 / HIRZ_ANDROID_SIGNING_CERT_SHA256 for signed release build.")
             }
         }
     }
