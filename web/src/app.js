@@ -35,6 +35,7 @@ const android = Capacitor.getPlatform() === 'android';
 const splash = el('unlock-splash');
 const showSplash = visible => { splash.style.display = visible ? 'grid' : 'none'; };
 let automaticUnlock = true;
+let autoUnlockActive = false;
 let windowsSessionLocked = false;
 let initialAccessResolve;
 let initialAccessDone = !firebaseOptions;
@@ -49,10 +50,12 @@ function finishInitialAccess(allowed = false) {
 }
 
 async function runAutoQuickUnlock(earlyItem = null) {
+  autoUnlockActive = true;
   try {
     showSplash(true);
     await unlockWithDevice({ automatic: true, earlyItem });
   } finally {
+    autoUnlockActive = false;
     showSplash(false);
   }
 }
@@ -61,7 +64,7 @@ async function resumeVault() {
   const usable = isVaultPasskeyUsable(chosen?.passkey);
   const blocked = Boolean((desktop || firebaseOptions) && !user);
   const buttonHidden = el('passkey-unlock').hidden;
-  if (!shouldAutoQuickUnlock({
+  if (autoUnlockActive || !shouldAutoQuickUnlock({
     hidden: document.hidden,
     automaticUnlock,
     passkeyRequest,
@@ -72,7 +75,7 @@ async function resumeVault() {
     buttonHidden,
   })) {
     if (passkeyRequest || !document.hidden) automaticUnlock = false;
-    if (!passkeyRequest && !shouldKeepSplashOnHidden({
+    if (!passkeyRequest && !autoUnlockActive && !shouldKeepSplashOnHidden({
       hidden: document.hidden,
       automaticUnlock,
       blocked,
