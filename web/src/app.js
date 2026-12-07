@@ -3051,7 +3051,13 @@ window.addEventListener('online', () => {
   if (connection) updateAuth(connection.currentUser());
 });
 window.addEventListener('offline', renderConnection);
-setInterval(() => { if (navigator.onLine && authUser) void checkAccess(authUser); }, 25_000);
+setInterval(() => {
+  if (!navigator.onLine || !authUser || accessPending) return;
+  const account = authUser;
+  void checkAccess(account)
+    .then(current => { if (current !== false && !session) return resumeVault(); })
+    .catch(() => { if (account === authUser) showSplash(false); });
+}, 25_000);
 
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
