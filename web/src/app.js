@@ -316,9 +316,12 @@ async function reloadProfiles(selectLatest = false) {
     return !(desktop || firebaseOptions) || (owner ? owner === identity : Boolean(identity));
   })
     .sort((a, b) => b.created - a.created);
+  const nextId = profiles[0]?.id ?? '';
   if (selectLatest && !(passkeyRequest && profiles.some(item => item.id === selectedId))) {
-    selectedId = profiles[0]?.id ?? '';
-    showPasswordFallback = false;
+    if (selectedId !== nextId) {
+      selectedId = nextId;
+      showPasswordFallback = false;
+    }
   } else if (selectedId && !profiles.some(item => item.id === selectedId)) {
     selectedId = '';
     showPasswordFallback = false;
@@ -3158,7 +3161,7 @@ async function start() {
   const rawProfiles = await store.profiles();
   const cached = firebaseOptions ? cachedApproval(null) : null;
   const cachedOwner = firebaseOptions ? (cached ? `${firebaseOptions.projectId}:${cached.uid}` : null) : undefined;
-  const earlyCandidate = (!firebaseOptions || cachedOwner)
+  const earlyCandidate = (!desktop && (!firebaseOptions || cachedOwner))
     ? findAutoQuickUnlockCandidate(rawProfiles, {
       supportsPasskeys: supportsPasskeys(),
       desktop,
@@ -3171,7 +3174,12 @@ async function start() {
     automaticUnlock = false;
     selectedId = earlyCandidate.id;
     void runAutoQuickUnlock(earlyCandidate);
-  } else if (!earlyCandidate) {
+  } else if (desktop ? !hasAutoQuickUnlockCandidate(rawProfiles, {
+    supportsPasskeys: supportsPasskeys(),
+    desktop,
+    windowsSessionLocked,
+    isUsable: isVaultPasskeyUsable,
+  }) : !earlyCandidate) {
     showSplash(false);
   }
   renderConnection();
