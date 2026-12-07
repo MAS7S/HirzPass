@@ -25,15 +25,21 @@ export function isVaultOwnedBy(item, owner) {
   return (item?.owner || item?.cloud) === owner;
 }
 
-export function hasAutoQuickUnlockCandidate(items = [], {
+export function findAutoQuickUnlockCandidate(items = [], {
   supportsPasskeys = false,
   desktop = false,
   windowsSessionLocked = false,
   owner,
   isUsable = () => false,
 } = {}) {
-  if (!Array.isArray(items) || !supportsPasskeys || (desktop && windowsSessionLocked)) return false;
-  return items.some(item => Boolean(item && !item.rotation && isVaultOwnedBy(item, owner) && isUsable(item.passkey)));
+  if (!Array.isArray(items) || !supportsPasskeys || (desktop && windowsSessionLocked)) return undefined;
+  return [...items]
+    .sort((a, b) => (b?.created ?? 0) - (a?.created ?? 0))
+    .find(item => Boolean(item && !item.rotation && isVaultOwnedBy(item, owner) && isUsable(item.passkey)));
+}
+
+export function hasAutoQuickUnlockCandidate(items = [], options = {}) {
+  return Boolean(findAutoQuickUnlockCandidate(items, options));
 }
 
 export function shouldKeepSplashOnHidden({
