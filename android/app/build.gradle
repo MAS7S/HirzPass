@@ -65,11 +65,16 @@ android {
         throw new GradleException("Expected assets integrity SHA-256 must be 64 hex characters")
     }
 
+    def rawVersionCode = providers.gradleProperty("hirz.versionCode")
+        .orElse(providers.environmentVariable("HIRZ_ANDROID_VERSION_CODE"))
+        .orNull
+    def resolvedVersionCode = rawVersionCode ? rawVersionCode.toInteger() : Math.max(1, (int) ((System.currentTimeMillis() / 1000L) - 1700000000L))
+
     defaultConfig {
         applicationId "app.hirz.vault"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 1)
+        versionCode resolvedVersionCode
         versionName "0.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
