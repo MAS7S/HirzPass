@@ -387,6 +387,22 @@ self.addEventListener('fetch', event => {
 
 def passkey_test(browser, url):
     with browser.new_context(viewport={"width": 390, "height": 844}) as context:
+        context.add_init_script('''(() => {
+          const mode = localStorage.getItem('fixture.webauthnGetMode');
+          if (!mode || !navigator.credentials?.get) return;
+          const originalGet = navigator.credentials.get.bind(navigator.credentials);
+          navigator.credentials.get = (...args) => {
+            if (mode === 'hold') {
+              return new Promise(resolve => {
+                window.__resolvePendingPasskey = () => resolve(originalGet(...args));
+              });
+            }
+            if (mode === 'not-allowed') {
+              return Promise.reject(Object.assign(new Error('User gesture required'), { name: 'NotAllowedError' }));
+            }
+            return originalGet(...args);
+          };
+        })();''')
         page = context.new_page()
         cdp = context.new_cdp_session(page)
         cdp.send("WebAuthn.enable")
@@ -396,6 +412,7 @@ def passkey_test(browser, url):
             "isUserVerified": True, "automaticPresenceSimulation": True,
         }})
         page.goto(url.replace("127.0.0.1", "localhost"))
+        expect(page.locator("#unlock-splash")).to_be_hidden()
         page.locator("#vault-name").fill("Passkey vault")
         open_vault(page, create=True)
         save_record(page, "Passkey fixture")
@@ -407,6 +424,29 @@ def passkey_test(browser, url):
         page.locator("#security-settings .close").click()
         page.wait_for_function("() => navigator.serviceWorker.controller !== null")
         context.set_offline(True)
+        page.evaluate("localStorage.setItem('fixture.webauthnGetMode', 'hold')")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("() => typeof window.__resolvePendingPasskey === 'function'")
+        expect(page.locator("#unlock-splash")).to_be_visible()
+        assert page.locator("#unlock-splash").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(0, 0, 0)"
+        assert page.evaluate("""() => {
+          const title = document.getElementById('lock-title').getBoundingClientRect();
+          const hit = document.elementFromPoint(title.left + title.width / 2, title.top + title.height / 2);
+          return Boolean(hit?.closest('#unlock-splash'));
+        }""")
+        page.evaluate("localStorage.removeItem('fixture.webauthnGetMode'); window.__resolvePendingPasskey();")
+        expect(page.locator("#unlock-splash")).to_be_hidden(timeout=20000)
+        expect(page.locator("#unlocked")).to_be_visible()
+        expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
+
+        page.evaluate("localStorage.setItem('fixture.webauthnGetMode', 'not-allowed')")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#unlock-splash")).to_be_hidden(timeout=20000)
+        expect(page.locator("#passkey-unlock")).to_be_visible()
+        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#notice")).to_be_hidden()
+
+        page.evaluate("localStorage.removeItem('fixture.webauthnGetMode')")
         page.reload(wait_until="domcontentloaded")
         expect(page.locator("#unlock-splash")).to_be_hidden()
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
@@ -732,6 +772,7 @@ def cloud_test(browser, url):
     owner = browser.new_context()
     a, b, admin = one.new_page(), two.new_page(), owner.new_page()
     google_login(a, url, EMAIL)
+    expect(a.locator("#unlock-splash")).to_be_hidden()
     expect(a.get_by_role("button", name="Check access")).to_be_visible(timeout=20000)
     expect(a.locator("#unlock-form")).not_to_be_visible()
     expect(a.get_by_role("button", name="Manage access")).to_have_count(0)
@@ -879,6 +920,7 @@ def cloud_test(browser, url):
     two.set_offline(True)
     b.wait_for_function("() => !navigator.onLine")
     b.reload(wait_until="domcontentloaded")
+    expect(b.locator("#unlock-splash")).to_be_hidden()
     b.locator("#master").fill(rotated_password)
     b.locator("#unlock-submit").click()
     expect(b.locator("#unlocked")).to_be_visible(timeout=20000)

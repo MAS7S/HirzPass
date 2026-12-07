@@ -10,7 +10,10 @@ import { accountCount, applyLanguage, language, loadLanguage, number, setLanguag
 import { VaultUiError } from './errors.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
-import { isVaultOwnedBy, isWebQuickUnlockGestureBlock, shouldAutoQuickUnlock } from './crypto/quick-unlock.js';
+import {
+  hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
+  shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
+} from './crypto/quick-unlock.js';
 import { CryptoSession } from './crypto/session.js';
 import { vaultAttempts } from './crypto/attempts.js';
 import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from './crypto/vault-revision.js';
@@ -29,14 +32,23 @@ const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const devicePlugin = registerPlugin('HirzDevice');
 const android = Capacitor.getPlatform() === 'android';
-const nativeAutoSplash = android || desktop;
 const splash = el('unlock-splash');
-const showSplash = visible => { splash.style.display = nativeAutoSplash && visible ? 'grid' : 'none'; };
+const showSplash = visible => { splash.style.display = visible ? 'grid' : 'none'; };
 let automaticUnlock = true;
 let windowsSessionLocked = false;
-showSplash(nativeAutoSplash);
+async function runAutoQuickUnlock() {
+  try {
+    showSplash(true);
+    await unlockWithDevice({ automatic: true });
+  } finally {
+    showSplash(false);
+  }
+}
 async function resumeVault() {
   const chosen = profiles.find(item => item.id === selectedId);
+  const usable = isVaultPasskeyUsable(chosen?.passkey);
+  const blocked = Boolean((desktop || firebaseOptions) && !user);
+  const buttonHidden = el('passkey-unlock').hidden;
   if (!shouldAutoQuickUnlock({
     hidden: document.hidden,
     automaticUnlock,
@@ -44,20 +56,27 @@ async function resumeVault() {
     desktop,
     windowsSessionLocked,
     session,
-    usable: isVaultPasskeyUsable(chosen?.passkey),
-    buttonHidden: el('passkey-unlock').hidden,
+    usable,
+    buttonHidden,
   })) {
     if (passkeyRequest || !document.hidden) automaticUnlock = false;
-    showSplash(false);
+    if (!shouldKeepSplashOnHidden({
+      hidden: document.hidden,
+      automaticUnlock,
+      blocked,
+      desktop,
+      windowsSessionLocked,
+      session,
+      supportsPasskeys: supportsPasskeys(),
+      usable,
+      buttonHidden,
+    })) {
+      showSplash(false);
+    }
     return;
   }
   automaticUnlock = false;
-  try {
-    showSplash(true);
-    await unlockWithDevice({ automatic: true });
-  } finally {
-    showSplash(false);
-  }
+  await runAutoQuickUnlock();
 }
 const preference = (key, fallback) => localStorage.getItem(`hirz.${key}`) ?? fallback;
 const savePreference = (key, value) => localStorage.setItem(`hirz.${key}`, value);
@@ -190,7 +209,7 @@ async function checkAccess(account) {
   const ticket = ++accessCheck;
   accessPending = Boolean(account);
   if (desktop) renderLocked();
-  if (!account) return;
+  if (!account) return ticket === accessCheck && account === authUser;
   if (!user && el('sync').open) renderCloud();
   let allowed = false;
   let admin = false;
@@ -206,18 +225,18 @@ async function checkAccess(account) {
       const access = await accessRequest.result;
       allowed = access.approved;
       admin = access.admin;
-      if (ticket !== accessCheck || account !== authUser) return;
+      if (ticket !== accessCheck || account !== authUser) return false;
       cachedApproval(account, allowed);
     } else {
       allowed = Boolean(cachedApproval(account));
     }
   } catch (error) {
-    if (ticket !== accessCheck || account !== authUser) return;
+    if (ticket !== accessCheck || account !== authUser) return false;
     if (isRevokedSession(error.code)) {
       cachedApproval(account, false);
       updateAuth(null, false);
       await connection.signOut(account).catch(() => {});
-      return;
+      return false;
     }
     if (['permission-denied', 'unauthenticated'].includes(error.code)) {
       cachedApproval(account, false);
@@ -225,7 +244,7 @@ async function checkAccess(account) {
       allowed = Boolean(cachedApproval(account));
     }
   }
-  if (ticket !== accessCheck || account !== authUser) return;
+  if (ticket !== accessCheck || account !== authUser) return false;
   accessPending = false;
   accessAdmin = admin;
   if (!accessAdmin && el('manage-access').open) el('manage-access').close();
@@ -238,11 +257,12 @@ async function checkAccess(account) {
   watchVault(user);
   if (allowed && navigator.onLine) await reconcileDeletedVaults(account);
   if (allowed && navigator.onLine) await reconcileVaultHeaders(account).catch(() => {});
-  if (ticket !== accessCheck || account !== authUser) return;
+  if (ticket !== accessCheck || account !== authUser) return false;
   await reloadProfiles(firstApproval);
   renderConnection();
   if (el('sync').open) renderCloud();
   void runSync();
+  return ticket === accessCheck && account === authUser;
 }
 
 async function reconcileDeletedVaults(account) {
@@ -559,8 +579,12 @@ document.addEventListener('visibilitychange', () => {
   } else {
     checkIdle();
     if (!document.hidden) {
-      if (navigator.onLine && authUser) void checkAccess(authUser).then(resumeVault).catch(() => showSplash(false));
-      else if (!firebaseOptions || user) void resumeVault();
+      if (navigator.onLine && authUser) {
+        const account = authUser;
+        void checkAccess(account)
+          .then(current => { if (current !== false) return resumeVault(); })
+          .catch(() => { if (account === authUser) showSplash(false); });
+      } else if (!firebaseOptions || user) void resumeVault();
       else showSplash(false);
     }
   }
@@ -574,7 +598,7 @@ function selectVault(id) {
   el('unlock-form').reset();
   renderLocked();
   const chosen = profiles.find(item => item.id === selectedId);
-  if (shouldAutoQuickUnlock({
+  if (!session && shouldAutoQuickUnlock({
     hidden: document.hidden,
     automaticUnlock: true,
     passkeyRequest,
@@ -584,7 +608,7 @@ function selectVault(id) {
     usable: isVaultPasskeyUsable(chosen?.passkey),
     buttonHidden: el('passkey-unlock').hidden,
   })) {
-    void unlockWithDevice({ automatic: true });
+    void runAutoQuickUnlock();
   }
 }
 el('new-vault').onclick = () => {
@@ -2997,7 +3021,28 @@ function updateAuth(next, allowCachedApproval = true) {
   }
   authUser = next;
   el('sign-out').hidden = !next;
-  void checkAccess(next).then(resumeVault).catch(error => { showSplash(false); message(errorKey(error)); });
+  const accessPromise = checkAccess(next)
+    .then(current => { if (current !== false) return resumeVault(); })
+    .catch(error => {
+      if (next === authUser) showSplash(false);
+      message(errorKey(error));
+    });
+  if (next && splash.style.display !== 'none') {
+    const owner = connection?.identity(next);
+    void store.profiles().then(available => {
+      if (next !== authUser || session) return;
+      if (!hasAutoQuickUnlockCandidate(available, {
+        supportsPasskeys: supportsPasskeys(),
+        desktop,
+        windowsSessionLocked,
+        owner,
+        isUsable: isVaultPasskeyUsable,
+      })) {
+        showSplash(false);
+      }
+    }).catch(() => {});
+  }
+  void accessPromise;
   if (el('sync').open) renderCloud();
 }
 
@@ -3064,6 +3109,15 @@ async function start() {
   await reloadProfiles();
   selectedId = profiles[0]?.id ?? '';
   renderLocked();
+  const rawProfiles = await store.profiles();
+  if (!hasAutoQuickUnlockCandidate(rawProfiles, {
+    supportsPasskeys: supportsPasskeys(),
+    desktop,
+    windowsSessionLocked,
+    isUsable: isVaultPasskeyUsable,
+  })) {
+    showSplash(false);
+  }
   renderConnection();
   el('unlock-submit').disabled = false;
   if (android && 'serviceWorker' in navigator) {
