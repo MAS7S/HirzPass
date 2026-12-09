@@ -1263,3 +1263,102 @@ dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); backgroun
 .totp-field > small:first-child, .totp-countdown { grid-column: 1 / -1; }
 .totp-value { font-variant-numeric: tabular-nums; text-align: start; }
 dialog #notice { inset-block-end: 12px; }
+
+.note-view-nav-end { display: flex; align-items: center; gap: 6px; }
+.favorite-toggle { min-width: 40px; min-height: 40px; padding: 4px 10px; font-size: 1.25rem; line-height: 1; border-radius: 10px; color: var(--muted); }
+.favorite-toggle[aria-pressed="true"] { color: #ae8126; }
+
+.list-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.favorites-quick { display: grid; gap: 8px; margin-block-end: 14px; }
+.favorites-quick-heading { font-size: .95rem; color: var(--muted); padding-inline: 4px; }
+.favorites-records { border: 1px solid var(--line); background: var(--surface); padding: 6px 10px; border-radius: 20px; }
+.favorites-records .record:first-child { border-block-start: 0; }
+
+.backup-reminder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-block-end: 14px;
+  border-radius: 16px;
+  border: 1px solid #d59b2d66;
+  background: #fff7e6;
+}
+:root[data-theme="dark"] .backup-reminder {
+  background: #271f0e;
+  border-color: #d59b2d55;
+}
+.backup-reminder-copy { display: grid; gap: 3px; flex: 1 1 240px; }
+.backup-reminder-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#verify-backup-result:empty { display: none; }
+#verify-backup-result.verify-ok { color: #197a4b; font-weight: 600; }
+:root[data-theme="dark"] #verify-backup-result.verify-ok { color: #67d69e; }
+
+.password-history {
+  margin-block-start: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: var(--surface-elevated, var(--tint));
+}
+.password-history > summary { cursor: pointer; font-weight: 650; padding-block: 4px; }
+.password-history-list { display: grid; gap: 8px; margin-block-start: 10px; }
+.password-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--line);
+}
+.password-history-meta { display: grid; gap: 2px; min-width: 0; flex: 1 1 160px; }
+.password-history-value { font-family: monospace; overflow-wrap: anywhere; }
+.password-history-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.breach-alert { color: var(--danger); font-weight: 650; }
+.breach-item-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: start;
+  padding: 8px 6px;
+  border-radius: 10px;
+  color: var(--ink);
+}
+.breach-item-btn:hover { background: var(--tint); }
+.breach-count-badge { color: var(--danger); font-size: .82rem; font-weight: 650; flex-shrink: 0; }
+
+.import-preview { display: grid; gap: 10px; }
+.import-preview-list {
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px;
+  background: var(--surface-elevated, var(--tint));
+}
+.import-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 4px;
+  border-block-end: 1px solid var(--line);
+}
+.import-preview-row:last-child { border-block-end: 0; }
+.import-preview-info { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.import-preview-info strong, .import-preview-info small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-preview-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.import-badge { font-size: .74rem; padding: 2px 7px; border-radius: 999px; font-weight: 600; }
+.import-badge-dup { background: #d59b2d26; color: #9a6700; }
+:root[data-theme="dark"] .import-badge-dup { color: #f0be59; }
+.import-badge-new { background: #197a4b22; color: #197a4b; }
+:root[data-theme="dark"] .import-badge-new { color: #67d69e; }
+

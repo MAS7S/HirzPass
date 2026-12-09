@@ -1162,7 +1162,7 @@ def workspace_test(browser, url):
 
     nav.get_by_role("button", name="Tools", exact=True).click()
     expect(page.locator("#tools-panel .collection-card")).to_have_count(5)
-    expect(page.locator("#tools-panel small")).to_have_count(3)
+    expect(page.locator("#tools-panel small")).to_have_count(2)
     page.get_by_role("button", name="Password health").click()
     expect(page.locator("#health-results")).to_contain_text("Weak site one")
     expect(page.locator("#health-results")).to_contain_text("Reused")
@@ -1218,6 +1218,66 @@ def workspace_test(browser, url):
     expect(page.locator("#restore")).to_be_hidden()
     nav.get_by_role("button", name="Home", exact=True).click()
     expect(page.locator("#records .record-name").filter(has_text="Travel card")).to_have_count(2)
+
+    # Search by notes & favorites quick access
+    page.locator("#search").fill("the updated fixture note body")
+    expect(page.locator("#records article")).to_have_count(1)
+    page.locator("#search").clear()
+    weak_row = page.locator("#records article").filter(has_text="Weak site one").first
+    weak_row.locator(".record-open").click()
+    page.locator("#note-favorite").click()
+    expect(page.locator("#note-favorite")).to_have_attribute("aria-pressed", "true")
+    # Update password to verify password history
+    page.locator("#note-edit").click()
+    page.locator("#editor [name=password]").fill("updated-strong-password-1")
+    page.locator("#editor #editor-save").click()
+    expect(page.locator("#editor")).to_be_hidden()
+    expect(page.locator(".password-history")).to_be_visible()
+    page.locator(".password-history summary").click()
+    expect(page.locator(".password-history-row")).to_have_count(1)
+    page.locator("#note-back").click()
+    expect(page.locator("#favorites-quick")).to_be_visible()
+    expect(page.locator("#favorites-records")).to_contain_text("Weak site one")
+
+    # Verify HIBP k-anonymity scanner sends only 5-char prefixes
+    hibp_paths = []
+    def mock_hibp(route):
+        hibp_paths.append(route.request.url.rsplit("/", 1)[-1])
+        route.fulfill(status=200, content_type="text/plain", body="1E4C9B93F3F0682250B6CF8331B7EE68FD8:42\n")
+    page.route("https://api.pwnedpasswords.com/range/*", mock_hibp)
+    nav.get_by_role("button", name="Tools", exact=True).click()
+    page.get_by_role("button", name="Data breach scanner").click()
+    page.locator("#breach-scan-btn").click()
+    expect(page.locator("#breach-results")).to_contain_text("Weak site two")
+    assert hibp_paths and all(re.fullmatch(r"[0-9A-F]{5}", p) for p in hibp_paths), hibp_paths
+    page.locator("#breach-scanner [data-close]").click()
+    page.unroute("https://api.pwnedpasswords.com/range/*")
+
+    # External Chrome CSV import with preview & duplicate skip + non-destructive backup verification
+    page.locator("#security").click()
+    expect(page.locator("#backup-health-status")).to_contain_text("Last successful backup:")
+    page.locator("#settings-import-passwords").click()
+    page.locator("#import-passwords-file").set_input_files({
+        "name": "chrome.csv",
+        "mimeType": "text/csv",
+        "buffer": b"name,url,username,password,note\nWeak site two,https://weak2.test,,password123,dup\nImported App,https://imported.example.test,alice@example.test,ImportedPass1!,imported note\n",
+    })
+    expect(page.locator("#import-preview")).to_be_visible()
+    expect(page.locator("#import-preview-list .import-preview-row")).to_have_count(2)
+    page.locator("#import-confirm-btn").click()
+    expect(page.locator("#import-passwords-dialog")).to_be_hidden()
+    nav.get_by_role("button", name="Home", exact=True).click()
+    expect(page.locator("#records")).to_contain_text("Imported App")
+
+    page.locator("#security").click()
+    page.locator("#settings-verify-backup").click()
+    page.locator("#verify-backup-dialog [name=backup]").set_input_files({
+        "name": "workspace.json", "mimeType": "application/json", "buffer": snapshot.encode(),
+    })
+    page.locator("#verify-backup-dialog [name=password]").fill(MASTER)
+    page.locator("#verify-backup-dialog button[type=submit]").click()
+    expect(page.locator("#verify-backup-result")).to_contain_text("Backup verified:")
+    page.locator("#verify-backup-dialog [data-close]").click()
 
     page.locator("#security").click()
     page.locator("#reset-recovery").click()

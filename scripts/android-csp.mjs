@@ -64,7 +64,7 @@ export async function applyAndroidCspAndIntegrity({
   const policy = [
     "default-src 'none'", `script-src ${assets} 'wasm-unsafe-eval'`, `worker-src ${assets}`,
     "style-src 'self'", "font-src 'self'", "img-src 'self' data:", "manifest-src 'self'",
-    "media-src 'self' blob:", "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com",
+    "media-src 'self' blob:", "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://api.pwnedpasswords.com",
     "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
   ].join('; ');
   for (const name of ['index.html', 'auth.html']) {

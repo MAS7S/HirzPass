@@ -1,5 +1,7 @@
 import { parseTotp, verificationCode } from '../totp.js';
 import { contactFields, documentFields, documentTypes } from '../item-types.js';
+import { parseRangeResponse, sha1Hex, splitSha1Hash } from './hibp.js';
+import { sanitizePasswordHistory, trimRecordToSizeLimit } from './password-history.js';
 import init, { VaultSession, generatePassword, newRecordId } from '../../wasm/vault.js';
 
 const ready = init();
@@ -8,7 +10,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 let vault;
 
 function seal(id, revision, account) {
-  const bytes = encoder.encode(JSON.stringify(account));
+  const { account: fitted } = trimRecordToSizeLimit(account);
+  const bytes = encoder.encode(JSON.stringify(fitted));
   try {
     return JSON.parse(vault.sealRecord(id, revision, bytes));
   } finally {
@@ -33,9 +36,11 @@ function read(id, envelope, source = vault) {
       documentKind: documentTypes.includes(value.documentKind) ? value.documentKind : 'other',
       favorite: value.favorite === true,
       trashed: value.trashed === true,
+      trashedAt: Number.isSafeInteger(value.trashedAt) && value.trashedAt >= 0 ? value.trashedAt : 0,
       folderId: typeof value.folderId === 'string' ? value.folderId : '',
       modifiedAt: Number.isSafeInteger(value.modifiedAt) ? value.modifiedAt : 0,
       passwordChangedAt: Number.isSafeInteger(value.passwordChangedAt) ? value.passwordChangedAt : 0,
+      passwordHistory: sanitizePasswordHistory(value.passwordHistory),
       cardholder: typeof value.cardholder === 'string' ? value.cardholder : '',
       cardNumber: typeof value.cardNumber === 'string' ? value.cardNumber : '',
       expiry: typeof value.expiry === 'string' ? value.expiry : '',
@@ -140,13 +145,21 @@ const operations = {
   detail: (id, envelope) => {
     const account = read(id, envelope);
     if (!account) return null;
-    const { password, cardNumber, cardCode, cardPin, documentNumber, totp, ...detail } = account;
+    const { password, cardNumber, cardCode, cardPin, documentNumber, totp, passwordHistory, ...detail } = account;
     return {
-      ...detail, password: Boolean(password), cardNumber: Boolean(cardNumber),
+      ...detail,
+      passwordHistory: (passwordHistory ?? []).map(({ changedAt }) => ({ changedAt })),
+      password: Boolean(password), cardNumber: Boolean(cardNumber),
       cardLastFour: cardNumber.replace(/\D/g, '').slice(-4),
       cardCode: Boolean(cardCode), cardPin: Boolean(cardPin), documentNumber: Boolean(documentNumber),
       totp: Boolean(totp),
     };
+  },
+  historyPassword: (id, envelope, index) => {
+    const item = read(id, envelope);
+    if (!item || !Number.isInteger(index) || index < 0) return '';
+    const entry = item.passwordHistory?.[index];
+    return typeof entry?.password === 'string' ? entry.password : '';
   },
   field: (id, envelope, field, index) => {
     const item = read(id, envelope);
@@ -173,8 +186,45 @@ const operations = {
   summary: (id, envelope) => {
     const account = read(id, envelope);
     if (!account) return null;
-    const { type, title, username, url, websites, categories, favorite, trashed, folderId, modifiedAt } = account;
-    return { hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp), androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner, type, title, username, url, websites, categories, favorite, trashed, folderId, modifiedAt };
+    const { type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes } = account;
+    return { hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp), androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner, type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes };
+  },
+  hibpPrefixes: async (rows) => {
+    const prefixes = new Set();
+    let checkedCount = 0;
+    for (const row of rows) {
+      const item = read(row.id, row.envelope);
+      if (!item || item.trashed || item.type !== 'password' || !item.password) continue;
+      checkedCount++;
+      const bytes = encoder.encode(item.password);
+      try {
+        const hex = await sha1Hex(bytes);
+        prefixes.add(hex.slice(0, 5));
+      } finally {
+        bytes.fill(0);
+      }
+    }
+    return { prefixes: [...prefixes], checkedCount };
+  },
+  hibpMatch: async (rows, prefixResponses) => {
+    const compromised = [];
+    for (const row of rows) {
+      const item = read(row.id, row.envelope);
+      if (!item || item.trashed || item.type !== 'password' || !item.password) continue;
+      const bytes = encoder.encode(item.password);
+      try {
+        const hex = await sha1Hex(bytes);
+        const { prefix, suffix } = splitSha1Hash(hex);
+        const rangeText = prefixResponses?.[prefix] ?? '';
+        const count = parseRangeResponse(rangeText, suffix);
+        if (count > 0) {
+          compromised.push({ id: row.id, title: item.title, username: item.username, count });
+        }
+      } finally {
+        bytes.fill(0);
+      }
+    }
+    return compromised;
   },
   health: (rows, now) => {
     const uses = new Map();
@@ -241,6 +291,31 @@ const operations = {
     } finally {
       source.lock();
       source.free();
+    }
+  },
+  verifyBackup: (password, json, currentVaultId = '') => {
+    const document = JSON.parse(json);
+    const snapshot = document.backup ?? document;
+    const candidate = VaultSession.importBackup(password, JSON.stringify(snapshot));
+    try {
+      const header = JSON.parse(candidate.headerJson());
+      let recordCount = 0;
+      let trashedCount = 0;
+      for (const { id, envelope } of snapshot.records ?? []) {
+        const item = read(id, envelope, candidate);
+        if (!item || item.type === 'avatar') continue;
+        if (item.trashed) trashedCount++;
+        else recordCount++;
+      }
+      return {
+        recordCount,
+        trashedCount,
+        sameVault: Boolean(currentVaultId && header.vaultId === currentVaultId),
+        vaultId: header.vaultId,
+      };
+    } finally {
+      candidate.lock();
+      candidate.free();
     }
   },
   restore: (password, json) => {
