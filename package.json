@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "capacitor:copy:after": "node scripts/android-csp.mjs",
-    "test:wasm": "node --test --test-isolation=none tests/wasm-smoke.mjs tests/auth-security.test.mjs",
+    "test:wasm": "node --test --test-isolation=none tests/wasm-smoke.mjs tests/auth-security.test.mjs tests/import-parsers.test.mjs tests/hibp.test.mjs tests/vault-features.test.mjs",
+    "test:features": "node --test tests/import-parsers.test.mjs tests/hibp.test.mjs tests/vault-features.test.mjs",
     "test:firestore": "firebase emulators:exec --only firestore --project demo-password-vault 'node --test tests/firestore.rules.test.mjs'",
     "build": "node scripts/build-web.mjs",
     "build:emulator": "node scripts/build-web.mjs --emulators",

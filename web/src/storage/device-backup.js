@@ -176,7 +176,7 @@ export function saveDeviceBackup(store, item, worker, isCurrent) {
       }
     }
     const next = { ...backup, directory: nextDirectory, fingerprint, slot, savedAt: Date.now() };
-    await store.updateProfile(item.id, () => ({ deviceBackup: next }));
+    await store.updateProfile(item.id, () => ({ deviceBackup: next, lastBackupAt: next.savedAt }));
     return next;
   });
 }

@@ -106,6 +106,17 @@
           <div id="header-avatar" class="header-avatar" hidden></div>
           <p id="current-vault-name" class="muted" dir="auto" hidden></p>
         </div>
+        <div id="backup-reminder" class="backup-reminder" role="status" hidden>
+          <div class="backup-reminder-copy">
+            <strong id="backup-reminder-title" data-i18n="backup.reminderTitle">Backup check recommended</strong>
+            <p id="backup-reminder-text" class="muted"></p>
+          </div>
+          <div class="backup-reminder-actions">
+            <button id="backup-reminder-export" type="button" class="primary" data-i18n="backup.export">Export backup</button>
+            <button id="backup-reminder-verify" type="button" class="plain" data-i18n="backup.verifyButton">Verify backup</button>
+            <button id="backup-reminder-dismiss" type="button" class="close" data-i18n-label="action.close" aria-label="Close">×</button>
+          </div>
+        </div>
         <header class="page-title" id="workspace-title-bar">
           <div class="page-title-start">
             <button id="browse-back" class="browse-back" type="button" hidden data-i18n-label="action.back" aria-label="Back">‹</button>
@@ -133,7 +144,10 @@
         <section id="note-view" aria-labelledby="note-view-title" hidden>
           <div class="note-view-nav">
             <button id="note-back" class="browse-back" type="button" data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
-            <button id="note-edit" class="link" type="button" data-i18n="account.edit">Edit</button>
+            <div class="note-view-nav-end">
+              <button id="note-favorite" class="plain favorite-toggle" type="button" aria-pressed="false" data-i18n-label="item.favoriteAdd" aria-label="Add to favorites">☆</button>
+              <button id="note-edit" class="link" type="button" data-i18n="account.edit">Edit</button>
+            </div>
           </div>
           <header class="note-view-hero">
             <span id="record-view-icon" aria-hidden="true"></span>
@@ -156,9 +170,14 @@
           <div class="toolbar">
             <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search accounts…" aria-label="Search accounts" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
           </div>
+          <section id="favorites-quick" class="favorites-quick" hidden>
+            <h2 class="favorites-quick-heading" data-i18n="workspace.favorites">Favorites</h2>
+            <div id="favorites-records" class="favorites-records"></div>
+          </section>
           <div class="list-meta">
             <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
             <div id="list-heading" class="list-heading"></div>
+            <button id="trash-empty-btn" type="button" class="link" data-i18n="trash.emptyAll" hidden>Empty Trash</button>
           </div>
           <div id="records"></div>
         </div>
@@ -342,6 +361,7 @@
           <button type="button" class="editor-option" disabled><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach"></span><small data-i18n="workspace.soon"></small></button>
         </div>
         <h3 data-i18n="editor.other"></h3>
+        <label id="editor-favorite-field" class="check-setting"><input type="checkbox" name="favorite"><span data-i18n="item.favorite">Favorite</span></label>
         <label id="item-folder-field"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
         <div id="editor-other-note"><label><span data-i18n="field.notes">Notes</span><textarea name="notes" maxlength="4096" rows="3" dir="auto"></textarea></label></div>
         <input type="hidden" name="type">
@@ -447,11 +467,14 @@
       </section>
       <section class="setting-group">
         <button id="settings-import" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.import">Import items</span></button>
+        <button id="settings-import-passwords" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="import.externalTitle">Import from Chrome or Bitwarden</span></button>
         <button id="settings-export" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.export">Export items</span></button>
+        <button id="settings-verify-backup" type="button" class="plain"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="backup.verifyTitle">Verify backup file</span></button>
         <button type="button" id="rename-vault" class="plain"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="vault.rename">Rename vault</span></button>
         <section class="device-backup" aria-labelledby="device-backup-title">
           <h3 id="device-backup-title" data-i18n="backup.deviceTitle">Automatic device backup</h3>
           <p class="muted" data-i18n="backup.deviceDescription">Keep encrypted copies in a folder outside browser storage. Backups update while this vault is open.</p>
+          <p class="muted" id="backup-health-status" role="status"></p>
           <p class="muted" id="device-backup-status" role="status"></p>
           <div class="dialog-actions">
             <button type="button" class="plain" id="device-backup-choose" data-i18n="backup.deviceChoose">Choose folder</button>
@@ -622,6 +645,74 @@
       <p id="remove-caption"></p>
       <p class="form-message" role="status"></p>
       <div class="dialog-actions"><button class="danger" data-i18n="account.removeTitle">Delete account</button><button class="link" data-close type="button" data-i18n="action.cancel">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="import-passwords-dialog" aria-labelledby="import-passwords-title">
+    <form id="import-passwords-form">
+      <div class="dialog-title">
+        <h2 id="import-passwords-title" data-i18n="import.externalTitle">Import from Chrome or Bitwarden</h2>
+        <button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="import.externalHelp">Import passwords from Chrome CSV or Bitwarden JSON/CSV. Records are previewed and encrypted locally on this device.</p>
+      <label><span data-i18n="import.file">Export file (.csv or .json)</span><input id="import-passwords-file" name="file" type="file" accept=".csv,.json,text/csv,application/json"></label>
+      <label><span data-i18n="import.format">Source format</span>
+        <select id="import-passwords-format" name="format">
+          <option value="auto" data-i18n="import.formatAuto">Auto-detect</option>
+          <option value="chrome-csv" data-i18n="import.formatChromeCsv">Chrome CSV</option>
+          <option value="bitwarden-csv" data-i18n="import.formatBitwardenCsv">Bitwarden CSV</option>
+          <option value="bitwarden-json" data-i18n="import.formatBitwardenJson">Bitwarden JSON (unencrypted)</option>
+        </select>
+      </label>
+      <div id="import-preview" class="import-preview" hidden>
+        <p id="import-summary" class="muted" role="status"></p>
+        <label><span data-i18n="import.duplicateDefault">When a duplicate is found</span>
+          <select id="import-duplicate-policy">
+            <option value="skip" data-i18n="import.actionSkip">Skip</option>
+            <option value="update" data-i18n="import.actionUpdate">Update existing</option>
+            <option value="create" data-i18n="import.actionCreate">Import as new</option>
+          </select>
+        </label>
+        <div id="import-preview-list" class="import-preview-list"></div>
+      </div>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions">
+        <button id="import-confirm-btn" type="submit" class="primary" data-i18n="import.confirm" hidden>Encrypt &amp; import</button>
+        <button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="breach-scanner" aria-labelledby="breach-heading">
+    <div class="dialog-content">
+      <div class="dialog-title">
+        <h2 id="breach-heading" data-i18n="breach.title">Data breach scanner</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="breach.privacyNotice">Uses k-anonymity: only the first 5 characters of each password’s SHA-1 hash are sent to Have I Been Pwned. Your passwords and full hashes never leave this device.</p>
+      <div class="dialog-actions">
+        <button id="breach-scan-btn" type="button" class="primary" data-i18n="breach.scan">Scan passwords</button>
+      </div>
+      <p id="breach-status" class="muted" role="status"></p>
+      <div id="breach-results"></div>
+    </div>
+  </dialog>
+
+  <dialog id="verify-backup-dialog" aria-labelledby="verify-backup-title">
+    <form id="verify-backup-form">
+      <div class="dialog-title">
+        <h2 id="verify-backup-title" data-i18n="backup.verifyTitle">Verify backup file</h2>
+        <button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="backup.verifyHelp">Check that an encrypted backup file is intact and can be decrypted without replacing your current vault.</p>
+      <label><span data-i18n="backup.file">Backup file</span><input name="backup" type="file" accept=".json,application/json" required></label>
+      <label><span data-i18n="backup.master">Backup master password</span><input name="password" type="password" required maxlength="1024" autocomplete="off"></label>
+      <p id="verify-backup-result" class="muted" role="status"></p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="primary" data-i18n="backup.verifyAction">Verify integrity</button>
+        <button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button>
+      </div>
     </form>
   </dialog>
   <script type="module" src="./__ASSETS__/app.js"></script>
