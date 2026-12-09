@@ -1098,7 +1098,7 @@ def workspace_test(browser, url):
     hold(note.locator(".record-open"))
     expect(page.locator("#note-view")).to_be_hidden()
     expect(page.locator("#notice")).to_have_text("Copied to clipboard")
-    assert page.evaluate("navigator.clipboard.readText()") == "the fixture note body"
+    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
     note.locator(".record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("Private note")
     expect(page.locator("#note-view-text")).to_have_text("the fixture note body")
@@ -1219,9 +1219,9 @@ def workspace_test(browser, url):
     nav.get_by_role("button", name="Home", exact=True).click()
     expect(page.locator("#records .record-name").filter(has_text="Travel card")).to_have_count(2)
 
-    # Search by notes & favorites quick access
+    # Search by notes & favorites quick access (two copies exist after backup merge import)
     page.locator("#search").fill("the updated fixture note body")
-    expect(page.locator("#records article")).to_have_count(1)
+    expect(page.locator("#records article")).to_have_count(2)
     page.locator("#search").clear()
     weak_row = page.locator("#records article").filter(has_text="Weak site one").first
     weak_row.locator(".record-open").click()
@@ -1242,8 +1242,10 @@ def workspace_test(browser, url):
     # Verify HIBP k-anonymity scanner sends only 5-char prefixes
     hibp_paths = []
     def mock_hibp(route):
-        hibp_paths.append(route.request.url.rsplit("/", 1)[-1])
-        route.fulfill(status=200, content_type="text/plain", body="1E4C9B93F3F0682250B6CF8331B7EE68FD8:42\n")
+        prefix = route.request.url.rsplit("/", 1)[-1]
+        hibp_paths.append(prefix)
+        body = "C6008F9CAB4083784CBD1874F76618D2A97:42\n" if prefix == "CBFDA" else "00000000000000000000000000000000000:0\n"
+        route.fulfill(status=200, content_type="text/plain", body=body)
     page.route("https://api.pwnedpasswords.com/range/*", mock_hibp)
     nav.get_by_role("button", name="Tools", exact=True).click()
     page.get_by_role("button", name="Data breach scanner").click()
@@ -1277,7 +1279,7 @@ def workspace_test(browser, url):
     page.locator("#verify-backup-dialog [name=password]").fill(MASTER)
     page.locator("#verify-backup-dialog button[type=submit]").click()
     expect(page.locator("#verify-backup-result")).to_contain_text("Backup verified:")
-    page.locator("#verify-backup-dialog [data-close]").click()
+    page.locator("#verify-backup-dialog button.close[data-close]").click()
 
     page.locator("#security").click()
     page.locator("#reset-recovery").click()
