@@ -1,5 +1,10 @@
 import { parseTotp, verificationCode } from '../totp.js';
-import { contactFields, documentFields, documentTypes } from '../item-types.js';
+import {
+  contactFields, documentFields, documentTypes,
+  MAX_CUSTOM_FIELDS, MAX_CUSTOM_FIELD_LABEL, MAX_CUSTOM_FIELD_VALUE,
+} from '../item-types.js';
+import { normalizeReminderDays } from '../storage/document-reminders.js';
+import { sanitizeAttachmentsMetadata } from './attachments.js';
 import { parseRangeResponse, sha1Hex, splitSha1Hash } from './hibp.js';
 import { sanitizePasswordHistory, trimRecordToSizeLimit } from './password-history.js';
 import init, { VaultSession, generatePassword, newRecordId } from '../../wasm/vault.js';
@@ -19,6 +24,43 @@ function seal(id, revision, account) {
   }
 }
 
+const RECORD_TYPES = new Set([
+  'password', 'note', 'card', 'folder', 'contact', 'document',
+  'sharedItem', 'emailMask', 'emergencyContact', 'attachmentChunk',
+]);
+
+function sanitizeCustomFields(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const field of list) {
+    if (!field || typeof field !== 'object') continue;
+    const label = typeof field.label === 'string' ? field.label.trim().slice(0, MAX_CUSTOM_FIELD_LABEL) : '';
+    const value = typeof field.value === 'string' ? field.value.slice(0, MAX_CUSTOM_FIELD_VALUE) : '';
+    if (!label && !value) continue;
+    out.push({ label: label || 'Field', value, secret: field.secret === true });
+    if (out.length >= MAX_CUSTOM_FIELDS) break;
+  }
+  return out;
+}
+
+function sanitizeSharedWith(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object' || typeof entry.shareId !== 'string' || !entry.shareId) continue;
+    out.push({
+      shareId: entry.shareId.slice(0, 64),
+      recipientEmail: typeof entry.recipientEmail === 'string' ? entry.recipientEmail.trim().slice(0, 254) : '',
+      permission: entry.permission === 'edit' ? 'edit' : 'view',
+      status: ['active', 'revoked', 'expired'].includes(entry.status) ? entry.status : 'active',
+      expiresAt: Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > 0 ? entry.expiresAt : 0,
+      createdAt: Number.isSafeInteger(entry.createdAt) && entry.createdAt > 0 ? entry.createdAt : 0,
+    });
+    if (out.length >= 25) break;
+  }
+  return out;
+}
+
 function read(id, envelope, source = vault) {
   const bytes = source.openRecord(id, JSON.stringify(envelope));
   if (!bytes) return null;
@@ -30,17 +72,33 @@ function read(id, envelope, source = vault) {
     if (value.type === 'avatar') {
       return { type: 'avatar', title: 'Vault photo', photo: /^data:image\/webp;base64,[A-Za-z0-9+/]+=*$/.test(value.photo) ? value.photo : '' };
     }
+    if (value.type === 'attachmentChunk') {
+      return {
+        type: 'attachmentChunk',
+        title: 'Attachment chunk',
+        parentId: typeof value.parentId === 'string' ? value.parentId : '',
+        attachmentId: typeof value.attachmentId === 'string' ? value.attachmentId : '',
+        index: Number.isSafeInteger(value.index) && value.index >= 0 ? value.index : 0,
+        data: typeof value.data === 'string' ? value.data : '',
+      };
+    }
+    const type = RECORD_TYPES.has(value.type) ? value.type : 'password';
     return {
-      type: ['password', 'note', 'card', 'folder', 'contact', 'document'].includes(value.type) ? value.type : 'password',
+      type,
       ...Object.fromEntries(Object.keys({ ...contactFields, ...documentFields }).map(key => [key, typeof value[key] === 'string' ? value[key] : ''])),
       documentKind: documentTypes.includes(value.documentKind) ? value.documentKind : 'other',
+      reminderDaysBefore: normalizeReminderDays(value.reminderDaysBefore),
       favorite: value.favorite === true,
       trashed: value.trashed === true,
       trashedAt: Number.isSafeInteger(value.trashedAt) && value.trashedAt >= 0 ? value.trashedAt : 0,
       folderId: typeof value.folderId === 'string' ? value.folderId : '',
       modifiedAt: Number.isSafeInteger(value.modifiedAt) ? value.modifiedAt : 0,
       passwordChangedAt: Number.isSafeInteger(value.passwordChangedAt) ? value.passwordChangedAt : 0,
+      lastUpdatedByEmail: typeof value.lastUpdatedByEmail === 'string' ? value.lastUpdatedByEmail.trim().slice(0, 254) : '',
       passwordHistory: sanitizePasswordHistory(value.passwordHistory),
+      customFields: sanitizeCustomFields(value.customFields),
+      attachments: sanitizeAttachmentsMetadata(value.attachments),
+      sharedWith: sanitizeSharedWith(value.sharedWith),
       cardholder: typeof value.cardholder === 'string' ? value.cardholder : '',
       cardNumber: typeof value.cardNumber === 'string' ? value.cardNumber : '',
       expiry: typeof value.expiry === 'string' ? value.expiry : '',
@@ -63,6 +121,33 @@ function read(id, envelope, source = vault) {
       totp: typeof value.totp === 'string' ? value.totp : '',
       notes: typeof value.notes === 'string' ? value.notes : '',
       categories: Array.isArray(value.categories) ? value.categories.filter(x => typeof x === 'string') : [],
+      ...(type === 'sharedItem' ? {
+        direction: value.direction === 'incoming' ? 'incoming' : 'outgoing',
+        sourceRecordId: typeof value.sourceRecordId === 'string' ? value.sourceRecordId : '',
+        sourceType: typeof value.sourceType === 'string' ? value.sourceType : 'password',
+        shareId: typeof value.shareId === 'string' ? value.shareId : '',
+        senderEmail: typeof value.senderEmail === 'string' ? value.senderEmail : '',
+        recipientEmail: typeof value.recipientEmail === 'string' ? value.recipientEmail : '',
+        permission: value.permission === 'edit' ? 'edit' : 'view',
+        status: ['active', 'revoked', 'expired'].includes(value.status) ? value.status : 'active',
+        expiresAt: Number.isSafeInteger(value.expiresAt) && value.expiresAt > 0 ? value.expiresAt : 0,
+        createdAt: Number.isSafeInteger(value.createdAt) ? value.createdAt : 0,
+        payload: value.payload && typeof value.payload === 'object' ? value.payload : {},
+      } : {}),
+      ...(type === 'emailMask' ? {
+        alias: typeof value.alias === 'string' ? value.alias : '',
+        forwardTo: typeof value.forwardTo === 'string' ? value.forwardTo : '',
+        website: typeof value.website === 'string' ? value.website : '',
+        active: value.active !== false,
+      } : {}),
+      ...(type === 'emergencyContact' ? {
+        contactEmail: typeof value.contactEmail === 'string' ? value.contactEmail : '',
+        permission: value.permission === 'takeover' ? 'takeover' : 'view',
+        waitDays: Number.isSafeInteger(value.waitDays) ? value.waitDays : 7,
+        status: ['configured', 'kit_issued', 'pending_grant', 'granted', 'revoked'].includes(value.status) ? value.status : 'configured',
+        grantRequestedAt: Number.isSafeInteger(value.grantRequestedAt) ? value.grantRequestedAt : 0,
+        grantAfterAt: Number.isSafeInteger(value.grantAfterAt) ? value.grantAfterAt : 0,
+      } : {}),
     };
   } finally {
     bytes.fill(0);
@@ -145,21 +230,76 @@ const operations = {
   detail: (id, envelope) => {
     const account = read(id, envelope);
     if (!account) return null;
-    const { password, cardNumber, cardCode, cardPin, documentNumber, totp, passwordHistory, ...detail } = account;
+    const { password, cardNumber, cardCode, cardPin, documentNumber, totp, passwordHistory, customFields, payload, ...detail } = account;
+    let safePayload;
+    if (account.type === 'sharedItem' && payload && typeof payload === 'object') {
+      const pCardNum = typeof payload.cardNumber === 'string' ? payload.cardNumber : '';
+      safePayload = {
+        ...payload,
+        password: Boolean(payload.password),
+        cardNumber: Boolean(pCardNum),
+        cardLastFour: pCardNum.replace(/\D/g, '').slice(-4),
+        cardCode: Boolean(payload.cardCode),
+        cardPin: Boolean(payload.cardPin),
+        documentNumber: Boolean(payload.documentNumber),
+        totp: Boolean(payload.totp),
+        customFields: Array.isArray(payload.customFields)
+          ? payload.customFields.map(({ label, value, secret }) => ({
+            label,
+            secret: Boolean(secret),
+            hasValue: Boolean(value),
+            value: secret ? '' : value,
+          }))
+          : [],
+      };
+    }
     return {
       ...detail,
-      passwordHistory: (passwordHistory ?? []).map(({ changedAt }) => ({ changedAt })),
+      ...(safePayload ? { payload: safePayload } : {}),
+      passwordHistory: (passwordHistory ?? []).map(({ changedAt, updatedByEmail }) => ({
+        changedAt,
+        updatedByEmail: updatedByEmail || '',
+      })),
+      customFields: (customFields ?? []).map(({ label, value, secret }) => ({
+        label,
+        secret: Boolean(secret),
+        hasValue: Boolean(value),
+        value: secret ? '' : value,
+      })),
       password: Boolean(password), cardNumber: Boolean(cardNumber),
       cardLastFour: cardNumber.replace(/\D/g, '').slice(-4),
       cardCode: Boolean(cardCode), cardPin: Boolean(cardPin), documentNumber: Boolean(documentNumber),
       totp: Boolean(totp),
     };
   },
+  sharedField: (id, envelope, field, customIndex) => {
+    const item = read(id, envelope);
+    if (!item || item.type !== 'sharedItem' || !item.payload) return '';
+    if (field === 'customFields') {
+      if (!Number.isInteger(customIndex) || customIndex < 0) return '';
+      const entry = item.payload.customFields?.[customIndex];
+      return typeof entry?.value === 'string' ? entry.value : '';
+    }
+    if (!Object.hasOwn(item.payload, field)) return '';
+    const value = item.payload[field];
+    return typeof value === 'string' ? value : '';
+  },
+  customFieldValue: (id, envelope, index) => {
+    const item = read(id, envelope);
+    if (!item || !Number.isInteger(index) || index < 0) return '';
+    const field = item.customFields?.[index];
+    return typeof field?.value === 'string' ? field.value : '';
+  },
   historyPassword: (id, envelope, index) => {
     const item = read(id, envelope);
     if (!item || !Number.isInteger(index) || index < 0) return '';
     const entry = item.passwordHistory?.[index];
     return typeof entry?.password === 'string' ? entry.password : '';
+  },
+  openAttachmentChunk: (id, envelope) => {
+    const chunk = read(id, envelope);
+    if (!chunk || chunk.type !== 'attachmentChunk') return null;
+    return { parentId: chunk.parentId, attachmentId: chunk.attachmentId, index: chunk.index, data: chunk.data };
   },
   field: (id, envelope, field, index) => {
     const item = read(id, envelope);
@@ -186,8 +326,57 @@ const operations = {
   summary: (id, envelope) => {
     const account = read(id, envelope);
     if (!account) return null;
-    const { type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes } = account;
-    return { hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp), androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner, type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes };
+    if (account.type === 'attachmentChunk') {
+      return { type: 'attachmentChunk', title: account.title, parentId: account.parentId, attachmentId: account.attachmentId, index: account.index };
+    }
+    const {
+      type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
+      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore,
+      attachments, sharedWith,
+    } = account;
+    return {
+      hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp),
+      androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner,
+      type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
+      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore,
+      attachmentCount: attachments?.length ?? 0,
+      sharedCount: sharedWith?.filter(s => s.status === 'active').length ?? 0,
+      ...(type === 'sharedItem' ? {
+        direction: account.direction,
+        sourceRecordId: account.sourceRecordId,
+        sourceType: account.sourceType,
+        shareId: account.shareId,
+        senderEmail: account.senderEmail,
+        recipientEmail: account.recipientEmail,
+        permission: account.permission,
+        status: account.status,
+        expiresAt: account.expiresAt,
+      } : {}),
+      ...(type === 'emailMask' ? {
+        alias: account.alias,
+        forwardTo: account.forwardTo,
+        website: account.website,
+        active: account.active,
+      } : {}),
+      ...(type === 'emergencyContact' ? {
+        contactEmail: account.contactEmail,
+        permission: account.permission,
+        waitDays: account.waitDays,
+        status: account.status,
+        grantRequestedAt: account.grantRequestedAt,
+        grantAfterAt: account.grantAfterAt,
+      } : {}),
+    };
+  },
+  exportRecordsForEmergency: (rows) => {
+    const exported = [];
+    for (const row of rows) {
+      const item = read(row.id, row.envelope);
+      if (!item || item.trashed) continue;
+      if (!['password', 'note', 'card', 'contact', 'document'].includes(item.type)) continue;
+      exported.push({ id: row.id, ...item });
+    }
+    return exported;
   },
   hibpPrefixes: async (rows) => {
     const prefixes = new Set();
@@ -275,6 +464,7 @@ const operations = {
         const item = read(id, envelope, source);
         return item && item.type !== 'avatar' ? [{ id, item, destination: newRecordId() }] : [];
       });
+      const idMap = new Map(records.map(row => [row.id, row.destination]));
       const folders = new Map(records.filter(row => row.item.type === 'folder')
         .map(row => [row.id, row.destination]));
       for (const { item } of records) {
@@ -284,10 +474,21 @@ const operations = {
         try { key.sealedKey = JSON.parse(vault.sealRecord(key.keyId, 1, bytes)); }
         finally { bytes?.fill(0); }
       }
-      return records.map(({ item, destination }) => ({
-        id: destination,
-        envelope: seal(destination, 1, { ...item, folderId: folders.get(item.folderId) ?? '' }),
-      }));
+      return records.map(({ item, destination }) => {
+        const mapped = { ...item, folderId: folders.get(item.folderId) ?? '' };
+        if (mapped.type === 'attachmentChunk') {
+          mapped.parentId = idMap.get(mapped.parentId) ?? mapped.parentId;
+        } else if (Array.isArray(mapped.attachments) && mapped.attachments.length) {
+          mapped.attachments = mapped.attachments.map(att => ({
+            ...att,
+            chunkIds: att.chunkIds.map(cid => idMap.get(cid) ?? cid),
+          }));
+        }
+        return {
+          id: destination,
+          envelope: seal(destination, 1, mapped),
+        };
+      });
     } finally {
       source.lock();
       source.free();
@@ -303,7 +504,7 @@ const operations = {
       let trashedCount = 0;
       for (const { id, envelope } of snapshot.records ?? []) {
         const item = read(id, envelope, candidate);
-        if (!item || item.type === 'avatar') continue;
+        if (!item || item.type === 'avatar' || item.type === 'attachmentChunk') continue;
         if (item.trashed) trashedCount++;
         else recordCount++;
       }
