@@ -1,4 +1,4 @@
-import { contactFields, documentFields } from './item-types.js';
+import { contactFields, documentFields, MAX_CUSTOM_FIELDS } from './item-types.js';
 import { avatarId, coverId, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
 import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
 import { pressToCopy } from './press-copy.js';
@@ -27,6 +27,16 @@ import { firebaseOptions, useEmulators } from './config.js';
 import { clearParsedImports, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
 import { appendPasswordHistory } from './crypto/password-history.js';
+import { createSharePackage, openSharePackage, SHAREABLE_TYPES } from './crypto/sharing.js';
+import {
+  MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_ITEM, MAX_ITEM_ATTACHMENTS_BYTES,
+  reassembleAttachmentChunks, sanitizeAttachmentName, sanitizeMimeType, splitAttachmentIntoChunks,
+} from './crypto/attachments.js';
+import { DEFAULT_MASK_DOMAINS, generateMaskedEmail, sanitizeEmailMaskRecord } from './tools/email-masking.js';
+import {
+  computeEmergencyGrantState, createEmergencyKit, initiateEmergencyGrantRequest, openEmergencyKit,
+} from './tools/emergency-access.js';
+import { findDueDocumentReminders, getDocumentReminderState, normalizeReminderDays } from './storage/document-reminders.js';
 import { findExpiredTrashRows, findLegacyTrashRows, trashDaysRemaining } from './storage/trash.js';
 import { getBackupHealthState, getLastBackupAt } from './storage/backup-health.js';
 
@@ -110,6 +120,9 @@ function duration(key, choices, fallback) {
 const idleMs = () => duration('autolock', autolockChoices, 5) * 60_000;
 const copyMs = () => duration('clipboardDelay', clipboardChoices, 15) * 1_000;
 let tab = 'home', collection = 'password', folder = '', draftItem;
+let historyViewRow, historyRevealAll = false, historyViewRequest = 0;
+let sharedFilter = 'all', healthFilter = 'all', pendingEditorFiles = [];
+let activeShareRow, activeManageShareRow, activeAttachRow;
 const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
@@ -542,8 +555,37 @@ function lock(reason = '') {
   ++generation;
   ++renderVersion;
   rows = [];
+  historyViewRow = undefined;
+  historyRevealAll = false;
+  historyViewRequest++;
+  sharedFilter = 'all';
+  healthFilter = 'all';
+  pendingEditorFiles = [];
+  activeShareRow = undefined;
+  activeManageShareRow = undefined;
+  activeAttachRow = undefined;
   el('fill-choices').replaceChildren();
   clearRecordView();
+  el('password-history-view').hidden = true;
+  el('history-account-header').replaceChildren();
+  el('history-list').replaceChildren();
+  el('history-empty').hidden = true;
+  el('shared-filters').hidden = true;
+  el('shared-empty').hidden = true;
+  el('documents-empty').hidden = true;
+  el('documents-reminders').hidden = true;
+  el('documents-reminders').replaceChildren();
+  el('masking-list').replaceChildren();
+  el('emergency-contacts-list').replaceChildren();
+  el('emergency-kit-results').replaceChildren();
+  el('manage-share-list').replaceChildren();
+  el('attachments-list').replaceChildren();
+  el('mfa-summary-list').replaceChildren();
+  el('editor-custom-fields').replaceChildren();
+  el('editor-attachments-list').replaceChildren();
+  el('share-output').hidden = true;
+  el('share-package-text').value = '';
+  el('share-key-text').value = '';
   photoProfile = undefined;
   renderPhoto('');
   renderCover('');
@@ -794,6 +836,11 @@ function renderSecurity() {
   el('biometric-switch').disabled = !supported && !registration;
   passkeyForm.hidden = enabled || !supported || !enrollingBiometrics;
   el('passkey-remove').hidden = !registration || enabled;
+  const mfaBadge = el('mfa-status-badge');
+  if (mfaBadge) {
+    const activeFactors = [enabled, authenticatorEnabled(), Boolean(profile?.recovery)].filter(Boolean).length;
+    mfaBadge.textContent = activeFactors > 0 ? `${t('mfa.enabled')} (${number(activeFactors)})` : t('mfa.disabled');
+  }
 }
 
 el('totp-verification').onchange = event => {
@@ -1293,19 +1340,23 @@ function setFilter(value) {
   renderRows();
 }
 
+const INTERNAL_VAULT_TYPES = new Set(['folder', 'document', 'file', 'sharedItem', 'emailMask', 'emergencyContact', 'attachmentChunk']);
+
 function renderRows() {
   if (!session) return;
   if (!['home', 'browse'].includes(tab)) return;
   const view = rows.filter(({ info }) => {
-    if (tab === 'home') return !info?.trashed && !['folder', 'document', 'file'].includes(info?.type);
-    if (collection === 'trash') return info?.trashed === true;
-    if (collection === 'passkey') return info?.type === 'password' && info.hasSiteKey && !info.trashed;
-    if (info?.trashed) return false;
-    if (folder) return info?.folderId === folder;
-    return (info?.type ?? 'password') === collection;
+    if (!info || info.type === 'attachmentChunk' || info.type === 'emailMask' || info.type === 'emergencyContact') return false;
+    if (tab === 'home') return !info.trashed && !INTERNAL_VAULT_TYPES.has(info.type);
+    if (collection === 'trash') return info.trashed === true;
+    if (collection === 'passkey') return info.type === 'password' && info.hasSiteKey && !info.trashed;
+    if (collection === 'shared') return info.type === 'sharedItem' && !info.trashed;
+    if (info.trashed) return false;
+    if (folder) return info.folderId === folder;
+    return (info.type ?? 'password') === collection;
   });
   const categories = [...new Set(view.flatMap(row => row.info?.categories ?? []))].sort((a, b) => a.localeCompare(b, language()));
-  const hasFavorites = !folder && collection !== 'trash' && view.some(row => row.info?.favorite);
+  const hasFavorites = !folder && collection !== 'trash' && collection !== 'shared' && view.some(row => row.info?.favorite);
   if (filter && filter !== '__favorites__' && !categories.includes(filter)) filter = '';
   if (filter === '__favorites__' && !hasFavorites) filter = '';
   el('category-all').classList.toggle('nav-active', !filter);
@@ -1334,9 +1385,12 @@ function renderRows() {
   const collator = new Intl.Collator(language(), { sensitivity: 'base', numeric: true });
   const shown = [...view].sort((a, b) => collator.compare(groupLetter(a), groupLetter(b)) ||
     collator.compare(a.info?.title || '', b.info?.title || '')).filter(({ info }) => {
+    if (tab === 'browse' && collection === 'shared' && sharedFilter !== 'all' && info?.direction !== sharedFilter) return false;
     if (filter === '__favorites__' && !info?.favorite) return false;
     if (filter && filter !== '__favorites__' && !info?.categories.includes(filter)) return false;
-    const identifiers = preference('hideIdentifiers', 'false') === 'true' ? [] : [info?.username, info?.url, ...(info?.websites ?? [])];
+    const identifiers = preference('hideIdentifiers', 'false') === 'true'
+      ? []
+      : [info?.username, info?.url, ...(info?.websites ?? []), info?.senderEmail, info?.recipientEmail];
     const folderName = info?.folderId ? (folderMap.get(info.folderId) ?? '') : '';
     const searchable = [info?.title, ...identifiers, ...(info?.categories ?? []), folderName, info?.notes]
       .join(' ').toLocaleLowerCase(language());
@@ -1344,6 +1398,37 @@ function renderRows() {
   });
   el('home-quick-label').hidden = tab !== 'home' || Boolean(terms.length || filter);
   el('trash-empty-btn').hidden = !(tab === 'browse' && collection === 'trash' && view.length > 0);
+  el('shared-filters').hidden = !(tab === 'browse' && collection === 'shared');
+  for (const btn of el('shared-filters').querySelectorAll('[data-shared-filter]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.sharedFilter === sharedFilter));
+  }
+  const remindersBanner = el('documents-reminders');
+  if (tab === 'browse' && collection === 'document' && !folder) {
+    const due = findDueDocumentReminders(view.map(r => ({ ...r.info, id: r.id })), Date.now());
+    if (due.length) {
+      const heading = node('strong', t('document.remindersHeading'));
+      const list = due.slice(0, 4).map(({ item: docInfo, reminder }) => {
+        const rowMatch = view.find(r => r.id === docInfo.id);
+        const line = node('div', '', 'document-reminder-row');
+        const badgeText = reminder.status === 'expired'
+          ? t('document.expiredBadge')
+          : t('document.dueSoonBadge', { count: number(reminder.daysRemaining) });
+        line.append(
+          node('span', `${docInfo.title} · ${badgeText}`),
+          rowMatch ? button(t('action.show'), () => void showItem(rowMatch, false), 'plain') : null,
+        );
+        return line;
+      });
+      remindersBanner.replaceChildren(heading, ...list.filter(Boolean));
+      remindersBanner.hidden = false;
+    } else {
+      remindersBanner.replaceChildren();
+      remindersBanner.hidden = true;
+    }
+  } else {
+    remindersBanner.replaceChildren();
+    remindersBanner.hidden = true;
+  }
   el('list-heading').textContent = folder
     ? rows.find(row => row.id === folder)?.info?.title ?? t('browse.folders')
     : accountCount(shown.length);
@@ -1360,6 +1445,14 @@ function renderRows() {
   el('favorites-records').replaceChildren(
     ...favoritesQuick.map(row => renderRecord(row, folderCounts.get(row.id) ?? 0)),
   );
+  const isSharedEmpty = tab === 'browse' && collection === 'shared' && view.length === 0;
+  const isDocsEmpty = tab === 'browse' && collection === 'document' && !folder && view.length === 0;
+  el('shared-empty').hidden = !isSharedEmpty;
+  el('documents-empty').hidden = !isDocsEmpty;
+  if (isSharedEmpty || isDocsEmpty) {
+    el('records').replaceChildren();
+    return;
+  }
   if (!shown.length) {
     const empty = node('div', '', 'empty');
     const glyph = node('span', '', 'empty-icon');
@@ -1367,7 +1460,7 @@ function renderRows() {
     glyph.setAttribute('aria-hidden', 'true');
     empty.append(glyph, node('h3', view.length ? t('account.noMatch') : t(collection === 'trash' ? 'item.trashEmpty' : 'account.empty')),
       node('p', view.length ? t('account.trySearch') : t(collection === 'trash' ? 'item.trashHelp' : 'account.first'), 'muted'));
-    if (!view.length && (tab === 'home' || !['trash', 'passkey'].includes(collection))) {
+    if (!view.length && (tab === 'home' || !['trash', 'passkey', 'shared'].includes(collection))) {
       const add = button('', addItem, 'plain add-item-icon');
       add.setAttribute('aria-label', t('item.add'));
       add.append(el('add').firstElementChild.cloneNode(true));
@@ -1476,8 +1569,16 @@ function itemIcon(info) {
   const type = info?.type || 'password';
   const box = node('span', '', 'item-icon type-' + type);
   box.setAttribute('aria-hidden', 'true');
-  const glyph = info?.siteKey || info?.hasSiteKey ? 'lock' :
-    ({ password: 'key', note: 'note', card: 'card', folder: 'grid', contact: 'users', document: 'note' }[type] || 'key');
+  const glyph = info?.siteKey || info?.hasSiteKey ? 'browse-passkey' :
+    ({
+      password: 'key',
+      note: 'note',
+      card: 'card',
+      folder: 'grid',
+      contact: 'users',
+      document: 'browse-id-card',
+      sharedItem: 'browse-shared',
+    }[type] || 'key');
   box.append(node('i', '', 'icon icon-' + glyph));
   const site = safeWebsite(info?.url) ?? (info?.websites ?? []).map(safeWebsite).find(Boolean);
   if (type === 'password' && preference('siteIcons', 'true') === 'true' &&
@@ -1519,6 +1620,28 @@ function renderRecord(row, folderCount) {
     const days = trashDaysRemaining(info);
     const plural = new Intl.PluralRules(language()).select(days);
     body.append(node('small', t('trash.expiresIn.' + plural, { count: number(days) })));
+  } else if (info?.type === 'sharedItem') {
+    const partner = info.direction === 'incoming'
+      ? (info.senderEmail ? t('shared.directionIncoming', { email: info.senderEmail }) : t('shared.filterIncoming'))
+      : (info.recipientEmail ? t('shared.directionOutgoing', { email: info.recipientEmail }) : t('shared.filterOutgoing'));
+    const statusKey = info.status === 'revoked'
+      ? 'shared.statusRevoked'
+      : info.expiresAt && Date.now() > info.expiresAt ? 'shared.statusExpired' : 'shared.statusActive';
+    const statusClass = info.status === 'revoked' || (info.expiresAt && Date.now() > info.expiresAt) ? 'is-revoked' : 'is-active';
+    const metaLine = node('small', `${partner} · `);
+    metaLine.append(node('span', t(statusKey), `share-status-badge ${statusClass}`));
+    body.append(metaLine);
+  } else if (info?.type === 'document') {
+    const reminder = getDocumentReminderState(info, Date.now());
+    const subParts = [t('document.' + (info.documentKind || 'other'))];
+    if (info.documentExpiry) subParts.push(info.documentExpiry);
+    const metaLine = node('small', subParts.join(' · '));
+    if (reminder.status === 'expired') {
+      metaLine.append(' ', node('span', t('document.expiredBadge'), 'doc-expiry-badge is-expired'));
+    } else if (reminder.status === 'due_soon') {
+      metaLine.append(' ', node('span', t('document.dueSoonBadge', { count: number(reminder.daysRemaining) }), 'doc-expiry-badge is-due'));
+    }
+    body.append(metaLine);
   } else if (info?.username && preference('hideIdentifiers', 'false') !== 'true') body.append(node('small', info.username));
   primary.append(itemIcon(info), body);
   tile.append(primary);
@@ -1598,6 +1721,8 @@ bindCopy(el('note-view-card'), () => {
   if (row && el('note-view-text').textContent) void copyField(row, 'notes', undefined, () => recordViewRow === row);
 });
 el('note-back').onclick = closeRecordView;
+el('note-attach').onclick = () => { if (recordViewRow) void openAttachmentsDialog(recordViewRow); };
+el('note-share').onclick = () => { if (recordViewRow) void openShareDialog(recordViewRow); };
 el('note-favorite').onclick = () => {
   if (!recordViewRow) return;
   const target = recordViewRow;
@@ -1605,6 +1730,139 @@ el('note-favorite').onclick = () => {
 };
 el('note-edit').onclick = () => { if (recordViewRow) void openEditor(recordViewRow); };
 el('note-more').onclick = () => { if (recordViewRow) void showItem(recordViewRow, true); };
+
+function closePasswordHistoryScreen() {
+  const row = historyViewRow;
+  historyViewRow = undefined;
+  historyRevealAll = false;
+  historyViewRequest++;
+  el('history-account-header').replaceChildren();
+  el('history-list').replaceChildren();
+  el('history-empty').hidden = true;
+  renderWorkspace();
+  if (row && recordViewRow?.id === row.id) {
+    el('note-view').scrollIntoView({ block: 'start' });
+  }
+}
+
+async function openPasswordHistoryScreen(row) {
+  const worker = session;
+  const ticket = ++historyViewRequest;
+  if (!worker || !row) return;
+  await action(null, async () => {
+    const item = await worker.call('detail', row.id, row.envelope);
+    if (session !== worker || historyViewRequest !== ticket || !item) return;
+    historyViewRow = row;
+    historyRevealAll = false;
+    await renderPasswordHistoryScreen(item, row, worker, ticket);
+    renderWorkspace();
+    el('password-history-view').scrollIntoView({ block: 'start' });
+  });
+}
+
+async function renderPasswordHistoryScreen(item, row, worker, ticket) {
+  const header = el('history-account-header');
+  const meta = node('div', '', 'history-account-meta');
+  meta.append(node('strong', item.title), item.username ? node('small', item.username, 'muted') : null);
+  header.replaceChildren(itemIcon(item), ...[meta]);
+
+  const toggleBtn = el('history-toggle-all');
+  toggleBtn.setAttribute('aria-pressed', String(historyRevealAll));
+  toggleBtn.setAttribute('aria-label', t(historyRevealAll ? 'history.hideAll' : 'history.showAll'));
+  toggleBtn.querySelector('.history-eye-slash')?.toggleAttribute('hidden', !historyRevealAll);
+
+  const listEl = el('history-list');
+  const entries = item.passwordHistory ?? [];
+  el('history-empty').hidden = entries.length > 0;
+  if (!entries.length) {
+    listEl.replaceChildren();
+    return;
+  }
+
+  const secretValues = historyRevealAll
+    ? await Promise.all(entries.map((_, index) => worker.call('historyPassword', row.id, row.envelope, index)))
+    : [];
+  if (session !== worker || historyViewRequest !== ticket) return;
+
+  const nodes = entries.map((entry, index) => {
+    const rowEl = node('div', '', 'history-screen-entry');
+    const infoCol = node('div', '', 'history-entry-meta');
+    const secretText = historyRevealAll && secretValues[index] ? secretValues[index] : '••••••••••••';
+    const secretNode = node('span', secretText, 'history-secret');
+    secretNode.dir = 'ltr';
+    const dateText = entry.changedAt
+      ? new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'medium' }).format(entry.changedAt)
+      : '—';
+    const editorText = entry.updatedByEmail
+      ? t('history.editedBy', { email: entry.updatedByEmail })
+      : t('history.editedLocal');
+    infoCol.append(secretNode, node('small', dateText, 'muted'), node('small', editorText, 'muted'));
+
+    const actions = node('div', '', 'history-entry-actions');
+    const copyBtn = button(t('history.copy'), () => {
+      const active = () => session === worker && historyViewRequest === ticket && rowEl.isConnected;
+      void copySecret(worker, worker.call('historyPassword', row.id, row.envelope, index), 'clipboard.copied', active);
+    }, 'plain');
+    const restoreBtn = button(t('history.restore'), () => void action(null, async () => {
+      if (session !== worker || !profile) return;
+      const historic = await worker.call('historyPassword', row.id, row.envelope, index);
+      if (!historic || session !== worker) return;
+      const latest = await worker.call('open', row.id, row.envelope);
+      if (!latest || session !== worker) return;
+      const editorEmail = user?.email || '';
+      const nextHistory = appendPasswordHistory(
+        latest.password,
+        latest.passwordHistory,
+        historic,
+        latest.passwordChangedAt || latest.modifiedAt || Date.now(),
+        editorEmail,
+      );
+      const now = Date.now();
+      const envelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
+        ...latest,
+        password: historic,
+        passwordChangedAt: now,
+        lastUpdatedByEmail: editorEmail,
+        passwordHistory: nextHistory,
+        modifiedAt: now,
+      });
+      if (session !== worker) return;
+      breachedAccounts.delete(row.id);
+      await store.commit(profile.id, row.id, row.envelope, envelope);
+      if (session !== worker) return;
+      message('history.restored');
+      await refresh();
+      const updatedRow = rows.find(r => r.id === row.id);
+      if (updatedRow) {
+        historyViewRow = updatedRow;
+        const freshDetail = await worker.call('detail', updatedRow.id, updatedRow.envelope);
+        if (session === worker && freshDetail) {
+          await renderPasswordHistoryScreen(freshDetail, updatedRow, worker, ticket);
+        }
+      }
+      void runSync();
+    }, restoreBtn), 'plain');
+    actions.append(copyBtn, restoreBtn);
+    rowEl.append(infoCol, actions);
+    return rowEl;
+  });
+  listEl.replaceChildren(...nodes);
+}
+
+el('history-back').onclick = closePasswordHistoryScreen;
+el('history-toggle-all').onclick = () => {
+  const worker = session;
+  const row = historyViewRow;
+  if (!worker || !row) return;
+  historyRevealAll = !historyRevealAll;
+  const ticket = ++historyViewRequest;
+  void action(null, async () => {
+    const item = await worker.call('detail', row.id, row.envelope);
+    if (session === worker && historyViewRequest === ticket && item) {
+      await renderPasswordHistoryScreen(item, row, worker, ticket);
+    }
+  });
+};
 
 function renderCredentialView(item, row, worker, ticket) {
   const fields = el('password-view-fields');
@@ -1698,7 +1956,10 @@ function renderCredentialView(item, row, worker, ticket) {
           : '—';
         const masked = node('span', '••••••••', 'password-history-value');
         masked.dir = 'ltr';
-        meta.append(node('small', dateText, 'muted'), masked);
+        const editorNote = entry.updatedByEmail
+          ? t('history.editedBy', { email: entry.updatedByEmail })
+          : t('history.editedLocal');
+        meta.append(node('small', `${dateText} · ${editorNote}`, 'muted'), masked);
         const actions = node('div', '', 'password-history-actions');
         let shown = false;
         const revealBtn = button(t('action.show'), async () => {
@@ -1732,12 +1993,14 @@ function renderCredentialView(item, row, worker, ticket) {
           if (!historic || session !== worker) return;
           const latest = await worker.call('open', row.id, row.envelope);
           if (!latest || session !== worker) return;
-          const nextHistory = appendPasswordHistory(latest.password, latest.passwordHistory, historic, latest.passwordChangedAt || latest.modifiedAt || Date.now());
+          const editorEmail = user?.email || '';
+          const nextHistory = appendPasswordHistory(latest.password, latest.passwordHistory, historic, latest.passwordChangedAt || latest.modifiedAt || Date.now(), editorEmail);
           const now = Date.now();
           const envelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
             ...latest,
             password: historic,
             passwordChangedAt: now,
+            lastUpdatedByEmail: editorEmail,
             passwordHistory: nextHistory,
             modifiedAt: now,
           });
@@ -1753,7 +2016,8 @@ function renderCredentialView(item, row, worker, ticket) {
         histRow.append(meta, actions);
         list.append(histRow);
       });
-      details.append(list);
+      const openFullBtn = button(t('history.view'), () => void openPasswordHistoryScreen(row), 'plain');
+      details.append(list, openFullBtn);
       fields.append(details);
     }
   }
@@ -1776,6 +2040,45 @@ function renderCredentialView(item, row, worker, ticket) {
   if (item.notes) {
     const { card } = section('field.notes', item.notes);
     bindFieldCopy(card, row, 'notes');
+  }
+  if (item.customFields?.length) {
+    item.customFields.forEach((cf, idx) => {
+      const { card, value } = section(cf.label, cf.secret ? '••••••••' : cf.value);
+      card.querySelector('small').textContent = cf.label;
+      if (cf.secret) {
+        let shown = false;
+        const toggle = button(t('action.show'), async () => {
+          if (shown) {
+            value.textContent = '••••••••';
+            shown = false;
+            toggle.textContent = t('action.show');
+            return;
+          }
+          const secret = await worker.call('customFieldValue', row.id, row.envelope, idx);
+          if (session !== worker || recordViewRequest !== ticket || !value.isConnected) return;
+          value.textContent = secret || '';
+          shown = true;
+          toggle.textContent = t('action.hide');
+        }, 'plain');
+        card.append(toggle);
+        bindCopy(card, () => {
+          const active = () => session === worker && recordViewRequest === ticket && card.isConnected;
+          void copySecret(worker, worker.call('customFieldValue', row.id, row.envelope, idx), 'item.copied', active);
+        });
+      } else {
+        bindCopy(card, () => {
+          const active = () => session === worker && recordViewRequest === ticket && card.isConnected;
+          void copySecret(worker, Promise.resolve(cf.value), 'item.copied', active);
+        });
+      }
+    });
+  }
+  if (item.attachments?.length) {
+    for (const att of item.attachments) {
+      const { card } = section('editor.attachments', `${att.name} (${Math.max(1, Math.round(att.size / 1024))} KB)`);
+      const dlBtn = button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain');
+      card.append(dlBtn);
+    }
   }
 }
 
@@ -1836,71 +2139,215 @@ async function showItem(row, menu) {
       return menu ? decorate(control, key, icon) : control;
     }
     const edit = go('account.edit', () => void openEditor(row), '', 'note');
-    const site = safeWebsite(item.url);
+    const site = safeWebsite(item.url || (item.siteKey?.rp ? 'https://' + item.siteKey.rp : ''));
     if (row.info.trashed) {
       group(go('item.restore', () => void action(null, () => changeItem(row, { trashed: false, trashedAt: 0 }))),
         go('item.purge', () => confirmRemove(row), 'destructive'));
     } else if (menu) {
-      const link = item.type === 'password' && site && decorate(websiteLink(site, ''), 'item.launch', 'globe');
-      if (link) {
-        bindFieldCopy(link, row, 'url');
-        group(link);
+      if (item.type === 'sharedItem') {
+        if (item.direction === 'incoming' && item.status === 'active') {
+          group(go('shared.saveToVault', () => void saveIncomingShareToVault(row), '', 'download'));
+        }
+        if (item.direction === 'outgoing' && item.status === 'active') {
+          group(go('shared.revoke', () => void revokeSharedItemRow(row), 'destructive', 'shield'));
+        }
+        group(go('item.moveTrash', () => confirmRemove(row), 'destructive', 'trash'));
+      } else {
+        // Group 1: Quick Actions
+        if (item.type === 'password') {
+          const launchLink = site && decorate(websiteLink(site, ''), 'item.launch', 'globe');
+          if (launchLink) bindFieldCopy(launchLink, row, 'url');
+          const copyUser = item.username && go('item.copyUser', () => void copyField(row, 'username'), '', 'users');
+          const copySecretBtn = item.siteKey?.id
+            ? go('passkey.copyId', () => void copySecret(worker, Promise.resolve(item.siteKey.id), 'item.copied'), '', 'browse-passkey')
+            : (item.password && go('account.copy', () => void copyField(row, 'password'), '', 'key'));
+          const copyNoteBtn = item.notes && go('item.copyNote', () => void copyField(row, 'notes'), '', 'note');
+          group(launchLink, copyUser, copySecretBtn, copyNoteBtn);
+        } else if (item.type === 'card') {
+          group(
+            item.cardholder && go('card.copyHolder', () => void copyField(row, 'cardholder'), '', 'users'),
+            item.cardNumber && go('card.copyNumber', () => void copyField(row, 'cardNumber'), '', 'card'),
+            item.expiry && go('card.copyExpiry', () => void copyField(row, 'expiry'), '', 'card'),
+            item.cardCode && go('card.copyCode', () => void copyField(row, 'cardCode'), '', 'shield'),
+            item.cardPin && go('card.copyPin', () => void copyField(row, 'cardPin'), '', 'lock'),
+            item.cardPostal && go('card.copyPostal', () => void copyField(row, 'cardPostal'), '', 'globe'),
+          );
+        } else if (item.type !== 'folder') {
+          group(
+            item.notes && go('item.copyNote', () => void copyField(row, 'notes'), '', 'note'),
+            item.email && go('item.copyUser', () => void copyField(row, 'email'), '', 'users'),
+          );
+        }
+
+        // Group 2: Organization (Move, Remove from Folder, Favorite)
+        if (item.type !== 'folder') {
+          const move = button(t('item.move'), () => {
+            const select = node('select');
+            select.setAttribute('aria-label', t('item.move'));
+            select.append(new Option(t('item.noFolder'), ''), ...rows.filter(r => r.info?.type === 'folder' && !r.info.trashed)
+              .map(r => new Option(r.info.title, r.id)));
+            select.value = item.folderId;
+            move.replaceWith(select, go('item.move', () => void action(null, () => changeItem(row, { folderId: select.value }))));
+            select.focus();
+          });
+          decorate(move, 'item.move', 'browse-folder');
+          group(
+            move,
+            item.folderId && go('item.unfile', () => void action(null, () => changeItem(row, { folderId: '' })), '', 'browse-folder'),
+            go(item.favorite ? 'item.favoriteRemove' : 'item.favoriteAdd',
+              () => void action(null, () => changeItem(row, { favorite: !item.favorite })), '', 'key'),
+          );
+        }
+
+        // Group 3: Edit
+        group(edit);
+
+        // Group 4: Active Sharing (Share, Manage Access)
+        if (item.type !== 'folder') {
+          group(
+            go('item.share', () => void openShareDialog(row), '', 'browse-shared'),
+            go('item.shareAccess', () => void openManageShareDialog(row), '', 'shield'),
+          );
+        }
+
+        // Group 5: Attachments & Password History
+        if (item.type !== 'folder') {
+          group(
+            go('item.attach', () => void openAttachmentsDialog(row), '', 'note'),
+            item.type === 'password' && go('history.view', () => void openPasswordHistoryScreen(row), '', 'lock'),
+          );
+        }
+
+        // Group 6: Trash
+        group(go('item.moveTrash', () => confirmRemove(row), 'destructive', 'trash'));
       }
-      if (item.type !== 'folder') {
-        group(go(item.favorite ? 'item.favoriteRemove' : 'item.favoriteAdd',
-          () => void action(null, () => changeItem(row, { favorite: !item.favorite })), '', 'key'));
-      }
-      if (item.type !== 'folder') {
-        const move = button(t('item.move'), () => {
-          const select = node('select');
-          select.setAttribute('aria-label', t('item.move'));
-          select.append(new Option(t('item.noFolder'), ''), ...rows.filter(r => r.info?.type === 'folder' && !r.info.trashed)
-            .map(r => new Option(r.info.title, r.id)));
-          select.value = item.folderId;
-          move.replaceWith(select, go('item.move', () => void action(null, () => changeItem(row, { folderId: select.value }))));
-          select.focus();
-        });
-        decorate(move, 'item.move', 'grid');
-        group(move, item.folderId && go('item.unfile', () => void action(null, () => changeItem(row, { folderId: '' }))));
-      }
-      group(edit);
-      if (item.type !== 'folder') {
-        const upcoming = (key, icon) => {
-          const control = decorate(button('', () => {}), key, icon);
-          control.disabled = true;
-          control.append(node('small', t('workspace.soon'), 'sheet-soon'));
-          return control;
-        };
-        group(upcoming('item.share', 'users'), upcoming('item.shareAccess', 'shield'));
-        group(upcoming('item.attach', 'note'));
-      }
-      group(go('item.moveTrash', () => confirmRemove(row), 'destructive', 'trash'));
     } else {
-      for (const [field, label] of Object.entries({ username: 'field.username', password: 'field.password',
-        url: 'field.website', totp: 'item.code', cardholder: 'card.holder', cardNumber: 'card.number',
-        expiry: 'card.expiry', cardCode: 'card.code', cardPin: 'card.pin', cardPostal: 'card.postal', ...contactFields, ...documentFields, notes: 'field.notes' })) {
-        if (!item[field] || field === 'totp' && !authenticatorEnabled()) continue;
-        const section = node('section', '', 'item-field');
-        const sensitive = ['password', 'cardNumber', 'cardCode', 'cardPin', 'documentNumber'].includes(field);
-        const value = node('p', sensitive ? '••••••••' : field === 'totp' ? '' : item[field]);
-        value.dir = 'auto';
-        section.append(node('small', t(label)), value);
-        if (field === 'totp') {
-          hideItemCode = renderTotp(section, value, row,
-            () => session === worker && section.isConnected && dialog.open && !document.hidden);
-        } else {
-          bindFieldCopy(section, row, field);
+      if (item.type === 'sharedItem') {
+        const src = item.payload ?? {};
+        const sharedFieldsMap = {
+          username: 'field.username', password: 'field.password', url: 'field.website',
+          totp: 'item.code', cardholder: 'card.holder', cardNumber: 'card.number',
+          expiry: 'card.expiry', cardCode: 'card.code', cardPin: 'card.pin',
+          cardPostal: 'card.postal', ...contactFields, ...documentFields, notes: 'field.notes',
+        };
+        for (const [field, label] of Object.entries(sharedFieldsMap)) {
+          if (!src[field]) continue;
+          const section = node('section', '', 'item-field');
+          const sensitive = ['password', 'cardNumber', 'cardCode', 'cardPin', 'documentNumber', 'totp'].includes(field);
+          const mask = field === 'cardNumber' && src.cardLastFour ? '•••• ' + src.cardLastFour : '••••••••';
+          const value = node('p', sensitive ? mask : String(src[field]));
+          value.dir = 'auto';
+          section.append(node('small', t(label)), value);
+          if (sensitive) {
+            let shown = false;
+            const rev = button(t('action.show'), async () => {
+              if (shown) {
+                value.textContent = mask;
+                shown = false;
+                rev.textContent = t('action.show');
+                return;
+              }
+              const secret = await worker.call('sharedField', row.id, row.envelope, field);
+              if (session !== worker || !value.isConnected || !dialog.open) return;
+              value.textContent = secret || '';
+              shown = true;
+              rev.textContent = t('action.hide');
+            }, 'plain');
+            const tools = node('div', '', 'field-actions');
+            tools.append(rev);
+            section.append(tools);
+          }
+          bindCopy(section, () => void copySecret(worker, worker.call('sharedField', row.id, row.envelope, field), 'item.copied'));
+          group(section);
         }
-        const tools = node('div', '', 'field-actions');
-        if (sensitive) {
-          const reveal = fieldReveal(value, row, field, '••••••••', () => value.isConnected && dialog.open);
-          reveal.textContent = t('action.show');
-          tools.append(reveal);
+        if (Array.isArray(src.customFields) && src.customFields.length) {
+          src.customFields.forEach((cf, idx) => {
+            const section = node('section', '', 'item-field');
+            const val = node('p', cf.secret ? '••••••••' : cf.value);
+            val.dir = 'auto';
+            section.append(node('small', cf.label), val);
+            if (cf.secret) {
+              let shown = false;
+              const rev = button(t('action.show'), async () => {
+                if (shown) { val.textContent = '••••••••'; shown = false; rev.textContent = t('action.show'); return; }
+                const secret = await worker.call('sharedField', row.id, row.envelope, 'customFields', idx);
+                if (session === worker && val.isConnected && dialog.open) {
+                  val.textContent = secret || '';
+                  shown = true;
+                  rev.textContent = t('action.hide');
+                }
+              }, 'plain');
+              const tools = node('div', '', 'field-actions');
+              tools.append(rev);
+              section.append(tools);
+            }
+            bindCopy(section, () => void copySecret(worker, worker.call('sharedField', row.id, row.envelope, 'customFields', idx), 'item.copied'));
+            group(section);
+          });
         }
-        if (tools.childElementCount) section.append(tools);
-        group(section);
+        if (item.direction === 'incoming' && item.status === 'active') {
+          group(go('shared.saveToVault', () => void saveIncomingShareToVault(row)));
+        }
+      } else {
+        for (const [field, label] of Object.entries({ username: 'field.username', password: 'field.password',
+          url: 'field.website', totp: 'item.code', cardholder: 'card.holder', cardNumber: 'card.number',
+          expiry: 'card.expiry', cardCode: 'card.code', cardPin: 'card.pin', cardPostal: 'card.postal', ...contactFields, ...documentFields, notes: 'field.notes' })) {
+          if (!item[field] || field === 'totp' && !authenticatorEnabled()) continue;
+          const section = node('section', '', 'item-field');
+          const sensitive = ['password', 'cardNumber', 'cardCode', 'cardPin', 'documentNumber'].includes(field);
+          const value = node('p', sensitive ? '••••••••' : field === 'totp' ? '' : item[field]);
+          value.dir = 'auto';
+          section.append(node('small', t(label)), value);
+          if (field === 'totp') {
+            hideItemCode = renderTotp(section, value, row,
+              () => session === worker && section.isConnected && dialog.open && !document.hidden);
+          } else {
+            bindFieldCopy(section, row, field);
+          }
+          const tools = node('div', '', 'field-actions');
+          if (sensitive) {
+            const reveal = fieldReveal(value, row, field, '••••••••', () => value.isConnected && dialog.open);
+            reveal.textContent = t('action.show');
+            tools.append(reveal);
+          }
+          if (tools.childElementCount) section.append(tools);
+          group(section);
+        }
+        if (item.customFields?.length) {
+          item.customFields.forEach((cf, idx) => {
+            const section = node('section', '', 'item-field');
+            const val = node('p', cf.secret ? '••••••••' : cf.value);
+            val.dir = 'auto';
+            section.append(node('small', cf.label), val);
+            if (cf.secret) {
+              let shown = false;
+              const rev = button(t('action.show'), async () => {
+                if (shown) { val.textContent = '••••••••'; shown = false; rev.textContent = t('action.show'); return; }
+                const secret = await worker.call('customFieldValue', row.id, row.envelope, idx);
+                if (session === worker && val.isConnected) {
+                  val.textContent = secret || '';
+                  shown = true;
+                  rev.textContent = t('action.hide');
+                }
+              }, 'plain');
+              section.append(rev);
+            }
+            group(section);
+          });
+        }
+        if (item.attachments?.length) {
+          for (const att of item.attachments) {
+            const section = node('section', '', 'item-field');
+            section.append(
+              node('small', t('editor.attachments')),
+              node('p', `${att.name} (${Math.max(1, Math.round(att.size / 1024))} KB)`),
+              button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain'),
+            );
+            group(section);
+          }
+        }
+        group(edit);
       }
-      group(edit);
     }
     dialog.classList.toggle('action-sheet', menu);
     dialog.showModal();
@@ -2015,9 +2462,11 @@ async function refresh() {
         const data = previous ?? change.account ?? { type: 'password', title: change.host || change.pkg,
           username: change.username, password: change.password, url: change.browser && change.host ? 'https://' + change.host : '' };
         if (change.recordId && previous && typeof change.password === 'string') {
+          const editorEmail = user?.email || '';
           data.username = change.username || previous.username;
           data.passwordChangedAt = previous.password === change.password ? previous.passwordChangedAt : Date.now();
-          data.passwordHistory = appendPasswordHistory(previous.password, previous.passwordHistory, change.password, previous.passwordChangedAt || previous.modifiedAt || Date.now());
+          data.lastUpdatedByEmail = previous.password === change.password ? (previous.lastUpdatedByEmail || '') : editorEmail;
+          data.passwordHistory = appendPasswordHistory(previous.password, previous.passwordHistory, change.password, previous.passwordChangedAt || previous.modifiedAt || Date.now(), editorEmail);
           if (previous.password !== change.password) breachedAccounts.delete(id);
           data.password = change.password;
         }
@@ -2333,6 +2782,68 @@ function addWebsiteInput(value = '', focus = false) {
 }
 addWebsite.onclick = () => addWebsiteInput('', true);
 
+function renderEditorCustomFields(fields = []) {
+  const container = el('editor-custom-fields');
+  container.replaceChildren();
+  for (const field of fields.slice(0, MAX_CUSTOM_FIELDS)) {
+    addEditorCustomFieldRow(field.label ?? '', field.value ?? '', Boolean(field.secret));
+  }
+}
+
+function addEditorCustomFieldRow(label = '', value = '', secret = false) {
+  const container = el('editor-custom-fields');
+  if (container.childElementCount >= MAX_CUSTOM_FIELDS) return;
+  const row = node('div', '', 'editor-custom-row');
+  const labelInput = document.createElement('input');
+  labelInput.type = 'text';
+  labelInput.name = 'customLabel';
+  labelInput.maxLength = 80;
+  labelInput.placeholder = t('editor.customLabel');
+  labelInput.value = label;
+  labelInput.dir = 'auto';
+  const valueInput = document.createElement('input');
+  valueInput.type = secret ? 'password' : 'text';
+  valueInput.name = 'customValue';
+  valueInput.maxLength = 512;
+  valueInput.placeholder = t('editor.customValue');
+  valueInput.value = value;
+  valueInput.dir = 'auto';
+  valueInput.autocomplete = 'off';
+  const controls = node('div', '', 'editor-custom-controls');
+  const secretLabel = node('label', '', 'check-setting');
+  const secretCheck = document.createElement('input');
+  secretCheck.type = 'checkbox';
+  secretCheck.name = 'customSecret';
+  secretCheck.checked = secret;
+  secretCheck.onchange = () => { valueInput.type = secretCheck.checked ? 'password' : 'text'; };
+  secretLabel.append(secretCheck, node('span', t('editor.customSecret')));
+  const removeBtn = button('×', () => { row.remove(); }, 'plain');
+  removeBtn.setAttribute('aria-label', t('editor.customRemove'));
+  controls.append(secretLabel, removeBtn);
+  row.append(labelInput, valueInput, controls);
+  container.append(row);
+}
+
+function renderEditorAttachmentsList(attachments = []) {
+  const list = el('editor-attachments-list');
+  const nodes = attachments.map(att => {
+    const rowEl = node('div', '', 'tool-row');
+    rowEl.append(node('span', `${att.name} (${Math.max(1, Math.round(att.size / 1024))} KB)`));
+    return rowEl;
+  });
+  for (const file of pendingEditorFiles) {
+    const rowEl = node('div', '', 'tool-row');
+    rowEl.append(node('span', `${sanitizeAttachmentName(file.name)} (${Math.max(1, Math.round(file.size / 1024))} KB)`));
+    const rm = button('×', () => {
+      pendingEditorFiles = pendingEditorFiles.filter(f => f !== file);
+      renderEditorAttachmentsList(draftItem?.attachments ?? []);
+    }, 'plain');
+    rowEl.append(rm);
+    nodes.push(rowEl);
+  }
+  list.replaceChildren(...nodes);
+}
+
 async function openEditor(row, requestedType, documentKind = 'other') {
   hideRecordCode?.();
   const worker = session;
@@ -2343,6 +2854,7 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     el('android-package-field').hidden = !android;
     draft = row;
     draftItem = account;
+    pendingEditorFiles = [];
     editor.reset();
     editorApps = [...linkedApps(account)];
     autoWebsite = '';
@@ -2351,18 +2863,25 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     websiteInputs.replaceChildren();
     addWebsite.disabled = false;
     for (const website of account?.websites ?? []) addWebsiteInput(website);
-    editor.elements.type.value = account?.type ?? requestedType ?? (tab === 'browse' && collection !== 'trash' && !folder ? collection : 'password');
+    editor.elements.type.value = account?.type ?? requestedType ?? (tab === 'browse' && !['trash', 'shared', 'passkey'].includes(collection) && !folder ? collection : 'password');
     const folders = rows.filter(item => item.info?.type === 'folder' && !item.info?.trashed);
     editor.elements.folderId.replaceChildren(new Option(t('item.noFolder'), ''),
       ...folders.map(item => new Option(item.info.title, item.id)));
     editor.elements.folderId.value = account?.folderId ?? folder;
     editor.elements.favorite.checked = Boolean(account?.favorite);
     editor.elements.documentKind.value = account?.documentKind ?? documentKind;
+    if (editor.elements.reminderDaysBefore) {
+      editor.elements.reminderDaysBefore.value = String(normalizeReminderDays(account?.reminderDaysBefore));
+    }
+    const cardStatus = el('editor-card-check-status');
+    if (cardStatus) { cardStatus.textContent = ''; cardStatus.hidden = true; }
     setEditorPasswordVisibility(false);
     editor.querySelector('.form-message').textContent = '';
     if (account) {
       for (const key of ['title', 'notes', ...(editorFields[account.type] ?? [])]) editor.elements[key].value = account[key] ?? '';
     }
+    renderEditorCustomFields(account?.customFields ?? []);
+    renderEditorAttachmentsList(account?.attachments ?? []);
     el('editor-totp-section').hidden = !authenticatorEnabled() || !editor.elements.totp.value;
     renderEditorFields();
     refreshEditorIcon();
@@ -2402,6 +2921,19 @@ editor.onsubmit = event => {
     const account = Object.fromEntries(['title', 'notes', ...fields].map(key => [key, data.get(key) ?? '']));
     Object.assign(account, { type, favorite: type === 'folder' ? false : Boolean(editor.elements.favorite.checked),
       folderId: type === 'folder' ? '' : editor.elements.folderId.value, modifiedAt: Date.now() });
+    if (type === 'document') {
+      account.reminderDaysBefore = normalizeReminderDays(editor.elements.reminderDaysBefore?.value);
+    }
+    if (type !== 'folder') {
+      const customRows = [...el('editor-custom-fields').querySelectorAll('.editor-custom-row')];
+      account.customFields = customRows.map(r => ({
+        label: r.querySelector('[name=customLabel]')?.value.trim() ?? '',
+        value: r.querySelector('[name=customValue]')?.value ?? '',
+        secret: Boolean(r.querySelector('[name=customSecret]')?.checked),
+      })).filter(f => f.label || f.value).slice(0, MAX_CUSTOM_FIELDS);
+      account.attachments = previous?.attachments ?? [];
+      account.sharedWith = previous?.sharedWith ?? [];
+    }
     if (type === 'password') {
       if (!authenticatorEnabled()) account.totp = previous?.totp ?? '';
       else {
@@ -2421,20 +2953,32 @@ editor.onsubmit = event => {
       account.websites = [...new Set(websites.map(value => safeWebsite(value).href))]
         .filter(value => value !== safeWebsite(account.url)?.href);
       const passwordChanged = Boolean(previous && previous.password !== account.password);
+      const editorEmail = user?.email || '';
       account.passwordChangedAt = !previous
         ? (account.password ? Date.now() : 0)
         : passwordChanged ? Date.now() : previous.passwordChangedAt;
+      account.lastUpdatedByEmail = passwordChanged ? editorEmail : (previous?.lastUpdatedByEmail || editorEmail);
       account.passwordHistory = previous
-        ? appendPasswordHistory(previous.password, previous.passwordHistory, account.password, previous.passwordChangedAt || previous.modifiedAt || Date.now())
+        ? appendPasswordHistory(previous.password, previous.passwordHistory, account.password, previous.passwordChangedAt || previous.modifiedAt || Date.now(), editorEmail)
         : [];
       if (passwordChanged) breachedAccounts.delete(id);
     }
     account.title = account.title.trim();
     if (!account.title) throw new VaultUiError('error.nameRequired');
     account.categories = previous?.categories ?? [];
-    const envelope = await worker.call('seal', id, (original?.envelope.revision ?? 0) + 1, account);
+    let currentAccount = account;
+    let currentEnvelope = await worker.call('seal', id, (original?.envelope.revision ?? 0) + 1, currentAccount);
     if (session !== worker) return;
-    await store.commit(item.id, id, original?.envelope, envelope);
+    await store.commit(item.id, id, original?.envelope, currentEnvelope);
+    if (session !== worker) return;
+    const filesToAttach = [...pendingEditorFiles];
+    pendingEditorFiles = [];
+    for (const file of filesToAttach) {
+      if (session !== worker) break;
+      const result = await attachFileToVaultRecord(worker, item, { id, envelope: currentEnvelope }, currentAccount, file);
+      currentAccount = result.account;
+      currentEnvelope = result.envelope;
+    }
     if (session !== worker) return;
     el('editor').close();
     message('account.saved');
@@ -2467,6 +3011,11 @@ el('remove-form').onsubmit = event => {
       const targets = rows.filter(row => row.info?.trashed && !row.conflict);
       for (const row of targets) {
         if (session !== worker) return;
+        for (const chunkRow of rows.filter(c => c.info?.type === 'attachmentChunk' && c.info.parentId === row.id)) {
+          const chunkDel = await worker.call('remove', chunkRow.id, chunkRow.envelope.revision + 1);
+          if (session !== worker) return;
+          await store.commit(item.id, chunkRow.id, chunkRow.envelope, chunkDel);
+        }
         const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
         if (session !== worker) return;
         await store.commit(item.id, row.id, row.envelope, envelope);
@@ -2486,6 +3035,11 @@ el('remove-form').onsubmit = event => {
         message('account.deleted');
       }
       return;
+    }
+    for (const chunkRow of rows.filter(c => c.info?.type === 'attachmentChunk' && c.info.parentId === row.id)) {
+      const chunkDel = await worker.call('remove', chunkRow.id, chunkRow.envelope.revision + 1);
+      if (session !== worker) return;
+      await store.commit(item.id, chunkRow.id, chunkRow.envelope, chunkDel);
     }
     const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
     if (session !== worker) return;
@@ -3509,6 +4063,12 @@ if (clearClipboardBtn) {
 }
 function setTab(next, kind = '', folderId = '') {
   if (!session) return;
+  historyViewRow = undefined;
+  historyRevealAll = false;
+  historyViewRequest++;
+  el('history-account-header').replaceChildren();
+  el('history-list').replaceChildren();
+  el('history-empty').hidden = true;
   clearRecordView();
   tab = next;
   collection = next === 'browse' ? kind : 'password';
@@ -3538,25 +4098,26 @@ function renderWorkspace() {
   const section = browsing && browseSections.find(([kind]) => kind && kind === collection);
   el('workspace-heading').textContent = section ? t(section[1]) : t(`tab.${tab}`);
   el('browse-back').hidden = !section;
-  el('add').hidden = !items || ['trash', 'passkey'].includes(collection);
-  el('note-view').hidden = !recordViewRow;
-  el('workspace-title-bar').hidden = Boolean(recordViewRow) || tab === 'profile';
+  el('add').hidden = !items || ['trash', 'passkey', 'shared'].includes(collection);
+  el('password-history-view').hidden = !historyViewRow;
+  el('note-view').hidden = !recordViewRow || Boolean(historyViewRow);
+  el('workspace-title-bar').hidden = Boolean(recordViewRow) || Boolean(historyViewRow) || tab === 'profile';
   el('vault-header-bar').hidden = tab === 'profile' || tab === 'home' || (browsing && collection === 'folder' && !folder);
-  el('workspace-records').hidden = !items || Boolean(recordViewRow);
-  el('nav').hidden = !items;
+  el('workspace-records').hidden = !items || Boolean(recordViewRow) || Boolean(historyViewRow);
+  el('nav').hidden = !items || Boolean(historyViewRow);
   el('browse-panel').hidden = !browsing || Boolean(collection);
   el('tools-panel').hidden = tab !== 'tools';
   el('profile-panel').hidden = tab !== 'profile';
   el('active-account').textContent = user?.email || profile?.name || t('profile.local');
   el('switch-account').hidden = !connection;
   if (tab === 'browse') renderWorkspaceCards(el('browse-panel'), browseSections.map(([kind, label, icon, tone]) =>
-    [label, icon, kind ? () => openCollection(kind) : null, undefined, tone]));
+    [label, icon, () => openCollection(kind), undefined, tone]));
   if (tab === 'tools') renderWorkspaceCards(el('tools-panel'), [
-    ['tool.generator', 'key', () => el('tool-generator').showModal()],
-    ['tool.health', 'shield', () => void inspectPasswords()],
-    ['tool.breach', 'shield', () => void openBreachScanner()],
-    ['tool.masking', 'users'],
-    ['tool.emergency', 'lock'],
+    ['tool.masking', 'tool-email-mask', () => openEmailMasking(), undefined, undefined, 'tool'],
+    ['tool.breach', 'tool-breach-target', () => void openBreachScanner(), undefined, undefined, 'tool'],
+    ['tool.health', 'tool-health-heart', () => void inspectPasswords(), undefined, undefined, 'tool'],
+    ['tool.generator', 'tool-generator', () => el('tool-generator').showModal(), undefined, undefined, 'tool'],
+    ['tool.emergency', 'tool-emergency-lifebuoy', () => openEmergencyAccess(), undefined, undefined, 'tool'],
   ]);
   renderBackupReminder();
 }
@@ -3867,26 +4428,63 @@ async function applyScreenshotPreference(allowed = preference('screenshots', 'fa
   else if (android) await devicePlugin.setCaptureAllowed({ allowed });
 }
 
+let lastHealthFindings = [];
+function renderHealthFindings() {
+  const results = el('health-results');
+  const filtersEl = el('health-filters');
+  const filtered = lastHealthFindings.filter(item => healthFilter === 'all' || Boolean(item[healthFilter]));
+  const weakCount = lastHealthFindings.filter(x => x.weak).length;
+  const reusedCount = lastHealthFindings.filter(x => x.reused).length;
+  const oldCount = lastHealthFindings.filter(x => x.old).length;
+  const chipSpecs = [
+    ['all', 'health.filterAll', lastHealthFindings.length],
+    ['weak', 'health.weak', weakCount],
+    ['reused', 'health.reused', reusedCount],
+    ['old', 'health.old', oldCount],
+  ];
+  filtersEl.hidden = lastHealthFindings.length === 0;
+  filtersEl.replaceChildren(...chipSpecs.map(([key, labelKey, count]) => {
+    const b = button(`${t(labelKey)} (${number(count)})`, () => {
+      healthFilter = key;
+      renderHealthFindings();
+    }, 'plain');
+    b.setAttribute('aria-pressed', String(healthFilter === key));
+    return b;
+  }));
+  const list = node('ul', '', 'health-list');
+  for (const result of filtered) {
+    const item = node('li');
+    const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result[key]).map(key => t(`health.${key}`));
+    const openBtn = button('', () => {
+      const target = rows.find(r => r.id === result.id && !r.info?.trashed);
+      el('password-health').close();
+      if (target) void openRecordView(target);
+    }, 'breach-item-btn');
+    const copyCol = node('span', '', 'tool-row-info');
+    copyCol.append(node('bdi', result.title), node('small', badges.join(' · '), 'muted'));
+    openBtn.append(copyCol);
+    item.append(openBtn);
+    list.append(item);
+  }
+  results.replaceChildren(filtered.length ? list : node('p', t('health.clear')));
+}
+
 async function inspectPasswords() {
   const worker = session;
   if (!worker) return;
   const dialog = el('password-health');
   const results = el('health-results');
+  healthFilter = 'all';
+  lastHealthFindings = [];
+  el('health-filters').hidden = true;
   results.textContent = t('health.checking');
   dialog.showModal();
   try {
     const findings = await worker.call('health', rows.filter(row => row.info && !row.unreadable)
       .map(({ id, envelope }) => ({ id, envelope })), Date.now());
     if (session !== worker || !dialog.open) return;
-    const list = node('ul', '', 'health-list');
-    for (const result of findings) {
-      const item = node('li');
-      const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result[key]).map(key => t(`health.${key}`));
-      const name = node('bdi', result.title);
-      item.append(name, node('span', badges.join(' · '), 'muted'));
-      list.append(item);
-    }
-    results.replaceChildren(findings.length ? list : node('p', t('health.clear')));
+    lastHealthFindings = findings;
+    renderHealthFindings();
   } catch (error) {
     if (session === worker && dialog.open) results.textContent = t(errorKey(error));
   }
@@ -3903,6 +4501,8 @@ if (android) window.addEventListener('hirz-android-back', () => {
   if (dialog) {
     if (dialog.requestClose) dialog.requestClose();
     else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+  } else if (historyViewRow) {
+    closePasswordHistoryScreen();
   } else if (recordViewRow) {
     el('note-back').click();
   } else if (!el('browse-back').hidden) {
@@ -3973,6 +4573,9 @@ el('reveal-card').onclick = () => setCardVisibility(editor.elements.cardNumber.t
 el('editor').addEventListener('close', () => {
   editor.reset();
   websiteInputs.replaceChildren();
+  el('editor-custom-fields').replaceChildren();
+  el('editor-attachments-list').replaceChildren();
+  pendingEditorFiles = [];
   draft = undefined;
   draftItem = undefined;
 });
@@ -4052,8 +4655,23 @@ generatorForm.onsubmit = event => {
   }, event.submitter);
 };
 bindInputCopy(generatorForm.elements.result);
+el('generator-copy-btn').onclick = () => {
+  const val = generatorForm.elements.result.value;
+  if (session && val) void copySecret(session, Promise.resolve(val), 'clipboard.copied');
+};
+el('generator-save-btn').onclick = () => {
+  const val = generatorForm.elements.result.value;
+  el('tool-generator').close();
+  void openEditor(undefined, 'password').then(() => {
+    if (el('editor').open && val) editor.elements.password.value = val;
+  });
+};
 el('tool-generator').addEventListener('close', () => generatorForm.reset());
-el('password-health').addEventListener('close', () => el('health-results').replaceChildren());
+el('password-health').addEventListener('close', () => {
+  lastHealthFindings = [];
+  el('health-filters').hidden = true;
+  el('health-results').replaceChildren();
+});
 
 el('settings-delete-account').onclick = () => {
   if (!user || !session) return;
@@ -4384,11 +5002,13 @@ el('import-passwords-form').onsubmit = event => {
                 websites: incoming.websites?.length ? incoming.websites : (existing.websites ?? []),
                 totp: totp || existing.totp || '',
                 passwordChangedAt: passwordChanged ? now : existing.passwordChangedAt,
+                lastUpdatedByEmail: passwordChanged ? (user?.email || '') : (existing.lastUpdatedByEmail || user?.email || ''),
                 passwordHistory: appendPasswordHistory(
                   existing.password,
                   existing.passwordHistory,
                   incoming.password,
                   existing.passwordChangedAt || existing.modifiedAt || now,
+                  user?.email || '',
                 ),
               } : {}),
               ...(existing.type === 'card' ? {
@@ -4617,4 +5237,844 @@ el('verify-backup-form').onsubmit = event => {
       if (password.byteLength) password.fill(0);
     }
   });
+};
+
+// --- Documents & Shared Items Workspace Controls ---
+el('documents-empty-add').onclick = () => el('choose-document').showModal();
+el('shared-import-btn').onclick = () => openShareImportDialog();
+el('shared-empty-import').onclick = () => openShareImportDialog();
+for (const btn of el('shared-filters').querySelectorAll('[data-shared-filter]')) {
+  btn.onclick = () => {
+    sharedFilter = btn.dataset.sharedFilter;
+    renderRows();
+  };
+}
+
+// --- Editor Extra Capabilities ---
+el('editor-add-field').onclick = () => addEditorCustomFieldRow('', '', false);
+
+el('editor-attach-file').onclick = () => {
+  if (!session) return;
+  if (draft) {
+    void openAttachmentsDialog(draft);
+    return;
+  }
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.onchange = () => {
+    const file = picker.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_ATTACHMENT_BYTES) { message('attach.tooLarge'); return; }
+    if (pendingEditorFiles.length >= MAX_ATTACHMENTS_PER_ITEM) { message('attach.tooMany'); return; }
+    const total = pendingEditorFiles.reduce((sum, f) => sum + f.size, 0) + file.size;
+    if (total > MAX_ITEM_ATTACHMENTS_BYTES) { message('attach.totalTooLarge'); return; }
+    pendingEditorFiles.push(file);
+    renderEditorAttachmentsList(draftItem?.attachments ?? []);
+  };
+  picker.click();
+};
+
+el('editor-scan-note').onclick = () => el('editor-scan-file').click();
+el('editor-scan-file').onchange = async event => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    let extracted = '';
+    if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) {
+      extracted = (await file.text()).slice(0, 4096);
+    } else if (file.type.startsWith('image/')) {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const { default: jsQR } = await import('jsqr');
+      const code = jsQR(imageData.data, imageData.width, imageData.height);
+      extracted = code?.data?.slice(0, 4096) ?? '';
+    }
+    if (!extracted) { message('editor.scanEmpty'); return; }
+    const existing = editor.elements.notes.value;
+    editor.elements.notes.value = existing ? `${existing}\n${extracted}` : extracted;
+    message('editor.scanSuccess');
+  } catch {
+    message('editor.scanEmpty');
+  }
+};
+
+function detectCardNetwork(digits) {
+  if (/^4/.test(digits)) return 'Visa';
+  if (/^(5[1-5]|2[2-7])/.test(digits)) return 'Mastercard';
+  if (/^3[47]/.test(digits)) return 'American Express';
+  if (/^6(?:011|5)/.test(digits)) return 'Discover';
+  return 'Card';
+}
+
+function passesLuhn(digits) {
+  if (!/^\d{12,19}$/.test(digits)) return false;
+  let sum = 0;
+  let alternate = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = Number(digits[i]);
+    if (alternate) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alternate = !alternate;
+  }
+  return sum % 10 === 0;
+}
+
+el('editor-validate-card').onclick = () => {
+  const digits = editor.elements.cardNumber.value.replace(/\D/g, '');
+  const status = el('editor-card-check-status');
+  status.hidden = false;
+  if (passesLuhn(digits)) {
+    status.textContent = t('editor.cardValid', { network: detectCardNetwork(digits) });
+  } else {
+    status.textContent = t('editor.cardInvalid');
+  }
+};
+
+el('editor-generate-mask').onclick = () => {
+  const nameInput = editor.elements.fullName;
+  const emailInput = editor.elements.email;
+  const alias = generateMaskedEmail({ prefix: nameInput.value || 'contact', domain: DEFAULT_MASK_DOMAINS[0] });
+  emailInput.value = alias;
+  if (!nameInput.value.trim()) nameInput.value = alias.split('@')[0].replace(/\./g, ' ');
+  message('editor.identityGenerated');
+};
+
+// --- Multi-Factor Authentication Overview ---
+el('open-mfa-settings').onclick = () => {
+  if (!session) return;
+  const passkeyActive = isVaultPasskeyUsable(profile?.passkey);
+  const totpLock = requireTotpVerification();
+  const authActive = authenticatorEnabled();
+  const recoveryActive = Boolean(profile?.recovery);
+  const summaryRows = [
+    [
+      t('mfa.passkeyStatus'),
+      t(passkeyActive ? 'mfa.enabled' : 'mfa.disabled'),
+      button(t(passkeyActive ? 'action.close' : 'passkey.enable'), () => {
+        el('mfa-dialog').close();
+        if (!passkeyActive && supportsPasskeys()) el('biometric-switch').click();
+      }, 'plain'),
+    ],
+    [
+      t('mfa.totpLock'),
+      t(totpLock ? 'mfa.enabled' : 'mfa.disabled'),
+      button(t(totpLock ? 'action.hide' : 'action.show'), () => {
+        el('totp-verification').checked = !totpLock;
+        el('totp-verification').dispatchEvent(new Event('change'));
+        el('mfa-dialog').close();
+        el('open-mfa-settings').click();
+      }, 'plain'),
+    ],
+    [
+      t('mfa.authenticator'),
+      t(authActive ? 'mfa.enabled' : 'mfa.disabled'),
+      button(t(authActive ? 'action.hide' : 'action.show'), () => {
+        el('authenticator-switch').checked = !authActive;
+        el('authenticator-switch').dispatchEvent(new Event('change'));
+        el('mfa-dialog').close();
+        el('open-mfa-settings').click();
+      }, 'plain'),
+    ],
+    [
+      t('mfa.recovery'),
+      t(recoveryActive ? 'mfa.configured' : 'mfa.disabled'),
+      button(t('recovery.reset'), () => {
+        el('mfa-dialog').close();
+        el('reset-recovery').click();
+      }, 'plain'),
+    ],
+  ];
+  el('mfa-summary-list').replaceChildren(...summaryRows.map(([label, stateText, actionBtn]) => {
+    const rowEl = node('div', '', 'tool-row');
+    const infoCol = node('div', '', 'tool-row-info');
+    infoCol.append(node('strong', label), node('small', stateText, 'muted'));
+    const actCol = node('div', '', 'tool-row-actions');
+    actCol.append(actionBtn);
+    rowEl.append(infoCol, actCol);
+    return rowEl;
+  }));
+  el('mfa-dialog').showModal();
+};
+
+// --- Zero-Knowledge Item Sharing ---
+async function openShareDialog(row) {
+  if (!session || !row) return;
+  activeShareRow = row;
+  const form = el('share-form');
+  form.reset();
+  form.querySelector('.form-message').textContent = '';
+  el('share-output').hidden = true;
+  el('share-package-text').value = '';
+  el('share-key-text').value = '';
+  el('share-key-box').hidden = true;
+  el('share-dialog').showModal();
+}
+
+el('share-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const worker = session;
+    const item = profile;
+    const row = activeShareRow;
+    if (!worker || !item || !row) return;
+    const source = await worker.call('open', row.id, row.envelope);
+    if (session !== worker || !source || !SHAREABLE_TYPES.has(source.type)) {
+      throw new VaultUiError('error.unsupportedAccount');
+    }
+    const shareId = await worker.call('id');
+    const recipientEmail = form.elements.recipientEmail.value.trim();
+    const permission = form.elements.permission.value === 'edit' ? 'edit' : 'view';
+    const days = Number(form.elements.expiresDays.value || 0);
+    const now = Date.now();
+    const expiresAt = days > 0 ? now + days * 24 * 60 * 60 * 1000 : 0;
+    const passcode = form.elements.passcode.value;
+    const senderEmail = user?.email || profile?.name || '';
+    const result = await createSharePackage(source, {
+      shareId,
+      senderEmail,
+      recipientEmail,
+      permission,
+      expiresAt,
+      createdAt: now,
+      passcode,
+    });
+    if (session !== worker) return;
+
+    const nextSharedWith = [
+      ...(source.sharedWith ?? []),
+      { shareId, recipientEmail, permission, status: 'active', expiresAt, createdAt: now },
+    ];
+    const updatedEnvelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
+      ...source,
+      sharedWith: nextSharedWith,
+      modifiedAt: now,
+    });
+    if (session !== worker) return;
+    await store.commit(item.id, row.id, row.envelope, updatedEnvelope);
+
+    const shareRecordId = await worker.call('id');
+    const shareRecordEnvelope = await worker.call('seal', shareRecordId, 1, {
+      type: 'sharedItem',
+      title: source.title,
+      direction: 'outgoing',
+      sourceRecordId: row.id,
+      sourceType: source.type,
+      shareId,
+      senderEmail,
+      recipientEmail,
+      permission,
+      status: 'active',
+      expiresAt,
+      createdAt: now,
+      modifiedAt: now,
+      payload: { type: source.type, title: source.title, username: source.username || '', url: source.url || '' },
+    });
+    if (session !== worker) return;
+    await store.append(item.id, [{ id: shareRecordId, envelope: shareRecordEnvelope }]);
+
+    el('share-package-text').value = result.packageText;
+    el('share-key-text').value = result.shareKey || '';
+    el('share-key-box').hidden = !result.shareKey;
+    el('share-output').hidden = false;
+    await refresh();
+    void runSync();
+  }, form.querySelector('button[type=submit]'));
+};
+
+el('share-copy-package').onclick = () => {
+  const pkg = el('share-package-text').value;
+  if (session && pkg) void copySecret(session, Promise.resolve(pkg), 'item.copied');
+};
+el('share-copy-key').onclick = () => {
+  const key = el('share-key-text').value;
+  if (session && key) void copySecret(session, Promise.resolve(key), 'item.copied');
+};
+el('share-dialog').addEventListener('close', () => {
+  activeShareRow = undefined;
+  el('share-form').reset();
+  el('share-package-text').value = '';
+  el('share-key-text').value = '';
+  el('share-output').hidden = true;
+});
+
+function openShareImportDialog() {
+  if (!session) return;
+  const form = el('share-import-form');
+  form.reset();
+  form.querySelector('.form-message').textContent = '';
+  el('share-import-dialog').showModal();
+}
+
+el('share-import-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const worker = session;
+    const item = profile;
+    if (!worker || !item) return;
+    const packageText = form.elements.packageText.value;
+    const secret = form.elements.secret.value;
+    let opened;
+    try {
+      opened = await openSharePackage(packageText, secret, Date.now());
+    } catch (error) {
+      throw new VaultUiError(/expired/i.test(error?.message) ? 'shared.expiredError' : 'shared.decryptError');
+    }
+    if (session !== worker) return;
+    const id = await worker.call('id');
+    const now = Date.now();
+    const envelope = await worker.call('seal', id, 1, {
+      type: 'sharedItem',
+      title: opened.payload.title,
+      direction: 'incoming',
+      sourceRecordId: '',
+      sourceType: opened.payload.type,
+      shareId: opened.shareId,
+      senderEmail: opened.senderEmail,
+      recipientEmail: opened.recipientEmail || user?.email || '',
+      permission: opened.permission,
+      status: 'active',
+      expiresAt: opened.expiresAt,
+      createdAt: opened.createdAt || now,
+      modifiedAt: now,
+      payload: opened.payload,
+    });
+    if (session !== worker) return;
+    await store.append(item.id, [{ id, envelope }]);
+    el('share-import-dialog').close();
+    message('account.saved');
+    await refresh();
+    void runSync();
+  }, form.querySelector('button[type=submit]'));
+};
+
+async function saveIncomingShareToVault(row) {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item || !row) return;
+  await action(null, async () => {
+    const shareDoc = await worker.call('open', row.id, row.envelope);
+    if (session !== worker || !shareDoc?.payload?.title) return;
+    const newId = await worker.call('id');
+    const now = Date.now();
+    const envelope = await worker.call('seal', newId, 1, {
+      ...shareDoc.payload,
+      modifiedAt: now,
+      passwordChangedAt: shareDoc.payload.type === 'password' && shareDoc.payload.password ? now : 0,
+    });
+    if (session !== worker) return;
+    await store.append(item.id, [{ id: newId, envelope }]);
+    message('shared.savedToVault');
+    await refresh();
+    void runSync();
+  });
+}
+
+async function revokeShareAccess(sourceRow, shareId) {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item) return;
+  if (sourceRow) {
+    const source = await worker.call('open', sourceRow.id, sourceRow.envelope);
+    if (session !== worker || !source) return;
+    const nextShares = (source.sharedWith ?? []).map(s => s.shareId === shareId ? { ...s, status: 'revoked' } : s);
+    const env = await worker.call('seal', sourceRow.id, sourceRow.envelope.revision + 1, {
+      ...source,
+      sharedWith: nextShares,
+      modifiedAt: Date.now(),
+    });
+    if (session !== worker) return;
+    await store.commit(item.id, sourceRow.id, sourceRow.envelope, env);
+  }
+  const ledgerRow = rows.find(r => r.info?.type === 'sharedItem' && r.info.shareId === shareId && !r.info.trashed);
+  if (ledgerRow) {
+    const ledgerDoc = await worker.call('open', ledgerRow.id, ledgerRow.envelope);
+    if (session === worker && ledgerDoc) {
+      const ledgerEnv = await worker.call('seal', ledgerRow.id, ledgerRow.envelope.revision + 1, {
+        ...ledgerDoc,
+        status: 'revoked',
+        modifiedAt: Date.now(),
+      });
+      if (session === worker) await store.commit(item.id, ledgerRow.id, ledgerRow.envelope, ledgerEnv);
+    }
+  }
+  message('shared.revoked');
+  await refresh();
+  void runSync();
+}
+
+async function revokeSharedItemRow(shareRow) {
+  const sourceRow = shareRow.info?.sourceRecordId
+    ? rows.find(r => r.id === shareRow.info.sourceRecordId && !r.info?.trashed)
+    : undefined;
+  await action(null, () => revokeShareAccess(sourceRow, shareRow.info?.shareId));
+}
+
+async function openManageShareDialog(row) {
+  const worker = session;
+  if (!worker || !row) return;
+  activeManageShareRow = row;
+  await action(null, async () => {
+    const item = await worker.call('detail', row.id, row.envelope);
+    if (session !== worker || !item) return;
+    const listEl = el('manage-share-list');
+    const shares = item.sharedWith ?? [];
+    if (!shares.length) {
+      listEl.replaceChildren(node('p', t('shared.noShares'), 'muted'));
+    } else {
+      listEl.replaceChildren(...shares.map(entry => {
+        const rowEl = node('div', '', 'tool-row');
+        const infoCol = node('div', '', 'tool-row-info');
+        const statusKey = entry.status === 'revoked' ? 'shared.statusRevoked' : 'shared.statusActive';
+        infoCol.append(
+          node('strong', entry.recipientEmail || entry.shareId),
+          node('small', `${t(entry.permission === 'edit' ? 'shared.permissionEdit' : 'shared.permissionView')} · ${t(statusKey)}`, 'muted'),
+        );
+        const actionsCol = node('div', '', 'tool-row-actions');
+        if (entry.status === 'active') {
+          actionsCol.append(button(t('shared.revoke'), async () => {
+            await action(null, async () => {
+              await revokeShareAccess(row, entry.shareId);
+              const refreshed = rows.find(r => r.id === row.id);
+              if (refreshed && el('manage-share-dialog').open) await openManageShareDialog(refreshed);
+            });
+          }, 'danger'));
+        }
+        rowEl.append(infoCol, actionsCol);
+        return rowEl;
+      }));
+    }
+    if (!el('manage-share-dialog').open) el('manage-share-dialog').showModal();
+  });
+}
+
+// --- Encrypted File Attachments ---
+async function attachFileToVaultRecord(worker, item, targetRow, parentRecord, file) {
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new VaultUiError('attach.tooLarge');
+  const existingAtts = parentRecord.attachments ?? [];
+  if (existingAtts.length >= MAX_ATTACHMENTS_PER_ITEM) throw new VaultUiError('attach.tooMany');
+  const totalBytes = existingAtts.reduce((sum, a) => sum + a.size, 0) + file.size;
+  if (totalBytes > MAX_ITEM_ATTACHMENTS_BYTES) throw new VaultUiError('attach.totalTooLarge');
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  try {
+    const attachmentId = await worker.call('id');
+    const { sha256, size, chunks } = await splitAttachmentIntoChunks(bytes, {
+      parentId: targetRow.id,
+      attachmentId,
+      idGenerator: () => worker.call('id'),
+    });
+    const sealedChunks = [];
+    for (const chunk of chunks) {
+      if (session !== worker) throw new VaultUiError('error.locked');
+      const env = await worker.call('seal', chunk.id, 1, chunk.record);
+      sealedChunks.push({ id: chunk.id, envelope: env });
+    }
+    await store.append(item.id, sealedChunks);
+    const meta = {
+      id: attachmentId,
+      name: sanitizeAttachmentName(file.name),
+      mimeType: sanitizeMimeType(file.type),
+      size,
+      sha256,
+      chunkIds: chunks.map(c => c.id),
+      createdAt: Date.now(),
+    };
+    const nextRecord = {
+      ...parentRecord,
+      attachments: [...existingAtts, meta],
+      modifiedAt: Date.now(),
+    };
+    const nextEnvelope = await worker.call('seal', targetRow.id, targetRow.envelope.revision + 1, nextRecord);
+    if (session !== worker) throw new VaultUiError('error.locked');
+    await store.commit(item.id, targetRow.id, targetRow.envelope, nextEnvelope);
+    return { account: nextRecord, envelope: nextEnvelope };
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+async function downloadEncryptedAttachment(row, att) {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item || !att) return;
+  await action(null, async () => {
+    const allRows = await store.list(item.id);
+    const chunkRecords = [];
+    for (const cid of att.chunkIds) {
+      const match = allRows.find(r => r.id === cid);
+      if (!match) throw new VaultUiError('attach.failed');
+      const opened = await worker.call('openAttachmentChunk', cid, match.envelope);
+      if (session !== worker || !opened || opened.parentId !== row.id || opened.attachmentId !== att.id) {
+        throw new VaultUiError('attach.failed');
+      }
+      chunkRecords.push(opened);
+    }
+    const bytes = await reassembleAttachmentChunks(chunkRecords, att.sha256, att.size);
+    try {
+      const blob = new Blob([bytes], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = sanitizeAttachmentName(att.name);
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally {
+      bytes.fill(0);
+    }
+  });
+}
+
+async function removeAttachmentFromRecord(row, att) {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item) return;
+  await action(null, async () => {
+    const full = await worker.call('open', row.id, row.envelope);
+    if (session !== worker || !full) return;
+    for (const cid of att.chunkIds) {
+      const chunkRow = rows.find(r => r.id === cid);
+      if (chunkRow) {
+        const delEnv = await worker.call('remove', chunkRow.id, chunkRow.envelope.revision + 1);
+        await store.commit(item.id, chunkRow.id, chunkRow.envelope, delEnv);
+      }
+    }
+    const nextAttachments = (full.attachments ?? []).filter(a => a.id !== att.id);
+    const nextEnv = await worker.call('seal', row.id, row.envelope.revision + 1, {
+      ...full,
+      attachments: nextAttachments,
+      modifiedAt: Date.now(),
+    });
+    if (session !== worker) return;
+    await store.commit(item.id, row.id, row.envelope, nextEnv);
+    message('attach.removed');
+    await refresh();
+    void runSync();
+  });
+}
+
+async function openAttachmentsDialog(row) {
+  const worker = session;
+  if (!worker || !row) return;
+  activeAttachRow = row;
+  el('attachments-status').textContent = '';
+  el('attachment-file-input').value = '';
+  const item = await worker.call('detail', row.id, row.envelope);
+  if (session !== worker || !item) return;
+  const listEl = el('attachments-list');
+  const atts = item.attachments ?? [];
+  if (!atts.length) {
+    listEl.replaceChildren(node('p', t('attach.empty'), 'muted'));
+  } else {
+    listEl.replaceChildren(...atts.map(att => {
+      const rowEl = node('div', '', 'tool-row');
+      const infoCol = node('div', '', 'tool-row-info');
+      infoCol.append(node('strong', att.name), node('small', `${Math.max(1, Math.round(att.size / 1024))} KB`, 'muted'));
+      const actionsCol = node('div', '', 'tool-row-actions');
+      actionsCol.append(
+        button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain'),
+        button(t('attach.remove'), async () => {
+          await removeAttachmentFromRecord(row, att);
+          const refreshed = rows.find(r => r.id === row.id);
+          if (refreshed && el('attachments-dialog').open) await openAttachmentsDialog(refreshed);
+        }, 'danger'),
+      );
+      rowEl.append(infoCol, actionsCol);
+      return rowEl;
+    }));
+  }
+  if (!el('attachments-dialog').open) el('attachments-dialog').showModal();
+}
+
+el('attachment-file-input').onchange = async event => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  const worker = session;
+  const item = profile;
+  const row = activeAttachRow;
+  if (!file || !worker || !item || !row) return;
+  const statusEl = el('attachments-status');
+  statusEl.textContent = '';
+  try {
+    const full = await worker.call('open', row.id, row.envelope);
+    if (session !== worker || !full) return;
+    await attachFileToVaultRecord(worker, item, row, full, file);
+    message('attach.added');
+    await refresh();
+    void runSync();
+    const updatedRow = rows.find(r => r.id === row.id);
+    if (updatedRow) {
+      if (draft?.id === updatedRow.id) {
+        draft = updatedRow;
+        draftItem = await worker.call('open', updatedRow.id, updatedRow.envelope);
+        renderEditorAttachmentsList(draftItem?.attachments ?? []);
+      }
+      if (el('attachments-dialog').open) await openAttachmentsDialog(updatedRow);
+    }
+  } catch (error) {
+    statusEl.textContent = t(errorKey(error, 'attach.failed'));
+  }
+};
+
+// --- Email Masking Tool ---
+function renderEmailMasksList() {
+  const listEl = el('masking-list');
+  const masks = rows.filter(r => r.info?.type === 'emailMask' && !r.info.trashed);
+  if (!masks.length) {
+    listEl.replaceChildren(node('p', t('mask.empty'), 'muted'));
+    return;
+  }
+  listEl.replaceChildren(...masks.map(row => {
+    const info = row.info;
+    const rowEl = node('div', '', 'tool-row');
+    const infoCol = node('div', '', 'tool-row-info');
+    infoCol.append(
+      node('strong', info.alias),
+      node('small', `${t(info.active ? 'mask.active' : 'mask.paused')}${info.website ? ' · ' + info.website : ''}`, 'muted'),
+    );
+    const actionsCol = node('div', '', 'tool-row-actions');
+    actionsCol.append(
+      button(t('mask.copy'), () => void copySecret(session, Promise.resolve(info.alias), 'item.copied'), 'plain'),
+      button(t('mask.useLogin'), () => {
+        el('tool-masking').close();
+        void openEditor(undefined, 'password').then(() => {
+          if (el('editor').open) {
+            editor.elements.username.value = info.alias;
+            if (info.website) editor.elements.url.value = info.website;
+          }
+        });
+      }, 'plain'),
+      button(t(info.active ? 'mask.pause' : 'mask.resume'), () => void action(null, () => changeItem(row, { active: !info.active }).then(renderEmailMasksList)), 'plain'),
+      button(t('account.delete'), () => void action(null, async () => {
+        const worker = session;
+        const env = await worker.call('remove', row.id, row.envelope.revision + 1);
+        if (session !== worker) return;
+        await store.commit(profile.id, row.id, row.envelope, env);
+        await refresh();
+        renderEmailMasksList();
+        void runSync();
+      }), 'danger'),
+    );
+    rowEl.append(infoCol, actionsCol);
+    return rowEl;
+  }));
+}
+
+function openEmailMasking() {
+  if (!session) return;
+  const form = el('masking-form');
+  form.reset();
+  form.querySelector('.form-message').textContent = '';
+  if (!form.elements.domain.value) form.elements.domain.value = DEFAULT_MASK_DOMAINS[0];
+  renderEmailMasksList();
+  el('tool-masking').showModal();
+}
+
+el('masking-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const worker = session;
+    const item = profile;
+    if (!worker || !item) return;
+    const alias = generateMaskedEmail({
+      prefix: form.elements.prefix.value,
+      domain: form.elements.domain.value,
+    });
+    const record = sanitizeEmailMaskRecord({
+      title: alias,
+      alias,
+      forwardTo: form.elements.forwardTo.value || user?.email || '',
+      website: form.elements.website.value,
+      active: true,
+    });
+    const id = await worker.call('id');
+    const now = Date.now();
+    const envelope = await worker.call('seal', id, 1, { ...record, createdAt: now, modifiedAt: now });
+    if (session !== worker) return;
+    await store.append(item.id, [{ id, envelope }]);
+    form.elements.prefix.value = '';
+    form.elements.website.value = '';
+    message('mask.created');
+    await refresh();
+    renderEmailMasksList();
+    void runSync();
+  }, form.querySelector('button[type=submit]'));
+};
+
+// --- Emergency Access Tool ---
+function renderEmergencyContactsList() {
+  const listEl = el('emergency-contacts-list');
+  const contacts = rows.filter(r => r.info?.type === 'emergencyContact' && !r.info.trashed);
+  if (!contacts.length) {
+    listEl.replaceChildren(node('p', t('emergency.empty'), 'muted'));
+    return;
+  }
+  listEl.replaceChildren(...contacts.map(row => {
+    const info = row.info;
+    const state = computeEmergencyGrantState(info, Date.now());
+    const statusMap = {
+      configured: t('emergency.statusConfigured'),
+      kit_issued: t('emergency.statusKitIssued'),
+      pending_grant: t('emergency.statusPending', { count: number(state.remainingDays) }),
+      granted: t('emergency.statusGranted'),
+      revoked: t('emergency.statusRevoked'),
+    };
+    const rowEl = node('div', '', 'tool-row');
+    const infoCol = node('div', '', 'tool-row-info');
+    infoCol.append(
+      node('strong', `${info.title} (${info.contactEmail})`),
+      node('small', `${t(info.permission === 'takeover' ? 'emergency.permTakeover' : 'emergency.permView')} · ${t('emergency.waitDaysValue', { count: number(info.waitDays) })} · ${statusMap[state.effectiveStatus]}`, 'muted'),
+    );
+    const actionsCol = node('div', '', 'tool-row-actions');
+    actionsCol.append(
+      button(t('emergency.exportKit'), () => {
+        const inlineBox = rowEl.querySelector('.emergency-inline-export');
+        if (inlineBox) { inlineBox.remove(); return; }
+        const formEl = document.createElement('form');
+        formEl.className = 'emergency-inline-export';
+        const passInput = document.createElement('input');
+        passInput.type = 'password';
+        passInput.required = true;
+        passInput.minLength = 12;
+        passInput.maxLength = 256;
+        passInput.autocomplete = 'off';
+        passInput.placeholder = t('emergency.kitPassphrase');
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'submit';
+        confirmBtn.className = 'primary';
+        confirmBtn.textContent = t('emergency.exportKit');
+        formEl.append(passInput, confirmBtn);
+        formEl.onsubmit = event => {
+          event.preventDefault();
+          const passphrase = passInput.value;
+          passInput.value = '';
+          void exportEmergencyKitForContact(row, passphrase);
+        };
+        rowEl.append(formEl);
+        passInput.focus();
+      }, 'plain'),
+      state.effectiveStatus !== 'revoked' && state.effectiveStatus !== 'pending_grant'
+        ? button(t('emergency.requestAccess'), () => void action(null, () => {
+          const next = initiateEmergencyGrantRequest(info, Date.now());
+          return changeItem(row, { status: next.status, grantRequestedAt: next.grantRequestedAt, grantAfterAt: next.grantAfterAt })
+            .then(renderEmergencyContactsList);
+        }), 'plain')
+        : null,
+      state.effectiveStatus !== 'revoked'
+        ? button(t('emergency.revoke'), () => void action(null, () => changeItem(row, { status: 'revoked' }).then(renderEmergencyContactsList)), 'danger')
+        : null,
+    );
+    rowEl.append(infoCol, actionsCol);
+    return rowEl;
+  }));
+}
+
+async function exportEmergencyKitForContact(row, passphrase) {
+  const worker = session;
+  if (!worker || !row || typeof passphrase !== 'string' || passphrase.length < 12) return;
+  await action(null, async () => {
+    const exported = await worker.call('exportRecordsForEmergency',
+      rows.filter(r => r.info && !r.unreadable).map(({ id, envelope }) => ({ id, envelope })));
+    if (session !== worker) return;
+    const kitJson = await createEmergencyKit(exported, {
+      contactEmail: row.info.contactEmail,
+      permission: row.info.permission,
+      waitDays: row.info.waitDays,
+      passphrase,
+    });
+    const blob = new Blob([kitJson], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `hirz-emergency-${row.info.contactEmail.replace(/[^a-z0-9]/gi, '_')}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await changeItem(row, { status: 'kit_issued' });
+    renderEmergencyContactsList();
+    message('emergency.kitExported');
+  });
+}
+
+function openEmergencyAccess() {
+  if (!session) return;
+  el('emergency-form').reset();
+  el('emergency-import-form').reset();
+  el('emergency-form').querySelector('.form-message').textContent = '';
+  el('emergency-import-form').querySelector('.form-message').textContent = '';
+  el('emergency-kit-results').replaceChildren();
+  renderEmergencyContactsList();
+  el('tool-emergency').showModal();
+}
+
+el('emergency-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const worker = session;
+    const item = profile;
+    if (!worker || !item) return;
+    const title = form.elements.title.value.trim();
+    const contactEmail = form.elements.contactEmail.value.trim();
+    const permission = form.elements.permission.value === 'takeover' ? 'takeover' : 'view';
+    const waitDays = Number(form.elements.waitDays.value || 7);
+    const id = await worker.call('id');
+    const now = Date.now();
+    const envelope = await worker.call('seal', id, 1, {
+      type: 'emergencyContact',
+      title,
+      contactEmail,
+      permission,
+      waitDays,
+      status: 'configured',
+      grantRequestedAt: 0,
+      grantAfterAt: 0,
+      createdAt: now,
+      modifiedAt: now,
+    });
+    if (session !== worker) return;
+    await store.append(item.id, [{ id, envelope }]);
+    form.reset();
+    await refresh();
+    renderEmergencyContactsList();
+    void runSync();
+  }, form.querySelector('button[type=submit]'));
+};
+
+el('emergency-import-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const file = form.elements.kitFile.files?.[0];
+    const passphrase = form.elements.passphrase.value;
+    form.elements.passphrase.value = '';
+    if (!file) return;
+    const kitJson = await file.text();
+    const unlocked = await openEmergencyKit(kitJson, passphrase);
+    const resultsEl = el('emergency-kit-results');
+    const summary = node('p', t('emergency.kitDecrypted', { count: number(unlocked.records.length) }), 'muted');
+    const itemRows = unlocked.records.slice(0, 20).map(rec => {
+      const rEl = node('div', '', 'tool-row');
+      const col = node('div', '', 'tool-row-info');
+      col.append(node('strong', rec.title || rec.type), rec.username ? node('small', rec.username, 'muted') : null);
+      rEl.append(col);
+      return rEl;
+    });
+    resultsEl.replaceChildren(summary, ...itemRows);
+  }, form.querySelector('button[type=submit]'));
 };

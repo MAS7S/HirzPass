@@ -154,8 +154,8 @@
             <h2 id="note-view-title" tabindex="-1" dir="auto"></h2>
           </header>
           <div class="note-view-actions">
-            <button type="button" disabled><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach">Attach file</span><small data-i18n="workspace.soon">Coming soon</small></button>
-            <button type="button" disabled><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="item.share">Share</span><small data-i18n="workspace.soon">Coming soon</small></button>
+            <button id="note-attach" type="button"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
+            <button id="note-share" type="button"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="item.share">Share</span></button>
             <button id="note-more" type="button"><span class="note-more-icon" aria-hidden="true">•••</span><span data-i18n="item.more">More</span></button>
           </div>
           <div class="note-view-body">
@@ -166,10 +166,35 @@
             <div id="password-view-fields" hidden></div>
           </div>
         </section>
+        <section id="password-history-view" class="history-view" aria-labelledby="history-screen-title" hidden>
+          <div class="history-nav">
+            <button id="history-back" class="browse-back" type="button" data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+            <h2 id="history-screen-title" data-i18n="history.screenTitle">Password History</h2>
+            <button id="history-toggle-all" class="plain history-eye-btn" type="button" aria-pressed="false" data-i18n-label="history.showAll" aria-label="Show all passwords">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
+                <circle cx="12" cy="12" r="2.5"/>
+                <path class="history-eye-slash" d="M3 3l18 18" hidden/>
+              </svg>
+            </button>
+          </div>
+          <header id="history-account-header" class="history-account-header"></header>
+          <div id="history-list" class="history-screen-list"></div>
+          <p id="history-empty" class="muted history-empty" data-i18n="history.empty" hidden>No previous passwords have been recorded for this item yet.</p>
+        </section>
         <div id="workspace-records" class="records-panel">
           <div class="toolbar">
             <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search accounts…" aria-label="Search accounts" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
           </div>
+          <div id="shared-filters" class="shared-filters" hidden>
+            <div class="shared-filter-tabs" role="tablist">
+              <button type="button" class="plain" data-shared-filter="all" aria-pressed="true" data-i18n="shared.filterAll">All</button>
+              <button type="button" class="plain" data-shared-filter="outgoing" aria-pressed="false" data-i18n="shared.filterOutgoing">Shared by me</button>
+              <button type="button" class="plain" data-shared-filter="incoming" aria-pressed="false" data-i18n="shared.filterIncoming">Received</button>
+            </div>
+            <button id="shared-import-btn" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
+          </div>
+          <div id="documents-reminders" class="document-reminders-banner" role="status" hidden></div>
           <section id="favorites-quick" class="favorites-quick" hidden>
             <h2 class="favorites-quick-heading" data-i18n="workspace.favorites">Favorites</h2>
             <div id="favorites-records" class="favorites-records"></div>
@@ -179,6 +204,18 @@
             <div id="list-heading" class="list-heading"></div>
             <button id="trash-empty-btn" type="button" class="link" data-i18n="trash.emptyAll" hidden>Empty Trash</button>
           </div>
+          <section id="shared-empty" class="shared-empty-state" hidden>
+            <span class="shared-empty-icon" aria-hidden="true"><i class="icon icon-browse-shared"></i></span>
+            <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
+            <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
+            <button id="shared-empty-import" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
+          </section>
+          <section id="documents-empty" class="documents-empty-state" hidden>
+            <span class="documents-empty-icon" aria-hidden="true"><i class="icon icon-browse-id-card"></i></span>
+            <h3 data-i18n="document.emptyTitle">All your documents, on demand</h3>
+            <p class="muted" data-i18n="document.emptyDescription">Securely store IDs, contracts and more in one place, and get timely reminders for key dates</p>
+            <button id="documents-empty-add" type="button" class="primary" data-i18n="document.add">Add document</button>
+          </section>
           <div id="records"></div>
         </div>
       </section>
@@ -211,6 +248,7 @@
         <button class="sheet-action" type="button" data-document-type="id"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="document.id">ID card</span></button>
         <button class="sheet-action" type="button" data-document-type="license"><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="document.license">Driver’s license</span></button>
         <button class="sheet-action" type="button" data-document-type="passport"><span class="icon icon-globe" aria-hidden="true"></span><span data-i18n="document.passport">Passport</span></button>
+        <button class="sheet-action" type="button" data-document-type="contract"><span class="icon icon-browse-signature" aria-hidden="true"></span><span data-i18n="document.contract">Contract</span></button>
         <button class="sheet-action" type="button" data-document-type="other"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="document.other">Other document</span></button>
       </div>
     </div>
@@ -239,11 +277,17 @@
     </div>
     <label><span data-i18n="field.password">Password</span><input name="result" readonly autocomplete="off" dir="ltr"></label>
     <p class="form-message" role="status"></p>
-    <div class="dialog-actions"><button type="submit" class="primary" data-i18n="generator.generate">Generate password</button></div>
+    <div class="dialog-actions">
+      <button type="submit" class="primary" data-i18n="generator.generate">Generate password</button>
+      <button id="generator-copy-btn" type="button" class="plain" data-i18n="generator.copy">Copy password</button>
+      <button id="generator-save-btn" type="button" class="plain" data-i18n="generator.saveAs">Save as password</button>
+    </div>
   </form></dialog>
   <dialog id="password-health" aria-labelledby="health-heading"><div class="dialog-content">
-    <div class="dialog-title"><h2 id="health-heading" data-i18n="tool.health">Password health</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
-    <p class="muted" data-i18n="health.local">Passwords are checked on this device.</p><div id="health-results" role="status"></div>
+    <div class="dialog-title"><h2 id="health-heading" data-i18n="tool.health">Password Health</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+    <p class="muted" data-i18n="health.local">Passwords are checked on this device.</p>
+    <div id="health-filters" class="health-filters" hidden></div>
+    <div id="health-results" role="status"></div>
   </div></dialog>
   <dialog id="recovery-reset-dialog" aria-labelledby="recovery-reset-title"><form id="recovery-reset-form">
     <div class="dialog-title"><h2 id="recovery-reset-title" data-i18n="recovery.reset">Reset recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
@@ -321,11 +365,13 @@
           <button id="editor-add-website" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addWebsite"></span></button>
         </section>
         <section data-editor-kind="note">
-          <button type="button" class="editor-option" disabled><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="editor.scan"></span><small data-i18n="workspace.soon"></small></button>
+          <button id="editor-scan-note" type="button" class="editor-option"><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="editor.scan">Scan note</span></button>
+          <input id="editor-scan-file" type="file" accept=".txt,text/plain,image/png,image/jpeg,image/webp" hidden>
         </section>
         <section data-editor-kind="card">
           <h3 data-i18n="editor.cardDetails"></h3>
-          <button type="button" class="editor-option" disabled><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="editor.nfc"></span><small data-i18n="workspace.soon"></small></button>
+          <button id="editor-validate-card" type="button" class="editor-option"><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="editor.cardCheck">Verify card number</span></button>
+          <p id="editor-card-check-status" class="muted" role="status" hidden></p>
           <label><span data-i18n="card.holder">Cardholder</span><input name="cardholder" maxlength="200" autocomplete="off"></label>
           <label><span data-i18n="card.number">Card number</span><input name="cardNumber" type="password" inputmode="numeric" maxlength="26" dir="ltr" autocomplete="off"></label>
           <label><span data-i18n="card.expiry">Expires</span><input name="expiry" placeholder="MM/YY" maxlength="7" dir="ltr" autocomplete="off"></label>
@@ -335,7 +381,7 @@
           <button type="button" id="reveal-card" class="plain" data-i18n="card.reveal" hidden>Show card details</button>
         </section>
         <section data-editor-kind="contact">
-          <button type="button" class="editor-option" disabled><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="editor.identity"></span><small data-i18n="workspace.soon"></small></button>
+          <button id="editor-generate-mask" type="button" class="editor-option"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="editor.identity">Generate identity masking</span></button>
           <h3 data-i18n="editor.contactDetails"></h3>
           <label><span data-i18n="contact.name"></span><input name="fullName" maxlength="200" dir="auto" autocomplete="off" required></label>
           <label><span data-i18n="sync.email"></span><input name="email" maxlength="200" dir="auto" autocomplete="off" type="email"></label>
@@ -349,16 +395,26 @@
         </section>
         <section data-editor-kind="document">
           <h3 data-i18n="editor.documentDetails"></h3>
-          <label><span data-i18n="document.choose"></span><select name="documentKind"><option value="id" data-i18n="document.id">ID card</option><option value="license" data-i18n="document.license">Driver’s license</option><option value="passport" data-i18n="document.passport">Passport</option><option value="other" data-i18n="document.other">Other document</option></select></label>
+          <label><span data-i18n="document.choose"></span><select name="documentKind"><option value="id" data-i18n="document.id">ID card</option><option value="license" data-i18n="document.license">Driver’s license</option><option value="passport" data-i18n="document.passport">Passport</option><option value="contract" data-i18n="document.contract">Contract</option><option value="other" data-i18n="document.other">Other document</option></select></label>
           <label><span data-i18n="document.number"></span><input name="documentNumber" maxlength="200" dir="auto" autocomplete="off" type="password"></label>
           <label><span data-i18n="document.issuer"></span><input name="issuingAuthority" maxlength="200" dir="auto" autocomplete="off" ></label>
-          <label><span data-i18n="card.expiry"></span><input name="documentExpiry" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <label><span data-i18n="document.issueDate"></span><input name="documentIssueDate" type="date" dir="ltr" autocomplete="off"></label>
+          <label><span data-i18n="card.expiry"></span><input name="documentExpiry" type="date" dir="ltr" autocomplete="off"></label>
+          <label><span data-i18n="document.reminder"></span><select name="reminderDaysBefore">
+            <option value="30" data-i18n="document.reminderDays" data-i18n-count="30">30 days before</option>
+            <option value="7" data-i18n="document.reminderDays" data-i18n-count="7">7 days before</option>
+            <option value="60" data-i18n="document.reminderDays" data-i18n-count="60">60 days before</option>
+            <option value="90" data-i18n="document.reminderDays" data-i18n-count="90">90 days before</option>
+            <option value="0" data-i18n="document.reminderOff">No reminder</option>
+          </select></label>
         </section>
         <div id="editor-extra">
           <h3 data-i18n="editor.custom"></h3>
-          <button type="button" class="editor-option" disabled><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField"></span><small data-i18n="workspace.soon"></small></button>
+          <div id="editor-custom-fields" class="editor-custom-fields"></div>
+          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add field</span></button>
           <h3 data-i18n="editor.attachments"></h3>
-          <button type="button" class="editor-option" disabled><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach"></span><small data-i18n="workspace.soon"></small></button>
+          <div id="editor-attachments-list" class="editor-attachments-list"></div>
+          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
         </div>
         <h3 data-i18n="editor.other"></h3>
         <label id="editor-favorite-field" class="check-setting"><input type="checkbox" name="favorite"><span data-i18n="item.favorite">Favorite</span></label>
@@ -437,7 +493,7 @@
       <section class="setting-group">
         <button type="button" id="change-master" class="plain"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="vault.changeMaster">Change master password</span></button>
         <button id="reset-recovery" type="button" class="plain"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="recovery.reset">Reset recovery code</span></button>
-        <div class="setting-future"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="settings.mfa"></span><small data-i18n="workspace.soon"></small></div>
+        <button id="open-mfa-settings" type="button" class="plain"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="settings.mfa">Multi-factor authentication</span><small id="mfa-status-badge"></small></button>
         <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="totp.requireVerification">Require device verification for verification codes</span><input id="totp-verification" type="checkbox" role="switch" checked></label>
         <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
         <p id="passkey-description" class="muted" data-i18n="passkey.description">Use your device’s fingerprint, face, or screen lock to open this vault.</p>
@@ -715,6 +771,164 @@
       </div>
     </form>
   </dialog>
+
+  <dialog id="tool-masking" aria-labelledby="masking-heading">
+    <div class="dialog-content">
+      <div class="dialog-title">
+        <h2 id="masking-heading" data-i18n="tool.masking">Email Masking</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="mask.help">Generate disposable masked email aliases linked to websites and accounts inside your vault.</p>
+      <form id="masking-form">
+        <label><span data-i18n="mask.prefix">Prefix (optional)</span><input name="prefix" maxlength="40" dir="ltr" autocomplete="off"></label>
+        <label><span data-i18n="mask.domain">Relay domain</span><input name="domain" value="hirzmask.app" maxlength="80" dir="ltr" required autocomplete="off"></label>
+        <label><span data-i18n="mask.forwardTo">Forward to (optional)</span><input name="forwardTo" type="email" maxlength="254" dir="ltr" autocomplete="off"></label>
+        <label><span data-i18n="mask.website">Website (optional)</span><input name="website" maxlength="512" dir="ltr" placeholder="https://" autocomplete="off"></label>
+        <p class="form-message" role="status"></p>
+        <div class="dialog-actions">
+          <button type="submit" class="primary" data-i18n="mask.generate">Generate &amp; save alias</button>
+        </div>
+      </form>
+      <div id="masking-list" class="tool-list"></div>
+    </div>
+  </dialog>
+
+  <dialog id="tool-emergency" aria-labelledby="emergency-heading">
+    <div class="dialog-content">
+      <div class="dialog-title">
+        <h2 id="emergency-heading" data-i18n="tool.emergency">Emergency Access</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="emergency.help">Designate trusted contacts with a waiting period and export encrypted Emergency Kits.</p>
+      <form id="emergency-form">
+        <label><span data-i18n="emergency.contactName">Contact name</span><input name="title" maxlength="200" dir="auto" required autocomplete="off"></label>
+        <label><span data-i18n="emergency.contactEmail">Trusted contact email</span><input name="contactEmail" type="email" maxlength="254" dir="ltr" required autocomplete="off"></label>
+        <div class="editor-pair">
+          <label><span data-i18n="emergency.permission">Access level</span>
+            <select name="permission">
+              <option value="view" data-i18n="emergency.permView">View vault</option>
+              <option value="takeover" data-i18n="emergency.permTakeover">Full takeover</option>
+            </select>
+          </label>
+          <label><span data-i18n="emergency.waitDays">Waiting period</span>
+            <select name="waitDays">
+              <option value="1">1</option>
+              <option value="3">3</option>
+              <option value="7" selected>7</option>
+              <option value="14">14</option>
+              <option value="30">30</option>
+            </select>
+          </label>
+        </div>
+        <p class="form-message" role="status"></p>
+        <div class="dialog-actions">
+          <button type="submit" class="primary" data-i18n="emergency.addContact">Add emergency contact</button>
+        </div>
+      </form>
+      <div id="emergency-contacts-list" class="tool-list"></div>
+      <form id="emergency-import-form" class="emergency-kit-box">
+        <h3 data-i18n="emergency.importKitTitle">Open encrypted Emergency Kit</h3>
+        <label><span data-i18n="backup.file">Backup file</span><input name="kitFile" type="file" accept=".json,application/json" required></label>
+        <label><span data-i18n="emergency.kitPassphrase">Emergency kit passphrase (min 12 chars)</span><input name="passphrase" type="password" required autocomplete="off" maxlength="256"></label>
+        <p class="form-message" role="status"></p>
+        <div class="dialog-actions">
+          <button type="submit" class="plain" data-i18n="emergency.importKitBtn">Decrypt Emergency Kit</button>
+        </div>
+        <div id="emergency-kit-results" class="tool-list"></div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="share-dialog" aria-labelledby="share-dialog-title">
+    <form id="share-form">
+      <div class="dialog-title">
+        <h2 id="share-dialog-title" data-i18n="shared.shareTitle">Share item securely</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="shared.shareHelp">Encrypt a zero-knowledge copy of this item to share with someone you trust.</p>
+      <label><span data-i18n="shared.recipientEmail">Recipient email</span><input name="recipientEmail" type="email" dir="ltr" required maxlength="254" autocomplete="off"></label>
+      <div class="editor-pair">
+        <label><span data-i18n="shared.permission">Permission</span>
+          <select name="permission">
+            <option value="view" data-i18n="shared.permissionView">View only</option>
+            <option value="edit" data-i18n="shared.permissionEdit">Can edit</option>
+          </select>
+        </label>
+        <label><span data-i18n="shared.expiresDays">Expiration</span>
+          <select name="expiresDays">
+            <option value="0" data-i18n="shared.expiresNever">Never expires</option>
+            <option value="1" data-i18n="shared.expires1d">1 day</option>
+            <option value="7" selected data-i18n="shared.expires7d">7 days</option>
+            <option value="30" data-i18n="shared.expires30d">30 days</option>
+          </select>
+        </label>
+      </div>
+      <label><span data-i18n="shared.passcodeOptional">Passcode (optional)</span><input name="passcode" type="password" minlength="8" maxlength="128" autocomplete="off"></label>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="primary" data-i18n="shared.createPackage">Create encrypted share</button>
+      </div>
+      <div id="share-output" class="share-output" hidden>
+        <label><span data-i18n="shared.packageLabel">Encrypted share package</span><textarea id="share-package-text" readonly rows="3" dir="ltr"></textarea></label>
+        <div class="dialog-actions"><button id="share-copy-package" type="button" class="plain" data-i18n="shared.copyPackage">Copy package</button></div>
+        <div id="share-key-box" hidden>
+          <label><span data-i18n="shared.shareKeyLabel">Share key (send separately)</span><input id="share-key-text" readonly dir="ltr"></label>
+          <div class="dialog-actions"><button id="share-copy-key" type="button" class="plain" data-i18n="shared.copyKey">Copy key</button></div>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="share-import-dialog" aria-labelledby="share-import-title">
+    <form id="share-import-form">
+      <div class="dialog-title">
+        <h2 id="share-import-title" data-i18n="shared.importTitle">Receive shared item</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="shared.importHelp">Paste the encrypted share package and its key or passcode to decrypt locally.</p>
+      <label><span data-i18n="shared.packageLabel">Encrypted share package</span><textarea name="packageText" required rows="3" dir="ltr" autocomplete="off"></textarea></label>
+      <label><span data-i18n="shared.secretLabel">Share key or passcode</span><input name="secret" type="password" required maxlength="256" dir="ltr" autocomplete="off"></label>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="primary" data-i18n="shared.decryptSave">Decrypt &amp; save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="manage-share-dialog" aria-labelledby="manage-share-title">
+    <div class="dialog-content">
+      <div class="dialog-title">
+        <h2 id="manage-share-title" data-i18n="shared.manageTitle">Manage Access</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <div id="manage-share-list" class="tool-list"></div>
+    </div>
+  </dialog>
+
+  <dialog id="attachments-dialog" aria-labelledby="attachments-title">
+    <div class="dialog-content">
+      <div class="dialog-title">
+        <h2 id="attachments-title" data-i18n="attach.title">Encrypted Attachments</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="attach.help">Files are split and encrypted inside your vault (max 2 MB per file, up to 5 files per item).</p>
+      <label class="attach-upload-label"><span data-i18n="attach.choose">Choose file to encrypt</span><input id="attachment-file-input" type="file"></label>
+      <p id="attachments-status" class="form-message" role="status"></p>
+      <div id="attachments-list" class="tool-list"></div>
+    </div>
+  </dialog>
+
+  <dialog id="mfa-dialog" aria-labelledby="mfa-title">
+    <div class="dialog-content">
+      <div class="dialog-title">
+        <h2 id="mfa-title" data-i18n="mfa.title">Multi-factor authentication</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="mfa.help">Manage second-factor protections securing this vault and your accounts.</p>
+      <div id="mfa-summary-list" class="tool-list"></div>
+    </div>
+  </dialog>
+
   <script type="module" src="./__ASSETS__/app.js"></script>
 </body>
 </html>
