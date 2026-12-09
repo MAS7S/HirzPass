@@ -3,6 +3,12 @@ export const MAX_RECORD_PLAINTEXT_BYTES = 30 * 1024;
 
 const encoder = new TextEncoder();
 
+function cleanEmail(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().slice(0, 254);
+  return trimmed;
+}
+
 export function sanitizePasswordHistory(value) {
   if (!Array.isArray(value)) return [];
   const sanitized = [];
@@ -10,7 +16,10 @@ export function sanitizePasswordHistory(value) {
     if (!entry || typeof entry !== 'object') continue;
     if (typeof entry.password !== 'string' || !entry.password) continue;
     const changedAt = Number.isSafeInteger(entry.changedAt) && entry.changedAt >= 0 ? entry.changedAt : 0;
-    sanitized.push({ password: entry.password, changedAt });
+    const updatedByEmail = cleanEmail(entry.updatedByEmail);
+    const clean = { password: entry.password, changedAt };
+    if (updatedByEmail) clean.updatedByEmail = updatedByEmail;
+    sanitized.push(clean);
     if (sanitized.length >= MAX_PASSWORD_HISTORY) break;
   }
   return sanitized;
@@ -19,7 +28,7 @@ export function sanitizePasswordHistory(value) {
 /**
  * Prepends the previous password to `passwordHistory` when a password actually changed.
  */
-export function appendPasswordHistory(previousPassword, previousHistory, nextPassword, changedAt = Date.now()) {
+export function appendPasswordHistory(previousPassword, previousHistory, nextPassword, changedAt = Date.now(), updatedByEmail = '') {
   const current = sanitizePasswordHistory(previousHistory);
   if (typeof previousPassword !== 'string' || !previousPassword || previousPassword === nextPassword) {
     return current;
@@ -28,7 +37,10 @@ export function appendPasswordHistory(previousPassword, previousHistory, nextPas
   if (current[0]?.password === previousPassword && current[0]?.changedAt === timestamp) {
     return current;
   }
-  return [{ password: previousPassword, changedAt: timestamp }, ...current].slice(0, MAX_PASSWORD_HISTORY);
+  const email = cleanEmail(updatedByEmail);
+  const entry = { password: previousPassword, changedAt: timestamp };
+  if (email) entry.updatedByEmail = email;
+  return [entry, ...current].slice(0, MAX_PASSWORD_HISTORY);
 }
 
 /**
