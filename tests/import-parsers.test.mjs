@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   clearParsedImports,
+  decodeImportBytes,
   detectImportDuplicates,
   detectImportFormat,
   parseBitwardenCsv,
@@ -11,12 +12,42 @@ import {
   parseImportFile,
 } from '../web/src/import/importers.js';
 
+test('decodeImportBytes handles UTF-8 BOM and UTF-16LE/BE encodings', () => {
+  const utf8Bom = new Uint8Array([0xEF, 0xBB, 0xBF, 0x6E, 0x61, 0x6D, 0x65]);
+  assert.equal(decodeImportBytes(utf8Bom), 'name');
+
+  const utf16LeBom = new Uint8Array([0xFF, 0xFE, 0x6E, 0x00, 0x61, 0x00, 0x6D, 0x00, 0x65, 0x00]);
+  assert.equal(decodeImportBytes(utf16LeBom), 'name');
+
+  const utf16BeBom = new Uint8Array([0xFE, 0xFF, 0x00, 0x6E, 0x00, 0x61, 0x00, 0x6D, 0x00, 0x65]);
+  assert.equal(decodeImportBytes(utf16BeBom), 'name');
+
+  const utf16LeNoBom = new Uint8Array([0x6E, 0x00, 0x61, 0x00, 0x6D, 0x00, 0x65, 0x00]);
+  assert.equal(decodeImportBytes(utf16LeNoBom), 'name');
+});
+
 test('parseCsv handles UTF-8 BOM, quoted commas, escaped quotes, and multiline notes', () => {
   const csv = '\uFEFFname,url,username,password,note\r\n'
     + '"Example, Inc.",https://example.com,alice@example.com,"p@ss""word","line 1\nline 2"\r\n\r\n';
   const rows = parseCsv(csv);
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[1], ['Example, Inc.', 'https://example.com', 'alice@example.com', 'p@ss"word', 'line 1\nline 2']);
+});
+
+test('parseCsv supports semicolon and tab delimiters, Excel sep= directives, and leading blank lines', () => {
+  const semicolonCsv = '\n\nsep=;\nname;url;username;password;note\n"Site;One";https://one.test;alice@one.test;pass1;note\n';
+  const parsedSemicolon = parseImportFile(semicolonCsv, { fileName: 'chrome.csv' });
+  assert.equal(parsedSemicolon.format, 'chrome-csv');
+  assert.equal(parsedSemicolon.items.length, 1);
+  assert.equal(parsedSemicolon.items[0].title, 'Site;One');
+
+  const tabCsv = 'title\twebsite\temail\tpass\tcomments\nWork\thttps://work.test\tbob@work.test\tpw99\tmemo\n';
+  const parsedTab = parseImportFile(tabCsv, { fileName: 'export.csv' });
+  assert.equal(parsedTab.format, 'chrome-csv');
+  assert.equal(parsedTab.items.length, 1);
+  assert.equal(parsedTab.items[0].username, 'bob@work.test');
+  assert.equal(parsedTab.items[0].password, 'pw99');
+  assert.equal(parsedTab.items[0].notes, 'memo');
 });
 
 test('parseChromeCsv parses entries and falls back to URL host when title is blank', () => {
@@ -99,20 +130,23 @@ test('detectImportFormat identifies Chrome CSV, Bitwarden CSV, and Bitwarden JSO
   assert.equal(detectImportFormat('passwords.csv', 'name,url,username,password\na,https://a.test,u,p'), 'chrome-csv');
   assert.equal(detectImportFormat('bw.csv', 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n'), 'bitwarden-csv');
   assert.equal(detectImportFormat('bw.json', '{"items":[]}'), 'bitwarden-json');
+  assert.throws(() => parseImportFile('{"other":true}', { fileName: 'other.json' }), /unsupportedFormat/);
   assert.throws(() => parseImportFile('random,columns\n1,2', { fileName: 'bad.csv' }), /unsupportedFormat/);
 });
 
-test('detectImportDuplicates detects duplicates by host+username or title and ignores trashed items', () => {
+test('detectImportDuplicates detects duplicates by host+username or title and ignores trashed or conflicted items', () => {
   const existing = [
     { id: '1', info: { type: 'password', title: 'GitHub', url: 'https://www.github.com/login', websites: [], username: 'dev@example.com', trashed: false } },
     { id: '2', info: { type: 'password', title: 'Deleted Site', url: 'https://old.example.com', websites: [], username: 'old@example.com', trashed: true } },
     { id: '3', info: { type: 'note', title: 'Recovery Memo', trashed: false } },
+    { id: '4', conflict: { envelope: {} }, info: { type: 'password', title: 'Conflicted Site', url: 'https://conf.example.com', websites: [], username: 'c@example.com', trashed: false } },
   ];
   const incoming = [
     { type: 'password', title: 'GitHub Work', url: 'https://github.com/settings', websites: [], username: 'DEV@example.com', password: 'abc' },
     { type: 'password', title: 'Deleted Site', url: 'https://old.example.com', websites: [], username: 'old@example.com', password: 'xyz' },
     { type: 'note', title: 'recovery memo', notes: 'new body' },
     { type: 'password', title: 'Brand New', url: 'https://fresh.example.com', websites: [], username: 'me', password: '123' },
+    { type: 'password', title: 'Conflicted Site', url: 'https://conf.example.com', websites: [], username: 'c@example.com', password: '999' },
   ];
   const classified = detectImportDuplicates(incoming, existing, 'skip');
   assert.equal(classified[0].duplicateOf.id, '1');
@@ -123,6 +157,7 @@ test('detectImportDuplicates detects duplicates by host+username or title and ig
   assert.equal(classified[2].duplicateOf.id, '3');
   assert.equal(classified[2].matchReason, 'title');
   assert.equal(classified[3].duplicateOf, null);
+  assert.equal(classified[4].duplicateOf, null);
 });
 
 test('clearParsedImports wipes temporary parsed strings and truncates arrays', () => {

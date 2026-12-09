@@ -1279,21 +1279,71 @@ def workspace_test(browser, url):
     page.locator("#breach-scanner [data-close]").click()
     page.unroute("https://api.pwnedpasswords.com/range/*")
 
-    # External Chrome CSV import with preview & duplicate skip + non-destructive backup verification
+    # External Chrome CSV (semicolon + UTF-8 BOM) & Bitwarden JSON import with file-picker hide protection + non-destructive backup verification
     page.locator("#security").click()
     expect(page.locator("#backup-health-status")).to_contain_text("Last successful backup:")
     page.locator("#settings-import-passwords").click()
+    # Clicking file input protects against lockOnHide when mobile OS file picker hides the WebView
+    page.evaluate("""() => {
+        document.querySelector('#import-passwords-file').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    expect(page.locator("#unlocked")).to_be_visible()
+    expect(page.locator("#import-passwords-dialog")).to_be_visible()
     page.locator("#import-passwords-file").set_input_files({
         "name": "chrome.csv",
         "mimeType": "text/csv",
-        "buffer": b"name,url,username,password,note\nWeak site two,https://weak2.test,,password123,dup\nImported App,https://imported.example.test,alice@example.test,ImportedPass1!,imported note\n",
+        "buffer": "\uFEFFsep=;\nname;url;username;password;note\nWeak site two;https://weak2.test;;password123;dup\nImported App;https://imported.example.test;alice@example.test;ImportedPass1!;ملاحظة استيراد\n".encode("utf-8"),
     })
     expect(page.locator("#import-preview")).to_be_visible()
     expect(page.locator("#import-preview-list .import-preview-row")).to_have_count(2)
     page.locator("#import-confirm-btn").click()
     expect(page.locator("#import-passwords-dialog")).to_be_hidden()
-    nav.get_by_role("button", name="Home", exact=True).click()
+    expect(page.locator("#notice")).to_contain_text("1 imported")
     expect(page.locator("#records")).to_contain_text("Imported App")
+    imported_row = page.locator("#records article").filter(has_text="Imported App")
+    imported_row.locator(".record-open").click()
+    page.locator("#password-view-fields .item-field").filter(has=page.get_by_text("Password", exact=True)).get_by_role("button", name="Show", exact=True).click()
+    expect(page.locator("#password-view-fields")).to_contain_text("ImportedPass1!")
+    page.locator("#note-back").click()
+
+    # Also test Bitwarden JSON import + update policy with two entries targeting the same item
+    page.locator("#security").click()
+    page.locator("#settings-import-passwords").click()
+    bw_json = json.dumps({
+        "encrypted": False,
+        "folders": [{"id": "bw-f1", "name": "Imported Folder"}],
+        "items": [
+            {
+                "type": 1,
+                "folderId": "bw-f1",
+                "name": "Bitwarden Entry",
+                "login": {"uris": [{"uri": "https://bw.example.test"}], "username": "bw@example.test", "password": "BwSecretValue9!"},
+            },
+            {
+                "type": 1,
+                "name": "Imported App",
+                "login": {"uris": [{"uri": "https://imported.example.test"}], "username": "alice@example.test", "password": "ImportedPassUpdated2!"},
+            },
+        ],
+    }).encode("utf-8")
+    page.locator("#import-passwords-file").set_input_files({
+        "name": "bitwarden.json",
+        "mimeType": "application/json",
+        "buffer": bw_json,
+    })
+    expect(page.locator("#import-preview")).to_be_visible()
+    page.locator("#import-duplicate-policy").select_option("update")
+    page.locator("#import-confirm-btn").click()
+    expect(page.locator("#import-passwords-dialog")).to_be_hidden()
+    expect(page.locator("#records")).to_contain_text("Bitwarden Entry")
+    page.locator("#records article").filter(has_text="Imported App").locator(".record-open").click()
+    page.locator("#password-view-fields .item-field").filter(has=page.get_by_text("Password", exact=True)).get_by_role("button", name="Show", exact=True).click()
+    expect(page.locator("#password-view-fields")).to_contain_text("ImportedPassUpdated2!")
+    page.locator("#note-back").click()
 
     page.locator("#security").click()
     page.locator("#settings-verify-backup").click()

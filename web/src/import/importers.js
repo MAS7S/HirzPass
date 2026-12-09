@@ -19,18 +19,97 @@ const LIMITS = {
   cardPostal: 20,
 };
 
+const TITLE_ALIASES = ['name', 'title', 'account', 'service', 'site', 'website_name'];
+const URL_ALIASES = ['url', 'website', 'uri', 'origin', 'login_uri', 'hostname', 'domain', 'web_address'];
+const USERNAME_ALIASES = ['username', 'user', 'email', 'login', 'login_username', 'account_name', 'user_name', 'user name'];
+const PASSWORD_ALIASES = ['password', 'pass', 'pwd', 'login_password', 'secret'];
+const NOTES_ALIASES = ['note', 'notes', 'comment', 'comments', 'extra', 'description'];
+
 function clamp(value, max) {
   if (typeof value !== 'string') return '';
   return value.length > max ? value.slice(0, max) : value;
 }
 
 /**
- * Parses RFC-4180 CSV text into an array of string rows, handling BOM, CRLF/LF,
- * quoted fields, and escaped double quotes.
+ * Decodes raw file bytes into text, supporting UTF-8 (with or without BOM)
+ * and UTF-16LE / UTF-16BE exports commonly produced on Windows/Excel.
+ */
+export function decodeImportBytes(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (bytes.byteLength >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+    return new TextDecoder('utf-8').decode(bytes.subarray(3));
+  }
+  if (bytes.byteLength >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  }
+  if (bytes.byteLength >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+    return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  }
+  if (bytes.byteLength >= 4 && bytes.byteLength % 2 === 0) {
+    const sample = Math.min(bytes.byteLength, 64);
+    let evenZero = 0;
+    let oddZero = 0;
+    for (let i = 0; i < sample; i += 2) {
+      if (bytes[i] === 0) evenZero++;
+      if (bytes[i + 1] === 0) oddZero++;
+    }
+    const pairs = sample / 2;
+    if (oddZero >= pairs / 2 && evenZero === 0) return new TextDecoder('utf-16le').decode(bytes);
+    if (evenZero >= pairs / 2 && oddZero === 0) return new TextDecoder('utf-16be').decode(bytes);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function detectCsvDelimiter(firstLine) {
+  const candidates = [',', ';', '\t'];
+  const counts = { ',': 0, ';': 0, '\t': 0 };
+  let inQuotes = false;
+  for (let i = 0; i < firstLine.length; i++) {
+    const ch = firstLine[i];
+    if (ch === '"') {
+      if (inQuotes && firstLine[i + 1] === '"') i++;
+      else inQuotes = !inQuotes;
+    } else if (!inQuotes && Object.hasOwn(counts, ch)) {
+      counts[ch]++;
+    }
+  }
+  let best = ',';
+  let bestCount = counts[','];
+  for (const delim of candidates.slice(1)) {
+    if (counts[delim] > bestCount) {
+      best = delim;
+      bestCount = counts[delim];
+    }
+  }
+  return best;
+}
+
+/**
+ * Parses RFC-4180 CSV/TSV text into an array of string rows, handling BOM,
+ * Excel `sep=` directives, `,` / `;` / `\t` delimiters, CRLF/LF, quoted fields,
+ * and escaped double quotes.
  */
 export function parseCsv(input) {
   if (typeof input !== 'string') throw new VaultUiError('import.invalidFile');
-  const text = input.charCodeAt(0) === 0xFEFF ? input.slice(1) : input;
+  let text = input.charCodeAt(0) === 0xFEFF ? input.slice(1) : input;
+  text = text.replace(/^(?:[ \t]*\r?\n)+/, '');
+  if (!text.trim()) return [];
+
+  let forcedDelimiter = '';
+  const firstNewline = text.search(/\r?\n/);
+  const firstLine = firstNewline === -1 ? text : text.slice(0, firstNewline);
+  const sepMatch = firstLine.match(/^\s*sep=([,;\t])\s*$/i);
+  if (sepMatch) {
+    forcedDelimiter = sepMatch[1];
+    text = firstNewline === -1 ? '' : text.slice(firstNewline).replace(/^\r?\n/, '');
+    text = text.replace(/^(?:[ \t]*\r?\n)+/, '');
+    if (!text.trim()) return [];
+  }
+
+  const headerEnd = text.search(/\r?\n/);
+  const headerLine = headerEnd === -1 ? text : text.slice(0, headerEnd);
+  const delimiter = forcedDelimiter || detectCsvDelimiter(headerLine);
+
   const rows = [];
   let row = [];
   let field = '';
@@ -57,7 +136,7 @@ export function parseCsv(input) {
       } else {
         field += ch;
       }
-    } else if (ch === ',') {
+    } else if (ch === delimiter) {
       row.push(field);
       field = '';
     } else if (ch === '\r') {
@@ -197,6 +276,21 @@ function headerIndexMap(headerRow) {
   return map;
 }
 
+function hasAnyHeader(headers, aliases) {
+  return aliases.some(alias => headers.has(alias));
+}
+
+function getAnyCell(headers, row, aliases) {
+  for (const alias of aliases) {
+    const idx = headers.get(alias);
+    if (idx !== undefined) {
+      const value = row[idx];
+      if (value !== undefined && value !== '') return value;
+    }
+  }
+  return '';
+}
+
 /**
  * Detects import format from file name and contents.
  * Returns 'bitwarden-json' | 'bitwarden-csv' | 'chrome-csv'.
@@ -211,11 +305,14 @@ export function detectImportFormat(fileName, text) {
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      if (lowerName.endsWith('.json')) throw new VaultUiError('import.invalidFile');
+      if (lowerName.endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        throw new VaultUiError('import.invalidFile');
+      }
       parsed = null;
     }
     if (parsed && typeof parsed === 'object') {
       if (parsed.encrypted === true || Array.isArray(parsed.items)) return 'bitwarden-json';
+      throw new VaultUiError('import.unsupportedFormat');
     }
   }
 
@@ -225,7 +322,8 @@ export function detectImportFormat(fileName, text) {
   if (headers.has('login_uri') || headers.has('login_username') || headers.has('login_password')) {
     return 'bitwarden-csv';
   }
-  if (headers.has('url') && headers.has('password') && (headers.has('name') || headers.has('username'))) {
+  if (hasAnyHeader(headers, PASSWORD_ALIASES) &&
+    (hasAnyHeader(headers, URL_ALIASES) || hasAnyHeader(headers, TITLE_ALIASES) || hasAnyHeader(headers, USERNAME_ALIASES))) {
     return 'chrome-csv';
   }
   throw new VaultUiError('import.unsupportedFormat');
@@ -235,24 +333,21 @@ export function parseChromeCsv(text) {
   const rows = parseCsv(text);
   if (rows.length < 2) return { format: 'chrome-csv', items: [], skippedUnsupported: 0 };
   const headers = headerIndexMap(rows[0]);
-  if (!headers.has('password') || (!headers.has('url') && !headers.has('name') && !headers.has('username'))) {
+  if (!hasAnyHeader(headers, PASSWORD_ALIASES) ||
+    (!hasAnyHeader(headers, URL_ALIASES) && !hasAnyHeader(headers, TITLE_ALIASES) && !hasAnyHeader(headers, USERNAME_ALIASES))) {
     throw new VaultUiError('import.unsupportedFormat');
   }
-  const get = (row, key) => {
-    const idx = headers.get(key);
-    return idx === undefined ? '' : (row[idx] ?? '');
-  };
   const items = [];
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
     if (row.every(cell => !String(cell || '').trim())) continue;
-    const name = get(row, 'name');
-    const url = get(row, 'url');
-    const username = get(row, 'username');
-    const password = get(row, 'password');
-    const notes = get(row, 'note') || get(row, 'notes');
+    const name = getAnyCell(headers, row, TITLE_ALIASES);
+    const { url, websites } = splitUris(getAnyCell(headers, row, URL_ALIASES));
+    const username = getAnyCell(headers, row, USERNAME_ALIASES);
+    const password = getAnyCell(headers, row, PASSWORD_ALIASES);
+    const notes = getAnyCell(headers, row, NOTES_ALIASES);
     if (!name && !url && !username && !password) continue;
-    items.push(normalizePasswordItem({ title: name, url, username, password, notes }));
+    items.push(normalizePasswordItem({ title: name, url, websites, username, password, notes }));
     if (items.length > MAX_IMPORT_ITEMS) throw new VaultUiError('import.tooManyItems');
   }
   return { format: 'chrome-csv', items, skippedUnsupported: 0 };
@@ -275,7 +370,7 @@ export function parseBitwardenCsv(text) {
     const row = rows[i];
     if (row.every(cell => !String(cell || '').trim())) continue;
     const type = String(get(row, 'type') || 'login').trim().toLowerCase();
-    const folderName = get(row, 'folder');
+    const folderName = get(row, 'folder') || get(row, 'collections');
     const favRaw = String(get(row, 'favorite')).trim().toLowerCase();
     const favorite = favRaw === '1' || favRaw === 'true';
     const title = get(row, 'name');
@@ -382,7 +477,7 @@ export function parseImportFile(text, { fileName = '', format = 'auto' } = {}) {
 }
 
 /**
- * Classifies incoming parsed items against active (non-trashed) vault summaries.
+ * Classifies incoming parsed items against active (non-trashed, non-conflicted) vault summaries.
  * Matches passwords by (normalized host, username) or (title, username),
  * and notes/cards by (type, title).
  */
@@ -394,7 +489,7 @@ export function detectImportDuplicates(incomingItems, existingRows, defaultActio
 
   for (const row of existingRows) {
     const info = row?.info;
-    if (!info || info.trashed || info.type === 'folder' || info.type === 'avatar') continue;
+    if (!info || info.trashed || row.conflict || info.type === 'folder' || info.type === 'avatar') continue;
     const type = info.type || 'password';
     const titleKey = String(info.title || '').trim().toLowerCase();
     const userKey = String(info.username || '').trim().toLowerCase();
