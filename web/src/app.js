@@ -24,6 +24,11 @@ import {
 } from './storage/device-backup.js';
 import { synchronize } from './sync/replica.js';
 import { firebaseOptions, useEmulators } from './config.js';
+import { clearParsedImports, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
+import { fetchHibpRange } from './crypto/hibp.js';
+import { appendPasswordHistory } from './crypto/password-history.js';
+import { findExpiredTrashRows, findLegacyTrashRows, trashDaysRemaining } from './storage/trash.js';
+import { getBackupHealthState, getLastBackupAt } from './storage/backup-health.js';
 
 const desktop = isTauri();
 let legacyPending = false;
@@ -127,6 +132,10 @@ const credentialChanges = typeof BroadcastChannel === 'function' ? new Broadcast
 const attemptUnlock = vaultAttempts(() => localStorage, navigator.locks);
 let totpRequest, hideRecordCode, hideItemCode;
 let browserCopyRevision = 0;
+let breachedAccounts = new Map();
+let pendingImportEntries = [];
+let trashPurgeActive = false;
+let emptyTrashMode = false;
 const requireTotpVerification = () => preference('totpVerification', 'true') === 'true';
 
 function node(tag, text, className) {
@@ -546,6 +555,22 @@ function lock(reason = '') {
   el('health-results').replaceChildren();
   el('active-account').textContent = '';
   removal = undefined;
+  emptyTrashMode = false;
+  trashPurgeActive = false;
+  breachedAccounts.clear();
+  clearParsedImports(pendingImportEntries);
+  if (el('import-passwords-file')) el('import-passwords-file').value = '';
+  el('import-preview-list').replaceChildren();
+  el('import-preview').hidden = true;
+  el('import-confirm-btn').hidden = true;
+  el('breach-results').replaceChildren();
+  el('breach-status').textContent = '';
+  el('verify-backup-result').textContent = '';
+  el('verify-backup-result').classList.remove('verify-ok');
+  el('backup-reminder').hidden = true;
+  el('favorites-quick').hidden = true;
+  el('favorites-records').replaceChildren();
+  el('trash-empty-btn').hidden = true;
   filter = '';
   clearTimeout(idleTimer);
   el('search').value = '';
@@ -1148,11 +1173,34 @@ function renderBackupSettings() {
     dateStyle: 'medium', timeStyle: 'short',
   }).format(backup.savedAt) : '';
   el('device-backup-status').textContent = t(key, { date });
+  const lastAt = getLastBackupAt(profile);
+  const lastFormatted = lastAt ? new Intl.DateTimeFormat(language(), {
+    dateStyle: 'medium', timeStyle: 'short',
+  }).format(lastAt) : '';
+  el('backup-health-status').textContent = lastAt
+    ? t('backup.lastSaved', { date: lastFormatted })
+    : t('backup.neverSaved');
+}
+
+function renderBackupReminder() {
+  const banner = el('backup-reminder');
+  if (!session || !profile || recordViewRow || tab === 'profile') {
+    banner.hidden = true;
+    return;
+  }
+  const activeCount = rows.filter(row => row.info && !row.info.trashed && !['folder', 'avatar'].includes(row.info.type)).length;
+  const health = getBackupHealthState(profile, activeCount, Date.now());
+  banner.hidden = !health.showBanner;
+  if (!health.showBanner) return;
+  el('backup-reminder-text').textContent = health.status === 'never'
+    ? t('backup.reminderNever')
+    : t('backup.reminderOverdue', { count: number(health.daysSinceBackup) });
 }
 
 function setDeviceBackup(backup) {
-  profile = { ...profile, deviceBackup: backup };
-  profiles = profiles.map(item => item.id === profile.id ? { ...item, deviceBackup: backup } : item);
+  profile = { ...profile, deviceBackup: backup, ...(backup?.savedAt ? { lastBackupAt: Math.max(profile?.lastBackupAt ?? 0, backup.savedAt) } : {}) };
+  profiles = profiles.map(item => item.id === profile.id ? { ...item, deviceBackup: backup, ...(backup?.savedAt ? { lastBackupAt: Math.max(item.lastBackupAt ?? 0, backup.savedAt) } : {}) } : item);
+  renderBackupReminder();
 }
 
 function queueDeviceBackup() {
@@ -1257,15 +1305,27 @@ function renderRows() {
     return (info?.type ?? 'password') === collection;
   });
   const categories = [...new Set(view.flatMap(row => row.info?.categories ?? []))].sort((a, b) => a.localeCompare(b, language()));
-  if (filter && !categories.includes(filter)) filter = '';
+  const hasFavorites = !folder && collection !== 'trash' && view.some(row => row.info?.favorite);
+  if (filter && filter !== '__favorites__' && !categories.includes(filter)) filter = '';
+  if (filter === '__favorites__' && !hasFavorites) filter = '';
   el('category-all').classList.toggle('nav-active', !filter);
   el('nav-count').textContent = number(view.length);
-  el('category-navigation').hidden = categories.length === 0;
-  el('categories').replaceChildren(...categories.map(tag => {
+  el('category-navigation').hidden = categories.length === 0 && !hasFavorites;
+  const categoryButtons = [];
+  if (hasFavorites) {
+    const favBtn = button('', () => setFilter('__favorites__'), filter === '__favorites__' ? 'nav-active' : '');
+    favBtn.append(node('span', '★ ' + t('item.favoritesFilter')));
+    categoryButtons.push(favBtn);
+  }
+  for (const tag of categories) {
     const item = button('', () => setFilter(tag), filter === tag ? 'nav-active' : '');
     item.append(node('bdi', tag));
-    return item;
-  }));
+    categoryButtons.push(item);
+  }
+  el('categories').replaceChildren(...categoryButtons);
+  const folderMap = new Map(rows
+    .filter(row => row.info?.type === 'folder' && !row.info.trashed)
+    .map(row => [row.id, row.info.title]));
   const terms = el('search').value.trim().toLocaleLowerCase(language()).split(/\s+/u).filter(Boolean);
   const groupLetter = row => {
     const first = Array.from(row.info?.title.trim() || '')[0];
@@ -1274,15 +1334,32 @@ function renderRows() {
   const collator = new Intl.Collator(language(), { sensitivity: 'base', numeric: true });
   const shown = [...view].sort((a, b) => collator.compare(groupLetter(a), groupLetter(b)) ||
     collator.compare(a.info?.title || '', b.info?.title || '')).filter(({ info }) => {
-    if (filter && !info?.categories.includes(filter)) return false;
+    if (filter === '__favorites__' && !info?.favorite) return false;
+    if (filter && filter !== '__favorites__' && !info?.categories.includes(filter)) return false;
     const identifiers = preference('hideIdentifiers', 'false') === 'true' ? [] : [info?.username, info?.url, ...(info?.websites ?? [])];
-    const searchable = [info?.title, ...identifiers, ...(info?.categories ?? [])].join(' ').toLocaleLowerCase(language());
+    const folderName = info?.folderId ? (folderMap.get(info.folderId) ?? '') : '';
+    const searchable = [info?.title, ...identifiers, ...(info?.categories ?? []), folderName, info?.notes]
+      .join(' ').toLocaleLowerCase(language());
     return terms.every(term => searchable.includes(term));
   });
   el('home-quick-label').hidden = tab !== 'home' || Boolean(terms.length || filter);
+  el('trash-empty-btn').hidden = !(tab === 'browse' && collection === 'trash' && view.length > 0);
   el('list-heading').textContent = folder
     ? rows.find(row => row.id === folder)?.info?.title ?? t('browse.folders')
     : accountCount(shown.length);
+  const folderCounts = new Map();
+  for (const { info } of rows) {
+    if (info?.folderId && !info.trashed) {
+      folderCounts.set(info.folderId, (folderCounts.get(info.folderId) ?? 0) + 1);
+    }
+  }
+  const favoritesQuick = tab === 'home' && !terms.length && !filter
+    ? view.filter(row => row.info?.favorite).sort((a, b) => collator.compare(a.info?.title || '', b.info?.title || ''))
+    : [];
+  el('favorites-quick').hidden = favoritesQuick.length === 0;
+  el('favorites-records').replaceChildren(
+    ...favoritesQuick.map(row => renderRecord(row, folderCounts.get(row.id) ?? 0)),
+  );
   if (!shown.length) {
     const empty = node('div', '', 'empty');
     const glyph = node('span', '', 'empty-icon');
@@ -1298,12 +1375,6 @@ function renderRows() {
     }
     el('records').replaceChildren(empty);
     return;
-  }
-  const folderCounts = new Map();
-  for (const { info } of rows) {
-    if (info?.folderId && !info.trashed) {
-      folderCounts.set(info.folderId, (folderCounts.get(info.folderId) ?? 0) + 1);
-    }
   }
   const list = document.createDocumentFragment();
   let previous;
@@ -1444,7 +1515,11 @@ function renderRecord(row, folderCount) {
     body.append(node('small', t('folder.count.' + plural, { count: number(folderCount) }), 'folder-item-count'));
   }
   if (row.conflict) body.append(node('small', t('conflict.title')));
-  else if (info?.username && preference('hideIdentifiers', 'false') !== 'true') body.append(node('small', info.username));
+  else if (info?.trashed) {
+    const days = trashDaysRemaining(info);
+    const plural = new Intl.PluralRules(language()).select(days);
+    body.append(node('small', t('trash.expiresIn.' + plural, { count: number(days) })));
+  } else if (info?.username && preference('hideIdentifiers', 'false') !== 'true') body.append(node('small', info.username));
   primary.append(itemIcon(info), body);
   tile.append(primary);
   if (!row.conflict && !info?.trashed && ['password', 'note'].includes(info?.type)) {
@@ -1493,6 +1568,11 @@ async function openRecordView(row, focus = true) {
     const item = await worker.call('detail', row.id, row.envelope);
     if (session !== worker || recordViewRequest !== ticket || !item) return;
     recordViewRow = row;
+    const isFav = Boolean(item.favorite);
+    const favBtn = el('note-favorite');
+    favBtn.textContent = isFav ? '★' : '☆';
+    favBtn.setAttribute('aria-pressed', String(isFav));
+    favBtn.setAttribute('aria-label', t(isFav ? 'item.favoriteRemove' : 'item.favoriteAdd'));
     const passkeyView = collection === 'passkey' && Boolean(item.siteKey?.rp);
     el('note-view').classList.toggle('passkey-view', passkeyView);
     el('note-view-title').textContent = passkeyView ? item.siteKey.rp : item.title;
@@ -1518,6 +1598,11 @@ bindCopy(el('note-view-card'), () => {
   if (row && el('note-view-text').textContent) void copyField(row, 'notes', undefined, () => recordViewRow === row);
 });
 el('note-back').onclick = closeRecordView;
+el('note-favorite').onclick = () => {
+  if (!recordViewRow) return;
+  const target = recordViewRow;
+  void action(null, () => changeItem(target, { favorite: !target.info?.favorite }), el('note-favorite'));
+};
 el('note-edit').onclick = () => { if (recordViewRow) void openEditor(recordViewRow); };
 el('note-more').onclick = () => { if (recordViewRow) void showItem(recordViewRow, true); };
 
@@ -1585,6 +1670,11 @@ function renderCredentialView(item, row, worker, ticket) {
     const { card, value } = section('field.password', '••••••••');
     revealField(card, value, 'password', '••••••••');
     bindFieldCopy(card, row, 'password');
+    const breachCount = breachedAccounts.get(row.id) ?? 0;
+    if (breachCount > 0) {
+      const { value: breachEl } = section('breach.title', t('breach.exposures', { count: number(breachCount) }));
+      breachEl.classList.add('breach-alert');
+    }
     const { value: health } = section('tool.health', t('health.checking'));
     void worker.call('health', rows.filter(entry => entry.info?.type === 'password')
       .map(({ id, envelope }) => ({ id, envelope })), Date.now()).then(findings => {
@@ -1596,6 +1686,76 @@ function renderCredentialView(item, row, worker, ticket) {
     }).catch(() => {
       if (session === worker && recordViewRequest === ticket) health.textContent = t('error.generic');
     });
+    if (item.passwordHistory?.length) {
+      const details = node('details', '', 'password-history');
+      details.append(node('summary', t('history.title', { count: number(item.passwordHistory.length) })));
+      const list = node('div', '', 'password-history-list');
+      item.passwordHistory.forEach((entry, index) => {
+        const histRow = node('div', '', 'password-history-row');
+        const meta = node('div', '', 'password-history-meta');
+        const dateText = entry.changedAt
+          ? new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'short' }).format(entry.changedAt)
+          : '—';
+        const masked = node('span', '••••••••', 'password-history-value');
+        masked.dir = 'ltr';
+        meta.append(node('small', dateText, 'muted'), masked);
+        const actions = node('div', '', 'password-history-actions');
+        let shown = false;
+        const revealBtn = button(t('action.show'), async () => {
+          if (session !== worker || recordViewRequest !== ticket) return;
+          if (shown) {
+            masked.textContent = '••••••••';
+            shown = false;
+            revealBtn.textContent = t('action.show');
+            return;
+          }
+          revealBtn.disabled = true;
+          try {
+            const secret = await worker.call('historyPassword', row.id, row.envelope, index);
+            if (session !== worker || recordViewRequest !== ticket || !masked.isConnected) return;
+            if (secret) {
+              masked.textContent = secret;
+              shown = true;
+              revealBtn.textContent = t('action.hide');
+            }
+          } finally {
+            revealBtn.disabled = false;
+          }
+        }, 'plain');
+        const copyBtn = button(t('account.copy'), () => {
+          const active = () => session === worker && recordViewRequest === ticket && histRow.isConnected;
+          void copySecret(worker, worker.call('historyPassword', row.id, row.envelope, index), 'clipboard.copied', active);
+        }, 'plain');
+        const restoreBtn = button(t('history.restore'), () => void action(null, async () => {
+          if (session !== worker || !profile) return;
+          const historic = await worker.call('historyPassword', row.id, row.envelope, index);
+          if (!historic || session !== worker) return;
+          const latest = await worker.call('open', row.id, row.envelope);
+          if (!latest || session !== worker) return;
+          const nextHistory = appendPasswordHistory(latest.password, latest.passwordHistory, historic, latest.passwordChangedAt || latest.modifiedAt || Date.now());
+          const now = Date.now();
+          const envelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
+            ...latest,
+            password: historic,
+            passwordChangedAt: now,
+            passwordHistory: nextHistory,
+            modifiedAt: now,
+          });
+          if (session !== worker) return;
+          breachedAccounts.delete(row.id);
+          await store.commit(profile.id, row.id, row.envelope, envelope);
+          if (session !== worker) return;
+          message('history.restored');
+          await refresh();
+          void runSync();
+        }, restoreBtn), 'plain');
+        actions.append(revealBtn, copyBtn, restoreBtn);
+        histRow.append(meta, actions);
+        list.append(histRow);
+      });
+      details.append(list);
+      fields.append(details);
+    }
   }
   if (item.totp && authenticatorEnabled()) {
     const { card, value } = section('item.code', '');
@@ -1678,13 +1838,17 @@ async function showItem(row, menu) {
     const edit = go('account.edit', () => void openEditor(row), '', 'note');
     const site = safeWebsite(item.url);
     if (row.info.trashed) {
-      group(go('item.restore', () => void action(null, () => changeItem(row, { trashed: false }))),
+      group(go('item.restore', () => void action(null, () => changeItem(row, { trashed: false, trashedAt: 0 }))),
         go('item.purge', () => confirmRemove(row), 'destructive'));
     } else if (menu) {
       const link = item.type === 'password' && site && decorate(websiteLink(site, ''), 'item.launch', 'globe');
       if (link) {
         bindFieldCopy(link, row, 'url');
         group(link);
+      }
+      if (item.type !== 'folder') {
+        group(go(item.favorite ? 'item.favoriteRemove' : 'item.favoriteAdd',
+          () => void action(null, () => changeItem(row, { favorite: !item.favorite })), '', 'key'));
       }
       if (item.type !== 'folder') {
         const move = button(t('item.move'), () => {
@@ -1853,6 +2017,8 @@ async function refresh() {
         if (change.recordId && previous && typeof change.password === 'string') {
           data.username = change.username || previous.username;
           data.passwordChangedAt = previous.password === change.password ? previous.passwordChangedAt : Date.now();
+          data.passwordHistory = appendPasswordHistory(previous.password, previous.passwordHistory, change.password, previous.passwordChangedAt || previous.modifiedAt || Date.now());
+          if (previous.password !== change.password) breachedAccounts.delete(id);
           data.password = change.password;
         }
         if (!change.browser && change.signature) {
@@ -1917,12 +2083,54 @@ async function refresh() {
   if (android) await completeSiteCredential(worker, item, ticket);
   if (android) void showAutofillChoices(worker, ticket).catch(() => message('error.generic'));
   renderRows();
+  renderBackupReminder();
   if (recordViewRow) {
     const latest = rows.find(row => row.id === recordViewRow.id && row.info?.type === recordViewRow.info.type && !row.info.trashed && !row.conflict);
     if (!latest) closeRecordView();
     else if (!sameEnvelope(latest.envelope, recordViewRow.envelope)) await openRecordView(latest, false);
   }
   queueDeviceBackup();
+  void purgeExpiredTrash(worker, item);
+}
+
+async function purgeExpiredTrash(worker, item) {
+  if (trashPurgeActive || session !== worker || profile?.id !== item.id) return;
+  const now = Date.now();
+  const legacy = findLegacyTrashRows(rows);
+  const expired = findExpiredTrashRows(rows, now);
+  if (!legacy.length && !expired.length) return;
+  trashPurgeActive = true;
+  let changed = false;
+  try {
+    for (const row of legacy) {
+      if (session !== worker || profile?.id !== item.id) return;
+      try {
+        const original = await worker.call('open', row.id, row.envelope);
+        if (!original || !original.trashed || original.trashedAt) continue;
+        const envelope = await worker.call('seal', row.id, row.envelope.revision + 1, { ...original, trashedAt: now });
+        await store.commit(item.id, row.id, row.envelope, envelope);
+        changed = true;
+      } catch {
+        // Skip rows modified concurrently.
+      }
+    }
+    for (const row of expired) {
+      if (session !== worker || profile?.id !== item.id) return;
+      try {
+        const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
+        await store.commit(item.id, row.id, row.envelope, envelope);
+        changed = true;
+      } catch {
+        // Skip rows modified concurrently.
+      }
+    }
+  } finally {
+    trashPurgeActive = false;
+  }
+  if (changed && session === worker && profile?.id === item.id) {
+    await refresh();
+    void runSync();
+  }
 }
 
 el('search').oninput = renderRows;
@@ -2148,6 +2356,7 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     editor.elements.folderId.replaceChildren(new Option(t('item.noFolder'), ''),
       ...folders.map(item => new Option(item.info.title, item.id)));
     editor.elements.folderId.value = account?.folderId ?? folder;
+    editor.elements.favorite.checked = Boolean(account?.favorite);
     editor.elements.documentKind.value = account?.documentKind ?? documentKind;
     setEditorPasswordVisibility(false);
     editor.querySelector('.form-message').textContent = '';
@@ -2191,7 +2400,7 @@ editor.onsubmit = event => {
     const type = editor.elements.type.value;
     const fields = editorFields[type] ?? [];
     const account = Object.fromEntries(['title', 'notes', ...fields].map(key => [key, data.get(key) ?? '']));
-    Object.assign(account, { type, favorite: previous?.favorite ?? false,
+    Object.assign(account, { type, favorite: type === 'folder' ? false : Boolean(editor.elements.favorite.checked),
       folderId: type === 'folder' ? '' : editor.elements.folderId.value, modifiedAt: Date.now() });
     if (type === 'password') {
       if (!authenticatorEnabled()) account.totp = previous?.totp ?? '';
@@ -2211,7 +2420,14 @@ editor.onsubmit = event => {
       if (websites.some(value => !safeWebsite(value))) throw new VaultUiError('editor.invalidWebsite');
       account.websites = [...new Set(websites.map(value => safeWebsite(value).href))]
         .filter(value => value !== safeWebsite(account.url)?.href);
-      account.passwordChangedAt = previous?.password === account.password ? previous.passwordChangedAt : Date.now();
+      const passwordChanged = Boolean(previous && previous.password !== account.password);
+      account.passwordChangedAt = !previous
+        ? (account.password ? Date.now() : 0)
+        : passwordChanged ? Date.now() : previous.passwordChangedAt;
+      account.passwordHistory = previous
+        ? appendPasswordHistory(previous.password, previous.passwordHistory, account.password, previous.passwordChangedAt || previous.modifiedAt || Date.now())
+        : [];
+      if (passwordChanged) breachedAccounts.delete(id);
     }
     account.title = account.title.trim();
     if (!account.title) throw new VaultUiError('error.nameRequired');
@@ -2228,19 +2444,43 @@ editor.onsubmit = event => {
 };
 
 function confirmRemove(row) {
+  emptyTrashMode = false;
   removal = row;
   el('remove-caption').textContent = t(row.info.trashed ? 'item.purgePrompt' : 'item.trashPrompt', { title: row.info.title });
   el('remove').showModal();
 }
+
+el('trash-empty-btn').onclick = () => {
+  if (!session || collection !== 'trash') return;
+  emptyTrashMode = true;
+  removal = undefined;
+  el('remove-caption').textContent = t('trash.emptyPrompt');
+  el('remove').showModal();
+};
 
 el('remove-form').onsubmit = event => {
   event.preventDefault();
   void action(event.currentTarget, async () => {
     const worker = session;
     const item = profile;
+    if (emptyTrashMode) {
+      const targets = rows.filter(row => row.info?.trashed && !row.conflict);
+      for (const row of targets) {
+        if (session !== worker) return;
+        const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
+        if (session !== worker) return;
+        await store.commit(item.id, row.id, row.envelope, envelope);
+      }
+      emptyTrashMode = false;
+      el('remove').close();
+      message('trash.emptied');
+      await refresh();
+      void runSync();
+      return;
+    }
     const row = removal;
     if (!row.info.trashed) {
-      await changeItem(row, { trashed: true });
+      await changeItem(row, { trashed: true, trashedAt: Date.now() });
       if (session === worker) {
         el('remove').close();
         message('account.deleted');
@@ -2620,6 +2860,14 @@ const exportBackup = () => void action(null, async () => {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  const now = Date.now();
+  const updated = await store.updateProfile(profile.id, () => ({ lastBackupAt: now }));
+  if (session === worker) {
+    profile = { ...profile, lastBackupAt: updated.lastBackupAt };
+    profiles = profiles.map(item => item.id === profile.id ? { ...item, lastBackupAt: updated.lastBackupAt } : item);
+    renderBackupSettings();
+    renderBackupReminder();
+  }
   message('backup.exported');
 }, el('settings-export'));
 
@@ -2635,7 +2883,24 @@ for (const dialog of dialogs) {
     if (dialog.id === 'manage-access') el('access-list').replaceChildren();
     if (dialog.id === 'remove') {
       removal = undefined;
+      emptyTrashMode = false;
       el('remove-caption').textContent = '';
+    }
+    if (dialog.id === 'import-passwords-dialog') {
+      clearParsedImports(pendingImportEntries);
+      el('import-passwords-file').value = '';
+      el('import-preview-list').replaceChildren();
+      el('import-preview').hidden = true;
+      el('import-confirm-btn').hidden = true;
+      el('import-summary').textContent = '';
+    }
+    if (dialog.id === 'breach-scanner') {
+      el('breach-results').replaceChildren();
+      el('breach-status').textContent = '';
+    }
+    if (dialog.id === 'verify-backup-dialog') {
+      el('verify-backup-result').textContent = '';
+      el('verify-backup-result').classList.remove('verify-ok');
     }
     if (dialog.id === 'compare') {
       el('comparison').replaceChildren();
@@ -3289,11 +3554,11 @@ function renderWorkspace() {
   if (tab === 'tools') renderWorkspaceCards(el('tools-panel'), [
     ['tool.generator', 'key', () => el('tool-generator').showModal()],
     ['tool.health', 'shield', () => void inspectPasswords()],
-    ['tool.breach', 'shield'],
+    ['tool.breach', 'shield', () => void openBreachScanner()],
     ['tool.masking', 'users'],
     ['tool.emergency', 'lock'],
   ]);
-
+  renderBackupReminder();
 }
 
 function renderEditorFields() {
@@ -3306,6 +3571,7 @@ function renderEditorFields() {
   const note = editor.elements.notes.closest('label');
   el(kind === 'note' ? 'editor-note-slot' : 'editor-other-note').append(note);
   el('editor-extra').hidden = kind === 'folder';
+  el('editor-favorite-field').hidden = kind === 'folder';
   el('item-folder-field').hidden = kind === 'folder';
   el('editor-add-totp').hidden = !authenticatorEnabled() || !el('editor-totp-section').hidden;
   editor.elements.totp.disabled = kind !== 'password' || !authenticatorEnabled();
@@ -3721,9 +3987,28 @@ el('settings-forget').onclick = () => {
   openForgetVault(item);
 };
 el('settings-import').onclick = () => { securityDialog.close(); openImport(true); };
+el('settings-import-passwords').onclick = () => { securityDialog.close(); openExternalImport(); };
 el('settings-export').onclick = () => { securityDialog.close(); exportBackup(); };
+el('settings-verify-backup').onclick = () => { securityDialog.close(); openVerifyBackup(); };
+el('backup-reminder-export').onclick = () => exportBackup();
+el('backup-reminder-verify').onclick = () => openVerifyBackup();
+el('backup-reminder-dismiss').onclick = () => {
+  const item = profile;
+  if (!session || !item) return;
+  const now = Date.now();
+  el('backup-reminder').hidden = true;
+  void store.updateProfile(item.id, () => ({ backupReminderDismissedAt: now })).then(updated => {
+    if (profile?.id === updated.id) {
+      profile = { ...profile, backupReminderDismissedAt: updated.backupReminderDismissedAt };
+      profiles = profiles.map(p => p.id === updated.id ? { ...p, backupReminderDismissedAt: updated.backupReminderDismissedAt } : p);
+    }
+  }).catch(() => {});
+};
 securityDialog.addEventListener('close', () => passkeyForm.reset());
-el('security').addEventListener('click', renderPreferences);
+el('security').addEventListener('click', () => {
+  renderPreferences();
+  renderBackupSettings();
+});
 el('hide-identifiers').onchange = event => {
   savePreference('hideIdentifiers', event.target.checked);
   renderRows();
@@ -3914,3 +4199,422 @@ bindCopy(el('recovery-code'), () => {
   const code = el('recovery-code').textContent;
   if (session && code) void copySecret(session, Promise.resolve(code), 'item.copied');
 });
+
+function openExternalImport() {
+  if (!session) return;
+  const dialog = el('import-passwords-dialog');
+  const form = el('import-passwords-form');
+  clearParsedImports(pendingImportEntries);
+  form.reset();
+  el('import-preview-list').replaceChildren();
+  el('import-preview').hidden = true;
+  el('import-confirm-btn').hidden = true;
+  el('import-summary').textContent = '';
+  dialog.showModal();
+}
+
+function renderExternalImportPreview(skippedUnsupported = 0) {
+  const list = el('import-preview-list');
+  const preview = el('import-preview');
+  const confirm = el('import-confirm-btn');
+  list.replaceChildren();
+  const total = pendingImportEntries.length;
+  if (!total) {
+    preview.hidden = true;
+    confirm.hidden = true;
+    el('import-summary').textContent = '';
+    return;
+  }
+  const duplicates = pendingImportEntries.filter(entry => Boolean(entry.duplicateOf)).length;
+  const fresh = total - duplicates;
+  const parts = [t('import.summary', { total: number(total), fresh: number(fresh), duplicates: number(duplicates) })];
+  if (skippedUnsupported > 0) parts.push(t('import.skippedUnsupported', { count: number(skippedUnsupported) }));
+  el('import-summary').textContent = parts.join(' ');
+  for (const entry of pendingImportEntries) {
+    const rowEl = node('div', '', 'import-preview-row');
+    const info = node('div', '', 'import-preview-info');
+    const title = node('strong', entry.item.title);
+    title.dir = 'auto';
+    const subParts = [entry.item.username, entry.item.url, entry.item.folderName].filter(Boolean);
+    const sub = node('small', subParts.join(' · ') || t(`item.${entry.item.type}`), 'muted');
+    sub.dir = 'auto';
+    info.append(title, sub);
+    const controls = node('div', '', 'import-preview-controls');
+    const badge = node('span', t(entry.duplicateOf ? 'import.duplicateBadge' : 'import.newBadge'),
+      `import-badge ${entry.duplicateOf ? 'import-badge-dup' : 'import-badge-new'}`);
+    controls.append(badge);
+    if (entry.duplicateOf) {
+      const select = node('select');
+      select.setAttribute('aria-label', entry.item.title);
+      for (const [val, labelKey] of [
+        ['skip', 'import.actionSkip'],
+        ['update', 'import.actionUpdate'],
+        ['create', 'import.actionCreate'],
+      ]) {
+        select.append(new Option(t(labelKey), val));
+      }
+      select.value = entry.resolution;
+      select.onchange = () => { entry.resolution = select.value; };
+      controls.append(select);
+    }
+    rowEl.append(info, controls);
+    list.append(rowEl);
+  }
+  preview.hidden = false;
+  confirm.hidden = false;
+}
+
+async function parseSelectedImportFile() {
+  const form = el('import-passwords-form');
+  const feedback = form.querySelector('.form-message');
+  feedback.textContent = '';
+  const file = el('import-passwords-file').files?.[0];
+  clearParsedImports(pendingImportEntries);
+  el('import-preview-list').replaceChildren();
+  el('import-preview').hidden = true;
+  el('import-confirm-btn').hidden = true;
+  if (!file) return;
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    feedback.textContent = t('import.fileTooLarge');
+    return;
+  }
+  const worker = session;
+  let text = '';
+  try {
+    text = await file.text();
+    if (session !== worker || !el('import-passwords-dialog').open) return;
+    const format = el('import-passwords-format').value;
+    const parsed = parseImportFile(text, { fileName: file.name, format });
+    text = '';
+    if (!parsed.items.length) {
+      feedback.textContent = t('import.previewEmpty');
+      return;
+    }
+    pendingImportEntries = detectImportDuplicates(parsed.items, rows, el('import-duplicate-policy').value);
+    renderExternalImportPreview(parsed.skippedUnsupported);
+  } catch (error) {
+    clearParsedImports(pendingImportEntries);
+    feedback.textContent = t(errorKey(error, 'import.invalidFile'));
+  } finally {
+    text = '';
+  }
+}
+
+el('import-passwords-file').onchange = () => void parseSelectedImportFile();
+el('import-passwords-format').onchange = () => {
+  if (el('import-passwords-file').files?.length) void parseSelectedImportFile();
+};
+el('import-duplicate-policy').onchange = () => {
+  const policy = el('import-duplicate-policy').value;
+  const selects = el('import-preview-list').querySelectorAll('select');
+  let selectIdx = 0;
+  for (const entry of pendingImportEntries) {
+    if (entry.duplicateOf) {
+      entry.resolution = policy;
+      if (selects[selectIdx]) selects[selectIdx].value = policy;
+      selectIdx++;
+    }
+  }
+};
+
+el('import-passwords-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const worker = session;
+    const item = profile;
+    if (!worker || !item || !pendingImportEntries.length) return;
+    let imported = 0;
+    let updated = 0;
+    let skipped = 0;
+    try {
+      const folderMap = new Map(rows
+        .filter(row => row.info?.type === 'folder' && !row.info.trashed)
+        .map(row => [row.info.title.trim().toLowerCase(), row.id]));
+      const toAppend = [];
+      const resolveFolderId = async folderName => {
+        const clean = folderName?.trim();
+        if (!clean) return '';
+        const key = clean.toLowerCase();
+        if (folderMap.has(key)) return folderMap.get(key);
+        const folderId = await worker.call('id');
+        if (session !== worker) throw new VaultUiError('error.locked');
+        const envelope = await worker.call('seal', folderId, 1, {
+          type: 'folder',
+          title: clean,
+          modifiedAt: Date.now(),
+        });
+        toAppend.push({ id: folderId, envelope });
+        folderMap.set(key, folderId);
+        return folderId;
+      };
+
+      for (const entry of pendingImportEntries) {
+        if (session !== worker) return;
+        if (entry.resolution === 'skip') {
+          skipped++;
+          continue;
+        }
+        const incoming = entry.item;
+        let totp = incoming.totp || '';
+        if (totp) {
+          try { parseTotp(totp); } catch { totp = ''; }
+        }
+        const folderId = await resolveFolderId(incoming.folderName);
+        if (session !== worker) return;
+        const now = Date.now();
+
+        if (entry.resolution === 'update' && entry.duplicateOf) {
+          const targetRow = entry.duplicateOf;
+          const existing = await worker.call('open', targetRow.id, targetRow.envelope);
+          if (session !== worker) return;
+          if (existing && !existing.trashed) {
+            const passwordChanged = existing.type === 'password' && existing.password !== incoming.password;
+            const merged = {
+              ...existing,
+              title: incoming.title || existing.title,
+              favorite: Boolean(existing.favorite || incoming.favorite),
+              folderId: folderId || existing.folderId || '',
+              notes: incoming.notes || existing.notes || '',
+              modifiedAt: now,
+              ...(existing.type === 'password' ? {
+                username: incoming.username || existing.username || '',
+                password: incoming.password,
+                url: incoming.url || existing.url || '',
+                websites: incoming.websites?.length ? incoming.websites : (existing.websites ?? []),
+                totp: totp || existing.totp || '',
+                passwordChangedAt: passwordChanged ? now : existing.passwordChangedAt,
+                passwordHistory: appendPasswordHistory(
+                  existing.password,
+                  existing.passwordHistory,
+                  incoming.password,
+                  existing.passwordChangedAt || existing.modifiedAt || now,
+                ),
+              } : {}),
+              ...(existing.type === 'card' ? {
+                cardholder: incoming.cardholder || existing.cardholder || '',
+                cardNumber: incoming.cardNumber || existing.cardNumber || '',
+                expiry: incoming.expiry || existing.expiry || '',
+                cardCode: incoming.cardCode || existing.cardCode || '',
+              } : {}),
+            };
+            const envelope = await worker.call('seal', targetRow.id, targetRow.envelope.revision + 1, merged);
+            if (session !== worker) return;
+            await store.commit(item.id, targetRow.id, targetRow.envelope, envelope);
+            if (passwordChanged) breachedAccounts.delete(targetRow.id);
+            updated++;
+            continue;
+          }
+        }
+
+        const recordId = await worker.call('id');
+        if (session !== worker) return;
+        const recordPayload = {
+          type: incoming.type,
+          title: incoming.title,
+          favorite: Boolean(incoming.favorite),
+          folderId,
+          notes: incoming.notes || '',
+          modifiedAt: now,
+          ...(incoming.type === 'password' ? {
+            username: incoming.username || '',
+            password: incoming.password || '',
+            url: incoming.url || '',
+            websites: incoming.websites ?? [],
+            totp,
+            passwordChangedAt: incoming.password ? now : 0,
+            passwordHistory: [],
+          } : {}),
+          ...(incoming.type === 'card' ? {
+            cardholder: incoming.cardholder || '',
+            cardNumber: incoming.cardNumber || '',
+            expiry: incoming.expiry || '',
+            cardCode: incoming.cardCode || '',
+          } : {}),
+        };
+        const envelope = await worker.call('seal', recordId, 1, recordPayload);
+        if (session !== worker) return;
+        toAppend.push({ id: recordId, envelope });
+        imported++;
+      }
+
+      if (toAppend.length) {
+        if (session !== worker) return;
+        await store.append(item.id, toAppend);
+      }
+      if (session !== worker) return;
+      el('import-passwords-dialog').close();
+      await refresh();
+      message();
+      notice.textContent = t('import.done', {
+        imported: number(imported),
+        updated: number(updated),
+        skipped: number(skipped),
+      });
+      notice.hidden = false;
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => message(), 5000);
+      void runSync();
+    } finally {
+      clearParsedImports(pendingImportEntries);
+      el('import-passwords-file').value = '';
+      el('import-preview-list').replaceChildren();
+    }
+  }, el('import-confirm-btn'));
+};
+
+function renderBreachResults(compromised) {
+  const results = el('breach-results');
+  const status = el('breach-status');
+  results.replaceChildren();
+  if (!compromised.length) {
+    status.textContent = t('breach.safe');
+    return;
+  }
+  status.textContent = t('breach.found', { count: number(compromised.length) });
+  status.className = 'breach-alert';
+  const list = node('ul', '', 'health-list');
+  for (const item of compromised) {
+    const li = node('li');
+    const row = rows.find(entry => entry.id === item.id);
+    const btn = button('', () => {
+      el('breach-scanner').close();
+      if (row) void openRecordView(row);
+    }, 'breach-item-btn');
+    const info = node('div', '', 'import-preview-info');
+    const title = node('strong', item.title);
+    title.dir = 'auto';
+    info.append(title);
+    if (item.username && preference('hideIdentifiers', 'false') !== 'true') {
+      const sub = node('small', item.username, 'muted');
+      sub.dir = 'auto';
+      info.append(sub);
+    }
+    const badge = node('span', t('breach.exposures', { count: number(item.count) }), 'breach-count-badge');
+    btn.append(info, badge);
+    li.append(btn);
+    list.append(li);
+  }
+  results.replaceChildren(list);
+}
+
+function openBreachScanner() {
+  if (!session) return;
+  const dialog = el('breach-scanner');
+  const status = el('breach-status');
+  status.className = 'muted';
+  const cached = breachedAccounts.size > 0
+    ? [...breachedAccounts.entries()]
+      .map(([id, count]) => {
+        const row = rows.find(entry => entry.id === id && !entry.info?.trashed);
+        return row ? { id, title: row.info.title, username: row.info.username, count } : null;
+      })
+      .filter(Boolean)
+    : [];
+  if (cached.length > 0) {
+    renderBreachResults(cached);
+  } else {
+    status.textContent = '';
+    el('breach-results').replaceChildren();
+  }
+  dialog.showModal();
+}
+
+el('breach-scan-btn').onclick = () => {
+  const worker = session;
+  const btn = el('breach-scan-btn');
+  const status = el('breach-status');
+  const results = el('breach-results');
+  if (!worker || btn.disabled) return;
+  void (async () => {
+    btn.disabled = true;
+    status.className = 'muted';
+    results.replaceChildren();
+    try {
+      if (!navigator.onLine) {
+        status.textContent = t('breach.offline');
+        return;
+      }
+      const passwordRows = rows
+        .filter(row => row.info?.type === 'password' && !row.info.trashed && !row.conflict)
+        .map(({ id, envelope }) => ({ id, envelope }));
+      const { prefixes, checkedCount } = await worker.call('hibpPrefixes', passwordRows);
+      if (session !== worker || !el('breach-scanner').open) return;
+      if (!checkedCount) {
+        status.textContent = t('breach.noPasswords');
+        return;
+      }
+      status.textContent = t('breach.scanning', { count: number(checkedCount) });
+      const prefixResponses = Object.create(null);
+      const queue = [...prefixes];
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (queue.length) {
+          const prefix = queue.shift();
+          if (!prefix || session !== worker) return;
+          prefixResponses[prefix] = await fetchHibpRange(prefix);
+        }
+      });
+      await Promise.all(workers);
+      if (session !== worker || !el('breach-scanner').open) return;
+      const compromised = await worker.call('hibpMatch', passwordRows, prefixResponses);
+      if (session !== worker || !el('breach-scanner').open) return;
+      breachedAccounts = new Map(compromised.map(entry => [entry.id, entry.count]));
+      renderBreachResults(compromised);
+      if (recordViewRow && !recordViewRow.info?.trashed) {
+        await openRecordView(recordViewRow, false);
+      }
+    } catch {
+      if (session === worker && el('breach-scanner').open) {
+        status.className = 'form-message';
+        status.textContent = t('breach.failed');
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  })();
+};
+
+function openVerifyBackup() {
+  if (!session) return;
+  const form = el('verify-backup-form');
+  form.reset();
+  const result = el('verify-backup-result');
+  result.textContent = '';
+  result.classList.remove('verify-ok');
+  el('verify-backup-dialog').showModal();
+}
+
+el('verify-backup-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void action(form, async () => {
+    const worker = session;
+    const item = profile;
+    if (!worker || !item) return;
+    const resultEl = el('verify-backup-result');
+    resultEl.textContent = '';
+    resultEl.classList.remove('verify-ok');
+    const file = form.elements.backup.files?.[0];
+    if (!file) return;
+    if (file.size > 128 * 1024 * 1024) throw new VaultUiError('error.backupTooLarge');
+    const input = form.elements.password;
+    const password = encoder.encode(input.value);
+    input.value = '';
+    try {
+      const json = await file.text();
+      if (session !== worker || !el('verify-backup-dialog').open) return;
+      const verification = await worker.call('verifyBackup', password, json, item.header.vaultId);
+      if (session !== worker || !el('verify-backup-dialog').open) return;
+      resultEl.classList.add('verify-ok');
+      resultEl.textContent = t(
+        verification.sameVault ? 'backup.verifySuccessSame' : 'backup.verifySuccessOther',
+        {
+          records: number(verification.recordCount),
+          trashed: number(verification.trashedCount),
+        },
+      );
+    } finally {
+      if (password.byteLength) password.fill(0);
+    }
+  });
+};

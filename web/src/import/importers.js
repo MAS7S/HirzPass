@@ -1,0 +1,474 @@
+import { VaultUiError } from '../errors.js';
+
+export const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_IMPORT_ITEMS = 5000;
+
+const LIMITS = {
+  title: 200,
+  username: 512,
+  password: 1024,
+  url: 2048,
+  totp: 2048,
+  notes: 4096,
+  folderName: 200,
+  cardholder: 200,
+  cardNumber: 26,
+  expiry: 7,
+  cardCode: 4,
+  cardPin: 12,
+  cardPostal: 20,
+};
+
+function clamp(value, max) {
+  if (typeof value !== 'string') return '';
+  return value.length > max ? value.slice(0, max) : value;
+}
+
+/**
+ * Parses RFC-4180 CSV text into an array of string rows, handling BOM, CRLF/LF,
+ * quoted fields, and escaped double quotes.
+ */
+export function parseCsv(input) {
+  if (typeof input !== 'string') throw new VaultUiError('import.invalidFile');
+  const text = input.charCodeAt(0) === 0xFEFF ? input.slice(1) : input;
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      if (field.length === 0) {
+        inQuotes = true;
+      } else {
+        field += ch;
+      }
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+
+  if (inQuotes) throw new VaultUiError('import.invalidFile');
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  while (rows.length && rows[rows.length - 1].every(cell => cell === '')) {
+    rows.pop();
+  }
+  return rows;
+}
+
+function hostFromUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    return new URL(candidate).hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function deriveTitle(name, url, username) {
+  const cleaned = String(name || '').trim();
+  if (cleaned) return clamp(cleaned, LIMITS.title);
+  const host = hostFromUrl(url);
+  if (host) return clamp(host, LIMITS.title);
+  const user = String(username || '').trim();
+  if (user) return clamp(user, LIMITS.title);
+  return 'Imported account';
+}
+
+function splitUris(raw) {
+  if (typeof raw !== 'string') return { url: '', websites: [] };
+  const parts = raw
+    .split(/[\r\n,]+/)
+    .map(item => item.trim())
+    .filter(Boolean)
+    .map(item => clamp(item, LIMITS.url));
+  return {
+    url: parts[0] ?? '',
+    websites: parts.slice(1, 7),
+  };
+}
+
+function normalizePasswordItem({
+  title, url, websites = [], username, password, totp, notes, folderName, favorite = false,
+}) {
+  return {
+    type: 'password',
+    title: deriveTitle(title, url, username),
+    url: clamp(String(url || '').trim(), LIMITS.url),
+    websites: websites.slice(0, 6).map(value => clamp(String(value || '').trim(), LIMITS.url)).filter(Boolean),
+    username: clamp(String(username || '').trim(), LIMITS.username),
+    password: clamp(String(password ?? ''), LIMITS.password),
+    totp: clamp(String(totp || '').trim(), LIMITS.totp),
+    notes: clamp(String(notes ?? ''), LIMITS.notes),
+    folderName: clamp(String(folderName || '').trim(), LIMITS.folderName),
+    favorite: Boolean(favorite),
+    cardholder: '',
+    cardNumber: '',
+    expiry: '',
+    cardCode: '',
+    cardPin: '',
+    cardPostal: '',
+  };
+}
+
+function normalizeNoteItem({ title, notes, folderName, favorite = false }) {
+  return {
+    type: 'note',
+    title: clamp(String(title || '').trim() || 'Imported note', LIMITS.title),
+    url: '',
+    websites: [],
+    username: '',
+    password: '',
+    totp: '',
+    notes: clamp(String(notes ?? ''), LIMITS.notes),
+    folderName: clamp(String(folderName || '').trim(), LIMITS.folderName),
+    favorite: Boolean(favorite),
+    cardholder: '',
+    cardNumber: '',
+    expiry: '',
+    cardCode: '',
+    cardPin: '',
+    cardPostal: '',
+  };
+}
+
+function normalizeCardItem({
+  title, cardholder, cardNumber, expiry, cardCode, notes, folderName, favorite = false,
+}) {
+  return {
+    type: 'card',
+    title: clamp(String(title || '').trim() || 'Imported card', LIMITS.title),
+    url: '',
+    websites: [],
+    username: '',
+    password: '',
+    totp: '',
+    notes: clamp(String(notes ?? ''), LIMITS.notes),
+    folderName: clamp(String(folderName || '').trim(), LIMITS.folderName),
+    favorite: Boolean(favorite),
+    cardholder: clamp(String(cardholder || '').trim(), LIMITS.cardholder),
+    cardNumber: clamp(String(cardNumber || '').trim(), LIMITS.cardNumber),
+    expiry: clamp(String(expiry || '').trim(), LIMITS.expiry),
+    cardCode: clamp(String(cardCode || '').trim(), LIMITS.cardCode),
+    cardPin: '',
+    cardPostal: '',
+  };
+}
+
+function headerIndexMap(headerRow) {
+  const map = new Map();
+  headerRow.forEach((cell, idx) => {
+    const normalized = String(cell || '').trim().toLowerCase();
+    if (normalized && !map.has(normalized)) map.set(normalized, idx);
+  });
+  return map;
+}
+
+/**
+ * Detects import format from file name and contents.
+ * Returns 'bitwarden-json' | 'bitwarden-csv' | 'chrome-csv'.
+ */
+export function detectImportFormat(fileName, text) {
+  if (typeof text !== 'string' || !text.trim()) throw new VaultUiError('import.invalidFile');
+  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+  const lowerName = String(fileName || '').toLowerCase();
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[') || lowerName.endsWith('.json')) {
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      if (lowerName.endsWith('.json')) throw new VaultUiError('import.invalidFile');
+      parsed = null;
+    }
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.encrypted === true || Array.isArray(parsed.items)) return 'bitwarden-json';
+    }
+  }
+
+  const rows = parseCsv(text);
+  if (!rows.length) throw new VaultUiError('import.invalidFile');
+  const headers = headerIndexMap(rows[0]);
+  if (headers.has('login_uri') || headers.has('login_username') || headers.has('login_password')) {
+    return 'bitwarden-csv';
+  }
+  if (headers.has('url') && headers.has('password') && (headers.has('name') || headers.has('username'))) {
+    return 'chrome-csv';
+  }
+  throw new VaultUiError('import.unsupportedFormat');
+}
+
+export function parseChromeCsv(text) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) return { format: 'chrome-csv', items: [], skippedUnsupported: 0 };
+  const headers = headerIndexMap(rows[0]);
+  if (!headers.has('password') || (!headers.has('url') && !headers.has('name') && !headers.has('username'))) {
+    throw new VaultUiError('import.unsupportedFormat');
+  }
+  const get = (row, key) => {
+    const idx = headers.get(key);
+    return idx === undefined ? '' : (row[idx] ?? '');
+  };
+  const items = [];
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.every(cell => !String(cell || '').trim())) continue;
+    const name = get(row, 'name');
+    const url = get(row, 'url');
+    const username = get(row, 'username');
+    const password = get(row, 'password');
+    const notes = get(row, 'note') || get(row, 'notes');
+    if (!name && !url && !username && !password) continue;
+    items.push(normalizePasswordItem({ title: name, url, username, password, notes }));
+    if (items.length > MAX_IMPORT_ITEMS) throw new VaultUiError('import.tooManyItems');
+  }
+  return { format: 'chrome-csv', items, skippedUnsupported: 0 };
+}
+
+export function parseBitwardenCsv(text) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) return { format: 'bitwarden-csv', items: [], skippedUnsupported: 0 };
+  const headers = headerIndexMap(rows[0]);
+  if (!headers.has('login_password') && !headers.has('login_username') && !headers.has('login_uri')) {
+    throw new VaultUiError('import.unsupportedFormat');
+  }
+  const get = (row, key) => {
+    const idx = headers.get(key);
+    return idx === undefined ? '' : (row[idx] ?? '');
+  };
+  const items = [];
+  let skippedUnsupported = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.every(cell => !String(cell || '').trim())) continue;
+    const type = String(get(row, 'type') || 'login').trim().toLowerCase();
+    const folderName = get(row, 'folder');
+    const favRaw = String(get(row, 'favorite')).trim().toLowerCase();
+    const favorite = favRaw === '1' || favRaw === 'true';
+    const title = get(row, 'name');
+    const notes = get(row, 'notes');
+
+    if (type === 'note') {
+      items.push(normalizeNoteItem({ title, notes, folderName, favorite }));
+    } else if (type === 'login' || !type) {
+      const { url, websites } = splitUris(get(row, 'login_uri'));
+      const username = get(row, 'login_username');
+      const password = get(row, 'login_password');
+      const totp = get(row, 'login_totp');
+      items.push(normalizePasswordItem({
+        title, url, websites, username, password, totp, notes, folderName, favorite,
+      }));
+    } else {
+      skippedUnsupported++;
+    }
+    if (items.length > MAX_IMPORT_ITEMS) throw new VaultUiError('import.tooManyItems');
+  }
+  return { format: 'bitwarden-csv', items, skippedUnsupported };
+}
+
+function formatBitwardenExpiry(expMonth, expYear) {
+  const month = String(expMonth || '').trim().padStart(2, '0');
+  const yearRaw = String(expYear || '').trim();
+  const year = yearRaw.length === 4 ? yearRaw.slice(2) : yearRaw;
+  if (!month || month === '00' || !year) return '';
+  return `${month}/${year}`;
+}
+
+export function parseBitwardenJson(text) {
+  let data;
+  try {
+    data = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
+  } catch {
+    throw new VaultUiError('import.invalidFile');
+  }
+  if (!data || typeof data !== 'object') throw new VaultUiError('import.invalidFile');
+  if (data.encrypted === true) throw new VaultUiError('import.encryptedUnsupported');
+  if (!Array.isArray(data.items)) throw new VaultUiError('import.unsupportedFormat');
+
+  const folderNames = new Map();
+  if (Array.isArray(data.folders)) {
+    for (const folder of data.folders) {
+      if (folder && typeof folder.id === 'string' && typeof folder.name === 'string' && folder.name.trim()) {
+        folderNames.set(folder.id, folder.name.trim());
+      }
+    }
+  }
+
+  const items = [];
+  let skippedUnsupported = 0;
+  for (const entry of data.items) {
+    if (!entry || typeof entry !== 'object') continue;
+    const folderName = typeof entry.folderId === 'string' ? (folderNames.get(entry.folderId) ?? '') : '';
+    const favorite = entry.favorite === true;
+    const title = typeof entry.name === 'string' ? entry.name : '';
+    const notes = typeof entry.notes === 'string' ? entry.notes : '';
+
+    if (entry.type === 1) {
+      const uris = Array.isArray(entry.login?.uris)
+        ? entry.login.uris.map(u => (typeof u?.uri === 'string' ? u.uri.trim() : '')).filter(Boolean)
+        : [];
+      items.push(normalizePasswordItem({
+        title,
+        url: uris[0] ?? '',
+        websites: uris.slice(1, 7),
+        username: entry.login?.username ?? '',
+        password: entry.login?.password ?? '',
+        totp: entry.login?.totp ?? '',
+        notes,
+        folderName,
+        favorite,
+      }));
+    } else if (entry.type === 2) {
+      items.push(normalizeNoteItem({ title, notes, folderName, favorite }));
+    } else if (entry.type === 3) {
+      const card = entry.card ?? {};
+      items.push(normalizeCardItem({
+        title,
+        cardholder: card.cardholderName ?? '',
+        cardNumber: card.number ?? '',
+        expiry: formatBitwardenExpiry(card.expMonth, card.expYear),
+        cardCode: card.code ?? '',
+        notes,
+        folderName,
+        favorite,
+      }));
+    } else {
+      skippedUnsupported++;
+    }
+    if (items.length > MAX_IMPORT_ITEMS) throw new VaultUiError('import.tooManyItems');
+  }
+  return { format: 'bitwarden-json', items, skippedUnsupported };
+}
+
+export function parseImportFile(text, { fileName = '', format = 'auto' } = {}) {
+  const chosen = format && format !== 'auto' ? format : detectImportFormat(fileName, text);
+  if (chosen === 'chrome-csv') return parseChromeCsv(text);
+  if (chosen === 'bitwarden-csv') return parseBitwardenCsv(text);
+  if (chosen === 'bitwarden-json') return parseBitwardenJson(text);
+  throw new VaultUiError('import.unsupportedFormat');
+}
+
+/**
+ * Classifies incoming parsed items against active (non-trashed) vault summaries.
+ * Matches passwords by (normalized host, username) or (title, username),
+ * and notes/cards by (type, title).
+ */
+export function detectImportDuplicates(incomingItems, existingRows, defaultAction = 'skip') {
+  const action = ['skip', 'update', 'create'].includes(defaultAction) ? defaultAction : 'skip';
+  const byHostUser = new Map();
+  const byTitleUser = new Map();
+  const byTypeTitle = new Map();
+
+  for (const row of existingRows) {
+    const info = row?.info;
+    if (!info || info.trashed || info.type === 'folder' || info.type === 'avatar') continue;
+    const type = info.type || 'password';
+    const titleKey = String(info.title || '').trim().toLowerCase();
+    const userKey = String(info.username || '').trim().toLowerCase();
+
+    if (type === 'password') {
+      const urls = [info.url, ...(info.websites ?? [])].filter(Boolean);
+      for (const link of urls) {
+        const host = hostFromUrl(link);
+        if (host) {
+          const key = `${host}\0${userKey}`;
+          if (!byHostUser.has(key)) byHostUser.set(key, row);
+        }
+      }
+      if (titleKey) {
+        const key = `${titleKey}\0${userKey}`;
+        if (!byTitleUser.has(key)) byTitleUser.set(key, row);
+      }
+    } else if (titleKey) {
+      const key = `${type}\0${titleKey}`;
+      if (!byTypeTitle.has(key)) byTypeTitle.set(key, row);
+    }
+  }
+
+  return incomingItems.map((item, index) => {
+    let duplicateOf = null;
+    let matchReason = null;
+    const titleKey = String(item.title || '').trim().toLowerCase();
+    const userKey = String(item.username || '').trim().toLowerCase();
+
+    if (item.type === 'password') {
+      for (const link of [item.url, ...(item.websites ?? [])].filter(Boolean)) {
+        const host = hostFromUrl(link);
+        if (host && byHostUser.has(`${host}\0${userKey}`)) {
+          duplicateOf = byHostUser.get(`${host}\0${userKey}`);
+          matchReason = 'urlUsername';
+          break;
+        }
+      }
+      if (!duplicateOf && titleKey && byTitleUser.has(`${titleKey}\0${userKey}`)) {
+        duplicateOf = byTitleUser.get(`${titleKey}\0${userKey}`);
+        matchReason = 'titleUsername';
+      }
+    } else if (titleKey && byTypeTitle.has(`${item.type}\0${titleKey}`)) {
+      duplicateOf = byTypeTitle.get(`${item.type}\0${titleKey}`);
+      matchReason = 'title';
+    }
+
+    return {
+      index,
+      item,
+      duplicateOf,
+      matchReason,
+      resolution: duplicateOf ? action : 'create',
+    };
+  });
+}
+
+/**
+ * Clears temporary parsed plaintext strings and arrays from memory immediately
+ * after import completion, cancellation, or vault lock.
+ */
+export function clearParsedImports(entries) {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    const item = entry?.item ?? entry;
+    if (!item || typeof item !== 'object') continue;
+    for (const key of Object.keys(item)) {
+      if (typeof item[key] === 'string') item[key] = '';
+      else if (Array.isArray(item[key])) item[key].length = 0;
+    }
+    if (entry && typeof entry === 'object' && entry.item) {
+      entry.item = null;
+      entry.duplicateOf = null;
+    }
+  }
+  entries.length = 0;
+}
