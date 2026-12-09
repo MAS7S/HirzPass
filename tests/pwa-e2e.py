@@ -1098,7 +1098,7 @@ def workspace_test(browser, url):
     hold(note.locator(".record-open"))
     expect(page.locator("#note-view")).to_be_hidden()
     expect(page.locator("#notice")).to_have_text("Copied to clipboard")
-    assert page.evaluate("navigator.clipboard.readText()") == "the fixture note body"
+    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
     note.locator(".record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("Private note")
     expect(page.locator("#note-view-text")).to_have_text("the fixture note body")
@@ -1279,7 +1279,7 @@ def workspace_test(browser, url):
     page.locator("#verify-backup-dialog [name=password]").fill(MASTER)
     page.locator("#verify-backup-dialog button[type=submit]").click()
     expect(page.locator("#verify-backup-result")).to_contain_text("Backup verified:")
-    page.locator("#verify-backup-dialog [data-close]").click()
+    page.locator("#verify-backup-dialog button.close[data-close]").click()
 
     page.locator("#security").click()
     page.locator("#reset-recovery").click()
