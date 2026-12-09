@@ -45,19 +45,47 @@ export function appendPasswordHistory(previousPassword, previousHistory, nextPas
 
 /**
  * Ensures serialized record JSON stays within the encrypted record byte budget
- * by dropping the oldest `passwordHistory` entries if necessary.
+ * by dropping the oldest `passwordHistory` entries and, if needed, clamping
+ * multi-byte `notes` / `websites` to fit within `maxBytes`.
  */
 export function trimRecordToSizeLimit(account, maxBytes = MAX_RECORD_PLAINTEXT_BYTES) {
   let candidate = account;
   let bytes = encoder.encode(JSON.stringify(candidate)).byteLength;
-  if (bytes <= maxBytes || !Array.isArray(candidate?.passwordHistory) || !candidate.passwordHistory.length) {
+  if (bytes <= maxBytes) {
     return { account: candidate, byteLength: bytes };
   }
-  const history = [...candidate.passwordHistory];
-  candidate = { ...candidate, passwordHistory: history };
-  while (bytes > maxBytes && history.length > 0) {
-    history.pop();
+  if (Array.isArray(candidate?.passwordHistory) && candidate.passwordHistory.length) {
+    const history = [...candidate.passwordHistory];
+    candidate = { ...candidate, passwordHistory: history };
+    while (bytes > maxBytes && history.length > 0) {
+      history.pop();
+      bytes = encoder.encode(JSON.stringify(candidate)).byteLength;
+    }
+  }
+  if (bytes > maxBytes && typeof candidate?.notes === 'string' && candidate.notes.length) {
+    let low = 0;
+    let high = candidate.notes.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      const trial = { ...candidate, notes: candidate.notes.slice(0, mid) };
+      if (encoder.encode(JSON.stringify(trial)).byteLength <= maxBytes) low = mid;
+      else high = mid - 1;
+    }
+    let end = low;
+    if (end > 0 && end < candidate.notes.length) {
+      const code = candidate.notes.charCodeAt(end - 1);
+      if (code >= 0xD800 && code <= 0xDBFF) end--;
+    }
+    candidate = { ...candidate, notes: candidate.notes.slice(0, end) };
     bytes = encoder.encode(JSON.stringify(candidate)).byteLength;
+  }
+  if (bytes > maxBytes && Array.isArray(candidate?.websites) && candidate.websites.length) {
+    const websites = [...candidate.websites];
+    candidate = { ...candidate, websites };
+    while (bytes > maxBytes && websites.length > 0) {
+      websites.pop();
+      bytes = encoder.encode(JSON.stringify(candidate)).byteLength;
+    }
   }
   return { account: candidate, byteLength: bytes };
 }
