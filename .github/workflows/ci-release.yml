@@ -10,14 +10,6 @@ on:
         description: Build Android APK without running unit tests
         type: boolean
         default: false
-      force_windows:
-        description: Force Windows build even if no Windows/shared files changed
-        type: boolean
-        default: false
-      force_android:
-        description: Force Android build even if no Android/shared files changed
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -27,45 +19,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      windows: ${{ steps.filter.outputs.windows }}
-      android: ${{ steps.filter.outputs.android }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dorny/paths-filter@v3
-        id: filter
-        with:
-          filters: |
-            windows:
-              - '.github/workflows/ci-release.yml'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'rust-toolchain.toml'
-              - 'package.json'
-              - 'package-lock.json'
-              - 'web/**'
-              - 'scripts/**'
-              - 'crates/vault-core/**'
-              - 'crates/vault-wasm/**'
-              - 'crates/hirz-desktop/**'
-              - 'crates/vault-desktop-store/**'
-              - 'desktop/**'
-              - 'src-tauri/**'
-            android:
-              - '.github/workflows/ci-release.yml'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'rust-toolchain.toml'
-              - 'package.json'
-              - 'package-lock.json'
-              - 'web/**'
-              - 'scripts/**'
-              - 'crates/vault-core/**'
-              - 'crates/vault-wasm/**'
-              - 'capacitor.config.json'
-              - 'android/**'
 
   verify:
     runs-on: ubuntu-latest
@@ -137,7 +90,7 @@ jobs:
 
   deploy_web:
     needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.FIREBASE_PROJECT_ID != '' && vars.FIREBASE_WIF_PROVIDER != '' && vars.FIREBASE_DEPLOY_ACCOUNT != ''
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     permissions:
       contents: read
       id-token: write
@@ -153,6 +106,18 @@ jobs:
         with:
           name: browser-wasm
           path: web/wasm/
+      - name: Verify Firebase deployment variables
+        env:
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_WIF_PROVIDER: ${{ vars.FIREBASE_WIF_PROVIDER }}
+          FIREBASE_DEPLOY_ACCOUNT: ${{ vars.FIREBASE_DEPLOY_ACCOUNT }}
+        run: |
+          for name in FIREBASE_PROJECT_ID FIREBASE_WIF_PROVIDER FIREBASE_DEPLOY_ACCOUNT; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required repository variable: $name"
+              exit 1
+            fi
+          done
       - run: npm ci
       - name: Build the production app
         env:
@@ -169,8 +134,8 @@ jobs:
         run: npx --no-install firebase deploy --non-interactive --only firestore:rules,hosting --project "$FIREBASE_PROJECT_ID"
 
   build_windows:
-    needs: [changes, verify]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.changes.outputs.windows == 'true' || inputs.force_windows)
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: windows-2022
     permissions:
       contents: read
@@ -217,13 +182,19 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
       - name: Build the shared WebAssembly and web bundle
+        env:
+          FIREBASE_WEB_CONFIG: ${{ secrets.FIREBASE_WEB_CONFIG || vars.FIREBASE_WEB_CONFIG }}
         shell: bash
         run: |
           if ! wasm-bindgen --version 2>/dev/null | grep -q '0.2.130'; then
             cargo install wasm-bindgen-cli --locked --version 0.2.130
           fi
           bash scripts/build-wasm.sh
-          npm run build -- --production
+          if [ -n "$FIREBASE_WEB_CONFIG" ]; then
+            npm run build
+          else
+            npm run build -- --production
+          fi
       - name: Build the Tauri installer
         env:
           HIRZ_WINDOWS_GOOGLE_CLIENT_JSON: ${{ secrets.HIRZ_WINDOWS_GOOGLE_CLIENT_JSON }}
@@ -260,8 +231,8 @@ jobs:
           if-no-files-found: error
 
   build_android:
-    needs: [changes, verify]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.changes.outputs.android == 'true' || inputs.force_android)
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -429,14 +400,7 @@ jobs:
 
   release:
     needs: [verify, deploy_web, build_windows, build_android]
-    if: >-
-      always() &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name != 'pull_request' &&
-      needs.verify.result == 'success' &&
-      (needs.deploy_web.result == 'success' || needs.deploy_web.result == 'skipped') &&
-      (needs.build_windows.result == 'success' || needs.build_windows.result == 'skipped') &&
-      (needs.build_android.result == 'success' || needs.build_android.result == 'skipped')
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -447,24 +411,19 @@ jobs:
       - name: Prepare release assets directory
         run: mkdir -p release-assets
       - name: Download newly built Windows assets
-        if: needs.build_windows.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: HirzPass-Windows-x64
           path: release-assets
       - name: Download newly built Android assets
-        if: needs.build_android.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: HirzPass-Android
           path: release-assets
-      - name: Gather unchanged platform assets, publish unified release, and prune old releases
+      - name: Publish unified 3-platform release and prune old releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          WIN_RESULT: ${{ needs.build_windows.result }}
-          AND_RESULT: ${{ needs.build_android.result }}
-          WEB_RESULT: ${{ needs.deploy_web.result }}
           FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT_ID || 'hirz-bd58e' }}
         run: |
           set -euo pipefail
@@ -477,78 +436,23 @@ jobs:
             next_tag="v0.2.0"
           fi
 
-          changed_list=()
-          if [ "$WEB_RESULT" = "success" ]; then
-            changed_list+=("Web")
-          fi
-          if [ "$WIN_RESULT" = "success" ]; then
-            changed_list+=("Windows")
-          fi
-          if [ "$AND_RESULT" = "success" ]; then
-            changed_list+=("Android")
-          fi
-          changed_platforms=""
-          for p in "${changed_list[@]}"; do
-            if [ -n "$changed_platforms" ]; then
-              changed_platforms="${changed_platforms}, ${p}"
-            else
-              changed_platforms="$p"
-            fi
-          done
-          if [ -z "$changed_platforms" ]; then
-            changed_platforms="None"
-          fi
-
-          win_note="Newly built in this run"
-          if [ "$WIN_RESULT" != "success" ]; then
-            win_source="$prev_tag"
-            if [ -z "$win_source" ]; then
-              win_source="$(gh release list --limit 50 --json tagName --jq '.[].tagName' | grep -E '^windows-v' | head -n 1 || true)"
-            fi
-            if [ -z "$win_source" ]; then
-              echo "::error::No previous release found to carry over Windows assets"
-              exit 1
-            fi
-            gh release download "$win_source" --dir release-assets -p 'HirzPass-Setup-x64.exe' -p 'SHA256SUMS-Windows.txt'
-            win_note="Copied from previous release \`${win_source}\` (no Windows changes)"
-          fi
-
-          and_note="Newly built in this run"
-          if [ "$AND_RESULT" != "success" ]; then
-            and_source="$prev_tag"
-            if [ -z "$and_source" ]; then
-              and_source="$(gh release list --limit 50 --json tagName --jq '.[].tagName' | grep -E '^android-v' | head -n 1 || true)"
-            fi
-            if [ -z "$and_source" ]; then
-              echo "::error::No previous release found to carry over Android assets"
-              exit 1
-            fi
-            gh release download "$and_source" --dir release-assets -p 'HirzPass.apk' -p 'SHA256SUMS-Android.txt'
-            and_note="Copied from previous release \`${and_source}\` (no Android changes)"
-          fi
-
           for f in HirzPass-Setup-x64.exe SHA256SUMS-Windows.txt HirzPass.apk SHA256SUMS-Android.txt; do
             if [ ! -f "release-assets/$f" ]; then
-              echo "::error::Missing required release asset: $f"
+              echo "::error::Missing required freshly built release asset: $f"
               exit 1
             fi
           done
 
           web_url="https://${FIREBASE_PROJECT}.web.app"
-          if [ "$WEB_RESULT" = "success" ]; then
-            web_note="Deployed to ${web_url} in this run"
-          else
-            web_note="Not deployed in this run (status: \`${WEB_RESULT}\`)"
-          fi
 
           cat > release-notes.md <<EOF
           ## HirzPass ${next_tag}
 
-          **Changed platforms:** ${changed_platforms}
+          **Built platforms:** Web, Windows, Android
 
-          - **Web App:** ${web_url} (${web_note})
-          - **Windows Installer (\`HirzPass-Setup-x64.exe\`):** ${win_note}
-          - **Android APK (\`HirzPass.apk\`):** ${and_note}
+          - **Web App:** ${web_url} (Deployed in this run)
+          - **Windows Installer (\`HirzPass-Setup-x64.exe\`):** Newly built in this run
+          - **Android APK (\`HirzPass.apk\`):** Newly built and signed in this run
 
           ### SHA256 Checksums
           \`\`\`
@@ -559,7 +463,7 @@ jobs:
 
           gh release create "$next_tag" release-assets/* \
             --target "$GITHUB_SHA" \
-            --title "HirzPass ${next_tag} (${changed_platforms})" \
+            --title "HirzPass ${next_tag} (Web, Windows, Android)" \
             --notes-file release-notes.md
 
           mapfile -t old_tags < <(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr | tail -n +4)

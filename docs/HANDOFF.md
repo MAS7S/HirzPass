@@ -1,8 +1,8 @@
 # HirzPass — AI Handoff Board
 
-- **Last Updated By:** `Coordinator` (planned by `@architect`, audited `PASS` by `@security-auditor`)
-- **Active Branch:** `feat/browse-tools-sharing-history-docs` -> `main`
-- **Active Goal:** Deliver Browse 9-card icons, Tools 5 dark active cards, Shared Items E2EE sharing, grouped `•••` menus + encrypted attachments, dedicated Password History screen (`updatedByEmail` + global eye toggle), and Documents expiry reminders with zero "Coming soon" placeholders and zero changes to `crates/` or `firestore.rules`.
-- **Changed Files:** `web/icons/ui/icon-browse-*.svg`, `web/icons/ui/icon-tool-*.svg`, `web/index.html`, `web/style.css`, `web/src/workspace.js`, `web/src/item-types.js`, `web/src/app.js`, `web/src/crypto/worker.js`, `web/src/crypto/password-history.js`, `web/src/crypto/sharing.js`, `web/src/crypto/attachments.js`, `web/src/tools/email-masking.js`, `web/src/tools/emergency-access.js`, `web/src/storage/document-reminders.js`, `web/src/locales/{en,ar}.json`, `package.json`, `tests/sharing-attachments.test.mjs`, `tests/pwa-e2e.py`, `docs/HANDOFF.md`
-- **Status:** Implemented, security-audited (`PASS`), and locally verified (`esbuild`, `test:features`, `test:totp`, `android-csp`, `auth-security`, `py_compile`). Ready for CI `verify` & merge.
-- **Next Recommended Tier:** CI `verify` gate & PR merge into `main`.
+- **Last Updated By:** `Coordinator` (reviewed by `@architect` & `@security-auditor`)
+- **Active Branch:** `fix/import-and-unified-release-builds` -> `main`
+- **Active Goal:** Fix Chrome/Bitwarden password import across Web/Android/Windows (`lockOnHide` file-picker guard, permissive `accept`, UTF-8/UTF-16 BOM & `,`/`;`/`\t`/`sep=` parsing, header aliases, duplicate-update revision chaining, UTF-8 byte-budget clamping, immediate UI refresh) and unify `.github/workflows/ci-release.yml` so every `main` update builds Web, Android (`HirzPass.apk`), and Windows (`HirzPass-Setup-x64.exe`) fresh with zero skipping or carryover.
+- **Changed Files:** `web/index.html`, `web/src/app.js`, `web/src/import/importers.js`, `web/src/crypto/password-history.js`, `.github/workflows/ci-release.yml`, `tests/import-parsers.test.mjs`, `tests/vault-features.test.mjs`, `tests/pwa-e2e.py`, `docs/HANDOFF.md`
+- **Status:** Implemented and locally verified; awaiting `@security-auditor` sign-off and PR CI verification (`verify`).
+- **Next Recommended Tier:** `@security-auditor` + `@release-manager` to verify PR checks and merge to `main` so unified 3-platform release runs.

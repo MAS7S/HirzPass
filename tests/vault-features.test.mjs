@@ -60,6 +60,17 @@ test('password history records previous passwords on change, caps at 15, and tri
   const { account: trimmed, byteLength } = trimRecordToSizeLimit(oversized);
   assert.ok(byteLength <= MAX_RECORD_PLAINTEXT_BYTES);
   assert.ok(trimmed.passwordHistory.length < 10);
+
+  // Multi-byte Arabic notes exceeding 30 KiB UTF-8 budget are clamped safely without history.
+  const multiByteOversized = {
+    type: 'password',
+    title: 'Arabic Note Account',
+    notes: 'ملاحظة '.repeat(3500),
+    passwordHistory: [],
+  };
+  const { account: clamped, byteLength: clampedBytes } = trimRecordToSizeLimit(multiByteOversized);
+  assert.ok(clampedBytes <= MAX_RECORD_PLAINTEXT_BYTES);
+  assert.ok(clamped.notes.length > 0 && clamped.notes.length < multiByteOversized.notes.length);
 });
 
 test('trash auto-purge expires items after exactly 30 days and protects legacy or conflicted rows', () => {

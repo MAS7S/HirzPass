@@ -24,7 +24,7 @@ import {
 } from './storage/device-backup.js';
 import { synchronize } from './sync/replica.js';
 import { firebaseOptions, useEmulators } from './config.js';
-import { clearParsedImports, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
+import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
 import { appendPasswordHistory } from './crypto/password-history.js';
 import { createSharePackage, openSharePackage, SHAREABLE_TYPES } from './crypto/sharing.js';
@@ -549,6 +549,8 @@ function lock(reason = '') {
   const old = session;
   passkeyRequest?.abort();
   totpRequest?.abort();
+  filePickerPending = false;
+  clearTimeout(filePickerTimer);
   backupIssue = undefined;
   session = undefined;
   profile = undefined;
@@ -663,17 +665,48 @@ function checkIdle() {
   }
 }
 
+let filePickerPending = false;
+let filePickerTimer;
+function markFilePickerPending() {
+  filePickerPending = true;
+  clearTimeout(filePickerTimer);
+  filePickerTimer = setTimeout(() => { filePickerPending = false; }, 120_000);
+}
+function clearFilePickerPendingSoon(delay = 350) {
+  clearTimeout(filePickerTimer);
+  filePickerTimer = setTimeout(() => { filePickerPending = false; }, delay);
+}
+document.addEventListener('click', event => {
+  if (event.target instanceof HTMLInputElement && event.target.type === 'file') {
+    markFilePickerPending();
+  }
+}, true);
+document.addEventListener('change', event => {
+  if (event.target instanceof HTMLInputElement && event.target.type === 'file') {
+    clearFilePickerPendingSoon(150);
+  }
+}, true);
+document.addEventListener('cancel', event => {
+  if (event.target instanceof HTMLInputElement && event.target.type === 'file') {
+    clearFilePickerPendingSoon(50);
+  }
+}, true);
+window.addEventListener('focus', () => {
+  if (filePickerPending) clearFilePickerPendingSoon(1000);
+});
+
 for (const event of ['pointerdown', 'keydown', 'input', 'touchstart']) document.addEventListener(event, activity, { passive: true });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hideRecordCode?.(true);
     hideItemCode?.(true);
   }
-  if (document.hidden && session && preference('lockOnHide', 'true') === 'true' && !passkeyRequest && !totpRequest) {
+  if (document.hidden && session && preference('lockOnHide', 'true') === 'true' && !passkeyRequest && !totpRequest && !filePickerPending) {
     lock('vault.locked');
   } else {
     checkIdle();
     if (!document.hidden) {
+      if (filePickerPending) clearFilePickerPendingSoon(1000);
       if (navigator.onLine && authUser) {
         const account = authUser;
         void checkAccess(account)
@@ -2422,10 +2455,12 @@ el('profile-edit-photo').onclick = () => {
 };
 el('profile-gallery').onclick = () => {
   el('profile-image-sheet').close();
+  markFilePickerPending();
   el('avatar-upload').click();
 };
 el('profile-take-photo').onclick = () => {
   el('profile-image-sheet').close();
+  markFilePickerPending();
   el('avatar-camera').click();
 };
 el('profile-remove-image').onclick = () => {
@@ -2510,6 +2545,13 @@ async function refresh() {
   if (worker !== session || ticket !== renderVersion) return;
   if (cover !== currentCover) renderCover(cover);
   rows = next;
+  renderRows();
+  renderBackupReminder();
+  if (recordViewRow) {
+    const latest = rows.find(row => row.id === recordViewRow.id && row.info?.type === recordViewRow.info.type && !row.info.trashed && !row.conflict);
+    if (!latest) closeRecordView();
+    else if (!sameEnvelope(latest.envelope, recordViewRow.envelope)) await openRecordView(latest, false);
+  }
   if (android) {
     const index = [];
     const records = [];
@@ -2531,13 +2573,6 @@ async function refresh() {
   }
   if (android) await completeSiteCredential(worker, item, ticket);
   if (android) void showAutofillChoices(worker, ticket).catch(() => message('error.generic'));
-  renderRows();
-  renderBackupReminder();
-  if (recordViewRow) {
-    const latest = rows.find(row => row.id === recordViewRow.id && row.info?.type === recordViewRow.info.type && !row.info.trashed && !row.conflict);
-    if (!latest) closeRecordView();
-    else if (!sameEnvelope(latest.envelope, recordViewRow.envelope)) await openRecordView(latest, false);
-  }
   queueDeviceBackup();
   void purgeExpiredTrash(worker, item);
 }
@@ -4898,8 +4933,11 @@ async function parseSelectedImportFile() {
   }
   const worker = session;
   let text = '';
+  let bytes;
   try {
-    text = await file.text();
+    bytes = new Uint8Array(await file.arrayBuffer());
+    text = decodeImportBytes(bytes);
+    bytes.fill(0);
     if (session !== worker || !el('import-passwords-dialog').open) return;
     const format = el('import-passwords-format').value;
     const parsed = parseImportFile(text, { fileName: file.name, format });
@@ -4914,6 +4952,7 @@ async function parseSelectedImportFile() {
     clearParsedImports(pendingImportEntries);
     feedback.textContent = t(errorKey(error, 'import.invalidFile'));
   } finally {
+    bytes?.fill(0);
     text = '';
   }
 }
@@ -4945,10 +4984,12 @@ el('import-passwords-form').onsubmit = event => {
     let imported = 0;
     let updated = 0;
     let skipped = 0;
+    let committed = false;
     try {
       const folderMap = new Map(rows
         .filter(row => row.info?.type === 'folder' && !row.info.trashed)
         .map(row => [row.info.title.trim().toLowerCase(), row.id]));
+      const latestEnvelopes = new Map();
       const toAppend = [];
       const resolveFolderId = async folderName => {
         const clean = folderName?.trim();
@@ -4984,7 +5025,8 @@ el('import-passwords-form').onsubmit = event => {
 
         if (entry.resolution === 'update' && entry.duplicateOf) {
           const targetRow = entry.duplicateOf;
-          const existing = await worker.call('open', targetRow.id, targetRow.envelope);
+          const baseEnvelope = latestEnvelopes.get(targetRow.id) ?? targetRow.envelope;
+          const existing = await worker.call('open', targetRow.id, baseEnvelope);
           if (session !== worker) return;
           if (existing && !existing.trashed) {
             const passwordChanged = existing.type === 'password' && existing.password !== incoming.password;
@@ -5018,9 +5060,10 @@ el('import-passwords-form').onsubmit = event => {
                 cardCode: incoming.cardCode || existing.cardCode || '',
               } : {}),
             };
-            const envelope = await worker.call('seal', targetRow.id, targetRow.envelope.revision + 1, merged);
+            const envelope = await worker.call('seal', targetRow.id, baseEnvelope.revision + 1, merged);
             if (session !== worker) return;
-            await store.commit(item.id, targetRow.id, targetRow.envelope, envelope);
+            await store.commit(item.id, targetRow.id, baseEnvelope, envelope);
+            latestEnvelopes.set(targetRow.id, envelope);
             if (passwordChanged) breachedAccounts.delete(targetRow.id);
             updated++;
             continue;
@@ -5062,8 +5105,16 @@ el('import-passwords-form').onsubmit = event => {
         if (session !== worker) return;
         await store.append(item.id, toAppend);
       }
+      committed = true;
       if (session !== worker) return;
       el('import-passwords-dialog').close();
+      if (!['home', 'browse'].includes(tab)) {
+        tab = 'home';
+        collection = 'password';
+        folder = '';
+        filter = '';
+        renderWorkspace();
+      }
       await refresh();
       message();
       notice.textContent = t('import.done', {
@@ -5076,9 +5127,11 @@ el('import-passwords-form').onsubmit = event => {
       noticeTimer = setTimeout(() => message(), 5000);
       void runSync();
     } finally {
-      clearParsedImports(pendingImportEntries);
-      el('import-passwords-file').value = '';
-      el('import-preview-list').replaceChildren();
+      if (committed) {
+        clearParsedImports(pendingImportEntries);
+        el('import-passwords-file').value = '';
+        el('import-preview-list').replaceChildren();
+      }
     }
   }, el('import-confirm-btn'));
 };
@@ -5271,10 +5324,14 @@ el('editor-attach-file').onclick = () => {
     pendingEditorFiles.push(file);
     renderEditorAttachmentsList(draftItem?.attachments ?? []);
   };
+  markFilePickerPending();
   picker.click();
 };
 
-el('editor-scan-note').onclick = () => el('editor-scan-file').click();
+el('editor-scan-note').onclick = () => {
+  markFilePickerPending();
+  el('editor-scan-file').click();
+};
 el('editor-scan-file').onchange = async event => {
   const file = event.target.files?.[0];
   event.target.value = '';
