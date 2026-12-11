@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { SITE_ICON_PROVIDER } from '../web/src/site-icons.js';
 
 export function shouldIgnoreAssetEntry(name) {
   const lower = name.toLowerCase();
@@ -63,7 +64,7 @@ export async function applyAndroidCspAndIntegrity({
   const assets = 'https://localhost/assets/';
   const policy = [
     "default-src 'none'", `script-src ${assets} 'wasm-unsafe-eval'`, `worker-src ${assets}`,
-    "style-src 'self'", "font-src 'self'", "img-src 'self' data:", "manifest-src 'self'",
+    "style-src 'self'", "font-src 'self'", `img-src 'self' data: ${SITE_ICON_PROVIDER}`, "manifest-src 'self'",
     "media-src 'self' blob:", "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://api.pwnedpasswords.com",
     "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
   ].join('; ');

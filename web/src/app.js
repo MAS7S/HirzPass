@@ -2,6 +2,7 @@ import { contactFields, documentFields, MAX_CUSTOM_FIELDS } from './item-types.j
 import { avatarId, coverId, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
 import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
 import { pressToCopy } from './press-copy.js';
+import { androidIconPackage, providerSiteIcon, safeWebsite } from './site-icons.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { browseSections, renderWorkspaceCards } from './workspace.js';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -1508,16 +1509,6 @@ function renderRows() {
   el('records').replaceChildren(list);
 }
 
-function safeWebsite(value) {
-  const address = value?.trim();
-  if (!address) return;
-  const bareDomain = /^(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d+)?(?:[/?#]|$)/i;
-  try {
-    const url = new URL(bareDomain.test(address) ? 'https://' + address : address);
-    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url;
-  } catch { /* An item may contain a label instead of a URL. */ }
-}
-
 function websiteLink(site, label) {
   const link = node('a', label);
   link.href = site.href;
@@ -1572,25 +1563,68 @@ function recognizedSite(value) {
   return safeWebsite(candidate)?.href.replace(/\/$/, '') ?? '';
 }
 
-const iconSources = new Map();
-function siteImage(box, site) {
-  const brand = knownSites.find(([host]) => site.hostname === host || site.hostname.endsWith('.' + host))?.[1];
-  const sources = [...new Set([
-    iconSources.get(site.origin),
-    brand && new URL('./site-' + brand + '.svg', import.meta.url).href,
-    new URL('/favicon.ico', site.origin).href,
-    'https://www.google.com/s2/favicons?sz=64&domain=' + encodeURIComponent(site.hostname),
-    'https://icons.duckduckgo.com/ip3/' + encodeURIComponent(site.hostname) + '.ico',
-  ].filter(Boolean))];
-  const image = new Image();
-  image.alt = '';
-  image.referrerPolicy = 'no-referrer';
-  image.onload = () => {
-    iconSources.set(site.origin, image.src);
-    box.replaceChildren(image);
-  };
-  image.onerror = () => { if (sources.length) image.src = sources.shift(); };
-  image.src = sources.shift();
+const loadedIcons = new Map();
+function loadIcon(source) {
+  if (!loadedIcons.has(source)) {
+    const pending = new Promise(resolve => {
+      const image = new Image();
+      image.alt = '';
+      image.referrerPolicy = 'no-referrer';
+      image.onload = () => resolve(image);
+      image.onerror = () => {
+        loadedIcons.delete(source);
+        resolve(null);
+      };
+      image.src = source;
+    });
+    loadedIcons.set(source, pending);
+  }
+  return loadedIcons.get(source);
+}
+
+let installedAppIcons;
+function getInstalledAppIcons() {
+  installedAppIcons ??= devicePlugin.installedAutofillApps()
+    .then(({ apps }) => new Map(apps.map(app => [app.pkg, app.icon])))
+    .catch(() => {
+      installedAppIcons = undefined;
+      return new Map();
+    });
+  return installedAppIcons;
+}
+
+async function showAccountIcon(box, info) {
+  const addresses = [info?.url, ...(info?.websites ?? [])];
+  const apps = linkedApps(info);
+  const packages = [...apps.map(app => app.pkg), ...addresses.map(androidIconPackage)].filter(Boolean);
+  const savedIcon = apps.find(app => app.icon)?.icon;
+  const appIcons = android && packages.length && !savedIcon ? await getInstalledAppIcons() : null;
+  const nativeIcon = savedIcon ?? (appIcons && packages.map(pkg => appIcons.get(pkg)).find(Boolean));
+  const passkeySite = info?.siteKey?.rp ? safeWebsite('https://' + info.siteKey.rp) : undefined;
+  const site = addresses.map(safeWebsite).find(Boolean)
+    ?? passkeySite ?? safeWebsite(namedSite(info?.title ?? ''));
+  const host = site?.hostname;
+  const brand = host && knownSites.find(([domain]) => host === domain || host.endsWith('.' + domain))?.[1];
+  const sources = [nativeIcon, brand && new URL('./site-' + brand + '.svg', import.meta.url).href];
+  if (site) {
+    if (!android && site.protocol === 'https:') {
+      sources.push(new URL('/favicon.ico', site.origin).href,
+        'https://www.google.com/s2/favicons?sz=64&domain=' + encodeURIComponent(host));
+    }
+    sources.push(providerSiteIcon(site));
+  }
+  for (const source of sources.filter(Boolean)) {
+    const image = await loadIcon(source);
+    if (image) {
+      box.replaceChildren(image.cloneNode());
+      return;
+    }
+  }
+  if (host || packages.length) {
+    const label = info?.title?.trim() || host || packages[0].split('.').at(-1);
+    box.classList.add('item-icon-letter', 'item-icon-' + (websiteTone(site) || 'violet'));
+    box.textContent = Array.from(label)[0].toLocaleUpperCase();
+  }
 }
 
 function itemIcon(info) {
@@ -1608,16 +1642,9 @@ function itemIcon(info) {
       sharedItem: 'browse-shared',
     }[type] || 'key');
   box.append(node('i', '', 'icon icon-' + glyph));
-  const site = safeWebsite(info?.url) ?? (info?.websites ?? []).map(safeWebsite).find(Boolean);
   if (type === 'password' && preference('siteIcons', 'true') === 'true' &&
       preference('hideIdentifiers', 'false') !== 'true') {
-    const app = info?.androidApps?.find(value => value.icon);
-    if (app) {
-      const image = new Image();
-      image.alt = '';
-      image.src = app.icon;
-      box.replaceChildren(image);
-    } else if (site?.protocol === 'https:') siteImage(box, site);
+    void showAccountIcon(box, info);
   }
   return box;
 }
@@ -2784,8 +2811,11 @@ el('editor-add-app').onclick = () => void action(editor, async () => {
 }, el('editor-add-app'));
 
 function refreshEditorIcon() {
-  const url = recognizedSite(editor.elements.url.value) || recognizedSite(editor.elements.title.value);
-  el('editor-site-icon').replaceChildren(...(url ? [itemIcon({ type: 'password', url })] : []));
+  const title = editor.elements.title.value;
+  const address = editor.elements.url.value;
+  const url = safeWebsite(address)?.href || (androidIconPackage(address) && address)
+    || recognizedSite(address) || recognizedSite(title);
+  el('editor-site-icon').replaceChildren(...(url ? [itemIcon({ type: 'password', url, title })] : []));
 }
 
 editor.elements.title.addEventListener('input', () => {

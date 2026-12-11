@@ -1644,7 +1644,9 @@ def android_autofill_test(browser, url):
                 if (method === 'autofillStatus') return { supported: true, enabled: true };
                 if (method === 'installedAutofillApps') return { apps: [
                     { pkg: 'app.example', signature: 'fixture-signature', label: 'Example App' },
-                    { pkg: 'app.second', signature: 'second-signature', label: 'Second App' }
+                    { pkg: 'app.second', signature: 'second-signature', label: 'Second App' },
+                    { pkg: 'com.example.icons', label: 'Native Icon App', icon: 'data:image/png;base64,' +
+                        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgi9gDAAGaASNYvPB+AAAAAElFTkSuQmCC' }
                 ] };
                 if (method === 'autofillSigner') return { signature: 'fixture-signature' };
                 if (method === 'autofillPending') {
@@ -1806,8 +1808,43 @@ def android_autofill_test(browser, url):
     expect(page.locator("#browse-panel")).to_be_visible()
     page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
     expect(page.locator('[data-tab="home"]')).to_have_attribute("aria-current", "page")
+
+    provider = "https://icons.duckduckgo.com/ip3/"
+    website_image = provider + "logos.example.test.ico"
+    logo = ROOT / "web" / "icons" / "vault-192.png"
+    provider_requests = []
+
+    def serve_icon(route):
+        provider_requests.append(route.request.url)
+        if route.request.url == website_image:
+            assert "referer" not in route.request.headers
+            route.fulfill(path=logo, content_type="image/png")
+        else:
+            route.abort("internetdisconnected")
+
+    page.route(provider + "*", serve_icon)
+    for title, address in [("Native account", "android://abc_12=@com.example.icons/"),
+                           ("Site logo", "logos.example.test:8443/login?token=hidden"),
+                           ("Unavailable account", "unreachable.example.test")]:
+        page.locator("#add").click()
+        page.locator("[data-create-item=password]").click()
+        page.locator("#editor [name=title]").fill(title)
+        page.locator("#editor [name=url]").fill(address)
+        page.get_by_role("button", name="Save account").click()
+        expect(page.locator("#editor")).not_to_be_visible()
+
+    records = page.locator("#records .record-open")
+    installed_image = records.filter(has_text="Native account").locator(".item-icon img")
+    expect(installed_image).to_have_attribute("src", re.compile(r"^data:image/png;base64,"))
+    expect(records.filter(has_text="Unavailable account").locator(".item-icon-letter")).to_have_text("U")
+    website = records.filter(has_text="Site logo")
+    expect(website.locator(".item-icon img")).to_have_attribute("src", website_image)
+    website.click()
+    expect(page.locator("#record-view-icon img")).to_have_attribute("src", website_image)
+    assert provider_requests.count(website_image) == 1
+
     context.close()
-    print("Android autofill bridge: credential and verification-code delivery to the bound app or browser origin passed")
+    print("Android bridge: bound credential delivery, native and cached site icons, and offline fallback passed")
 
 
 with ExitStack() as stack:
