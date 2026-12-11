@@ -1553,7 +1553,7 @@ dialog #notice { inset-block-end: 12px; }
 .shell[data-view="unlocked"] {
   --bottom-bar-height: calc(58px + env(safe-area-inset-bottom));
 }
-.shell[data-view="unlocked"] main { padding-block-end: var(--bottom-bar-height); }
+.shell[data-view="unlocked"] main { min-height: 100dvh; padding-block-end: var(--bottom-bar-height); }
 .shell[data-view="unlocked"] #notice { inset-block-end: calc(12px + var(--bottom-bar-height)); }
 .shell[data-view="unlocked"] dialog #notice { inset-block-end: 12px; }
 .bottom-bar {
@@ -1590,8 +1590,10 @@ dialog #notice { inset-block-end: 12px; }
 }
 .home-layout .compact-brand img { width: 30px; height: 30px; border-radius: 9px; }
 .home-layout .compact-brand b { font-size: 1.12rem; }
+.home-layout main { background: var(--canvas); }
 .home-layout .accounts-view { padding-block-start: 12px; }
-#workspace-toolbar { gap: 6px; padding: 0 0 10px; border: 0; }
+#workspace-toolbar { flex-wrap: nowrap; gap: 6px; padding: 0 0 10px; border: 0; }
+#workspace-toolbar .search { flex: 1 1 0; min-width: 0; }
 .home-layout #search { min-height: 37px; padding-block: 4px; border-radius: 12px; }
 .home-layout :is(#add, #home-options) { color: var(--ink); }
 
@@ -1743,6 +1745,7 @@ dialog #notice { inset-block-end: 12px; }
   border-color: var(--line);
 }
 .editor-bar { padding-block-start: max(8px, env(safe-area-inset-top)); }
+:is(#editor-note-slot, #editor-other-note):empty { display: none; }
 .editor-title-field {
   position: relative;
 }

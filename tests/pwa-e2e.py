@@ -993,7 +993,9 @@ def workspace_test(browser, url):
     expect(browse).to_have_css("color", "rgb(162, 162, 170)")
     expect(page.locator(".app-bar")).to_be_visible()
     expect(page.locator("#workspace-title-bar")).to_be_hidden()
-    assert page.locator("#search").bounding_box()["height"] < 40
+    search_bounds = page.locator("#search").bounding_box()
+    assert search_bounds["height"] < 40
+    assert abs(search_bounds["y"] - page.locator("#add").bounding_box()["y"]) < 8
 
     browse.click()
     expect(page.locator("#shared-empty-import")).to_be_visible()
