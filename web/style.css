@@ -825,6 +825,11 @@ button.collection-card:hover,
 .favorite-star { color: #ae8126; font-size: .8em; }
 .item-icon { display: inline-grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; overflow: hidden; border-radius: 11px; color: #264ea4; background: #c9d9ff; }
 .item-icon img { width: 25px; height: 25px; object-fit: contain; }
+.item-icon-letter { font-weight: 700; }
+.item-icon-amber { color: #654503; background: #ffe4a8; }
+.item-icon-red { color: #8e2635; background: #fbd4db; }
+.item-icon-violet { color: #552984; background: #e9d9ff; }
+.item-icon-green { color: #176048; background: #cff3e0; }
 .type-note { color: #301526; background: #f4a4d4; }
 .type-card { color: #105f59; background: #acf0d8; }
 .type-folder { color: #64cafa; background: transparent; }

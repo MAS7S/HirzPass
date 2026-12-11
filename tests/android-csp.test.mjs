@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { applyAndroidCspAndIntegrity, computeAssetsIntegritySha256 } from '../scripts/android-csp.mjs';
+import { androidIconPackage, providerSiteIcon, safeWebsite } from '../web/src/site-icons.js';
 
 const KNOWN_VECTOR_SHA256 = '80dafcfe522704aa357755595147291b2bca9d3ccc9330398bae601d53411e45';
 
@@ -83,6 +84,17 @@ test('applyAndroidCspAndIntegrity injects CSP once and writes assets-integrity.s
     const authAfterFirst = await readFile(join(publicDir, 'auth.html'), 'utf8');
     assert.equal(indexAfterFirst.match(/http-equiv="Content-Security-Policy"/g)?.length, 1);
     assert.equal(authAfterFirst.match(/http-equiv="Content-Security-Policy"/g)?.length, 1);
+    for (const html of [indexAfterFirst, authAfterFirst]) {
+      const directives = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1].split('; ');
+      assert.deepEqual(directives.filter(value => value.startsWith('img-src ')), [
+        "img-src 'self' data: https://icons.duckduckgo.com/ip3/",
+      ]);
+      for (const directive of ["default-src 'none'", "script-src https://localhost/assets/ 'wasm-unsafe-eval'",
+        'worker-src https://localhost/assets/', "object-src 'none'", "frame-src 'none'", "base-uri 'none'"]) {
+        assert.ok(directives.includes(directive), directive);
+      }
+      assert.equal(directives.filter(value => value.includes('icons.duckduckgo.com')).length, 1);
+    }
 
     // Re-running must not duplicate CSP meta tags and must produce the same digest.
     const secondDigest = await applyAndroidCspAndIntegrity({ publicDir, integrityOutPath });
@@ -91,5 +103,27 @@ test('applyAndroidCspAndIntegrity injects CSP once and writes assets-integrity.s
     assert.equal(indexAfterSecond, indexAfterFirst);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('website icons send only the normalized hostname to the HTTPS provider', () => {
+  for (const address of ['  Login.Example.com:8443/path?token=secret#account  ',
+    '//login.example.com/path', 'http://login.example.com/', 'https://login.example.com/']) {
+    assert.equal(providerSiteIcon(safeWebsite(address)), 'https://icons.duckduckgo.com/ip3/login.example.com.ico');
+  }
+  assert.equal(safeWebsite('exämple.com').hostname, 'xn--exmple-cua.com');
+  for (const address of ['https://user:secret@example.com/', 'javascript:alert(1)', 'data:image/png,icon', 'Example App']) {
+    assert.equal(safeWebsite(address), undefined);
+  }
+});
+
+test('Android credential URLs identify packages independently of website URLs', () => {
+  for (const address of ['android://com.example.app/', 'ANDROID://aBc_9-0=@com.example.app/path',
+    'android://ab+c/def==@com.example.app/']) {
+    assert.equal(androidIconPackage(address), 'com.example.app');
+    assert.equal(safeWebsite(address), undefined);
+  }
+  for (const address of ['https://com.example.app', 'android://', 'android://com.example:443/', 'android://com.example%2eapp/']) {
+    assert.equal(androidIconPackage(address), undefined);
   }
 });
