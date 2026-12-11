@@ -1,8 +1,8 @@
-# HirzPass — AI Handoff Board
+# HirzPass — Handoff
 
-- **Last Updated By:** `Coordinator` (reviewed by `@architect` & `@security-auditor`)
-- **Active Branch:** `fix/import-and-unified-release-builds` -> `main`
-- **Active Goal:** Fix Chrome/Bitwarden password import across Web/Android/Windows (`lockOnHide` file-picker guard, permissive `accept`, UTF-8/UTF-16 BOM & `,`/`;`/`\t`/`sep=` parsing, header aliases, duplicate-update revision chaining, UTF-8 byte-budget clamping, immediate UI refresh) and unify `.github/workflows/ci-release.yml` so every `main` update builds Web, Android (`HirzPass.apk`), and Windows (`HirzPass-Setup-x64.exe`) fresh with zero skipping or carryover.
-- **Changed Files:** `web/index.html`, `web/src/app.js`, `web/src/import/importers.js`, `web/src/crypto/password-history.js`, `.github/workflows/ci-release.yml`, `tests/import-parsers.test.mjs`, `tests/vault-features.test.mjs`, `tests/pwa-e2e.py`, `docs/HANDOFF.md`
-- **Status:** Implemented and locally verified; awaiting `@security-auditor` sign-off and PR CI verification (`verify`).
-- **Next Recommended Tier:** `@security-auditor` + `@release-manager` to verify PR checks and merge to `main` so unified 3-platform release runs.
+- Branch `feat/unify-vault-web-ui` starts from `main` at `1dc4f86`.
+- Home and the nine Browse collections share compact layouts with fixed navigation. Section options retain category filtering and Empty Trash. Receive shared item remains available from the Browse overview.
+- The contact editor generates fictional values locally and preserves legacy country strings. Secure notes expand with their content. Card and note menus reuse the vault's timed clipboard clearing.
+- Changes are in `web/` and the corresponding browser and feature tests. Record writes still use the existing encrypted worker. Rust, Firestore rules, CSP and workflows are unchanged.
+- Native vault tests, WebAssembly, Firestore rules, and the Chromium workspace suite passed locally. This Cloud environment blocks `apis.google.com` during Google sign-in on the baseline and feature branch.
+- GitHub Actions `verify` gates merging. The existing unified workflow handles the web, Android and Windows release from `main`.
