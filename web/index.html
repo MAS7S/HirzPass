@@ -16,27 +16,13 @@
   <div id="unlock-splash" aria-label="HirzPass"><img src="./icons/vault-192.png" width="72" height="72" alt="HirzPass"></div>
   <a class="skip-link" href="#main" data-i18n="navigation.skip">Skip to content</a>
   <div class="shell" id="shell" data-view="locked">
-    <aside class="sidebar" id="sidebar" hidden>
-      <div class="brand">
-        <img src="./icons/vault-192.png" width="42" height="42" alt="">
-        <div><b data-i18n="app.name">HirzPass</b><span data-i18n="app.subtitle">Password Vault</span></div>
-      </div>
+    <aside class="bottom-bar" id="sidebar" hidden>
       <nav class="workspace-nav" data-i18n-label="workspace.navigation" aria-label="Vault navigation">
         <button type="button" data-tab="home"><span class="icon icon-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
         <button type="button" data-tab="browse"><span class="icon icon-grid" aria-hidden="true"></span><span data-i18n="tab.browse">Browse</span></button>
         <button type="button" data-tab="tools"><span class="icon icon-tools" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
         <button type="button" data-tab="profile"><span id="profile-tab-photo" class="profile-tab-photo" aria-hidden="true"><span class="icon icon-users"></span></span><span data-i18n="tab.profile">Profile</span></button>
       </nav>
-      <nav id="nav" class="nav" data-i18n-label="app.subtitle" aria-label="Password Vault">
-        <button id="category-all" class="nav-active" type="button">
-          <span class="icon icon-grid" aria-hidden="true"></span><span data-i18n="account.all">All accounts</span><span id="nav-count" class="count"></span>
-        </button>
-        <div id="category-navigation" hidden>
-          <h2 data-i18n="account.categoryHeading">Categories</h2>
-          <div id="categories"></div>
-        </div>
-      </nav>
-      <div class="sidebar-foot"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="vault.encrypted">Encrypted on your device</span></div>
     </aside>
 
     <main id="main">
@@ -119,13 +105,17 @@
         </div>
         <header class="page-title" id="workspace-title-bar">
           <div class="page-title-start">
-            <button id="browse-back" class="browse-back" type="button" hidden data-i18n-label="action.back" aria-label="Back">‹</button>
-            <h1 id="workspace-heading" data-i18n="tab.home">Home</h1>
+            <button id="browse-back" class="browse-back" type="button" hidden data-i18n-label="action.back" aria-label="Back"><span class="icon icon-back" aria-hidden="true"></span></button>
+            <h1 id="workspace-heading" tabindex="-1">Browse</h1>
           </div>
-          <button id="add" class="primary add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-plus" aria-hidden="true"></span></button>
+          <div id="collection-actions" class="collection-actions">
+            <button id="section-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options"><span class="icon icon-options" aria-hidden="true"></span></button>
+            <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span></button>
+          </div>
         </header>
 
         <div id="browse-panel" class="collection-grid" hidden></div>
+        <button id="shared-empty-import" type="button" class="link" data-i18n="shared.receive" hidden>Receive shared item</button>
         <div id="tools-panel" class="collection-grid" hidden></div>
         <section id="profile-panel" class="profile-panel" data-i18n-label="tab.profile" aria-label="Profile" hidden>
           <div class="profile-hero">
@@ -183,45 +173,64 @@
           <p id="history-empty" class="muted history-empty" data-i18n="history.empty" hidden>No previous passwords have been recorded for this item yet.</p>
         </section>
         <div id="workspace-records" class="records-panel">
-          <div class="toolbar">
-            <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search accounts…" aria-label="Search accounts" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
+          <div id="workspace-toolbar" class="toolbar">
+            <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search" aria-label="Search items" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
+            <button id="home-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options" hidden><span class="icon icon-options" aria-hidden="true"></span></button>
           </div>
-          <div id="shared-filters" class="shared-filters" hidden>
-            <div class="shared-filter-tabs" role="tablist">
-              <button type="button" class="plain" data-shared-filter="all" aria-pressed="true" data-i18n="shared.filterAll">All</button>
-              <button type="button" class="plain" data-shared-filter="outgoing" aria-pressed="false" data-i18n="shared.filterOutgoing">Shared by me</button>
-              <button type="button" class="plain" data-shared-filter="incoming" aria-pressed="false" data-i18n="shared.filterIncoming">Received</button>
+          <div class="records-content">
+            <div id="shared-filters" class="shared-filters" hidden>
+              <div class="shared-filter-tabs" role="tablist">
+                <button type="button" class="plain" data-shared-filter="all" aria-pressed="true" data-i18n="shared.filterAll">All</button>
+                <button type="button" class="plain" data-shared-filter="outgoing" aria-pressed="false" data-i18n="shared.filterOutgoing">Shared by me</button>
+                <button type="button" class="plain" data-shared-filter="incoming" aria-pressed="false" data-i18n="shared.filterIncoming">Received</button>
+              </div>
+              <button id="shared-import-btn" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
             </div>
-            <button id="shared-import-btn" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
+            <div id="documents-reminders" class="document-reminders-banner" role="status" hidden></div>
+            <section id="favorites-quick" class="favorites-quick" hidden>
+              <h2 class="favorites-quick-heading" data-i18n="workspace.favorites">Favorites</h2>
+              <div id="favorites-records" class="favorites-records"></div>
+            </section>
+            <div class="list-meta">
+              <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
+              <div id="list-heading" class="list-heading"></div>
+            </div>
+            <section id="shared-empty" class="collection-empty" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-people"></i></span>
+              <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
+              <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
+            </section>
+            <section id="documents-empty" class="collection-empty" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-id-card"></i></span>
+              <h3 data-i18n="document.emptyTitle">All your documents, on demand</h3>
+              <p class="muted" data-i18n="document.emptyDescription">Securely store IDs, contracts and more in one place, and get timely reminders for key dates</p>
+              <button id="documents-empty-add" type="button" class="empty-add"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="document.add">Add document</span></button>
+            </section>
+            <section id="contact-empty" class="collection-empty" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-contact-book"></i></span>
+              <h3 data-i18n="contact.emptyTitle">Fill online forms in one go</h3>
+              <p class="muted" data-i18n="contact.emptyDescription">Save your address and personal details to quickly complete signup forms and checkout pages</p>
+              <button id="contact-empty-add" type="button" class="empty-add"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="contact.add">Add contact info</span></button>
+            </section>
+            <div id="records"></div>
           </div>
-          <div id="documents-reminders" class="document-reminders-banner" role="status" hidden></div>
-          <section id="favorites-quick" class="favorites-quick" hidden>
-            <h2 class="favorites-quick-heading" data-i18n="workspace.favorites">Favorites</h2>
-            <div id="favorites-records" class="favorites-records"></div>
-          </section>
-          <div class="list-meta">
-            <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
-            <div id="list-heading" class="list-heading"></div>
-            <button id="trash-empty-btn" type="button" class="link" data-i18n="trash.emptyAll" hidden>Empty Trash</button>
-          </div>
-          <section id="shared-empty" class="shared-empty-state" hidden>
-            <span class="shared-empty-icon" aria-hidden="true"><i class="icon icon-browse-shared"></i></span>
-            <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
-            <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
-            <button id="shared-empty-import" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
-          </section>
-          <section id="documents-empty" class="documents-empty-state" hidden>
-            <span class="documents-empty-icon" aria-hidden="true"><i class="icon icon-browse-id-card"></i></span>
-            <h3 data-i18n="document.emptyTitle">All your documents, on demand</h3>
-            <p class="muted" data-i18n="document.emptyDescription">Securely store IDs, contracts and more in one place, and get timely reminders for key dates</p>
-            <button id="documents-empty-add" type="button" class="primary" data-i18n="document.add">Add document</button>
-          </section>
-          <div id="records"></div>
         </div>
       </section>
       <p id="notice" role="status" aria-live="polite" hidden></p>
     </main>
   </div>
+
+  <dialog id="collection-options" class="action-sheet" aria-labelledby="collection-options-title">
+    <header class="item-view-header">
+      <div><h2 id="collection-options-title" data-i18n="browse.options">Section options</h2></div>
+      <button class="sheet-close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+    </header>
+    <nav id="nav" class="section-filters" data-i18n-label="account.categoryHeading" aria-label="Categories">
+      <button id="category-all" type="button" data-i18n="item.all">All items</button>
+      <div id="category-navigation" hidden><div id="categories"></div></div>
+    </nav>
+    <button id="trash-empty-btn" type="button" class="plain" data-i18n="trash.emptyAll" hidden>Empty Trash</button>
+  </dialog>
 
   <dialog id="create-item" class="action-sheet" aria-labelledby="create-item-title">
     <div class="dialog-content">
@@ -314,13 +323,13 @@
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="record-form">
       <header class="editor-bar">
-        <button class="browse-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+        <button class="browse-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-back" aria-hidden="true"></span></button>
         <h2 id="editor-title"></h2>
         <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span aria-hidden="true">✓</span></button>
       </header>
       <div class="editor-body">
-        <label class="editor-title-field"><span id="editor-kind-icon" aria-hidden="true"></span><span class="sr-only" data-i18n="editor.title">Title</span><input name="title" required maxlength="200" dir="auto" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
-        <p class="muted" data-i18n="editor.required">* Required</p>
+        <label class="editor-title-field"><span id="editor-kind-icon" aria-hidden="true"></span><span class="sr-only" data-i18n="editor.title">Title</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
+        <p id="title-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
         <div id="editor-note-slot"></div>
         <section data-editor-kind="password">
           <h3 data-i18n="editor.login"></h3>
@@ -381,17 +390,19 @@
           <button type="button" id="reveal-card" class="plain" data-i18n="card.reveal" hidden>Show card details</button>
         </section>
         <section data-editor-kind="contact">
-          <button id="editor-generate-mask" type="button" class="editor-option"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="editor.identity">Generate identity masking</span></button>
-          <h3 data-i18n="editor.contactDetails"></h3>
-          <label><span data-i18n="contact.name"></span><input name="fullName" maxlength="200" dir="auto" autocomplete="off" required></label>
+          <button id="editor-generate-mask" type="button" class="editor-option" aria-describedby="editor-identity-help"><span class="icon icon-people" aria-hidden="true"></span><span data-i18n="editor.identity">Generate Identity Masking</span></button>
+          <p id="editor-identity-help" class="field-hint" data-i18n="editor.identityHelp"></p>
+          <h3 data-i18n="editor.contactDetails">Contact Details</h3>
+          <label><span data-i18n="contact.nameRequired">Full Name*</span><input name="fullName" maxlength="200" dir="auto" autocomplete="off" aria-describedby="full-name-required" required></label>
+          <p id="full-name-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
           <label><span data-i18n="sync.email"></span><input name="email" maxlength="200" dir="auto" autocomplete="off" type="email"></label>
           <label><span data-i18n="contact.phone"></span><input name="phone" maxlength="200" dir="auto" autocomplete="off" type="tel"></label>
-          <h3 data-i18n="editor.address"></h3>
-          <label><span data-i18n="contact.street"></span><input name="street" maxlength="200" dir="auto" autocomplete="off" ></label>
-          <label><span data-i18n="contact.unit"></span><input name="unit" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <h3 data-i18n="editor.address">Address Details</h3>
+          <label><span data-i18n="contact.street"></span><input name="street" maxlength="200" dir="auto" autocomplete="off" aria-describedby="contact-street-help"><small id="contact-street-help" class="field-hint" data-i18n="contact.streetHelp"></small></label>
+          <label><span data-i18n="contact.unit"></span><input name="unit" maxlength="200" dir="auto" autocomplete="off" aria-describedby="contact-unit-help"><small id="contact-unit-help" class="field-hint" data-i18n="contact.unitHelp"></small></label>
           <label><span data-i18n="contact.city"></span><input name="city" maxlength="200" dir="auto" autocomplete="off" ></label>
-          <div class="editor-pair"><label><span data-i18n="contact.region"></span><input name="region" maxlength="200" dir="auto" autocomplete="off" ></label><label><span data-i18n="card.postal"></span><input name="postal" maxlength="200" dir="auto" autocomplete="off" ></label></div>
-          <label><span data-i18n="contact.country"></span><input name="country" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <div class="editor-pair"><label><span data-i18n="contact.region"></span><input name="region" maxlength="200" dir="auto" autocomplete="off"></label><label><span data-i18n="contact.postal"></span><input name="postal" maxlength="200" dir="auto" autocomplete="off"></label></div>
+          <label><span data-i18n="contact.country"></span><select name="country" autocomplete="off"></select></label>
         </section>
         <section data-editor-kind="document">
           <h3 data-i18n="editor.documentDetails"></h3>
@@ -414,12 +425,12 @@
           <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add field</span></button>
           <h3 data-i18n="editor.attachments"></h3>
           <div id="editor-attachments-list" class="editor-attachments-list"></div>
-          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
+          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-paperclip" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
         </div>
         <h3 data-i18n="editor.other"></h3>
         <label id="editor-favorite-field" class="check-setting"><input type="checkbox" name="favorite"><span data-i18n="item.favorite">Favorite</span></label>
         <label id="item-folder-field"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
-        <div id="editor-other-note"><label><span data-i18n="field.notes">Notes</span><textarea name="notes" maxlength="4096" rows="3" dir="auto"></textarea></label></div>
+        <div id="editor-other-note"><label id="editor-note-label"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
         <input type="hidden" name="type">
         <p class="form-message" role="status"></p>
       </div>
@@ -496,8 +507,6 @@
         <button id="open-mfa-settings" type="button" class="plain"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="settings.mfa">Multi-factor authentication</span><small id="mfa-status-badge"></small></button>
         <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="totp.requireVerification">Require device verification for verification codes</span><input id="totp-verification" type="checkbox" role="switch" checked></label>
         <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
-        <p id="passkey-description" class="muted" data-i18n="passkey.description">Use your device’s fingerprint, face, or screen lock to open this vault.</p>
-        <p id="passkey-status" class="muted" role="status"></p>
         <form id="passkey-form">
           <label><span data-i18n="vault.master">Master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
           <p class="form-message" role="status"></p>

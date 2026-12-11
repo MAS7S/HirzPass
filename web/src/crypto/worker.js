@@ -338,6 +338,7 @@ const operations = {
       hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp),
       androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner,
       type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
+      ...(type === 'contact' ? { email: account.email } : {}),
       documentKind, documentIssueDate, documentExpiry, reminderDaysBefore,
       attachmentCount: attachments?.length ?? 0,
       sharedCount: sharedWith?.filter(s => s.status === 'active').length ?? 0,

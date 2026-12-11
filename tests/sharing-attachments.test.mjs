@@ -25,6 +25,7 @@ import {
   isValidMaskDomain,
   sanitizeEmailMaskRecord,
 } from '../web/src/tools/email-masking.js';
+import { contactCountryOptions, generateContactIdentity } from '../web/src/tools/contact-identity.js';
 import {
   computeEmergencyGrantState,
   createEmergencyKit,
@@ -36,6 +37,22 @@ import {
   getDocumentReminderState,
   parseDocumentExpiryDate,
 } from '../web/src/storage/document-reminders.js';
+
+test('contact identities use fictional details and country selection preserves legacy values', () => {
+  const first = generateContactIdentity(Uint8Array.from([0, 0, 0, 0, 0, 1, 45, 15]));
+  const second = generateContactIdentity(Uint8Array.from([2, 5, 0, 0, 0, 2, 53, 16]));
+  assert.equal(first.fullName, 'Amber Brook');
+  assert.match(first.phone, /^\+1 202-555-01\d{2}$/);
+  assert.match(first.email, /@example\.invalid$/);
+  assert.notEqual(first.email, second.email);
+  assert.notEqual(first.fullName, second.fullName);
+  assert.ok(Object.values(first).every(Boolean));
+
+  const options = new Map(contactCountryOptions('ar', 'Legacy stored country'));
+  assert.equal(options.get('Jordan'), new Intl.DisplayNames('ar', { type: 'region' }).of('JO'));
+  assert.ok(options.has(first.country));
+  assert.equal(options.get('Legacy stored country'), 'Legacy stored country');
+});
 
 test('password history records updatedByEmail when provided and preserves backwards compatibility', () => {
   const withEmail = appendPasswordHistory('old-pass', [], 'new-pass', 123456, 'alice@example.com');
