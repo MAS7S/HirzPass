@@ -631,6 +631,7 @@ function lock(reason = '') {
   el('security').hidden = true;
   el('sidebar').hidden = true;
   el('shell').dataset.view = 'locked';
+  el('shell').classList.remove('collection-layout', 'home-layout');
   renderLocked();
   renderConnection();
   void old?.close();

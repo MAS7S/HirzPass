@@ -223,9 +223,12 @@ def local_test(browser, url):
       })));
     }""")
     assert "plaintext-sentinel" not in json.dumps(snapshots) and MASTER not in json.dumps(snapshots)
+    page.locator('[data-tab="browse"]').click()
+    page.get_by_role("button", name="Passwords", exact=True).click()
     page.clock.fast_forward(301_000)
     expect(page.get_by_text("The vault locked due to inactivity.")).to_be_visible()
     expect(page.locator("#records")).to_be_empty()
+    expect(page.locator("#shell")).not_to_have_class(re.compile(r"collection-layout|home-layout"))
     context.close()
     print("PWA: offline reopen, CRUD, search, categories, Rust generation, clipboard, backup and restore passed")
 
