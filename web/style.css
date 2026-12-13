@@ -147,6 +147,7 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
 .brand b { display: block; font-size: 1.31rem; line-height: 1.25; }
 .brand span { color: #b1c1d3; font-size: .78rem; }
 .app-bar {
+  direction: ltr;
   min-height: 73px;
   padding: 12px clamp(22px, 4vw, 54px);
   display: flex;
@@ -1828,7 +1829,6 @@ dialog #notice { inset-block-end: 12px; }
 .overview-layout .page-title-start { width: 100%; }
 .overview-layout .page-title h1 { color: #fff; font-weight: 750; text-align: left; width: 100%; }
 /* Profile keeps account actions together in a single dark menu. */
-.app-bar .top-actions { margin-inline-start: 0; }
 .profile-menu { background: #101012; border-color: #29292e; padding: 10px; gap: 8px; }
 .profile-menu button { background: #1b1b20; color: #f4f4f6; border: 1px solid #29292e; }
 .profile-menu button:hover, .profile-menu button:focus-visible { background: #27272e; border-color: #52525e; }
