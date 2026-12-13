@@ -454,10 +454,10 @@
   "profile.deleteConfirm": "أريد حذف حساب الدخول نهائيًا.",
   "profile.deleteCloudFirst": "احذف خزنتك السحابية قبل حذف هذا الحساب.",
   "profile.deleteRecent": "سجّل الخروج ثم سجّل الدخول مجددًا قبل حذف الحساب.",
-  "settings.import": "استيراد العناصر",
+  "settings.import": "استيراد",
   "settings.importHelp": "أضف عناصر من نسخة احتياطية مشفّرة إلى هذه الخزنة. ستبقى العناصر الحالية كما هي.",
   "settings.itemsImported": "تم استيراد العناصر إلى هذه الخزنة.",
-  "settings.export": "تصدير العناصر",
+  "settings.export": "تصدير",
   "settings.keyboardAutomation": "التبديل التلقائي للوحة التعبئة",
   "settings.siteCredentials": "تفعيل حرز كمزوّد مفاتيح المرور",
   "settings.keyboardEnable": "تفعيل كيبورد حرز",
@@ -529,8 +529,8 @@
   "totp.remaining": "متبقٍّ {count} ث",
   "totp.invalid": "مفتاح التحقق غير صالح.",
   "import.externalTitle": "استيراد من Chrome أو Bitwarden",
-  "import.externalHelp": "استورد كلمات المرور من ملف CSV الخاص بـ Chrome أو ملفات JSON وCSV الخاصة بـ Bitwarden. تُعاين السجلات وتُشفّر محلياً على هذا الجهاز.",
-  "import.file": "ملف التصدير (.csv أو .json)",
+  "import.externalHelp": "استورد ملفات Chrome بصيغة CSV أو Bitwarden بصيغة JSON/CSV أو نسخة HirzPass احتياطية مشفّرة. تُكتشف صيغة الملف تلقائياً.",
+  "import.file": "ملف الاستيراد (.csv أو .json)",
   "import.format": "تنسيق الملف",
   "import.formatAuto": "كشف تلقائي",
   "import.formatChromeCsv": "Chrome CSV",
@@ -710,5 +710,6 @@
   "mfa.recovery": "رمز الاسترداد",
   "mfa.enabled": "مفعّل",
   "mfa.disabled": "غير مفعّل",
-  "mfa.configured": "مُعدّ"
+  "mfa.configured": "مُعدّ",
+  "profile.logout": "تسجيل الخروج"
 }

@@ -454,10 +454,10 @@
   "profile.deleteConfirm": "I want to permanently delete my sign-in account.",
   "profile.deleteCloudFirst": "Delete your cloud vault before deleting this account.",
   "profile.deleteRecent": "Sign out and sign in again before deleting your account.",
-  "settings.import": "Import items",
+  "settings.import": "Import",
   "settings.importHelp": "Add items from an encrypted backup to this vault. Existing items are kept.",
   "settings.itemsImported": "Items imported into this vault.",
-  "settings.export": "Export items",
+  "settings.export": "Export",
   "settings.keyboardAutomation": "Automatic fill keyboard switching",
   "settings.siteCredentials": "Enable HirzPass as a passkey provider",
   "settings.keyboardEnable": "Enable Hirz Keyboard",
@@ -529,8 +529,8 @@
   "totp.remaining": "{count}s remaining",
   "totp.invalid": "The verification key is invalid.",
   "import.externalTitle": "Import from Chrome or Bitwarden",
-  "import.externalHelp": "Import passwords from Chrome CSV or Bitwarden JSON/CSV. Records are previewed and encrypted locally on this device.",
-  "import.file": "Export file (.csv or .json)",
+  "import.externalHelp": "Import Chrome CSV, Bitwarden JSON/CSV, or an encrypted HirzPass backup. The file format is detected automatically.",
+  "import.file": "Import file (.csv or .json)",
   "import.format": "Source format",
   "import.formatAuto": "Auto-detect",
   "import.formatChromeCsv": "Chrome CSV",
@@ -710,5 +710,6 @@
   "mfa.recovery": "Recovery code",
   "mfa.enabled": "Enabled",
   "mfa.disabled": "Not enabled",
-  "mfa.configured": "Configured"
+  "mfa.configured": "Configured",
+  "profile.logout": "Log out"
 }
