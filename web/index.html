@@ -28,21 +28,8 @@
     <main id="main">
       <header class="app-bar">
         <div class="brand compact-brand"><img src="./icons/vault-192.png" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
-        <span class="connection"><i aria-hidden="true"></i><span id="connection-label" data-i18n="status.ready">Local storage ready</span></span>
         <div class="top-actions">
-          <button class="header-button" id="install" type="button" hidden data-i18n-label="action.install" data-i18n-title="action.install" aria-label="Install app"><span class="icon icon-download" aria-hidden="true"></span></button>
           <button class="header-button" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
-          <button class="header-button" id="lock" type="button" hidden data-i18n-label="action.lock" data-i18n-title="action.lock" aria-label="Lock vault"><span class="icon icon-lock" aria-hidden="true"></span></button>
-          <button class="header-button" id="security" type="button" hidden data-i18n-label="profile.settings" data-i18n-title="profile.settings" aria-label="Settings"><span class="icon icon-settings" aria-hidden="true"></span></button>
-          <button class="header-button" id="sign-out" type="button" hidden data-i18n-label="sync.signOut" data-i18n-title="sync.signOut" aria-label="Sign out"><span class="icon icon-logout" aria-hidden="true"></span></button>
-          <button class="header-button" id="access-management" type="button" hidden data-i18n-label="admin.title" data-i18n-title="admin.title" aria-label="Manage access"><span class="icon icon-users" aria-hidden="true"></span></button>
-          <div class="language-control" data-i18n-title="language.label">
-            <span class="icon icon-globe" aria-hidden="true"></span>
-            <select id="language" autocomplete="off" data-i18n-label="language.label" aria-label="Language">
-              <option value="en" lang="en" data-i18n="language.en">English</option>
-              <option value="ar" lang="ar" dir="rtl" data-i18n="language.ar">Arabic</option>
-            </select>
-          </div>
         </div>
       </header>
 
@@ -65,6 +52,7 @@
               <button class="primary" id="unlock-submit" data-i18n="vault.create">Create vault</button>
             </form>
             <div class="lock-actions">
+              <button class="link" id="access-management" type="button" hidden data-i18n="admin.title">Manage access</button>
               <button type="button" class="plain" id="passkey-unlock" hidden><span class="icon icon-key" aria-hidden="true"></span><span id="passkey-unlock-label" data-i18n="passkey.unlock">Unlock with passkey</span></button>
               <button type="button" class="link" id="unlock-password-toggle" data-i18n="passkey.usePassword" hidden>Use master password</button>
               <button class="link" id="new-vault" type="button" hidden data-i18n="vault.createAnother">Create another vault</button>
@@ -129,6 +117,7 @@
             <button id="switch-account" type="button"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="profile.switch">Switch account</span></button>
             <button id="profile-settings" type="button"><span class="icon icon-settings" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
             <button id="profile-lock" type="button"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span></button>
+            <button id="profile-logout" type="button" class="profile-logout"><span class="icon icon-logout" aria-hidden="true"></span><span data-i18n="profile.logout">Log out</span></button>
           </div>
         </section>
         <section id="note-view" aria-labelledby="note-view-title" hidden>
@@ -531,20 +520,17 @@
         <button id="clear-clipboard-btn" class="plain" type="button"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="clipboard.clear">Clear clipboard</span></button>
       </section>
       <section class="setting-group">
-        <button id="settings-import" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.import">Import items</span></button>
-        <button id="settings-import-passwords" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="import.externalTitle">Import from Chrome or Bitwarden</span></button>
-        <button id="settings-export" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.export">Export items</span></button>
-        <button id="settings-verify-backup" type="button" class="plain"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="backup.verifyTitle">Verify backup file</span></button>
+        <button id="settings-import" type="button" class="plain"><span class="icon icon-download" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
+        <button id="settings-export" type="button" class="plain"><span class="icon icon-upload" aria-hidden="true"></span><span data-i18n="settings.export">Export</span></button>
+      </section>
+      <section class="setting-group">
         <button type="button" id="rename-vault" class="plain"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="vault.rename">Rename vault</span></button>
+      </section>
+      <section class="setting-group">
         <section class="device-backup" aria-labelledby="device-backup-title">
           <h3 id="device-backup-title" data-i18n="backup.deviceTitle">Automatic device backup</h3>
-          <p class="muted" data-i18n="backup.deviceDescription">Keep encrypted copies in a folder outside browser storage. Backups update while this vault is open.</p>
-          <p class="muted" id="backup-health-status" role="status"></p>
-          <p class="muted" id="device-backup-status" role="status"></p>
           <div class="dialog-actions">
             <button type="button" class="plain" id="device-backup-choose" data-i18n="backup.deviceChoose">Choose folder</button>
-            <button type="button" class="plain" id="device-backup-permit" data-i18n="backup.devicePermit" hidden>Allow folder access</button>
-            <button type="button" class="link" id="device-backup-stop" data-i18n="backup.deviceStop" hidden>Stop automatic backup</button>
           </div>
         </section>
       </section>
@@ -716,12 +702,13 @@
   <dialog id="import-passwords-dialog" aria-labelledby="import-passwords-title">
     <form id="import-passwords-form">
       <div class="dialog-title">
-        <h2 id="import-passwords-title" data-i18n="import.externalTitle">Import from Chrome or Bitwarden</h2>
+        <h2 id="import-passwords-title" data-i18n="settings.import">Import</h2>
         <button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button>
       </div>
-      <p class="muted" data-i18n="import.externalHelp">Import passwords from Chrome CSV or Bitwarden JSON/CSV. Records are previewed and encrypted locally on this device.</p>
-      <label><span data-i18n="import.file">Export file (.csv or .json)</span><input id="import-passwords-file" name="file" type="file" accept=".csv,.json,text/csv,text/comma-separated-values,application/csv,application/vnd.ms-excel,text/plain,application/json"></label>
-      <label><span data-i18n="import.format">Source format</span>
+      <p class="muted" data-i18n="import.externalHelp">Import Chrome CSV, Bitwarden JSON/CSV, or an encrypted HirzPass backup. The file format is detected automatically.</p>
+      <label><span data-i18n="import.file">Import file (.csv or .json)</span><input id="import-passwords-file" name="file" type="file" accept=".csv,.json,text/csv,text/comma-separated-values,application/csv,application/vnd.ms-excel,text/plain,application/json"></label>
+      <label id="import-backup-password-field" hidden><span data-i18n="vault.master">Master password</span><input id="import-backup-password" type="password" autocomplete="current-password" maxlength="1024" disabled></label>
+      <label id="import-format-field"><span data-i18n="import.format">Source format</span>
         <select id="import-passwords-format" name="format">
           <option value="auto" data-i18n="import.formatAuto">Auto-detect</option>
           <option value="chrome-csv" data-i18n="import.formatChromeCsv">Chrome CSV</option>

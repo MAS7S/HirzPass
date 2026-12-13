@@ -1818,3 +1818,77 @@ dialog #notice { inset-block-end: 12px; }
   .home-layout :is(.header-button, .language-control) { width: 33px; }
   .home-layout .compact-brand { gap: 6px; }
 }
+
+/* The Browse and Tools overviews start with their title above the cards. */
+.icon-upload { --icon: url("./icon-download.png"); transform: rotate(180deg); }
+.shell[data-view="unlocked"].overview-layout :is(.app-bar, #backup-reminder) { display: none; }
+.overview-layout main, .overview-layout .accounts-view { background: #000; }
+.overview-layout .accounts-view { padding-block-start: max(16px, env(safe-area-inset-top)); }
+.overview-layout .page-title { margin-block-end: 16px; }
+.overview-layout .page-title-start { width: 100%; }
+.overview-layout .page-title h1 { color: #fff; font-weight: 750; text-align: left; width: 100%; }
+/* Profile keeps account actions together in a single dark menu. */
+.app-bar .top-actions { margin-inline-start: 0; }
+.profile-menu { background: #101012; border-color: #29292e; padding: 10px; gap: 8px; }
+.profile-menu button { background: #1b1b20; color: #f4f4f6; border: 1px solid #29292e; }
+.profile-menu button:hover, .profile-menu button:focus-visible { background: #27272e; border-color: #52525e; }
+.profile-menu button .icon { width: 23px; height: 23px; flex: 0 0 23px; }
+.profile-menu .profile-logout { color: #ff8585; }
+.profile-menu .profile-logout:hover, .profile-menu .profile-logout:focus-visible { background: #351d23; border-color: #9b4c58; }
+.profile-menu button:disabled { opacity: .6; }
+
+/* Browse fills the space between its black title area and the fixed navigation. */
+.browse-overview .accounts-view {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: calc(100dvh - var(--bottom-bar-height));
+  margin: 0;
+  padding: 0;
+}
+.browse-overview .page-title {
+  flex: none;
+  margin: 0;
+  padding: max(18px, env(safe-area-inset-top)) 20px 18px;
+}
+.browse-overview #browse-panel {
+  flex: 1;
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(76px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 16px;
+  border-radius: 26px 26px 0 0;
+  background: #111114;
+  direction: ltr;
+}
+.browse-overview #browse-panel .collection-card {
+  min-height: 0;
+  justify-items: start;
+  align-content: space-between;
+  gap: 6px;
+  padding: clamp(10px, 1.5dvh, 16px);
+  border: 1px solid #2b2b32;
+  border-radius: 18px;
+  background: #222228;
+  color: #fff;
+  text-align: left;
+}
+.browse-overview #browse-panel .collection-card:hover,
+.browse-overview #browse-panel .collection-card:focus-visible { background: #2c2c34; border-color: #575763; }
+.browse-overview #browse-panel .collection-icon {
+  width: clamp(30px, 5dvh, 44px);
+  height: clamp(30px, 5dvh, 44px);
+  border-radius: 13px;
+}
+.browse-overview #browse-panel .tone-turquoise { background: #14b8a6; color: #073d39; }
+.browse-overview #browse-panel .tone-lime { background: #c4ed59; color: #243207; }
+.browse-overview #browse-panel .tone-white { background: #f3f5f8; color: #172033; }
+@media (max-height: 700px) {
+  .browse-overview .page-title { padding-block: max(12px, env(safe-area-inset-top)) 12px; }
+  .browse-overview #browse-panel { gap: 8px; padding: 12px; border-radius: 22px 22px 0 0; }
+  .browse-overview #browse-panel .collection-card { padding: 8px 12px; gap: 4px; }
+}
+#profile-panel #active-account { color: #f4f4f6; max-width: 100%; overflow-wrap: anywhere; }
