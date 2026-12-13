@@ -1,18 +1,19 @@
 # HirzPass — Handoff
 
-## Android account icons
-
-- Branch `fix/android-account-icons` starts from `main` at `b657c06`.
-- `scripts/android-csp.mjs` allows the DuckDuckGo icon path in `img-src`. `web/` resolves bare website URLs and Android package URLs, reuses native and cached icons, and shows a colored initial when image loading fails.
-- The CSP and browser tests cover the provider allowlist, native icons, cached site icons, and the offline fallback. The live provider is outside this Cloud environment's network allowlist.
-- Rust, WASM, Firestore rules, Android unit tests, and the debug APK build passed. The browser suite passed its local scenarios. The Google sign-in check is blocked by the Cloud tunnel to `apis.google.com`, including on `main`. npm audit found zero runtime alerts and 15 existing development alerts.
-- Tier 4 handles security review and unified release verification on GitHub.
-
-## Previous workspace update
-
-- Branch `feat/unify-vault-web-ui` starts from `main` at `1dc4f86`.
-- Home and the nine Browse collections share compact layouts with fixed navigation. Section options retain category filtering and Empty Trash. Receive shared item remains available from the Browse overview.
-- The contact editor generates fictional values locally and preserves legacy country strings. Secure notes expand with their content. Card and note menus reuse the vault's timed clipboard clearing.
-- Changes are in `web/` and the corresponding browser and feature tests. Record writes still use the existing encrypted worker. Rust, Firestore rules, CSP and workflows are unchanged.
-- Native vault tests, WebAssembly, Firestore rules, and the Chromium workspace suite passed locally. This Cloud environment blocks `apis.google.com` during Google sign-in on the baseline and feature branch.
-- GitHub Actions `verify` gates merging. The existing unified workflow handles the web, Android and Windows release from `main`.
+- Active goal: shared Settings, Profile and Browse/Tools UI cleanup for web, Android and Windows.
+- Branch: `fix/settings-navigation-import-layout`, based on `main` at `6c76b1b`.
+- UI changes: `web/index.html`, `web/src/app.js`, English/Arabic locales, `web/style.css`.
+- Data management has Import/Export only. Import detects Chrome CSV, Bitwarden JSON/CSV and encrypted HirzPass backups.
+- Automatic device backup has its title and Choose folder only; choosing again replaces the destination.
+- Settings stays behind child dialogs; Android back follows modal opening order. Root Settings returns Home.
+- The app header has the brand and cloud button only. Language remains in the existing Settings selector.
+- Profile retains avatar/email and four dark rows: Switch account, Settings, Lock app, Log out (red).
+- Browse has a full-width dark container reaching fixed bottom navigation, nine charcoal cards and two equal columns.
+- Browse/Tools have white titles on black without the app/account header; Tools keeps its five cards.
+- Receive shared item remains inside Shared Items. Account administration remains available on the locked screen.
+- Tests: updated `tests/pwa-e2e.py`; added `web/tests/settings-ui.py` with local and `--accounts` emulator modes.
+- Passed builds: release WASM with pinned Binaryen, web bundle and emulator bundle.
+- Passed: 41 WASM/feature tests, TOTP, Android CSP, 14 Rust tests and 12 unchanged Firestore rules tests.
+- Passed all eight local browser groups, four viewport layouts, encrypted/plaintext imports, Android back and authenticated Profile/cloud actions.
+- Exact limitation: the Google sign-in browser check timed out waiting for its popup, as documented on the baseline. Verified email-account actions passed.
+- No changes to crates, Firestore rules, Firebase config, native sources or workflows. Next: Tier 4 review; existing main workflow releases all three platforms.

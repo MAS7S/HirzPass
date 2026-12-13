@@ -20,7 +20,7 @@ import { vaultAttempts } from './crypto/attempts.js';
 import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from './crypto/vault-revision.js';
 import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
 import {
-  backupLock, chooseBackupDirectory, exportEncryptedSnapshot, requestBackupPermission, saveDeviceBackup,
+  backupLock, chooseBackupDirectory, exportEncryptedSnapshot, saveDeviceBackup,
   supportsDeviceBackup,
 } from './storage/device-backup.js';
 import { synchronize } from './sync/replica.js';
@@ -40,7 +40,7 @@ import {
 } from './tools/emergency-access.js';
 import { findDueDocumentReminders, getDocumentReminderState, normalizeReminderDays } from './storage/document-reminders.js';
 import { findExpiredTrashRows, findLegacyTrashRows, trashDaysRemaining } from './storage/trash.js';
-import { getBackupHealthState, getLastBackupAt } from './storage/backup-health.js';
+import { getBackupHealthState } from './storage/backup-health.js';
 
 const desktop = isTauri();
 let legacyPending = false;
@@ -140,7 +140,7 @@ let showPasswordFallback = false;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
 const notice = el('notice');
 const noticeHome = notice.parentElement;
-let syncTask, installPrompt, passkeyRequest, backupTask, backupIssue, maintenance;
+let syncTask, passkeyRequest, backupTask, backupIssue, maintenance;
 let cloudRepair, cloudLinkActive = false;
 let watchedAccount, stopVaultWatch;
 const credentialChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-credentials') : undefined;
@@ -503,11 +503,10 @@ function renderLocked() {
 
 function renderConnection() {
   el('access-management').hidden = !accessAdmin || Boolean(session);
-  const label = el('connection-label');
   const synced = profile?.cloud && user && connection?.identity(user) === profile.cloud;
   const state = navigator.onLine ? (synced ? 'sync' : 'local') : 'offline';
-  label.textContent = t(`status.${state}`);
-  label.parentElement.dataset.state = state;
+  el('cloud').dataset.state = state;
+  el('cloud').title = `${t('sync.title')} · ${t(`status.${state}`)}`;
 }
 
 function showVaultName(name) {
@@ -530,8 +529,6 @@ function activate(worker, item) {
   ++generation;
   el('locked').hidden = true;
   el('unlocked').hidden = false;
-  el('lock').hidden = false;
-  el('security').hidden = false;
   el('sidebar').hidden = false;
   el('shell').dataset.view = 'unlocked';
   el('unlock-form').reset();
@@ -628,11 +625,9 @@ function lock(reason = '') {
   showPasswordFallback = false;
   el('locked').hidden = false;
   el('unlocked').hidden = true;
-  el('lock').hidden = true;
-  el('security').hidden = true;
   el('sidebar').hidden = true;
   el('shell').dataset.view = 'locked';
-  el('shell').classList.remove('collection-layout', 'home-layout');
+  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview');
   renderLocked();
   renderConnection();
   void old?.close();
@@ -720,7 +715,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('pagehide', () => { if (session) lock('vault.locked'); });
-el('lock').onclick = () => lock('vault.locked');
+el('profile-lock').onclick = () => lock('vault.locked');
 function selectVault(id) {
   selectedId = id;
   showPasswordFallback = false;
@@ -888,7 +883,7 @@ el('biometric-switch').onchange = () => {
     if (enrollingBiometrics) passkeyForm.elements.master.focus();
   }
 };
-el('security').onclick = () => {
+el('profile-settings').onclick = () => {
   if (!session) return;
   hideRecordCode?.();
   enrollingBiometrics = false;
@@ -1073,7 +1068,6 @@ const renameForm = renameDialog.querySelector('form');
 el('rename-vault').onclick = () => {
   if (!profile || !session) return;
   renameForm.elements.name.value = profile.name ?? '';
-  securityDialog.close();
   renameDialog.showModal();
 };
 
@@ -1133,7 +1127,6 @@ forgetForm.onsubmit = event => {
 
 el('change-master').onclick = () => {
   if (!session) return;
-  securityDialog.close();
   changeDialog.showModal();
 };
 
@@ -1141,7 +1134,6 @@ el('delete-vault').onclick = () => {
   if (!session) return;
   const linked = Boolean(profile.cloud || profile.linking);
   for (const option of deleteForm.elements.scope.options) option.disabled = option.value !== 'local' && !linked;
-  securityDialog.close();
   deleteDialog.showModal();
 };
 
@@ -1236,29 +1228,12 @@ deleteForm.onsubmit = event => {
 };
 
 function renderBackupSettings() {
-  const backup = profile?.deviceBackup;
-  const supported = supportsDeviceBackup();
-  el('device-backup-choose').hidden = !supported || Boolean(backup);
-  el('device-backup-permit').hidden = backupIssue !== 'backup.devicePermission' || !backup;
-  el('device-backup-stop').hidden = !backup;
-  const key = backupIssue ?? (backup?.savedAt ? 'backup.deviceSaved'
-    : backup ? 'backup.deviceWaiting' : supported ? 'backup.deviceInactive' : 'backup.deviceUnsupported');
-  const date = backup?.savedAt ? new Intl.DateTimeFormat(language(), {
-    dateStyle: 'medium', timeStyle: 'short',
-  }).format(backup.savedAt) : '';
-  el('device-backup-status').textContent = t(key, { date });
-  const lastAt = getLastBackupAt(profile);
-  const lastFormatted = lastAt ? new Intl.DateTimeFormat(language(), {
-    dateStyle: 'medium', timeStyle: 'short',
-  }).format(lastAt) : '';
-  el('backup-health-status').textContent = lastAt
-    ? t('backup.lastSaved', { date: lastFormatted })
-    : t('backup.neverSaved');
+  el('device-backup-choose').disabled = !supportsDeviceBackup();
 }
 
 function renderBackupReminder() {
   const banner = el('backup-reminder');
-  if (!session || !profile || recordViewRow || tab === 'profile') {
+  if (!session || !profile || recordViewRow || tab !== 'home') {
     banner.hidden = true;
     return;
   }
@@ -1320,43 +1295,13 @@ el('device-backup-choose').onclick = () => void action(null, async () => {
   });
   if (!directory || session !== worker) return;
   const next = await navigator.locks.request(backupLock(item.id), () =>
-    store.updateProfile(item.id, current => ({ deviceBackup: current.deviceBackup ?? { directory } })));
+    store.updateProfile(item.id, () => ({ deviceBackup: { directory } })));
   if (session !== worker) return;
   setDeviceBackup(next.deviceBackup);
+  backupIssue = undefined;
   renderBackupSettings();
   await queueDeviceBackup();
 }, el('device-backup-choose'));
-
-el('device-backup-permit').onclick = () => void action(null, async () => {
-  const worker = session;
-  const item = profile;
-  const backup = item?.deviceBackup;
-  if (!worker || !backup) return;
-  const state = await requestBackupPermission(backup.directory, async directory => {
-    const next = await navigator.locks.request(backupLock(item.id), () =>
-      store.updateProfile(item.id, current =>
-        current.deviceBackup ? { deviceBackup: { ...current.deviceBackup, directory } } : {}));
-    if (session === worker && profile?.id === item.id) setDeviceBackup(next.deviceBackup);
-  });
-  if (state === 'granted' && session === worker && profile?.id === item.id) {
-    backupIssue = undefined;
-    renderBackupSettings();
-    await queueDeviceBackup();
-  }
-}, el('device-backup-permit'));
-
-el('device-backup-stop').onclick = () => void action(null, async () => {
-  const worker = session;
-  const item = profile;
-  if (!worker || !item?.deviceBackup) return;
-  await navigator.locks.request(backupLock(item.id), async () => {
-    await store.updateProfile(item.id, () => ({ deviceBackup: undefined }));
-    if (session !== worker) return;
-    setDeviceBackup(undefined);
-    backupIssue = undefined;
-    renderBackupSettings();
-  });
-}, el('device-backup-stop'));
 
 function categorySeparator() {
   return language() === 'ar' ? '\u060c ' : ', ';
@@ -3517,7 +3462,16 @@ const exportBackup = () => void action(null, async () => {
   message('backup.exported');
 }, el('settings-export'));
 
+const modalStack = [];
+const modalObserver = new MutationObserver(records => {
+  for (const { target } of records) {
+    const index = modalStack.indexOf(target);
+    if (index !== -1) modalStack.splice(index, 1);
+    if (target.open) modalStack.push(target);
+  }
+});
 for (const dialog of dialogs) {
+  modalObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
   for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = () => dialog.close();
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
@@ -3533,6 +3487,8 @@ for (const dialog of dialogs) {
       el('remove-caption').textContent = '';
     }
     if (dialog.id === 'import-passwords-dialog') {
+      ++importFileRequest;
+      resetEncryptedImport();
       clearParsedImports(pendingImportEntries);
       el('import-passwords-file').value = '';
       el('import-preview-list').replaceChildren();
@@ -3680,7 +3636,7 @@ function renderCloud() {
 }
 
 async function signOutAccount() {
-  const trigger = el('sign-out');
+  const trigger = el('profile-logout');
   if (!authUser || trigger.disabled) return;
   trigger.disabled = true;
   const account = authUser;
@@ -3703,7 +3659,7 @@ function openSignIn() {
 
 el('access-sign-in').onclick = () => desktop && authUser && !user ? signOutAccount() : openSignIn();
 el('desktop-check-access').onclick = () => void checkAccess(authUser);
-el('sign-out').onclick = signOutAccount;
+el('profile-logout').onclick = signOutAccount;
 el('cloud').onclick = () => {
   if (desktop && !user) {
     if (!accessPending) el('access-sign-in').click();
@@ -3976,7 +3932,7 @@ function updateAuth(next, allowCachedApproval = true) {
   }
   authUser = next;
   if (!next && !user) passkeyRequest?.abort();
-  el('sign-out').hidden = !next;
+  el('profile-logout').disabled = !next;
   const accessPromise = checkAccess(next)
     .then(current => { if (current !== false) return resumeVault(); })
     .catch(error => {
@@ -4016,25 +3972,9 @@ setInterval(() => {
     .catch(() => { if (account === authUser) showSplash(false); });
 }, 25_000);
 
-window.addEventListener('beforeinstallprompt', event => {
-  event.preventDefault();
-  installPrompt = event;
-  el('install').hidden = false;
-});
-el('install').onclick = async () => {
-  if (!installPrompt) return;
-  await installPrompt.prompt();
-  installPrompt = undefined;
-  el('install').hidden = true;
-};
-window.addEventListener('appinstalled', () => {
-  el('install').hidden = true;
-  installPrompt = undefined;
-});
-
 function updateInterfaceLanguage() {
   applyLanguage();
-  el('language').value = el('settings-language').value = language();
+  el('settings-language').value = language();
   renderPreferences();
   if (session) renderWorkspace();
   renderLocked();
@@ -4047,7 +3987,7 @@ function updateInterfaceLanguage() {
   if (noticeKey) el('notice').textContent = t(noticeKey);
 }
 
-el('settings-language').onchange = el('language').onchange = event => {
+el('settings-language').onchange = event => {
   setLanguage(event.target.value);
   updateInterfaceLanguage();
 };
@@ -4184,6 +4124,8 @@ function renderWorkspace() {
   const items = home || Boolean(section);
   el('shell').classList.toggle('collection-layout', Boolean(section));
   el('shell').classList.toggle('home-layout', home);
+  el('shell').classList.toggle('overview-layout', (browsing && !section) || tab === 'tools');
+  el('shell').classList.toggle('browse-overview', browsing && !section);
   const addHost = el(home ? 'workspace-toolbar' : 'collection-actions');
   if (el('add').parentElement !== addHost) addHost.append(el('add'));
   for (const control of document.querySelectorAll('[data-tab]')) {
@@ -4200,15 +4142,15 @@ function renderWorkspace() {
   el('password-history-view').hidden = !historyViewRow;
   el('note-view').hidden = !recordViewRow || Boolean(historyViewRow);
   el('workspace-title-bar').hidden = Boolean(recordViewRow) || Boolean(historyViewRow) || home || tab === 'profile';
-  el('vault-header-bar').hidden = tab === 'profile' || items;
+  el('vault-header-bar').hidden = true;
   el('workspace-records').hidden = !items || Boolean(recordViewRow) || Boolean(historyViewRow);
   el('nav').hidden = !items || Boolean(historyViewRow);
   el('browse-panel').hidden = !browsing || Boolean(collection);
-  el('shared-empty-import').hidden = !browsing || Boolean(collection);
+  el('shared-empty-import').hidden = !browsing || collection !== 'shared';
   el('tools-panel').hidden = tab !== 'tools';
   el('profile-panel').hidden = tab !== 'profile';
   el('active-account').textContent = user?.email || profile?.name || t('profile.local');
-  el('switch-account').hidden = !connection;
+  el('profile-logout').disabled = !authUser;
   if (tab === 'browse') renderWorkspaceCards(el('browse-panel'), browseSections.map(([kind, label, icon, tone]) =>
     [label, icon, () => openCollection(kind), undefined, tone]));
   if (tab === 'tools') renderWorkspaceCards(el('tools-panel'), [
@@ -4608,7 +4550,8 @@ el('browse-back').onclick = () => {
   target.focus();
 };
 if (android) window.addEventListener('hirz-android-back', () => {
-  const dialog = document.activeElement?.closest('dialog[open]') ?? dialogs.findLast(item => item.open);
+  const dialog = modalStack.findLast(item => item.open)
+    ?? document.activeElement?.closest('dialog[open]') ?? dialogs.findLast(item => item.open);
   if (dialog) {
     if (dialog.requestClose) dialog.requestClose();
     else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
@@ -4693,8 +4636,6 @@ el('editor').addEventListener('close', () => {
   draft = undefined;
   draftItem = undefined;
 });
-el('profile-settings').onclick = () => el('security').click();
-el('profile-lock').onclick = () => lock('vault.locked');
 el('switch-account').onclick = () => authUser ? void signOutAccount() : openSignIn();
 el('settings-logout').onclick = signOutAccount;
 el('settings-forget').onclick = () => {
@@ -4703,10 +4644,8 @@ el('settings-forget').onclick = () => {
   lock();
   openForgetVault(item);
 };
-el('settings-import').onclick = () => { securityDialog.close(); openImport(true); };
-el('settings-import-passwords').onclick = () => { securityDialog.close(); openExternalImport(); };
-el('settings-export').onclick = () => { securityDialog.close(); exportBackup(); };
-el('settings-verify-backup').onclick = () => { securityDialog.close(); openVerifyBackup(); };
+el('settings-import').onclick = () => openExternalImport();
+el('settings-export').onclick = () => exportBackup();
 el('backup-reminder-export').onclick = () => exportBackup();
 el('backup-reminder-verify').onclick = () => openVerifyBackup();
 el('backup-reminder-dismiss').onclick = () => {
@@ -4721,8 +4660,11 @@ el('backup-reminder-dismiss').onclick = () => {
     }
   }).catch(() => {});
 };
-securityDialog.addEventListener('close', () => passkeyForm.reset());
-el('security').addEventListener('click', () => {
+securityDialog.addEventListener('close', () => {
+  passkeyForm.reset();
+  if (session) setTab('home');
+});
+el('profile-settings').addEventListener('click', () => {
   renderPreferences();
   renderBackupSettings();
 });
@@ -4789,7 +4731,6 @@ el('password-health').addEventListener('close', () => {
 
 el('settings-delete-account').onclick = () => {
   if (!user || !session) return;
-  securityDialog.close();
   el('delete-account-form').reset();
   el('delete-account-dialog').showModal();
 };
@@ -4817,7 +4758,6 @@ el('delete-account-form').onsubmit = event => {
 
 el('reset-recovery').onclick = () => {
   if (!session || maintenance) return;
-  securityDialog.close();
   el('recovery-reset-form').reset();
   el('recovery-code').textContent = '';
   el('recovery-reset-dialog').showModal();
@@ -4932,11 +4872,25 @@ bindCopy(el('recovery-code'), () => {
   if (session && code) void copySecret(session, Promise.resolve(code), 'item.copied');
 });
 
+let encryptedImportText = '';
+let importFileRequest = 0;
+
+function resetEncryptedImport() {
+  encryptedImportText = '';
+  const input = el('import-backup-password');
+  input.value = '';
+  input.disabled = true;
+  input.required = false;
+  el('import-backup-password-field').hidden = true;
+  el('import-format-field').hidden = false;
+}
+
 function openExternalImport() {
   if (!session) return;
   const dialog = el('import-passwords-dialog');
   const form = el('import-passwords-form');
   clearParsedImports(pendingImportEntries);
+  resetEncryptedImport();
   form.reset();
   el('import-preview-list').replaceChildren();
   el('import-preview').hidden = true;
@@ -4997,6 +4951,8 @@ function renderExternalImportPreview(skippedUnsupported = 0) {
 }
 
 async function parseSelectedImportFile() {
+  const request = ++importFileRequest;
+  resetEncryptedImport();
   const form = el('import-passwords-form');
   const feedback = form.querySelector('.form-message');
   feedback.textContent = '';
@@ -5006,8 +4962,8 @@ async function parseSelectedImportFile() {
   el('import-preview').hidden = true;
   el('import-confirm-btn').hidden = true;
   if (!file) return;
-  if (file.size > MAX_IMPORT_FILE_BYTES) {
-    feedback.textContent = t('import.fileTooLarge');
+  if (file.size > 128 * 1024 * 1024) {
+    feedback.textContent = t('error.backupTooLarge');
     return;
   }
   const worker = session;
@@ -5017,7 +4973,22 @@ async function parseSelectedImportFile() {
     bytes = new Uint8Array(await file.arrayBuffer());
     text = decodeImportBytes(bytes);
     bytes.fill(0);
-    if (session !== worker || !el('import-passwords-dialog').open) return;
+    if (session !== worker || request !== importFileRequest || !el('import-passwords-dialog').open) return;
+    // Detection only selects the UI; the crypto worker authenticates the backup.
+    let backup;
+    try { backup = JSON.parse(text); } catch { /* CSV is parsed below. */ }
+    if (backup?.header && Array.isArray(backup.records) && backup.nonce && backup.tag) {
+      encryptedImportText = text;
+      el('import-backup-password-field').hidden = false;
+      el('import-format-field').hidden = true;
+      const input = el('import-backup-password');
+      input.disabled = false;
+      input.required = true;
+      el('import-confirm-btn').hidden = false;
+      input.focus();
+      return;
+    }
+    if (file.size > MAX_IMPORT_FILE_BYTES) throw new VaultUiError('import.fileTooLarge');
     const format = el('import-passwords-format').value;
     const parsed = parseImportFile(text, { fileName: file.name, format });
     text = '';
@@ -5059,7 +5030,26 @@ el('import-passwords-form').onsubmit = event => {
   void action(form, async () => {
     const worker = session;
     const item = profile;
-    if (!worker || !item || !pendingImportEntries.length) return;
+    if (!worker || !item) return;
+    if (encryptedImportText) {
+      const input = el('import-backup-password');
+      const password = encoder.encode(input.value);
+      input.value = '';
+      try {
+        const records = await worker.call('importItems', password, encryptedImportText);
+        if (session !== worker || profile?.id !== item.id) return;
+        if (records.length) await store.append(item.id, records);
+        if (session !== worker) return;
+        el('import-passwords-dialog').close();
+        await refresh();
+        message('settings.itemsImported');
+        void runSync();
+      } finally {
+        password.fill(0);
+      }
+      return;
+    }
+    if (!pendingImportEntries.length) return;
     let imported = 0;
     let updated = 0;
     let skipped = 0;

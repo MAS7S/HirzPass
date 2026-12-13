@@ -2,7 +2,10 @@
 import json
 import os
 import re
+import runpy
 import shutil
+import subprocess
+import sys
 import tempfile
 from base64 import b64encode
 from contextlib import ExitStack, contextmanager
@@ -54,6 +57,36 @@ def serve(directory, *, emuls=False):
             yield f"http://127.0.0.1:{server.server_port}/"
         finally:
             server.shutdown()
+
+
+def open_settings(page):
+    if page.locator('#security-settings').evaluate('(dialog) => dialog.open'):
+        return
+    if not page.locator('#profile-settings').is_visible():
+        page.locator('[data-tab="profile"]').click()
+    page.locator('#profile-settings').click()
+
+
+def close_settings(page):
+    if page.locator('#security-settings').evaluate('(dialog) => dialog.open'):
+        page.locator('#security-settings [data-close]').first.click()
+
+
+def lock_app(page):
+    close_settings(page)
+    if page.locator('#unlocked').is_visible():
+        page.locator('[data-tab="profile"]').click()
+        page.locator('#profile-lock').click()
+
+
+def log_out(page):
+    close_settings(page)
+    if page.locator('#unlocked').is_visible():
+        page.locator('[data-tab="profile"]').click()
+        page.locator('#profile-logout').click()
+    else:
+        page.locator('#cloud').click()
+        page.locator('#sync').get_by_role('button', name='Sign out', exact=True).click()
 
 
 def open_vault(page, *, create=False):
@@ -141,7 +174,7 @@ def local_test(browser, url):
     page.locator("#vault-name").fill("Personal vault")
     open_vault(page, create=True)
     expect(page.locator("#current-vault-name")).to_have_text("Personal vault")
-    page.locator("#security").click()
+    open_settings(page)
     page.locator("#theme-picker").select_option("dark")
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
     page.locator("#theme-picker").select_option("light")
@@ -151,6 +184,7 @@ def local_test(browser, url):
     page.locator("#rename-vault-dialog [name=name]").fill("Renamed vault")
     page.locator("#rename-vault-dialog button[type=submit], #rename-vault-dialog button.primary").click()
     expect(page.locator("#current-vault-name")).to_have_text("Renamed vault")
+    close_settings(page)
     save_record(page, "Offline fixture", username="plaintext-sentinel", generate=True)
     expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
     account = page.locator("#records article").filter(has_text="Offline fixture").locator(".record-open")
@@ -159,7 +193,7 @@ def local_test(browser, url):
     expect(page.locator("#note-view")).to_be_hidden()
     expect(page.locator("#notice")).to_contain_text("Password copied")
     assert len(page.evaluate("navigator.clipboard.readText()")) == 24
-    page.locator("#security").click()
+    open_settings(page)
     page.locator("#clear-clipboard-btn").click()
     assert page.evaluate("navigator.clipboard.readText()") == ""
     page.locator("#security-settings [data-close]").click()
@@ -169,7 +203,7 @@ def local_test(browser, url):
     page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
     hold(account)
     expect(page.locator("#notice")).to_contain_text("Password copied")
-    page.locator("#lock").click()
+    lock_app(page)
     page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
     open_vault(page)
     page.locator("#search").fill("missing")
@@ -183,7 +217,7 @@ def local_test(browser, url):
     expect(page.locator(".app-bar")).to_be_hidden()
 
     page.locator('[data-tab="home"]').click()
-    page.locator("#security").click()
+    open_settings(page)
     with page.expect_download() as event:
         page.locator("#settings-export").click()
     exported = event.value.path().read_text()
@@ -202,7 +236,7 @@ def local_test(browser, url):
     page.get_by_role("button", name="Move to Trash", exact=True).click()
     page.locator("#remove").get_by_role("button", name="Delete account").click()
     expect(page.get_by_text("Your vault is empty")).to_be_visible()
-    page.locator("#lock").click()
+    lock_app(page)
     page.locator("#import").click()
     page.locator("#restore [name=backup]").set_input_files({
         "name": "fixture.json", "mimeType": "application/json", "buffer": exported.encode(),
@@ -238,16 +272,17 @@ def language_test(browser, url):
     context = browser.new_context(viewport={"width": 1365, "height": 900})
     page = context.new_page()
     page.goto(url)
-    expect(page.locator("#language")).to_have_value("en")
+    expect(page.locator("#settings-language")).to_have_value("en")
     expect(page.locator(".vault-art")).to_be_visible()
 
+    page.evaluate("localStorage.setItem('hirz.language', 'ar')")
+    page.reload()
     page.locator("#master").fill(MASTER)
-    page.locator("#language").select_option("ar")
     expect(page.locator("html")).to_have_attribute("lang", "ar")
     expect(page.locator("html")).to_have_attribute("dir", "rtl")
     expect(page).to_have_title(AR["app.title"])
     expect(page.locator("#master")).to_have_value(MASTER)
-    expect(page.locator("#language")).to_have_attribute("aria-label", AR["language.label"])
+    expect(page.locator(".app-bar select")).to_have_count(0)
     expect(page.locator("#lock-title")).to_have_text(AR["vault.createTitle"])
     page.locator("#master-confirm").fill("a different master password")
     page.locator("#unlock-submit").click()
@@ -268,14 +303,18 @@ def language_test(browser, url):
     expect(page.get_by_text("Bilingual account", exact=True)).to_be_visible()
     expect(page.locator("#list-heading")).to_have_text(AR["account.count.one"])
 
-    page.locator("#language").select_option("en")
+    open_settings(page)
+    page.locator("#settings-language").select_option("en")
+    close_settings(page)
     expect(page.locator("html")).to_have_attribute("dir", "ltr")
     expect(page.get_by_text("Bilingual account", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Copy password", exact=True)).to_have_count(0)
     expect(page.locator("#records .record-open")).to_have_attribute("data-press-copy", "")
     save_record(page, "2 Bilingual account")
     expect(page.locator("#records .letter-divider")).to_have_text(["#", "B"])
-    page.locator("#language").select_option("ar")
+    open_settings(page)
+    page.locator("#settings-language").select_option("ar")
+    close_settings(page)
     page.wait_for_function("() => navigator.serviceWorker.controller !== null", timeout=20000)
     page.close()
     context.set_offline(True)
@@ -283,7 +322,7 @@ def language_test(browser, url):
     page.set_viewport_size({"width": 360, "height": 780})
     page.goto(url, wait_until="domcontentloaded")
     expect(page.locator("html")).to_have_attribute("dir", "rtl")
-    expect(page.locator("#language")).to_have_value("ar")
+    expect(page.locator("#settings-language")).to_have_value("ar")
     open_vault(page)
     expect(page.get_by_text("Bilingual account", exact=True)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -297,9 +336,18 @@ def device_backup_test(browser, url):
         page.add_init_script("window.showDirectoryPicker = () => navigator.storage.getDirectory()")
         page.goto(url)
         open_vault(page, create=True)
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#device-backup-choose").click()
-        expect(page.locator("#device-backup-status")).to_contain_text("Last backup:", timeout=20000)
+        page.wait_for_function("""async () => {
+          const request = indexedDB.open('password-vault', 1);
+          const db = await new Promise(resolve => request.onsuccess = () => resolve(request.result));
+          const rows = await new Promise(resolve => {
+            const read = db.transaction('vaults').objectStore('vaults').getAll();
+            read.onsuccess = () => resolve(read.result);
+          });
+          db.close();
+          return rows.some(row => row.deviceBackup?.savedAt);
+        }""", timeout=20000)
         page.locator("#security-settings .close").click()
         save_record(page, "Automatic backup fixture")
         page.wait_for_function("""async () => {
@@ -315,6 +363,7 @@ def device_backup_test(browser, url):
         backup = page.evaluate("""async () => {
           const root = await navigator.storage.getDirectory();
           for await (const directory of root.values()) {
+            if (directory.kind !== 'directory' || !directory.name.startsWith('Hirz-')) continue;
             const oldFile = await (await directory.getFileHandle('hirz-backup-1.json')).getFile();
             const newFile = await (await directory.getFileHandle('hirz-backup-2.json')).getFile();
             return { old: await oldFile.text(), current: await newFile.text() };
@@ -322,8 +371,7 @@ def device_backup_test(browser, url):
         }""")
         assert len(json.loads(backup["old"])["records"]) == 0
         assert "Automatic backup fixture" not in backup["current"]
-        page.locator("#security").click()
-        page.locator("#device-backup-stop").click()
+        open_settings(page)
         expect(page.locator("#device-backup-choose")).to_be_visible()
 
     with browser.new_context() as restored:
@@ -424,7 +472,7 @@ def passkey_test(browser, url):
         page.locator("#vault-name").fill("Passkey vault")
         open_vault(page, create=True)
         save_record(page, "Passkey fixture")
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#biometric-switch").check()
         page.locator("#passkey-form input").fill(MASTER)
         page.get_by_role("button", name="Enable passkey unlock").click()
@@ -458,7 +506,7 @@ def passkey_test(browser, url):
         page.reload(wait_until="domcontentloaded")
         expect(page.locator("#unlock-splash")).to_be_hidden()
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
-        page.locator("#lock").click()
+        lock_app(page)
         expect(page.locator("#unlock-form")).to_be_hidden()
         expect(page.locator("#unlock-password-toggle")).to_be_visible()
         page.locator("#unlock-password-toggle").click()
@@ -466,15 +514,15 @@ def passkey_test(browser, url):
         expect(page.locator("#unlock-password-toggle")).to_be_hidden()
         page.locator("#passkey-unlock").click()
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#biometric-switch").uncheck()
         expect(page.locator("#biometric-switch")).not_to_be_checked()
         page.locator("#security-settings .close").click()
-        page.locator("#lock").click()
+        lock_app(page)
         expect(page.locator("#passkey-unlock")).to_be_hidden()
         open_vault(page)
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible()
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#biometric-switch").check()
         page.locator("#passkey-form input").fill(MASTER)
         page.get_by_role("button", name="Enable passkey unlock").click()
@@ -485,7 +533,7 @@ def passkey_test(browser, url):
 
 
 def change_vault_password(page, new_password):
-    page.locator("#security").click()
+    open_settings(page)
     page.locator("#change-master").click()
     dialog = page.locator("#change-master-dialog")
     dialog.locator("[name=current]").fill(MASTER)
@@ -502,7 +550,7 @@ def change_vault_password(page, new_password):
 
 
 def delete_vault_copy(page, scope, password):
-    page.locator("#security").click()
+    open_settings(page)
     page.locator("#delete-vault").click()
     dialog = page.locator("#delete-vault-dialog")
     dialog.locator("[name=scope]").select_option(scope)
@@ -513,7 +561,7 @@ def delete_vault_copy(page, scope, password):
 
 
 def forget_vault(page, label):
-    page.locator("#lock").click()
+    lock_app(page)
     page.locator("#profile-picker").click()
     page.get_by_label(f"Options for {label}", exact=True).click()
     page.locator("#profile-options").get_by_role("button", name="Sign out of vault").click()
@@ -604,7 +652,7 @@ def password_test(browser, url, admin):
                 }""")
             expect(other.locator("#unlocked")).to_be_hidden(timeout=10000)
             expect(other.locator("#unlock-form")).to_be_hidden()
-            expect(other.locator("#sign-out")).to_be_hidden()
+            expect(other.locator("#profile-logout")).to_be_hidden()
             assert other.evaluate("localStorage.getItem('hirz.approval.demo-password-vault')") is None
 
         with browser.new_context(storage_state=context.storage_state(indexed_db=True)) as peer:
@@ -710,7 +758,7 @@ def windows_sign_in_test(browser, url, admin):
         page.locator("#desktop-check-access").click()
         expect(page.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
         open_vault(page, create=True)
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#biometric-switch").check()
         page.locator("#passkey-form [name=master]").fill(MASTER)
         page.locator("#passkey-form button[type=submit]").click()
@@ -730,35 +778,34 @@ def windows_sign_in_test(browser, url, admin):
         page.reload()
         expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
         expect(page.locator("#unlock-splash")).to_be_hidden()
-        page.locator("#lock").click()
+        lock_app(page)
         expect(page.locator("#unlocked")).to_be_hidden()
         expect(page.locator("#unlock-splash")).to_be_hidden()
         expect(page.locator("#unlock-form")).to_be_hidden()
         expect(page.locator("#passkey-unlock")).to_be_visible()
         page.locator("#passkey-unlock").click()
         expect(page.locator("#unlocked")).to_be_visible()
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#device-backup-choose").click()
-        expect(page.locator("#device-backup-status")).to_contain_text("Last backup:", timeout=20000)
+        page.wait_for_function("() => JSON.parse(localStorage.getItem('fixture.deviceBackups') || '{}')['hirz-backup-1.json']", timeout=20000)
         assert json.loads(page.evaluate("localStorage.getItem('fixture.deviceBackups')"))["hirz-backup-1.json"]
-        page.locator("#device-backup-stop").click()
         expect(page.locator("#device-backup-choose")).to_be_visible()
         page.evaluate("localStorage.setItem('fixture.cancelSaveBackup', 'true')")
         page.locator("#settings-export").click()
         expect(page.locator("#settings-export")).to_be_enabled(timeout=20000)
         assert page.evaluate("localStorage.getItem('fixture.savedBackup')") is None
         page.evaluate("localStorage.removeItem('fixture.cancelSaveBackup')")
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#settings-export").click()
         page.wait_for_function("() => Boolean(localStorage.getItem('fixture.savedBackup'))", timeout=20000)
         saved_backup = json.loads(page.evaluate("localStorage.getItem('fixture.savedBackup')"))
         assert saved_backup["name"].startswith("hirz-") and saved_backup["name"].endswith(".json")
         assert "records" in json.loads(saved_backup["encrypted"])
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#biometric-switch").uncheck()
         expect(page.locator("#biometric-switch")).not_to_be_checked()
         page.locator("#security-settings .dialog-title [data-close]").click()
-        page.locator("#sign-out").click()
+        log_out(page)
         expect(page).to_have_url(url + "auth.html")
         page.get_by_role("link", name="Back to HirzPass").click()
         expect(page.locator("#lock-title")).to_have_text("Invitation required")
@@ -869,24 +916,25 @@ def cloud_test(browser, url):
     two.set_offline(False)
     sync_now(b)
     expect(b.locator("#records").get_by_text("Sync conflict", exact=True)).to_be_visible()
-    b.locator("#language").select_option("ar")
+    b.locator("#settings-language").select_option("ar")
     expect(b.locator("#records").get_by_text(AR["conflict.title"], exact=True)).to_be_visible()
     b.locator("#records .record-open").filter(has_text=AR["conflict.title"]).click()
     expect(b.locator("#comparison")).to_contain_text("Device A edit")
     expect(b.locator("#comparison")).to_contain_text("Device B edit")
     b.get_by_role("button", name=AR["conflict.keepLocal"]).click()
     expect(b.locator("#compare")).not_to_be_visible()
-    b.locator("#language").select_option("en")
+    b.locator("#settings-language").select_option("en")
     sync_now(b)
     sync_now(a)
     expect(a.get_by_text("Device B edit", exact=True)).to_be_visible(timeout=15000)
 
     one.set_offline(True)
-    a.locator("#security").click()
+    open_settings(a)
     a.locator("#rename-vault").click()
     a.locator("#rename-vault-dialog [name=name]").fill("Hirz · خزنة الفريق")
     a.locator("#rename-vault-dialog button.primary").click()
     expect(a.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق")
+    close_settings(a)
     one.set_offline(False)
     expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق", timeout=45000)
     forget_vault(b, "Hirz · خزنة الفريق")
@@ -896,7 +944,7 @@ def cloud_test(browser, url):
     open_vault(b)
     expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق")
 
-    b.locator("#security").click()
+    open_settings(b)
     b.locator("#reset-recovery").click()
     b.locator("#recovery-reset-form [name=password]").fill(MASTER)
     b.locator("#recovery-reset-submit").click()
@@ -904,7 +952,7 @@ def cloud_test(browser, url):
     b.locator("#recovery-reset-dialog [data-close]").click()
     expect(a.locator("#unlocked")).to_be_hidden(timeout=20000)
     open_vault(a)
-    a.locator("#security").click()
+    open_settings(a)
     a.locator("#reset-recovery").click()
     a.locator("#recovery-reset-form [name=password]").fill(MASTER)
     a.locator("#recovery-reset-submit").click()
@@ -917,13 +965,13 @@ def cloud_test(browser, url):
     change_vault_password(a, rotated_password)
     expect(b.locator("#unlocked")).to_be_hidden(timeout=20000)
 
-    a.locator("#sign-out").click()
+    log_out(a)
     expect(a).to_have_url(url + "auth.html")
     expect(a.locator("#google-sign-in")).to_be_enabled()
     expect(a.locator("#email-sign-in")).to_be_visible()
     a.goto(url)
     expect(a.locator("#access-sign-in")).to_be_enabled()
-    expect(a.locator("#sign-out")).to_be_hidden()
+    expect(a.locator("#profile-logout")).to_be_hidden()
     expect(a.locator("#unlock-form")).to_be_hidden()
     b.wait_for_function("() => localStorage.getItem('hirz.approval.demo-password-vault') !== null")
     b.wait_for_function("() => navigator.serviceWorker.controller !== null", timeout=20000)
@@ -948,7 +996,7 @@ def cloud_test(browser, url):
     admin.locator("#manage-access").get_by_role("button", name="Close", exact=True).click()
     open_vault(admin, create=True)
     expect(admin.locator("#access-management")).to_be_hidden()
-    admin.locator("#lock").click()
+    lock_app(admin)
     expect(admin.locator("#access-management")).to_be_visible()
 
     deleting_email = "delete-fixture@example.test"
@@ -963,7 +1011,7 @@ def cloud_test(browser, url):
         expect(page.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
         page.locator("#sync [data-close]").click()
         open_vault(page, create=True)
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#settings-delete-account").click()
         page.locator("#delete-account-form [name=confirm]").check()
         page.locator("#delete-account-form button[type=submit]").click()
@@ -998,7 +1046,9 @@ def workspace_test(browser, url):
     assert abs(search_bounds["y"] - page.locator("#add").bounding_box()["y"]) < 8
 
     browse.click()
-    expect(page.locator("#shared-empty-import")).to_be_visible()
+    expect(page.locator("#shared-empty-import")).to_be_hidden()
+    expect(page.locator(".app-bar")).to_be_hidden()
+    expect(page.locator("#vault-header-bar")).to_be_hidden()
     for section in ("Passwords", "Passkeys", "Secure Notes", "Credit Cards", "Contact Info",
                     "Documents", "Shared Items", "Folders", "Trash"):
         page.locator("#browse-panel").get_by_role("button", name=section, exact=True).click()
@@ -1312,7 +1362,7 @@ def workspace_test(browser, url):
     page.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/vault-512.png"))
     expect(page.locator("#profile-avatar img")).to_be_visible()
     page.wait_for_function("document.querySelector('#profile-avatar img').naturalWidth === 512")
-    page.locator("#lock").click()
+    lock_app(page)
     expect(page.locator("#lock-avatar img")).to_be_visible()
     open_vault(page)
     nav.get_by_role("button", name="Profile", exact=True).click()
@@ -1347,14 +1397,15 @@ def workspace_test(browser, url):
     assert all(secret not in snapshot for secret in ["the updated fixture note body", "4111111111111111", "P-EXAMPLE", "Example Person",
                                                     "Example Cardholder", "private-reference-fixture", "example.invalid"])
 
-    page.locator("#profile-settings").click()
+    open_settings(page)
     page.locator("#settings-import").click()
-    page.locator("#restore input[type=file]").set_input_files({
+    page.locator("#import-passwords-file").set_input_files({
         "name": "workspace.json", "mimeType": "application/json", "buffer": snapshot.encode(),
     })
-    page.locator("#restore [name=password]").fill(MASTER)
-    page.locator("#restore .primary").click()
-    expect(page.locator("#restore")).to_be_hidden()
+    page.locator("#import-backup-password").fill(MASTER)
+    page.locator("#import-confirm-btn").click()
+    expect(page.locator("#import-passwords-dialog")).to_be_hidden()
+    close_settings(page)
     nav.get_by_role("button", name="Home", exact=True).click()
     expect(page.locator("#records .record-name").filter(has_text="Travel card")).to_have_count(2)
 
@@ -1402,9 +1453,9 @@ def workspace_test(browser, url):
     page.unroute("https://api.pwnedpasswords.com/range/*")
 
     # External Chrome CSV (semicolon + UTF-8 BOM) & Bitwarden JSON import with file-picker hide protection + non-destructive backup verification
-    page.locator("#security").click()
-    expect(page.locator("#backup-health-status")).to_contain_text("Last successful backup:")
-    page.locator("#settings-import-passwords").click()
+    open_settings(page)
+    expect(page.locator("#backup-health-status, #device-backup-status, #settings-verify-backup")).to_have_count(0)
+    page.locator("#settings-import").click()
     # Clicking file input protects against lockOnHide when mobile OS file picker hides the WebView
     page.evaluate("""() => {
         document.querySelector('#import-passwords-file').dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -1424,6 +1475,7 @@ def workspace_test(browser, url):
     expect(page.locator("#import-preview-list .import-preview-row")).to_have_count(2)
     page.locator("#import-confirm-btn").click()
     expect(page.locator("#import-passwords-dialog")).to_be_hidden()
+    close_settings(page)
     expect(page.locator("#notice")).to_contain_text("1 imported")
     expect(page.locator("#records")).to_contain_text("Imported App")
     imported_row = page.locator("#records article").filter(has_text="Imported App")
@@ -1451,8 +1503,8 @@ def workspace_test(browser, url):
     assert page.evaluate("window.cspViolations") == []
 
     # Also test Bitwarden JSON import + update policy with two entries targeting the same item
-    page.locator("#security").click()
-    page.locator("#settings-import-passwords").click()
+    open_settings(page)
+    page.locator("#settings-import").click()
     bw_json = json.dumps({
         "encrypted": False,
         "folders": [{"id": "bw-f1", "name": "Imported Folder"}],
@@ -1479,14 +1531,14 @@ def workspace_test(browser, url):
     page.locator("#import-duplicate-policy").select_option("update")
     page.locator("#import-confirm-btn").click()
     expect(page.locator("#import-passwords-dialog")).to_be_hidden()
+    close_settings(page)
     expect(page.locator("#records")).to_contain_text("Bitwarden Entry")
     page.locator("#records article").filter(has_text="Imported App").locator(".record-open").click()
     page.locator("#password-view-fields .item-field").filter(has=page.get_by_text("Password", exact=True)).get_by_role("button", name="Show", exact=True).click()
     expect(page.locator("#password-view-fields")).to_contain_text("ImportedPassUpdated2!")
     page.locator("#note-back").click()
 
-    page.locator("#security").click()
-    page.locator("#settings-verify-backup").click()
+    page.evaluate("document.querySelector('#backup-reminder-verify').click()")
     page.locator("#verify-backup-dialog [name=backup]").set_input_files({
         "name": "workspace.json", "mimeType": "application/json", "buffer": snapshot.encode(),
     })
@@ -1495,7 +1547,7 @@ def workspace_test(browser, url):
     expect(page.locator("#verify-backup-result")).to_contain_text("Backup verified:")
     page.locator("#verify-backup-dialog button.close[data-close]").click()
 
-    page.locator("#security").click()
+    open_settings(page)
     page.locator("#reset-recovery").click()
     page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
@@ -1505,7 +1557,8 @@ def workspace_test(browser, url):
     hold(code)
     page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
     page.locator("#recovery-reset-dialog [data-close]").click()
-    page.locator("#lock").click()
+    close_settings(page)
+    lock_app(page)
     page.locator("#recover-vault").click()
     recovered_password = "A different local vault passphrase"
     page.locator("#recover-form [name=code]").fill(secret)
@@ -1569,13 +1622,14 @@ def totp_test(browser, url):
         expect(value).to_have_text("••••••")
         assert page.evaluate("navigator.clipboard.readText()") == "alice@example.test"
 
-        page.locator("#security").click()
+        open_settings(page)
         expect(page.locator("#totp-verification")).to_be_checked()
         page.locator("#biometric-switch").check()
         page.locator("#passkey-form input").fill(MASTER)
         page.get_by_role("button", name="Enable passkey unlock").click()
         expect(page.locator("#passkey-form")).to_be_hidden(timeout=20000)
         page.locator("#security-settings .close").click()
+        account.click()
 
         # Hold the browser assertion until the test releases it, then use the virtual device.
         page.evaluate("""() => {
@@ -1621,9 +1675,10 @@ def totp_test(browser, url):
         page.locator("#note-back").click()
         account.click()
         expect(value).to_have_text("••••••")
-        page.locator("#security").click()
+        open_settings(page)
         page.locator("#totp-verification").uncheck()
         page.locator("#security-settings .close").click()
+        account.click()
         page.evaluate("window.deferVerification = true")
         show.click()
         expect(value).to_have_text(re.compile(r"^\d{6}$"))
@@ -1675,7 +1730,7 @@ def android_autofill_test(browser, url):
     page = context.new_page()
     page.goto(url)
     open_vault(page, create=True)
-    page.locator("#security").click()
+    open_settings(page)
     expect(page.locator("#fill-settings [data-i18n]")).to_have_text("Autofill")
     expect(page.locator("#autofill-enabled-state")).to_have_text("Enabled")
     page.locator("#fill-settings").click()
@@ -1714,7 +1769,7 @@ def android_autofill_test(browser, url):
     page.locator("#editor [name=totp]").fill("otpauth://totp/Fixture?secret=JBSWY3DPEHPK3PXP&digits=8&period=60")
     page.get_by_role("button", name="Save account").click()
     expect(page.locator("#editor")).to_be_hidden()
-    page.locator("#security").click()
+    open_settings(page)
     page.locator("#fill-settings").click()
     expect(page.locator("#chrome-autofill")).to_be_checked()
     page.locator("#open-autofill-domains").click()
@@ -1738,7 +1793,7 @@ def android_autofill_test(browser, url):
     page.get_by_role("button", name="Save account").click()
     expect(page.locator("#editor")).to_be_hidden()
     page.locator("#note-back").click()
-    page.locator("#security").click()
+    open_settings(page)
     page.locator("#authenticator-switch").check()
     page.locator("#totp-verification").uncheck()
     page.locator("#security-settings [data-close]").first.click()
@@ -1862,3 +1917,8 @@ with ExitStack() as stack:
     update_test(browser)
     cloud_test(browser, sync_url)
     browser.close()
+
+# Verify Settings modal nesting, unified import and compact overview layouts.
+runpy.run_path(str(ROOT / "web/tests/settings-ui.py"), run_name="__main__")
+
+subprocess.run([sys.executable, str(ROOT / "web/tests/settings-ui.py"), "--accounts"], check=True)
