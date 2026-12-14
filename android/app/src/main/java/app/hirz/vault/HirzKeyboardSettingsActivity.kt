@@ -25,6 +25,7 @@ class HirzKeyboardSettingsActivity : Activity() {
             Thread {
                 val success = runCatching { IKeyboardPermission.Stub.asInterface(binder).grantKeyboardPermission() == 0 }.getOrDefault(false)
                 runOnUiThread {
+                    ComponentExposure.setShizukuProviderEnabled(this@HirzKeyboardSettingsActivity, false)
                     android.widget.Toast.makeText(this@HirzKeyboardSettingsActivity,
                         if (success) "Permission granted" else "Permission unavailable", android.widget.Toast.LENGTH_LONG).show()
                     runCatching { rikka.shizuku.Shizuku.unbindUserService(args, this, true) }
@@ -34,19 +35,32 @@ class HirzKeyboardSettingsActivity : Activity() {
         override fun onServiceDisconnected(name: android.content.ComponentName) {}
     }
     private fun grantWithShizuku() {
+        if (KeyboardSwitch.granted(this)) {
+            ComponentExposure.setShizukuProviderEnabled(this, false)
+            android.widget.Toast.makeText(this, "Permission granted", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        ComponentExposure.setShizukuProviderEnabled(this, true)
         runCatching {
             if (!rikka.shizuku.Shizuku.pingBinder()) error("Shizuku unavailable")
             if (rikka.shizuku.Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 rikka.shizuku.Shizuku.requestPermission(31)
             else rikka.shizuku.Shizuku.bindUserService(args, connection)
-        }.onFailure { android.widget.Toast.makeText(this, "Start Shizuku first", android.widget.Toast.LENGTH_LONG).show() }
+        }.onFailure {
+            ComponentExposure.setShizukuProviderEnabled(this, false)
+            android.widget.Toast.makeText(this, "Start Shizuku first", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
     private val permissionListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { request, result ->
-        if (request == 31 && result == android.content.pm.PackageManager.PERMISSION_GRANTED) grantWithShizuku()
+        if (request == 31) {
+            if (result == android.content.pm.PackageManager.PERMISSION_GRANTED) grantWithShizuku()
+            else ComponentExposure.setShizukuProviderEnabled(this, false)
+        }
     }
     override fun onDestroy() {
         rikka.shizuku.Shizuku.removeRequestPermissionResultListener(permissionListener)
         runCatching { rikka.shizuku.Shizuku.unbindUserService(args, connection, true) }
+        ComponentExposure.setShizukuProviderEnabled(this, false)
         super.onDestroy()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +96,8 @@ class HirzKeyboardSettingsActivity : Activity() {
                 isChecked = preferences.getBoolean(ENABLE_AUTOMATIC_SWITCHING, true)
                 setOnCheckedChangeListener { _, enabled ->
                     preferences.edit().putBoolean(ENABLE_AUTOMATIC_SWITCHING, enabled).apply()
+                    ComponentExposure.syncLoginFocusService(this@HirzKeyboardSettingsActivity)
+                    if (!enabled) KeyboardSwitch.restore(this@HirzKeyboardSettingsActivity)
                 }
                 if (android.os.Build.VERSION.SDK_INT >= 21) {
                     thumbTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)

@@ -16,11 +16,6 @@ open class FillAuthentication : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if (this is AutofillAuthActivity && intent.getStringExtra("profile") == NativeVault(this).profile &&
-            FillMemory.read(intent.getStringExtra("profile")) != null) {
-            openPicker()
-            return
-        }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this)
                 .setTitle(getString(R.string.app_name))
@@ -30,7 +25,10 @@ open class FillAuthentication : Activity() {
                 .build()
             prompt.authenticate(cancel, mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
-                    if (!isFinishing && !isDestroyed) { FillMemory.authorize(this@FillAuthentication); openPicker() }
+                    if (!isFinishing && !isDestroyed) {
+                        FillMemory.authorize(this@FillAuthentication, intent.getStringExtra("profile"))
+                        openPicker()
+                    }
                 }
                 override fun onAuthenticationError(code: Int, message: CharSequence) { finish() }
             })
@@ -52,7 +50,10 @@ open class FillAuthentication : Activity() {
     @Deprecated("Framework activity result")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
-        if (request == 1 && result == RESULT_OK) { FillMemory.authorize(this@FillAuthentication); openPicker() } else finish()
+        if (request == 1 && result == RESULT_OK) {
+            FillMemory.authorize(this@FillAuthentication, intent.getStringExtra("profile"))
+            openPicker()
+        } else finish()
     }
 
     protected open fun openPicker() {
@@ -79,7 +80,9 @@ class FillPicker : MainActivity() {
 
     private var used = false
     fun target(): JSObject? {
-        if (used || isFinishing || SystemClock.elapsedRealtime() - intent.getLongExtra("verifiedAt", -300000L) !in 0L..300000L) return null
+        val profile = intent.getStringExtra("profile")
+        if (used || isFinishing || !isVerifiedWithinWindow(intent.getLongExtra("verifiedAt", -60001L), SystemClock.elapsedRealtime()) ||
+            !FillMemory.isAuthorized(profile) || (profile != null && NativeVault.activeProfile(this) != profile)) return null
         return JSObject().apply {
             put("pkg", intent.getStringExtra("pkg"))
             put("signature", intent.getStringExtra("signature"))
@@ -93,7 +96,11 @@ class FillPicker : MainActivity() {
     }
 
     fun deliver(username: String, password: String, otp: String, field: String): Boolean {
-        if (target() == null) { finish(); return false }
+        val profile = intent.getStringExtra("profile")
+        if (target() == null || !FillMemory.isAuthorized(profile) || NativeVault.activeProfile(this) != profile) {
+            finish()
+            return false
+        }
         used = true
         val dataset = Dataset.Builder(presentation())
         val userId = intent.getParcelableExtra<AutofillId>("usernameId")
@@ -115,5 +122,12 @@ class FillPicker : MainActivity() {
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset.build()))
         finish()
         return true
+    }
+
+    companion object {
+        internal const val VERIFICATION_WINDOW_MS = 60000L
+
+        internal fun isVerifiedWithinWindow(verifiedAt: Long, nowElapsedRealtime: Long): Boolean =
+            nowElapsedRealtime - verifiedAt in 0L..VERIFICATION_WINDOW_MS
     }
 }

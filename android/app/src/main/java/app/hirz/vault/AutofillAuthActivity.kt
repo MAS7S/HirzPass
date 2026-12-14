@@ -132,7 +132,7 @@ class AutofillAuthActivity : FillAuthentication() {
     private fun deliver(record: JSONObject, unknown: String) {
         val vault = NativeVault(this)
         val profile = intent.getStringExtra("profile")
-        if (profile == null || vault.profile != profile) { finish(); return }
+        if (profile == null || vault.profile != profile || !FillMemory.isAuthorized(profile)) { finish(); return }
         val dataset = Dataset.Builder(presentation())
         var count = 0
         for ((extra, field) in listOf("usernameId" to "username", "passwordId" to "password", "otpId" to "otp", "unknownId" to unknown)) {

@@ -1,11 +1,11 @@
 # HirzPass — Handoff
 
-- Goal: finish the five follow-up changes to the Android and web UI.
-- Branch fix/android-system-bars-and-ui starts from merged PR #28 at 532a2c0.
-- Edit Field Name displays the label and existing Hide value option. Renaming preserves the stored value.
-- Words mode includes Comma in both locales. The Home header places Cloud sync immediately after Notifications.
-- Android touch controls suppress the stale blue outline while keyboard focus keeps a visible indicator.
-- Android supplies black behind the system insets and light system icons. Native styles disable the contrast scrims.
-- Changed shared HTML, CSS, editor and focus behavior, localized separator labels, Android activity/theme, Capacitor config, and Chromium checks.
-- Web build, focused Chromium flows, 52 Android tests and debug APK assembly passed. The physical Samsung system bars remain unverified.
-- Next: Tier 4 review and hosted CI before publishing the signed release.
+- Goal: Stage 1 Android security hardening (H1–H4), gitignore hygiene, and cloud-backup exclusion rules.
+- Branch `security/android-stage1-hardening` starts from `main` at `51120c5`.
+- H1: Added `ComponentExposure.kt`; defaulted `ShizukuProvider` & `HirzQuickFillTile` disabled in `AndroidManifest.xml`; tied `LoginFocusService`, `ShizukuProvider`, and `HirzQuickFillTile` to user settings/profile state while keeping `HirzAutofillService`, `SiteCredentialService`, and `HirzKeyboardService` OS-bindable.
+- H2: Encrypted `NativeVault.stage()` (`pending.*`) via `WRAP_ALIAS` (`hirz.fill.unwrap.v1`) and enforced `UserNotAuthenticatedException` + `@Throws` in `pending()`.
+- H3: Removed `AutofillAuthActivity` bypass, tightened `FillPicker` window to 60s + `FillMemory.isAuthorized`, cleared `FillMemory` on `NativeVault.replace()`, and enforced `FillMemory.requireAuthorization()` in `NativeVault`.
+- H4: Wired `invalidateFillSnapshot({ profile, forget: true })` in `web/src/app.js` forget/delete/reconcile flows and purged profile-scoped `pending.*`/`passkey.*`/`passkey-index.*` in `NativeVault.invalidateSnapshot`.
+- Hygiene: Updated `.gitignore` & `android/.gitignore` (keeping `android/app/google-services.json` untouched locally) and added `data_extraction_rules.xml` + `backup_rules.xml`.
+- Verified: 50/50 Node unit tests (`android-stage1`, `android-csp`, `totp`, `auth-security`, `import-parsers`, `hibp`, `vault-features`, `sharing-attachments`) and `esbuild` check passed locally; Android Gradle/Robolectric and Rust/WASM await hosted GitHub Actions CI.
+- Next: Monitor PR CI checks (`verify`, Android unit tests & release build, WASM/Web build) before merge.
