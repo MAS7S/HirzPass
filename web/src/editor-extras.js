@@ -13,6 +13,9 @@ export function createEditorExtras({ el, node, button, t, language }) {
   const naming = el('custom-field-name');
   const form = el('custom-field-form');
   const name = form.elements.label;
+  const fieldValue = form.elements.value;
+  const visibility = form.elements.secret;
+  fieldValue.maxLength = MAX_CUSTOM_FIELD_VALUE;
   const save = el('custom-field-save');
   let activeField;
   let nextType;
@@ -47,10 +50,6 @@ export function createEditorExtras({ el, node, button, t, language }) {
     input.dir = 'auto';
     input.readOnly = true;
     input.tabIndex = -1;
-    input.addEventListener('blur', () => {
-      input.readOnly = true;
-      input.tabIndex = -1;
-    });
     const caption = node('span', label, 'custom-field-caption');
     caption.dir = 'auto';
     caption.id = 'custom-field-caption-' + ++nextFieldId;
@@ -83,7 +82,11 @@ export function createEditorExtras({ el, node, button, t, language }) {
     activeField = row;
     const canChangeVisibility = row && type !== 'date';
     el('custom-field-hidden-option').hidden = !canChangeVisibility;
-    form.elements.secret.checked = type === 'hidden';
+    visibility.checked = type === 'hidden';
+    el('custom-field-value-option').hidden = !row;
+    fieldValue.disabled = !row;
+    fieldValue.type = type === 'hidden' ? 'password' : type;
+    fieldValue.value = row?.querySelector('input').value ?? '';
     name.value = row?.querySelector('.custom-field-caption').textContent ?? '';
     save.disabled = !name.value.trim();
     naming.showModal();
@@ -98,30 +101,28 @@ export function createEditorExtras({ el, node, button, t, language }) {
     };
   }
   name.oninput = () => { save.disabled = !name.value.trim(); };
+  visibility.onchange = () => { fieldValue.type = visibility.checked ? 'password' : 'text'; };
+  naming.addEventListener('close', () => {
+    if (!naming.open) fieldValue.value = '';
+  });
   form.onsubmit = event => {
     event.preventDefault();
     const label = name.value.trim();
     if (!label) return;
     const row = activeField;
-    const type = row && nextType !== 'date' ? (form.elements.secret.checked ? 'hidden' : 'text') : nextType;
-    name.blur();
+    const type = row && nextType !== 'date' ? (visibility.checked ? 'hidden' : 'text') : nextType;
+    const value = fieldValue.value;
+    document.activeElement?.blur();
     naming.close();
     if (row) {
       row.querySelector('.custom-field-caption').textContent = label;
       setFieldType(row, type);
+      row.querySelector('input').value = value;
       row.querySelector('.custom-field-more').focus();
     } else {
       add.focus({ preventScroll: true });
       addRow({ label, value: '', type });
     }
-  };
-  el('custom-field-edit-value').onclick = () => {
-    const input = activeField?.querySelector('input');
-    menu.close();
-    if (!input?.isConnected) return;
-    input.readOnly = false;
-    input.tabIndex = 0;
-    input.focus();
   };
   el('custom-field-rename').onclick = () => {
     const row = activeField;
@@ -219,6 +220,7 @@ export function createEditorExtras({ el, node, button, t, language }) {
 
   function load(account) {
     activeField = undefined;
+    fieldValue.value = '';
     fields.replaceChildren();
     add.disabled = false;
     for (const field of (account?.customFields ?? []).slice(0, MAX_CUSTOM_FIELDS)) {
