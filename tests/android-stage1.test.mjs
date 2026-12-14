@@ -46,3 +46,9 @@ test('Gitignore hygiene: root and Android gitignores cover keystores and credent
   assert.ok(!/^\s*#\s*\*\.keystore/m.test(androidIgnore));
   assert.ok(!/^\s*#\s*google-services\.json/m.test(androidIgnore));
 });
+
+test('HirzDevicePlugin.autofillPending uses JSONArray matching NativeVault.pending return type', async () => {
+  const pluginJava = await readFile('android/app/src/main/java/app/hirz/vault/HirzDevicePlugin.java', 'utf8');
+  assert.match(pluginJava, /import org\.json\.JSONArray;/);
+  assert.match(pluginJava, /JSONArray changes\s*=\s*\(profile == null \|\| profile\.isEmpty\(\)\)\s*\?\s*new JSONArray\(\)\s*:\s*store\.pending\(profile\);/);
+});
