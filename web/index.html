@@ -312,15 +312,15 @@
         <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span aria-hidden="true">✓</span></button>
       </header>
       <div class="editor-body">
-        <label class="editor-title-field"><span id="editor-kind-icon" aria-hidden="true"></span><span class="sr-only" data-i18n="editor.title">Title</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
+        <label class="editor-title-field editor-float"><span id="editor-kind-icon" aria-hidden="true"></span><span class="editor-floating-label" data-i18n="editor.titleRequired">Title*</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
         <p id="title-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
         <div id="editor-note-slot"></div>
         <section data-editor-kind="password">
           <h3 data-i18n="editor.login"></h3>
-          <label><span data-i18n="editor.username">Username</span><input name="username" maxlength="512" dir="auto" autocomplete="off"></label>
-          <label><span data-i18n="field.password">Password</span>
+          <label class="editor-float"><span data-i18n="editor.username">Email or Username</span><input placeholder=" " name="username" maxlength="512" dir="auto" autocomplete="off"></label>
+          <div class="editor-float editor-secret-field"><label for="editor-password" data-i18n="field.password">Password</label>
           <span class="input-group editor-password-field">
-            <input id="editor-password" name="password" type="password" maxlength="1024" dir="auto" autocomplete="off">
+            <input id="editor-password" name="password" type="password" placeholder=" " maxlength="1024" dir="auto" autocomplete="off">
             <button id="editor-reveal" type="button" aria-controls="editor-password" data-i18n-label="action.show" aria-label="Show">
               <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
@@ -329,7 +329,7 @@
               </svg>
             </button>
           </span>
-          </label>
+          </div>
           <div class="generator editor-generator">
             <button id="generate" class="plain" type="button" data-i18n="generator.generate">Generate password</button>
             <details id="editor-generator-options">
@@ -348,7 +348,8 @@
                 dir="ltr" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
             <button id="editor-scan-totp" type="button" class="editor-option"><span class="icon icon-authenticator" aria-hidden="true"></span><span data-i18n="authenticator.scan"></span></button>
           </div>
-                    <label><span data-i18n="field.website">Website</span><input name="url" dir="auto" maxlength="2048" placeholder="https://"></label>
+          <h3 data-i18n="field.website">Website</h3>
+          <label class="editor-float"><span data-i18n="field.website">Website</span><input name="url" dir="auto" maxlength="2048" placeholder=" " inputmode="url"></label>
           <div id="editor-site-icon"></div>
           <div id="android-package-field" hidden>
             <div id="editor-android-apps"></div>
@@ -363,62 +364,76 @@
         </section>
         <section data-editor-kind="card">
           <h3 data-i18n="editor.cardDetails"></h3>
-          <button id="editor-validate-card" type="button" class="editor-option"><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="editor.cardCheck">Verify card number</span></button>
-          <p id="editor-card-check-status" class="muted" role="status" hidden></p>
-          <label><span data-i18n="card.holder">Cardholder</span><input name="cardholder" maxlength="200" autocomplete="off"></label>
-          <label><span data-i18n="card.number">Card number</span><input name="cardNumber" type="password" inputmode="numeric" maxlength="26" dir="ltr" autocomplete="off"></label>
-          <label><span data-i18n="card.expiry">Expires</span><input name="expiry" placeholder="MM/YY" maxlength="7" dir="ltr" autocomplete="off"></label>
-          <label><span data-i18n="card.code">Security code</span><input name="cardCode" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
-          <label><span data-i18n="card.pin">PIN</span><input name="cardPin" type="password" inputmode="numeric" maxlength="12" dir="ltr" autocomplete="off"></label>
-          <label><span data-i18n="card.postal">ZIP or postal code</span><input name="cardPostal" maxlength="20" dir="auto" autocomplete="off"></label>
-          <button type="button" id="reveal-card" class="plain" data-i18n="card.reveal" hidden>Show card details</button>
+          <button id="editor-card-nfc" class="editor-nfc" type="button" hidden><span class="icon icon-card-nfc" aria-hidden="true"></span><span id="editor-card-nfc-label" role="status"></span></button>
+          <label class="editor-float"><span data-i18n="card.holder">Cardholder Name</span><input name="cardholder" placeholder=" " maxlength="200" autocomplete="off"></label>
+          <div class="editor-float editor-secret-field"><label for="editor-card-number" data-i18n="editor.cardNumberRequired">Card Number*</label><input id="editor-card-number" name="cardNumber" type="password" placeholder=" " inputmode="numeric" maxlength="26" dir="ltr" autocomplete="off" aria-describedby="card-number-required editor-card-check-status"><button type="button" id="reveal-card" class="editor-reveal-value" data-reveal-field="cardNumber" aria-controls="editor-card-number"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
+          <p id="card-number-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
+          <p id="editor-card-check-status" class="field-hint" role="status" hidden></p>
+          <label class="editor-float"><span data-i18n="card.expiry">Expiration Date</span><input name="expiry" placeholder="MM/YY" inputmode="numeric" maxlength="7" dir="ltr" autocomplete="off"></label>
+          <div class="editor-float editor-secret-field"><label for="editor-card-code" data-i18n="card.code">CVV</label><input id="editor-card-code" name="cardCode" type="password" placeholder=" " inputmode="numeric" maxlength="4" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardCode" aria-controls="editor-card-code"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
+          <div class="editor-float editor-secret-field"><label for="editor-card-pin" data-i18n="card.pin">PIN</label><input id="editor-card-pin" name="cardPin" type="password" placeholder=" " inputmode="numeric" maxlength="12" dir="ltr" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardPin" aria-controls="editor-card-pin"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
+          <label class="editor-float"><span data-i18n="card.postal">ZIP or Post Code</span><input name="cardPostal" placeholder=" " maxlength="20" dir="auto" autocomplete="off"></label>
         </section>
         <section data-editor-kind="contact">
-          <button id="editor-generate-mask" type="button" class="editor-option" aria-describedby="editor-identity-help"><span class="icon icon-people" aria-hidden="true"></span><span data-i18n="editor.identity">Generate Identity Masking</span></button>
+          <button id="editor-generate-mask" type="button" class="editor-option" aria-describedby="editor-identity-help"><span data-i18n="editor.identity">Generate Identity Masking</span></button>
           <p id="editor-identity-help" class="field-hint" data-i18n="editor.identityHelp"></p>
           <h3 data-i18n="editor.contactDetails">Contact Details</h3>
-          <label><span data-i18n="contact.nameRequired">Full Name*</span><input name="fullName" maxlength="200" dir="auto" autocomplete="off" aria-describedby="full-name-required" required></label>
+          <label class="editor-float"><span data-i18n="contact.nameRequired">Full Name*</span><input placeholder=" " name="fullName" maxlength="200" dir="auto" autocomplete="off" aria-describedby="full-name-required" required></label>
           <p id="full-name-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
-          <label><span data-i18n="sync.email"></span><input name="email" maxlength="200" dir="auto" autocomplete="off" type="email"></label>
-          <label><span data-i18n="contact.phone"></span><input name="phone" maxlength="200" dir="auto" autocomplete="off" type="tel"></label>
+          <label class="editor-float"><span data-i18n="sync.email"></span><input placeholder=" " name="email" maxlength="200" dir="auto" autocomplete="off" type="email"></label>
+          <label class="editor-float"><span data-i18n="contact.phone"></span><input placeholder=" " name="phone" maxlength="200" dir="auto" autocomplete="off" type="tel"></label>
           <h3 data-i18n="editor.address">Address Details</h3>
-          <label><span data-i18n="contact.street"></span><input name="street" maxlength="200" dir="auto" autocomplete="off" aria-describedby="contact-street-help"><small id="contact-street-help" class="field-hint" data-i18n="contact.streetHelp"></small></label>
-          <label><span data-i18n="contact.unit"></span><input name="unit" maxlength="200" dir="auto" autocomplete="off" aria-describedby="contact-unit-help"><small id="contact-unit-help" class="field-hint" data-i18n="contact.unitHelp"></small></label>
-          <label><span data-i18n="contact.city"></span><input name="city" maxlength="200" dir="auto" autocomplete="off" ></label>
-          <div class="editor-pair"><label><span data-i18n="contact.region"></span><input name="region" maxlength="200" dir="auto" autocomplete="off"></label><label><span data-i18n="contact.postal"></span><input name="postal" maxlength="200" dir="auto" autocomplete="off"></label></div>
-          <label><span data-i18n="contact.country"></span><select name="country" autocomplete="off"></select></label>
+          <label class="editor-float"><span data-i18n="contact.street"></span><input placeholder=" " name="street" maxlength="200" dir="auto" autocomplete="off" aria-describedby="contact-street-help"></label><p class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><small id="contact-street-help" data-i18n="contact.streetHelp"></small></p>
+          <label class="editor-float"><span data-i18n="contact.unit"></span><input placeholder=" " name="unit" maxlength="200" dir="auto" autocomplete="off" aria-describedby="contact-unit-help"></label><p class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><small id="contact-unit-help" data-i18n="contact.unitHelp"></small></p>
+          <label class="editor-float"><span data-i18n="contact.city"></span><input placeholder=" " name="city" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <div class="editor-pair"><label class="editor-float"><span data-i18n="contact.region"></span><input placeholder=" " name="region" maxlength="200" dir="auto" autocomplete="off"></label><label class="editor-float"><span data-i18n="contact.postal"></span><input placeholder=" " name="postal" maxlength="200" dir="auto" autocomplete="off"></label></div>
+          <label class="editor-float editor-float-select"><span data-i18n="contact.country"></span><select name="country" autocomplete="off"></select></label>
         </section>
         <section data-editor-kind="document">
-          <h3 data-i18n="editor.documentDetails"></h3>
-          <label><span data-i18n="document.choose"></span><select name="documentKind"><option value="id" data-i18n="document.id">ID card</option><option value="license" data-i18n="document.license">Driver’s license</option><option value="passport" data-i18n="document.passport">Passport</option><option value="contract" data-i18n="document.contract">Contract</option><option value="other" data-i18n="document.other">Other document</option></select></label>
-          <label><span data-i18n="document.number"></span><input name="documentNumber" maxlength="200" dir="auto" autocomplete="off" type="password"></label>
-          <label><span data-i18n="document.issuer"></span><input name="issuingAuthority" maxlength="200" dir="auto" autocomplete="off" ></label>
-          <label><span data-i18n="document.issueDate"></span><input name="documentIssueDate" type="date" dir="ltr" autocomplete="off"></label>
-          <label><span data-i18n="card.expiry"></span><input name="documentExpiry" type="date" dir="ltr" autocomplete="off"></label>
+          <div id="editor-document-attachments"></div>
+          <section class="editor-reminder-section" aria-labelledby="editor-reminder-heading">
+            <h3 id="editor-reminder-heading" data-i18n="editor.reminderHeading">Reminder</h3>
           <div class="reminder-controls">
             <button id="editor-set-reminder" type="button" class="editor-option"><span class="icon icon-reminder-date" aria-hidden="true"></span><span data-i18n="document.setReminder">Set Reminder</span></button>
             <output id="editor-reminder-summary" hidden></output>
             <button id="editor-clear-reminder" type="button" class="plain" data-i18n="document.clearReminder" hidden>Clear date</button>
           </div>
-          <label><span data-i18n="document.reminder"></span><select name="reminderDaysBefore">
+            <p class="field-hint editor-section-help" data-i18n="editor.reminderHelp"></p>
+          </section>
+        </section>
+        <div id="editor-extra">
+          <section class="editor-custom-section" aria-labelledby="editor-custom-heading">
+          <h3 id="editor-custom-heading" data-i18n="editor.custom"></h3>
+          <div id="editor-custom-fields" class="editor-custom-fields"></div>
+          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add Field</span></button>
+          </section>
+          <div id="editor-default-attachments"></div>
+        </div>
+        <section id="editor-attachments-section" aria-labelledby="editor-attachments-heading">
+          <h3 id="editor-attachments-heading" data-i18n="editor.attachments"></h3>
+          <div id="editor-attachments-list" class="editor-attachments-list"></div>
+          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-paperclip" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
+          <p id="editor-attachments-help" class="field-hint editor-section-help" data-i18n="editor.documentAttachmentsHelp" hidden></p>
+        </section>
+        <h3 data-i18n="editor.other"></h3>
+        <label id="item-folder-field" class="editor-float editor-float-select editor-float-always"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
+        <div id="editor-other-note"><label id="editor-note-label" class="editor-float editor-note-field"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" placeholder=" " maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
+        <details id="editor-document-details" hidden><summary data-i18n="editor.documentDetails">Document details</summary>
+          <div class="editor-document-details-fields">
+          <label class="editor-float editor-float-always"><span data-i18n="document.choose"></span><select name="documentKind"><option value="id" data-i18n="document.id">ID card</option><option value="license" data-i18n="document.license">Driver’s license</option><option value="passport" data-i18n="document.passport">Passport</option><option value="contract" data-i18n="document.contract">Contract</option><option value="other" data-i18n="document.other">Other document</option></select></label>
+          <label class="editor-float editor-float-always"><span data-i18n="document.number"></span><input name="documentNumber" maxlength="200" dir="auto" autocomplete="off" type="password"></label>
+          <label class="editor-float editor-float-always"><span data-i18n="document.issuer"></span><input name="issuingAuthority" maxlength="200" dir="auto" autocomplete="off" ></label>
+          <label class="editor-float editor-float-always"><span data-i18n="document.issueDate"></span><input name="documentIssueDate" type="date" dir="ltr" autocomplete="off"></label>
+          <label class="editor-float editor-float-always"><span data-i18n="card.expiry"></span><input name="documentExpiry" type="date" dir="ltr" autocomplete="off"></label>
+          <label class="editor-float editor-float-always"><span data-i18n="document.reminder"></span><select name="reminderDaysBefore">
             <option value="30" data-i18n="document.reminderDays" data-i18n-count="30">30 days before</option>
             <option value="7" data-i18n="document.reminderDays" data-i18n-count="7">7 days before</option>
             <option value="60" data-i18n="document.reminderDays" data-i18n-count="60">60 days before</option>
             <option value="90" data-i18n="document.reminderDays" data-i18n-count="90">90 days before</option>
             <option value="0" data-i18n="document.reminderOff">No reminder</option>
           </select></label>
-        </section>
-        <div id="editor-extra">
-          <h3 data-i18n="editor.custom"></h3>
-          <div id="editor-custom-fields" class="editor-custom-fields"></div>
-          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add Field</span></button>
-          <h3 data-i18n="editor.attachments"></h3>
-          <div id="editor-attachments-list" class="editor-attachments-list"></div>
-          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-paperclip" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
-        </div>
-        <h3 data-i18n="editor.other"></h3>
-        <label id="item-folder-field"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
-        <div id="editor-other-note"><label id="editor-note-label"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
+          </div>
+        </details>
         <input type="hidden" name="type">
         <p class="form-message" role="status"></p>
       </div>
@@ -436,6 +451,7 @@
   <dialog id="custom-field-menu" class="action-sheet field-sheet" aria-labelledby="custom-field-menu-title">
     <div class="dialog-title"><h2 id="custom-field-menu-title" dir="auto"></h2><button type="button" data-close class="close" data-i18n-label="action.close">×</button></div>
     <div class="field-sheet-options">
+      <button type="button" id="custom-field-edit-value"><span class="icon icon-edit" aria-hidden="true"></span><span data-i18n="editor.customEditValue">Edit Value</span></button>
       <button type="button" id="custom-field-rename"><span class="icon icon-edit" aria-hidden="true"></span><span data-i18n="editor.customRename">Edit Field Name</span></button>
       <button type="button" id="custom-field-delete"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="editor.customDelete">Delete</span></button>
     </div>
