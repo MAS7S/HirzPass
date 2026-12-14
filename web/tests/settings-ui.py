@@ -81,8 +81,8 @@ def run(browser, url, android=False):
     assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
     expect(page.locator('#profile-avatar')).to_be_visible()
     expect(page.locator('#active-account')).to_be_visible()
-    expect(page.locator('.app-bar button')).to_have_count(1)
-    expect(page.locator('.app-bar button')).to_have_attribute('id', 'cloud')
+    expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
+    expect(page.locator('.app-bar button').filter(visible=True)).to_have_attribute('id', 'cloud')
     expect(page.locator('.app-bar select')).to_have_count(0)
     expect(page.locator('#profile-logout')).to_be_disabled()  # No signed-in account in a local vault.
     page.locator('#cloud').click()
@@ -197,7 +197,7 @@ def account_actions(browser, url):
         expect(page.locator('#active-account')).to_have_text(email)
         expect(page.locator('#active-account')).to_have_css('color', 'rgb(244, 244, 246)')
         assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
-        expect(page.locator('.app-bar button')).to_have_count(1)
+        expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
         screenshots = os.getenv('HIRZ_UI_SCREENSHOTS')
         if screenshots:
             Path(screenshots).mkdir(parents=True, exist_ok=True)

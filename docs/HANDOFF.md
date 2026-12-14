@@ -1,12 +1,13 @@
 # HirzPass — Handoff
 
-- Active goal: apply the supplied card, password, document and contact editor designs and verify the previous release.
-- Base 48c5fa5 on branch feat/refine-vault-editors includes PR #26. Its unified release v0.2.11 passed for web, Android and Windows.
-- Shared web editor now uses dark floating labels, reordered sections, type-specific title artwork and the existing attachments, custom fields, and reminder components.
-- Document numbers, issuer, dates, type and expiry lead time remain available in the Document details disclosure below Note. Generator options, Android Add app and the previous custom-fields/reminder functionality remain available.
-- Card editor shows automatic expiry formatting, individual reveal controls and inline card validation. The standalone Verify card number button is removed as requested.
-- Android-only NFC uses a foreground reader scoped to the card editor. It fills number and expiry only, links disabled NFC to device settings, and retains manual entry.
-- Local verification passed: 42 web/WASM checks, Chromium editor and simulated NFC flows, 52 Android unit tests and Android debug APK assembly. No physical NFC card or handset was available.
-- Custom fields now return focus to Add Field after saving the name. The new input stays read-only. Edit Value in the three-dot menu enables editing until focus leaves the field.
-- Changed web, Android manifest/device bridge/reader, and regression tests. No crates, Firestore rules or release workflow changes.
-- Next: Tier 4 review before merge, then verify the signed unified release. Use a supported physical card and handset to confirm NFC interoperability.
+- Goal: complete the queued vault editor, collection, Home notification, and Password Generator updates.
+- Branch feat/vault-menus-generator is based on main 5087d6a.
+- Shared custom fields remain unfocused after creation. The field menu has Edit Field Name and Delete. The edit dialog preserves value editing.
+- Card expiry caps manual entry at MM/YY. Contact Info menus now copy the full name.
+- Home and collection menus support selection, title and last-used sorting, and sync. Trash retains Empty Trash. Folders show item counts and Rename/Delete.
+- Notifications show the existing document reminders. The generator has Characters/Words, retained options, and a separate History screen.
+- Generator history is encrypted with the vault worker and stored on this device. It retains the most recent 200 entries for 90 days.
+- Changed web markup, styles, application modules, localized strings, icons, and focused regression tests.
+- Verified web builds, 44 web/WASM tests, TOTP/CSP, changed flows in Chromium, and 52 Android unit tests with debug APK assembly.
+- Local Firebase Google-popup test was blocked by access to apis.google.com. The device-backup restore passed on a focused rerun.
+- Next: Tier 4 review and hosted CI verification before the signed unified release.

@@ -29,6 +29,8 @@
       <header class="app-bar">
         <div class="brand compact-brand"><img src="./icons/vault-192.png" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
         <div class="top-actions">
+          <button id="notifications-open" class="action-icon" type="button" data-i18n-label="notifications.title" aria-label="Notifications" hidden><span class="icon icon-bell" aria-hidden="true"></span></button>
+          <button id="home-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options" hidden><span class="icon icon-options" aria-hidden="true"></span></button>
           <button class="header-button" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
         </div>
       </header>
@@ -160,10 +162,23 @@
           <div id="history-list" class="history-screen-list"></div>
           <p id="history-empty" class="muted history-empty" data-i18n="history.empty" hidden>No previous passwords have been recorded for this item yet.</p>
         </section>
+        <section id="notifications-view" class="notifications-view" aria-labelledby="notifications-title" hidden>
+          <header class="screen-heading">
+            <button id="notifications-back" type="button" class="action-icon" data-i18n-label="action.back" aria-label="Back"><span class="icon icon-back" aria-hidden="true"></span></button>
+            <h2 id="notifications-title" data-i18n="notifications.title">Notifications</h2>
+          </header>
+          <div class="notifications-panel">
+            <div id="notifications-list"></div>
+            <div id="notifications-empty" class="notifications-empty">
+              <div class="notification-badge" aria-hidden="true"><span class="icon icon-bell"></span></div>
+              <h3 data-i18n="notifications.empty">No notifications to show</h3>
+              <p data-i18n="notifications.description">Notifications will appear here</p>
+            </div>
+          </div>
+        </section>
         <div id="workspace-records" class="records-panel">
           <div id="workspace-toolbar" class="toolbar">
             <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search" aria-label="Search items" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
-            <button id="home-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options" hidden><span class="icon icon-options" aria-hidden="true"></span></button>
           </div>
           <div class="records-content">
             <div id="shared-filters" class="shared-filters" hidden>
@@ -196,6 +211,12 @@
               <p class="muted" data-i18n="contact.emptyDescription">Save your address and personal details to quickly complete signup forms and checkout pages</p>
               <button id="contact-empty-add" type="button" class="empty-add"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="contact.add">Add contact info</span></button>
             </section>
+            <div id="selection-toolbar" class="selection-toolbar" hidden>
+              <button id="selection-all" type="button" class="plain" data-i18n="collection.selectAll">Select all</button>
+              <button id="selection-apply" type="button" class="plain"></button>
+              <button id="selection-done" type="button" class="plain" data-i18n="action.cancel">Cancel</button>
+              <span id="selection-count" role="status"></span>
+            </div>
             <div id="records"></div>
           </div>
         </div>
@@ -204,16 +225,27 @@
     </main>
   </div>
 
-  <dialog id="collection-options" class="action-sheet" aria-labelledby="collection-options-title">
-    <header class="item-view-header">
-      <div><h2 id="collection-options-title" data-i18n="browse.options">Section options</h2></div>
-      <button class="sheet-close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
-    </header>
-    <nav id="nav" class="section-filters" data-i18n-label="account.categoryHeading" aria-label="Categories">
-      <button id="category-all" type="button" data-i18n="item.all">All items</button>
-      <div id="category-navigation" hidden><div id="categories"></div></div>
-    </nav>
-    <button id="trash-empty-btn" type="button" class="plain" data-i18n="trash.emptyAll" hidden>Empty Trash</button>
+  <dialog id="collection-options" class="action-sheet vault-menu" aria-label="Section options" data-i18n-label="browse.options">
+    <div class="sheet-group">
+      <button id="collection-select" type="button" class="sheet-action"><span class="icon icon-select" aria-hidden="true"></span><span data-i18n="collection.select">Select items</span></button>
+    </div>
+    <div class="sheet-group">
+      <button id="collection-sort-title" type="button" class="sheet-action"><span class="sheet-letter-icon" aria-hidden="true">AZ</span><span data-i18n="collection.sortTitle">Sort items by Title</span><span class="sort-direction" aria-hidden="true"></span></button>
+      <button id="collection-sort-used" type="button" class="sheet-action"><span class="icon icon-clock" aria-hidden="true"></span><span data-i18n="collection.sortUsed">Sort items by Date Last Used</span><span class="sort-direction" aria-hidden="true"></span></button>
+    </div>
+    <div id="trash-empty-group" class="sheet-group" hidden>
+      <button id="trash-empty-btn" type="button" class="sheet-action"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="trash.emptyAll">Empty Trash</span></button>
+    </div>
+    <div class="sheet-group">
+      <button id="collection-sync" type="button" class="sheet-action"><span class="icon icon-cloud" aria-hidden="true"></span><span data-i18n="collection.sync">Sync data</span></button>
+    </div>
+    <details id="nav" class="collection-categories" hidden>
+      <summary data-i18n="account.categoryHeading">Categories</summary>
+      <nav class="section-filters" data-i18n-label="account.categoryHeading" aria-label="Categories">
+        <button id="category-all" type="button" data-i18n="item.all">All items</button>
+        <div id="categories"></div>
+      </nav>
+    </details>
   </dialog>
 
   <dialog id="create-item" class="action-sheet" aria-labelledby="create-item-title">
@@ -259,23 +291,77 @@
       <div id="profile-remove-group" class="sheet-group" hidden><button class="destructive" type="button" id="profile-remove-image" data-i18n="avatar.remove">Remove photo</button></div>
     </div>
   </dialog>
-  <dialog id="tool-generator" aria-labelledby="tool-generator-heading"><form id="tool-generator-form">
-    <div class="dialog-title"><h2 id="tool-generator-heading" data-i18n="tool.generator">Password generator</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
-    <label><span data-i18n="generator.length">Length</span><input name="length" type="number" value="24" min="8" max="256" required></label>
-    <div class="choices">
-      <label><input type="checkbox" name="upper" checked><span data-i18n="generator.uppercase">Uppercase</span></label>
-      <label><input type="checkbox" name="lower" checked><span data-i18n="generator.lowercase">Lowercase</span></label>
-      <label><input type="checkbox" name="digits" checked><span data-i18n="generator.numbers">Numbers</span></label>
-      <label><input type="checkbox" name="symbols" checked><span data-i18n="generator.symbols">Symbols</span></label>
+  <dialog id="tool-generator" class="tool-screen" aria-labelledby="tool-generator-heading">
+    <form id="tool-generator-form">
+      <header class="screen-heading">
+        <button type="button" class="action-icon" data-close data-i18n-label="action.close" aria-label="Close"><span class="screen-cross" aria-hidden="true">×</span></button>
+        <h2 id="tool-generator-heading" data-i18n="tool.generator">Password Generator</h2>
+        <button id="generator-history-open" type="button" class="action-icon" data-i18n-label="generator.history" aria-label="History"><span class="icon icon-clock-history" aria-hidden="true"></span></button>
+      </header>
+      <div class="generator-preview">
+        <output id="generator-result" dir="ltr" aria-label="Password" data-i18n-label="field.password"></output>
+        <p id="generator-strength" class="generator-strength" role="status"></p>
+      </div>
+      <div class="generator-modes" role="group" aria-label="Password type" data-i18n-label="generator.mode">
+        <button type="button" data-generator-mode="characters" data-i18n="generator.characters" aria-pressed="true">Characters</button>
+        <button type="button" data-generator-mode="words" data-i18n="generator.words" aria-pressed="false">Words</button>
+      </div>
+      <div class="generator-settings">
+        <div id="generator-character-options">
+          <label class="generator-option"><span><span data-i18n="generator.length">Length</span> <output for="generator-length"></output></span><input id="generator-length" name="length" type="range" value="20" min="8" max="256"></label>
+          <label class="generator-option"><span data-i18n="generator.useUpper">Use capital letters (A–Z)</span><input type="checkbox" role="switch" name="upper" checked></label>
+          <label class="generator-option"><span data-i18n="generator.useDigits">Use digits (0–9)</span><input type="checkbox" role="switch" name="digits" checked></label>
+          <label class="generator-option"><span data-i18n="generator.useSymbols">Use symbols (@!&amp;%*)</span><input type="checkbox" role="switch" name="symbols" checked></label>
+          <details class="generator-extra">
+            <summary data-i18n="editor.generatorOptions">Generator options</summary>
+            <label class="generator-option"><span data-i18n="generator.lowercase">Lowercase</span><input type="checkbox" role="switch" name="lower" checked></label>
+          </details>
+        </div>
+        <div id="generator-word-options" hidden>
+          <label class="generator-option"><span><span data-i18n="generator.words">Words</span> <output for="generator-words"></output></span><input id="generator-words" name="words" type="range" value="4" min="3" max="12"></label>
+          <label class="generator-option"><span data-i18n="generator.separator">Separate words with</span><select name="separator"><option value="-" data-i18n="generator.hyphen">Hyphen</option><option value=" " data-i18n="generator.space">Space</option><option value="." data-i18n="generator.period">Period</option><option value="_" data-i18n="generator.underscore">Underscore</option><option value="" data-i18n="generator.noSeparator">None</option></select></label>
+          <label class="generator-option"><span data-i18n="generator.useUpper">Use capital letters (A–Z)</span><input type="checkbox" role="switch" name="wordUpper" checked></label>
+          <label class="generator-option"><span data-i18n="generator.wordDigits">Use digits (e.g. replace A with 4)</span><input type="checkbox" role="switch" name="wordDigits"></label>
+        </div>
+        <p class="form-message" role="status"></p>
+      </div>
+      <footer class="generator-actions">
+        <button id="generator-copy-btn" type="button"><span class="icon icon-copy" aria-hidden="true"></span><span data-i18n="generator.copyShort">Copy</span></button>
+        <button id="generator-regenerate" type="submit"><span class="icon icon-regenerate" aria-hidden="true"></span><span data-i18n="generator.generateShort">Generate</span></button>
+        <button id="generator-save-btn" type="button"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="action.save">Save</span></button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="generator-history" class="tool-screen" aria-labelledby="generator-history-title">
+    <header class="screen-heading">
+      <button type="button" class="action-icon" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-back" aria-hidden="true"></span></button>
+      <h2 id="generator-history-title" data-i18n="generator.history">History</h2>
+      <button id="generator-history-more" type="button" class="action-icon" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options"><span class="icon icon-options" aria-hidden="true"></span></button>
+    </header>
+    <div class="generator-history-panel">
+      <div id="generator-history-list"></div>
+      <p id="generator-history-empty" class="history-empty" data-i18n="generator.historyEmpty">No generated passwords yet.</p>
+      <p class="history-retention" data-i18n="generator.historyRetention">Passwords older than 90 days, and anything beyond the most recent 200, are removed automatically.</p>
     </div>
-    <label><span data-i18n="field.password">Password</span><input name="result" readonly autocomplete="off" dir="ltr"></label>
-    <p class="form-message" role="status"></p>
-    <div class="dialog-actions">
-      <button type="submit" class="primary" data-i18n="generator.generate">Generate password</button>
-      <button id="generator-copy-btn" type="button" class="plain" data-i18n="generator.copy">Copy password</button>
-      <button id="generator-save-btn" type="button" class="plain" data-i18n="generator.saveAs">Save as password</button>
+  </dialog>
+  <dialog id="generator-history-options" class="action-sheet vault-menu" aria-label="History options" data-i18n-label="generator.historyOptions">
+    <div class="sheet-group">
+      <button id="generator-history-reveal" class="sheet-action" type="button"><span class="icon field-eye-icon" aria-hidden="true"></span><span data-i18n="history.showAll">Show all passwords</span></button>
     </div>
-  </form></dialog>
+    <div class="sheet-group">
+      <button id="generator-history-clear" class="sheet-action" type="button"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="generator.clearHistory">Clear history</span></button>
+    </div>
+  </dialog>
+  <dialog id="generator-history-confirm" class="field-name-dialog" aria-labelledby="generator-history-confirm-title">
+    <div class="dialog-content">
+      <h2 id="generator-history-confirm-title" data-i18n="generator.clearHistory">Clear history</h2>
+      <p data-i18n="generator.clearPrompt">Delete all generated passwords from this device’s history?</p>
+      <div class="dialog-actions">
+        <button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button>
+        <button type="button" class="danger" id="generator-history-confirm-clear" data-i18n="generator.clearHistory">Clear history</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="password-health" aria-labelledby="health-heading"><div class="dialog-content">
     <div class="dialog-title"><h2 id="health-heading" data-i18n="tool.health">Password Health</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
     <p class="muted" data-i18n="health.local">Passwords are checked on this device.</p>
@@ -369,7 +455,7 @@
           <div class="editor-float editor-secret-field"><label for="editor-card-number" data-i18n="editor.cardNumberRequired">Card Number*</label><input id="editor-card-number" name="cardNumber" type="password" placeholder=" " inputmode="numeric" maxlength="26" dir="ltr" autocomplete="off" aria-describedby="card-number-required editor-card-check-status"><button type="button" id="reveal-card" class="editor-reveal-value" data-reveal-field="cardNumber" aria-controls="editor-card-number"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
           <p id="card-number-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
           <p id="editor-card-check-status" class="field-hint" role="status" hidden></p>
-          <label class="editor-float"><span data-i18n="card.expiry">Expiration Date</span><input name="expiry" placeholder="MM/YY" inputmode="numeric" maxlength="7" dir="ltr" autocomplete="off"></label>
+          <label class="editor-float"><span data-i18n="card.expiry">Expiration Date</span><input name="expiry" placeholder="MM/YY" inputmode="numeric" maxlength="5" dir="ltr" autocomplete="off"></label>
           <div class="editor-float editor-secret-field"><label for="editor-card-code" data-i18n="card.code">CVV</label><input id="editor-card-code" name="cardCode" type="password" placeholder=" " inputmode="numeric" maxlength="4" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardCode" aria-controls="editor-card-code"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
           <div class="editor-float editor-secret-field"><label for="editor-card-pin" data-i18n="card.pin">PIN</label><input id="editor-card-pin" name="cardPin" type="password" placeholder=" " inputmode="numeric" maxlength="12" dir="ltr" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardPin" aria-controls="editor-card-pin"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
           <label class="editor-float"><span data-i18n="card.postal">ZIP or Post Code</span><input name="cardPostal" placeholder=" " maxlength="20" dir="auto" autocomplete="off"></label>
@@ -451,7 +537,6 @@
   <dialog id="custom-field-menu" class="action-sheet field-sheet" aria-labelledby="custom-field-menu-title">
     <div class="dialog-title"><h2 id="custom-field-menu-title" dir="auto"></h2><button type="button" data-close class="close" data-i18n-label="action.close">×</button></div>
     <div class="field-sheet-options">
-      <button type="button" id="custom-field-edit-value"><span class="icon icon-edit" aria-hidden="true"></span><span data-i18n="editor.customEditValue">Edit Value</span></button>
       <button type="button" id="custom-field-rename"><span class="icon icon-edit" aria-hidden="true"></span><span data-i18n="editor.customRename">Edit Field Name</span></button>
       <button type="button" id="custom-field-delete"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="editor.customDelete">Delete</span></button>
     </div>
@@ -460,6 +545,7 @@
     <form id="custom-field-form">
       <h2 id="custom-field-name-title" data-i18n="editor.customLabel">Field name</h2>
       <label class="field-name-input"><span data-i18n="editor.customLabel">Field name</span><input name="label" dir="auto" maxlength="80" required autofocus autocomplete="off"></label>
+      <label id="custom-field-value-option" class="field-name-input" hidden><span data-i18n="editor.customValue">Field value</span><input name="value" dir="auto" autocomplete="off"></label>
       <label id="custom-field-hidden-option" class="check-setting" hidden><input type="checkbox" name="secret"><span data-i18n="editor.customSecret">Hide value</span></label>
       <div class="dialog-actions"><button type="button" data-close class="plain" data-i18n="action.cancel">Cancel</button><button class="primary" id="custom-field-save" type="submit" data-i18n="action.save" disabled>Save</button></div>
     </form>
