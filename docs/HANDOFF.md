@@ -1,8 +1,8 @@
 # HirzPass — Handoff
 
-- Goal: Fix intermittent `pwa-e2e.py` `device_backup_test` restore failure on `main`.
-- Branch `fix/restore-store-init-race` starts from `main` at `323e4c9`.
-- Root cause: `start()` in `web/src/app.js` unhid `#import` during `updateInterfaceLanguage()` -> `renderLocked()` before `openVaultStore()` resolved and disabled only `#unlock-submit`; a fast restore submit on a fresh browser context hit `store.install()` while `store` was still `undefined`, throwing `TypeError` (`error.generic`).
-- Fix: Added shared `ensureStore()` initialization promise in `web/src/app.js`, disabled `#import` alongside `#unlock-submit` until `reloadProfiles()` completes, awaited `ensureStore()` inside `restore-form` and `unlock-form`, and guarded missing backup file input.
-- Regression check: Added startup/restore store-readiness check in `tests/auth-security.test.mjs`.
-- Next: Open PR to `main` and verify hosted GitHub Actions `verify` (`pwa-e2e.py`, WASM, Android) passes.
+- Goal: Fix `:app:compileReleaseJavaWithJavac` compilation error in `HirzDevicePlugin.java` introduced in Stage 1 (`323e4c9`).
+- Branch `fix/android-device-plugin-jsonarray` starts from `main` at `c691535`.
+- Root cause: `NativeVault.pending(profile)` returns `org.json.JSONArray`, so `(profile == null || profile.isEmpty()) ? new JSArray() : store.pending(profile)` resolved to `JSONArray` and could not be assigned to `JSArray changes`.
+- Fix: Imported `org.json.JSONArray` in `android/app/src/main/java/app/hirz/vault/HirzDevicePlugin.java` and changed `changes` at line 213 to `JSONArray` (matching `new JSArray()` -> `new JSONArray()`).
+- Regression check: Added check in `tests/android-stage1.test.mjs`.
+- Next: Run `verify` on PR and `:app:testDebugUnitTest :app:assembleRelease` after merging to `main`.
