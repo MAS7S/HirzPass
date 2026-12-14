@@ -1134,7 +1134,7 @@ def workspace_test(browser, url):
     expect(page.locator("#editor-title")).to_have_text("Add Passport")
     page.locator("#editor [name=title]").fill("Travel passport")
     page.locator("#editor [name=documentNumber]").fill("P-EXAMPLE")
-    expect(page.locator("[name=reminderDaysBefore] option[value=30]")).to_have_text("30 days before")
+    expect(page.locator('[name=reminderDaysBefore] option[value="30"]')).to_have_text("30 days before")
     page.locator("#editor-set-reminder").click()
     calendar = page.locator("#reminder-calendar")
     expect(calendar).to_be_visible()
