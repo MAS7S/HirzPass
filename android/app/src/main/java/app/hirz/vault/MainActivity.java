@@ -36,6 +36,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HirzGooglePlugin.class);
         registerPlugin(HirzDevicePlugin.class);
         super.onCreate(savedInstanceState);
+        ComponentExposure.INSTANCE.syncAll(this);
         // Capacitor reserves the system insets on the decor view outside the WebView.
         getWindow().getDecorView().setBackgroundColor(Color.BLACK);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);

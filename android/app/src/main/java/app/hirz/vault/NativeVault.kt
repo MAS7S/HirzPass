@@ -3,10 +3,18 @@ package app.hirz.vault
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.security.GeneralSecurityException
+import java.security.Key
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.PublicKey
+import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -15,172 +23,420 @@ import javax.crypto.spec.SecretKeySpec
 
 /** Replace the snapshot atomically. The public wrapping key allows updates while the device key is locked. */
 internal class NativeVault(private val context: Context) {
-    private val prefs = context.getSharedPreferences("autofill-v1", Context.MODE_PRIVATE)
-    private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private val indexAlias = "hirz.fill.index.v1"
-    private val wrapAlias = "hirz.fill.unwrap.v1"
-    private fun encode(data: ByteArray) = Base64.encodeToString(data, Base64.NO_WRAP)
-    private fun decode(data: String) = Base64.decode(data, Base64.NO_WRAP)
-    private fun seal(key: SecretKey, rows: JSONArray): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        return encode(cipher.iv + cipher.doFinal(rows.toString().toByteArray()))
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val store = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+
+    private fun ensureIndexKey() {
+        if (!store.containsAlias(INDEX_ALIAS)) {
+            KeyGenerator.getInstance("AES", KEYSTORE_PROVIDER).apply {
+                init(
+                    KeyGenParameterSpec.Builder(
+                        INDEX_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    )
+                        .setKeySize(256)
+                        .setBlockModes("GCM")
+                        .setEncryptionPaddings("NoPadding")
+                        .build()
+                )
+            }.generateKey()
+        }
     }
-    private fun open(key: SecretKey, data: String): JSONArray {
-        val bytes = decode(data)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
-        return JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+
+    private fun ensureWrapKey() {
+        if (!store.containsAlias(WRAP_ALIAS)) {
+            KeyPairGenerator.getInstance("RSA", KEYSTORE_PROVIDER).apply {
+                initialize(
+                    KeyGenParameterSpec.Builder(WRAP_ALIAS, KeyProperties.PURPOSE_DECRYPT)
+                        .setKeySize(2048)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
+                        .setDigests("SHA-256", "SHA-1")
+                        .setUserAuthenticationRequired(true)
+                        .apply {
+                            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                setUserAuthenticationParameters(
+                                    60,
+                                    KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                                )
+                            } else {
+                                @Suppress("DEPRECATION")
+                                setUserAuthenticationValidityDurationSeconds(60)
+                            }
+                        }
+                        .build()
+                )
+            }.generateKeyPair()
+        }
     }
+
+    private fun wrapPublicKey(): PublicKey =
+        KeyFactory.getInstance("RSA").generatePublic(
+            X509EncodedKeySpec(store.getCertificate(WRAP_ALIAS).publicKey.encoded)
+        )
+
     fun clear() = synchronized(queueLock) {
         FillMemory.clear()
         val edit = prefs.edit()
-        for (name in prefs.all.keys) if (!name.startsWith("passkey.") && !name.startsWith("passkey-index.")) edit.remove(name)
+        for (name in prefs.all.keys) {
+            if (!name.startsWith("passkey.") && !name.startsWith("passkey-index.")) {
+                edit.remove(name)
+            }
+        }
         check(edit.commit())
+        ComponentExposure.syncQuickFillTile(context)
     }
+
     fun replace(profile: String, index: JSONArray, records: JSONArray) = synchronized(queueLock) {
-        val generation = FillMemory.beginSnapshot(context)
-        if (!store.containsAlias(indexAlias)) {
-            KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
-                init(KeyGenParameterSpec.Builder(indexAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setKeySize(256)
-                    .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
-            }.generateKey()
-        }
-        if (!store.containsAlias(wrapAlias)) {
-            KeyPairGenerator.getInstance("RSA", "AndroidKeyStore").apply {
-                initialize(KeyGenParameterSpec.Builder(wrapAlias, KeyProperties.PURPOSE_DECRYPT)
-                    .setKeySize(2048).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
-                    .setDigests("SHA-256", "SHA-1").setUserAuthenticationRequired(true)
-                    .apply {
-                        if (android.os.Build.VERSION.SDK_INT >= 30) setUserAuthenticationParameters(60,
-                            KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
-                        else setUserAuthenticationValidityDurationSeconds(60)
-                    }.build())
-            }.generateKeyPair()
-        }
-        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val wrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
-        wrap.init(Cipher.ENCRYPT_MODE, java.security.KeyFactory.getInstance("RSA").generatePublic(java.security.spec.X509EncodedKeySpec(store.getCertificate(wrapAlias).publicKey.encoded)), oaep)
-        val encryptedIndex = seal(store.getKey(indexAlias, null) as SecretKey, index)
-        check(prefs.edit().putString("profile", profile).putString("keys", encryptedIndex).putString("records", seal(key, records))
-            .putString("wrapped", encode(wrap.doFinal(key.encoded))).commit())
+        FillMemory.beginSnapshot(context)
+        ensureIndexKey()
+        ensureWrapKey()
+        val (wrapped, sealedRecords) = wrapAndSealWithPublicKey(wrapPublicKey(), records)
+        val encryptedIndex = sealWithKey(store.getKey(INDEX_ALIAS, null) as SecretKey, index)
+        check(
+            prefs.edit()
+                .putString("profile", profile)
+                .putString("keys", encryptedIndex)
+                .putString("records", sealedRecords)
+                .putString("wrapped", wrapped)
+                .commit()
+        )
         val edit = prefs.edit()
         for (record in records.objects()) {
             val name = "passkey." + record.optString("id")
             val pending = prefs.getString(name, null) ?: continue
-            val old = org.json.JSONObject(pending)
-            if (old.optString("profile") == profile && record.optJSONObject("siteKey") != null)
+            val old = JSONObject(pending)
+            if (old.optString("profile") == profile && record.optJSONObject("siteKey") != null) {
                 edit.remove(name).remove("passkey-index." + record.getString("id"))
+            }
         }
         check(edit.commit())
-        FillMemory.put(context, profile, records, generation)
+        // Do not cache plaintext records in FillMemory on WebView unlock without biometric authorization.
+        FillMemory.clear()
+        ComponentExposure.syncQuickFillTile(context)
     }
+
     val profile: String? get() = prefs.getString("profile", null)
-    fun stage(expectedProfile: String, change: org.json.JSONObject) {
+
+    fun stage(expectedProfile: String, change: JSONObject) {
         synchronized(queueLock) {
-            check(expectedProfile == profile)
+            check(expectedProfile.isNotEmpty() && expectedProfile == profile)
+            ensureWrapKey()
             val id = java.util.UUID.randomUUID().toString()
-            val data = seal(store.getKey(indexAlias, null) as SecretKey, JSONArray().put(expectedProfile).put(change))
-            check(prefs.edit().putString("pending.$id", data).commit())
+            val envelope = buildPendingEnvelope(wrapPublicKey(), expectedProfile, change)
+            check(prefs.edit().putString("pending.$id", envelope.toString()).commit())
         }
     }
+
+    @Throws(UserNotAuthenticatedException::class)
     fun pending(expectedProfile: String): JSONArray = synchronized(queueLock) {
         val changes = JSONArray()
-        if (profile == expectedProfile) for ((key, value) in prefs.all) {
+        if (expectedProfile.isEmpty() || profile != expectedProfile) return@synchronized changes
+        val snapshot = prefs.all
+        val hasPending = snapshot.keys.any { it.startsWith("pending.") }
+        val hasPasskeys = snapshot.keys.any { it.startsWith("passkey.") }
+        if (!hasPending && !hasPasskeys) return@synchronized changes
+        FillMemory.requireAuthorization(expectedProfile)
+        val privateKey = store.getKey(WRAP_ALIAS, null)
+            ?: throw UserNotAuthenticatedException()
+        for ((key, value) in snapshot) {
             if (!key.startsWith("pending.")) continue
-            val data = open(store.getKey(indexAlias, null) as SecretKey, value as String)
-            if (data.getString(0) == expectedProfile) changes.put(data.getJSONObject(1).put("token", key))
+            val raw = value as? String ?: continue
+            val envelope = try {
+                JSONObject(raw)
+            } catch (_: JSONException) {
+                // Reject legacy unauthenticated indexAlias-encrypted pending items instead of falling back.
+                prefs.edit().remove(key).commit()
+                continue
+            }
+            if (!isAuthenticatedPendingEnvelope(envelope, expectedProfile)) continue
+            val data = try {
+                unwrapAndOpenWithPrivateKey(
+                    privateKey,
+                    envelope.getString("wrapped"),
+                    envelope.getString("data"),
+                )
+            } catch (error: UserNotAuthenticatedException) {
+                throw error
+            } catch (_: JSONException) {
+                continue
+            } catch (_: IllegalArgumentException) {
+                continue
+            } catch (_: GeneralSecurityException) {
+                continue
+            }
+            if (data.optString(0) == expectedProfile) {
+                changes.put(data.getJSONObject(1).put("token", key))
+            }
         }
         for (row in nativePasskeys().objects()) changes.put(row)
         changes
     }
+
     // Native-created passkeys remain durable until the normal vault bridge commits them.
-    fun savePasskey(expectedProfile: String, account: org.json.JSONObject): String = synchronized(queueLock) {
+    fun savePasskey(expectedProfile: String, account: JSONObject): String = synchronized(queueLock) {
         check(profile == expectedProfile)
+        ensureIndexKey()
+        ensureWrapKey()
         val id = java.util.UUID.randomUUID().toString().replace("-", "")
-        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val wrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
-        wrap.init(Cipher.ENCRYPT_MODE, java.security.KeyFactory.getInstance("RSA").generatePublic(
-            java.security.spec.X509EncodedKeySpec(store.getCertificate(wrapAlias).publicKey.encoded)), oaep)
-        val data = org.json.JSONObject().put("profile", expectedProfile).put("id", id)
-            .put("wrapped", encode(wrap.doFinal(key.encoded))).put("data", seal(key, JSONArray().put(account)))
-        val publicRow = org.json.JSONObject().put("id", id).put("title", account.getString("title"))
-            .put("siteKey", org.json.JSONObject().put("rp", account.getJSONObject("siteKey").getString("rp"))
-                .put("id", account.getJSONObject("siteKey").getString("id")))
-        check(prefs.edit().putString("passkey.$id", data.toString())
-            .putString("passkey-index.$id", seal(store.getKey(indexAlias, null) as SecretKey, JSONArray().put(expectedProfile).put(publicRow))).commit())
+        val (wrapped, sealed) = wrapAndSealWithPublicKey(wrapPublicKey(), JSONArray().put(account))
+        val data = JSONObject()
+            .put("profile", expectedProfile)
+            .put("id", id)
+            .put("wrapped", wrapped)
+            .put("data", sealed)
+        val publicRow = JSONObject()
+            .put("id", id)
+            .put("title", account.getString("title"))
+            .put(
+                "siteKey",
+                JSONObject()
+                    .put("rp", account.getJSONObject("siteKey").getString("rp"))
+                    .put("id", account.getJSONObject("siteKey").getString("id"))
+            )
+        check(
+            prefs.edit()
+                .putString("passkey.$id", data.toString())
+                .putString(
+                    "passkey-index.$id",
+                    sealWithKey(
+                        store.getKey(INDEX_ALIAS, null) as SecretKey,
+                        JSONArray().put(expectedProfile).put(publicRow),
+                    )
+                )
+                .commit()
+        )
         id
     }
-    fun nativePasskeys(): JSONArray {
+
+    @Throws(UserNotAuthenticatedException::class)
+    fun nativePasskeys(): JSONArray = synchronized(queueLock) {
+        val active = profile ?: return@synchronized JSONArray()
+        val snapshot = prefs.all
+        if (snapshot.keys.none { it.startsWith("passkey.") }) return@synchronized JSONArray()
+        FillMemory.requireAuthorization(active)
         val result = JSONArray()
-        for ((name, value) in prefs.all) {
+        val privateKey = store.getKey(WRAP_ALIAS, null) ?: throw UserNotAuthenticatedException()
+        for ((name, value) in snapshot) {
             if (!name.startsWith("passkey.")) continue
-            val data = org.json.JSONObject(value as String)
-            if (data.getString("profile") != profile) continue
-            val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
-            cipher.init(Cipher.DECRYPT_MODE, store.getKey(wrapAlias, null), oaep)
-            val key = cipher.doFinal(decode(data.getString("wrapped")))
-            try {
-                result.put(org.json.JSONObject().put("token", name).put("recordId", data.getString("id"))
-                    .put("account", open(SecretKeySpec(key, "AES"), data.getString("data")).getJSONObject(0)))
-            } finally { key.fill(0) }
+            val data = JSONObject(value as String)
+            if (data.getString("profile") != active) continue
+            val rows = unwrapAndOpenWithPrivateKey(
+                privateKey,
+                data.getString("wrapped"),
+                data.getString("data"),
+            )
+            result.put(
+                JSONObject()
+                    .put("token", name)
+                    .put("recordId", data.getString("id"))
+                    .put("account", rows.getJSONObject(0))
+            )
         }
-        return result
+        result
     }
-    fun passkey(id: String, expectedProfile: String): org.json.JSONObject {
+
+    @Throws(UserNotAuthenticatedException::class)
+    fun passkey(id: String, expectedProfile: String): JSONObject = synchronized(queueLock) {
         require(profile == expectedProfile)
+        FillMemory.requireAuthorization(expectedProfile)
         nativePasskeys().objects().firstOrNull { it.getString("recordId") == id }?.let {
-            return it.getJSONObject("account").getJSONObject("siteKey")
+            return@synchronized it.getJSONObject("account").getJSONObject("siteKey")
         }
-        return records().objects().single { it.getString("id") == id }.getJSONObject("siteKey")
+        records().objects().single { it.getString("id") == id }.getJSONObject("siteKey")
     }
-    fun acknowledge(token: String) {
+
+    fun acknowledge(token: String) = synchronized(queueLock) {
         require(token.startsWith("pending.") || token.startsWith("passkey."))
         // Keep native passkeys until the replacement snapshot contains the committed key.
         if (token.startsWith("pending.")) check(prefs.edit().remove(token).commit())
     }
+
     fun index(): JSONArray {
-        val rows = prefs.getString("keys", null)?.let { open(store.getKey(indexAlias, null) as SecretKey, it) } ?: JSONArray()
+        val rows = prefs.getString("keys", null)?.let {
+            openWithKey(store.getKey(INDEX_ALIAS, null) as SecretKey, it)
+        } ?: JSONArray()
         val ids = rows.objects().map { it.getString("id") }.toSet()
         for ((name, value) in prefs.all) if (name.startsWith("passkey-index.")) {
-            val row = open(store.getKey(indexAlias, null) as SecretKey, value as String)
-            if (row.getString(0) == profile && row.getJSONObject(1).getString("id") !in ids) rows.put(row.getJSONObject(1))
+            val row = openWithKey(store.getKey(INDEX_ALIAS, null) as SecretKey, value as String)
+            if (row.getString(0) == profile && row.getJSONObject(1).getString("id") !in ids) {
+                rows.put(row.getJSONObject(1))
+            }
         }
         return rows
     }
-    fun selectedCredential(profile: String, id: String, authorized: (org.json.JSONObject) -> Boolean): org.json.JSONObject {
+
+    @Throws(UserNotAuthenticatedException::class)
+    fun selectedCredential(
+        profile: String,
+        id: String,
+        authorized: (JSONObject) -> Boolean,
+    ): JSONObject = synchronized(queueLock) {
         val snapshot = prefs.all
         require(snapshot["profile"] == profile)
-        val index = open(store.getKey(indexAlias, null) as SecretKey, snapshot["keys"] as String)
+        FillMemory.requireAuthorization(profile)
+        val index = openWithKey(store.getKey(INDEX_ALIAS, null) as SecretKey, snapshot["keys"] as String)
         require(authorized(index.objects().single { it.getString("id") == id }))
-        return records(snapshot).objects().single { it.getString("id") == id }
+        records(snapshot).objects().single { it.getString("id") == id }
     }
+
+    @Throws(UserNotAuthenticatedException::class)
     fun records(): JSONArray {
-        FillMemory.read(profile)?.let { return it }
-        val generation = FillMemory.requireAuthorization()
+        val active = profile
+        val generation = FillMemory.requireAuthorization(active)
+        FillMemory.read(active)?.let { return it }
         val snapshot = prefs.all
         return records(snapshot).also {
             check(FillMemory.put(context, snapshot["profile"] as? String, it, generation))
         }
     }
+
     private fun records(snapshot: Map<String, *>): JSONArray {
         val wrapped = snapshot["wrapped"] as? String ?: return JSONArray()
-        val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
-        cipher.init(Cipher.DECRYPT_MODE, store.getKey(wrapAlias, null), oaep)
-        val key = cipher.doFinal(decode(wrapped))
-        return try { open(SecretKeySpec(key, "AES"), snapshot["records"] as String) } finally { key.fill(0) }
+        val privateKey = store.getKey(WRAP_ALIAS, null) ?: throw UserNotAuthenticatedException()
+        return unwrapAndOpenWithPrivateKey(privateKey, wrapped, snapshot["records"] as String)
     }
+
     companion object {
+        internal const val PREFS_NAME = "autofill-v1"
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val INDEX_ALIAS = "hirz.fill.index.v1"
+        private const val WRAP_ALIAS = "hirz.fill.unwrap.v1"
         private val queueLock = Any()
-        fun invalidateSnapshot(context: Context, profile: String) {
-            val prefs = context.getSharedPreferences("autofill-v1", Context.MODE_PRIVATE)
-            synchronized(queueLock) {
-                if (profile != prefs.getString("profile", null)) return
-                FillMemory.clear()
-                check(prefs.edit().remove("profile").remove("keys").remove("records").remove("wrapped").commit())
+        private val oaep = javax.crypto.spec.OAEPParameterSpec(
+            "SHA-256",
+            "MGF1",
+            java.security.spec.MGF1ParameterSpec.SHA1,
+            javax.crypto.spec.PSource.PSpecified.DEFAULT,
+        )
+
+        private fun encode(data: ByteArray): String = Base64.encodeToString(data, Base64.NO_WRAP)
+        private fun decode(data: String): ByteArray = Base64.decode(data, Base64.NO_WRAP)
+
+        private fun sealWithKey(key: SecretKey, rows: JSONArray): String {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            return encode(cipher.iv + cipher.doFinal(rows.toString().toByteArray(Charsets.UTF_8)))
+        }
+
+        private fun openWithKey(key: SecretKey, data: String): JSONArray {
+            val bytes = decode(data)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
+            return JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+        }
+
+        internal fun wrapAndSealWithPublicKey(publicKey: PublicKey, rows: JSONArray): Pair<String, String> {
+            val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val rawKey = key.encoded
+            return try {
+                val wrap = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+                wrap.init(Cipher.ENCRYPT_MODE, publicKey, oaep)
+                val wrapped = encode(wrap.doFinal(rawKey))
+                val sealed = sealWithKey(key, rows)
+                wrapped to sealed
+            } finally {
+                rawKey?.fill(0)
+                runCatching { key.destroy() }
             }
         }
-        private val oaep = javax.crypto.spec.OAEPParameterSpec("SHA-256", "MGF1",
-            java.security.spec.MGF1ParameterSpec.SHA1, javax.crypto.spec.PSource.PSpecified.DEFAULT)
+
+        internal fun unwrapAndOpenWithPrivateKey(
+            privateKey: Key,
+            wrappedB64: String,
+            dataB64: String,
+        ): JSONArray {
+            val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+            cipher.init(Cipher.DECRYPT_MODE, privateKey, oaep)
+            val key = cipher.doFinal(decode(wrappedB64))
+            return try {
+                openWithKey(SecretKeySpec(key, "AES"), dataB64)
+            } finally {
+                key.fill(0)
+            }
+        }
+
+        internal fun buildPendingEnvelope(
+            publicKey: PublicKey,
+            expectedProfile: String,
+            change: JSONObject,
+        ): JSONObject {
+            val (wrapped, sealed) = wrapAndSealWithPublicKey(
+                publicKey,
+                JSONArray().put(expectedProfile).put(change),
+            )
+            return JSONObject()
+                .put("profile", expectedProfile)
+                .put("wrapped", wrapped)
+                .put("data", sealed)
+        }
+
+        internal fun isAuthenticatedPendingEnvelope(envelope: JSONObject, expectedProfile: String): Boolean =
+            envelope.optString("profile") == expectedProfile &&
+                envelope.optString("wrapped").isNotEmpty() &&
+                envelope.optString("data").isNotEmpty()
+
+        fun activeProfile(context: Context): String? =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("profile", null)
+
+        @JvmOverloads
+        fun invalidateSnapshot(context: Context, profile: String, forget: Boolean = false) {
+            if (profile.isEmpty()) return
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(queueLock) {
+                val active = prefs.getString("profile", null)
+                val edit = prefs.edit()
+                var changed = false
+                if (active == profile) {
+                    FillMemory.clear()
+                    edit.remove("profile").remove("keys").remove("records").remove("wrapped")
+                    changed = true
+                }
+                if (forget) {
+                    val snapshot = prefs.all
+                    val indexKey by lazy {
+                        runCatching {
+                            val store = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+                            if (store.containsAlias(INDEX_ALIAS)) store.getKey(INDEX_ALIAS, null) as? SecretKey else null
+                        }.getOrNull()
+                    }
+                    for ((name, value) in snapshot) {
+                        val raw = value as? String ?: continue
+                        when {
+                            name.startsWith("passkey.") -> {
+                                val parsed = runCatching { JSONObject(raw) }.getOrNull()
+                                if (parsed?.optString("profile") == profile) {
+                                    edit.remove(name)
+                                    edit.remove("passkey-index." + name.removePrefix("passkey."))
+                                    changed = true
+                                }
+                            }
+                            name.startsWith("passkey-index.") -> {
+                                val key = indexKey ?: continue
+                                val row = runCatching { openWithKey(key, raw) }.getOrNull()
+                                if (row?.optString(0) == profile) {
+                                    edit.remove(name)
+                                    changed = true
+                                }
+                            }
+                            name.startsWith("pending.") -> {
+                                val parsed = runCatching { JSONObject(raw) }.getOrNull()
+                                val matches = if (parsed != null) {
+                                    parsed.optString("profile") == profile
+                                } else {
+                                    val key = indexKey
+                                    key != null && runCatching { openWithKey(key, raw).optString(0) == profile }.getOrDefault(false)
+                                }
+                                if (matches) {
+                                    edit.remove(name)
+                                    changed = true
+                                }
+                            }
+                        }
+                    }
+                }
+                if (changed) check(edit.commit())
+            }
+            ComponentExposure.syncQuickFillTile(context)
+        }
     }
 }

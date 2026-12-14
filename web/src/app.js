@@ -343,6 +343,7 @@ async function reconcileDeletedVaults(account) {
       current.header.vaultId === id && (current.cloud ?? current.linking) === cloud);
     if (removed) await removePreview(item.id).catch(() => {});
     if (removed) await removeVaultPasskey(removed.passkey, removed.id).catch(() => {});
+    if (removed && android) await devicePlugin.invalidateFillSnapshot({ profile: item.id, forget: true }).catch(() => {});
   }
 }
 
@@ -1149,6 +1150,7 @@ forgetForm.onsubmit = event => {
     await store.removeProfile(item.id, item.header);
     removeLocalVaultActivity(item.id);
     await removePreview(item.id).catch(() => {});
+    if (android) await devicePlugin.invalidateFillSnapshot({ profile: item.id, forget: true }).catch(() => {});
     forgetDialog.close();
     el('profile-field').open = false;
     await reloadProfiles(selectedId === item.id);
@@ -1248,6 +1250,7 @@ deleteForm.onsubmit = event => {
         await store.removeProfile(item.id, item.header);
         removeLocalVaultActivity(item.id);
         await removePreview(item.id).catch(() => {});
+        if (android) await devicePlugin.invalidateFillSnapshot({ profile: item.id, forget: true }).catch(() => {});
       }
       if (session !== worker) return;
       await reloadProfiles(true);
