@@ -141,7 +141,18 @@ const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
 const manageForm = el('manage-form');
-let store, connection, authUser, user, session, profile, draft, removal;
+let store, storeOpening, connection, authUser, user, session, profile, draft, removal;
+function ensureStore() {
+  if (store) return Promise.resolve(store);
+  storeOpening ??= openVaultStore().then(opened => {
+    store = opened;
+    return opened;
+  }, error => {
+    storeOpening = undefined;
+    throw error;
+  });
+  return storeOpening;
+}
 let accessCheck = 0;
 let accessRequest;
 let accessPending = false;
@@ -816,16 +827,19 @@ el('unlock-form').onsubmit = event => {
         if (ticket !== generation) throw new VaultUiError('error.locked');
         const { header, records } = await worker.call('restore', password, json);
         if (ticket !== generation) throw new VaultUiError('error.locked');
+        const vaultStore = await ensureStore();
+        if (ticket !== generation) throw new VaultUiError('error.locked');
         item = { id: crypto.randomUUID(), header, created: Date.now(), owner, legacyWindows: true };
-        await store.install(item, records);
+        await vaultStore.install(item, records);
         legacyPending = false;
         await reloadProfiles();
         message('vault.legacyImported');
       } else if (creating) {
         const header = await worker.call('create', password);
         const nameEnvelope = name ? await worker.call('sealName', header.vaultId, 1, name) : undefined;
+        const vaultStore = await ensureStore();
         item = { id: crypto.randomUUID(), header, created: Date.now(), owner, name, nameEnvelope };
-        await store.install(item);
+        await vaultStore.install(item);
         await reloadProfiles();
       } else {
         if (!item) throw new VaultUiError('error.missingLocal');
@@ -3533,14 +3547,17 @@ el('restore-form').onsubmit = event => {
     const ticket = generation;
     try {
       if (!worker) throw new VaultUiError('error.locked');
-      const file = form.elements.backup.files[0];
+      const file = form.elements.backup.files?.[0];
+      if (!file) throw new VaultUiError('error.invalidBackup');
       if (file.size > 128 * 1024 * 1024) throw new VaultUiError('error.backupTooLarge');
       const json = await file.text();
       if (ticket !== generation) return;
       if (target) {
         const records = await worker.call('importItems', password, json);
         if (ticket !== generation || profile?.id !== target.id) return;
-        if (records.length) await store.append(target.id, records);
+        const vaultStore = await ensureStore();
+        if (ticket !== generation || profile?.id !== target.id) return;
+        if (records.length) await vaultStore.append(target.id, records);
         if (ticket !== generation) return;
         el('restore').close();
         await refresh();
@@ -3550,8 +3567,10 @@ el('restore-form').onsubmit = event => {
       }
       const { header, records } = await worker.call('restore', password, json);
       if (ticket !== generation) return;
+      const vaultStore = await ensureStore();
+      if (ticket !== generation) return;
       const item = { id: crypto.randomUUID(), header, created: Date.now(), owner };
-      await store.install(item, records);
+      await vaultStore.install(item, records);
       if (ticket !== generation) return;
       el('restore').close();
       await reloadProfiles();
@@ -4146,10 +4165,11 @@ el('settings-language').onchange = event => {
 };
 
 async function start() {
+  el('unlock-submit').disabled = true;
+  el('import').disabled = true;
   loadLanguage();
   updateInterfaceLanguage();
-  el('unlock-submit').disabled = true;
-  store = await openVaultStore();
+  await ensureStore();
   if (desktop) {
     await listen('hirz-session-lock', () => {
       windowsSessionLocked = true;
@@ -4191,6 +4211,7 @@ async function start() {
   }
   renderConnection();
   el('unlock-submit').disabled = false;
+  el('import').disabled = false;
   if (android && 'serviceWorker' in navigator) {
     navigator.serviceWorker.getRegistration().then(old => old?.unregister()).catch(() => {});
   } else if (!desktop && 'serviceWorker' in navigator) {
