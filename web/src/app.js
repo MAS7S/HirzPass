@@ -35,6 +35,8 @@ import {
   MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_ITEM, MAX_ITEM_ATTACHMENTS_BYTES,
   reassembleAttachmentChunks, sanitizeAttachmentName, sanitizeMimeType, splitAttachmentIntoChunks,
 } from './crypto/attachments.js';
+import { deleteGeneratorHistory, readGeneratorHistory } from './tools/generator-history.js';
+import { createPasswordGenerator } from './tools/password-generator.js';
 import { DEFAULT_MASK_DOMAINS, generateMaskedEmail, sanitizeEmailMaskRecord } from './tools/email-masking.js';
 import { contactCountryOptions, generateContactIdentity } from './tools/contact-identity.js';
 import {
@@ -124,6 +126,14 @@ function duration(key, choices, fallback) {
 const idleMs = () => duration('autolock', autolockChoices, 5) * 60_000;
 const copyMs = () => duration('clipboardDelay', clipboardChoices, 15) * 1_000;
 let tab = 'home', collection = 'password', folder = '', draftItem;
+let selecting = false, visibleRows = [];
+const selectedRows = new Set();
+let bulkRemoval;
+let lastUsed = {};
+let notificationsOpen = false;
+const collectionSorts = new Map();
+const collectionSortKey = () => tab === 'home' ? 'home' : folder || collection;
+const collectionSort = () => collectionSorts.get(collectionSortKey()) ?? { mode: 'title', direction: 1 };
 let historyViewRow, historyRevealAll = false, historyViewRequest = 0;
 let sharedFilter = 'all', healthFilter = 'all', pendingEditorFiles = [];
 let activeShareRow, activeManageShareRow, activeAttachRow;
@@ -526,6 +536,12 @@ async function readLocalName(worker, item) {
 function activate(worker, item) {
   session = worker;
   profile = item;
+  try {
+    lastUsed = JSON.parse(preference('last-used.' + item.id, '{}')) ?? {};
+    readGeneratorHistory(item.id);
+  } catch {
+    lastUsed = {};
+  }
   selectedId = item.id;
   showPasswordFallback = false;
   ++generation;
@@ -558,6 +574,15 @@ function lock(reason = '') {
   ++generation;
   ++renderVersion;
   rows = [];
+  visibleRows = [];
+  selecting = false;
+  selectedRows.clear();
+  bulkRemoval = undefined;
+  notificationsOpen = false;
+  passwordGenerator.reset();
+  el('notifications-list').replaceChildren();
+  lastUsed = {};
+  collectionSorts.clear();
   historyViewRow = undefined;
   historyRevealAll = false;
   historyViewRequest++;
@@ -613,7 +638,7 @@ function lock(reason = '') {
   el('verify-backup-result').textContent = '';
   el('verify-backup-result').classList.remove('verify-ok');
   el('backup-reminder').hidden = true;
-  el('trash-empty-btn').hidden = true;
+  el('trash-empty-group').hidden = true;
   filter = '';
   clearTimeout(idleTimer);
   el('search').value = '';
@@ -627,7 +652,7 @@ function lock(reason = '') {
   el('unlocked').hidden = true;
   el('sidebar').hidden = true;
   el('shell').dataset.view = 'locked';
-  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview');
+  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout');
   renderLocked();
   renderConnection();
   void old?.close();
@@ -1117,6 +1142,7 @@ forgetForm.onsubmit = event => {
     }
     await removeVaultPasskey(item.passkey, item.id);
     await store.removeProfile(item.id, item.header);
+    removeLocalVaultActivity(item.id);
     await removePreview(item.id).catch(() => {});
     forgetDialog.close();
     el('profile-field').open = false;
@@ -1215,6 +1241,7 @@ deleteForm.onsubmit = event => {
       else {
         await removeVaultPasskey(item.passkey, item.id);
         await store.removeProfile(item.id, item.header);
+        removeLocalVaultActivity(item.id);
         await removePreview(item.id).catch(() => {});
       }
       if (session !== worker) return;
@@ -1313,6 +1340,41 @@ function setFilter(value) {
   el('collection-options').close();
 }
 
+function removeLocalVaultActivity(profileId) {
+  deleteGeneratorHistory(profileId);
+  localStorage.removeItem('hirz.last-used.' + profileId);
+}
+
+function noteItemUse(id) {
+  if (!profile) return;
+  lastUsed[id] = Date.now();
+  try {
+    savePreference('last-used.' + profile.id, JSON.stringify(lastUsed));
+  } catch {
+    // Sorting still works for this session when browser storage is unavailable.
+  }
+}
+
+function renderCollectionSelection(shown) {
+  visibleRows = shown.filter(row => !row.conflict);
+  const candidates = new Set(visibleRows.map(row => row.id));
+  for (const id of selectedRows) if (!candidates.has(id)) selectedRows.delete(id);
+  el('selection-toolbar').hidden = !selecting || !visibleRows.length;
+  el('selection-count').textContent = t('collection.selectedCount', { count: number(selectedRows.size) });
+  const apply = el('selection-apply');
+  apply.textContent = t(tab === 'browse' && collection === 'trash' ? 'item.restore' : 'item.moveTrash');
+  apply.disabled = selectedRows.size === 0;
+  const all = visibleRows.length > 0 && visibleRows.every(row => selectedRows.has(row.id));
+  el('selection-all').textContent = t(all ? 'collection.deselectAll' : 'collection.selectAll');
+  el('collection-select').disabled = visibleRows.length === 0;
+}
+
+function toggleRowSelection(id, next) {
+  if (next) selectedRows.add(id);
+  else selectedRows.delete(id);
+  renderCollectionSelection(visibleRows);
+}
+
 const INTERNAL_VAULT_TYPES = new Set(['folder', 'file', 'sharedItem', 'emailMask', 'emergencyContact', 'attachmentChunk']);
 
 function renderRows() {
@@ -1331,8 +1393,8 @@ function renderRows() {
   const categories = [...new Set(view.flatMap(row => row.info?.categories ?? []))].sort((a, b) => a.localeCompare(b, language()));
   if (filter && !categories.includes(filter)) filter = '';
   el('category-all').setAttribute('aria-pressed', String(!filter));
-  el('home-options').hidden = tab !== 'home' || categories.length === 0;
-  el('category-navigation').hidden = categories.length === 0;
+  el('nav').hidden = categories.length === 0;
+  el('nav').open = Boolean(filter);
   const categoryButtons = [];
   for (const tag of categories) {
     const item = button('', () => setFilter(tag));
@@ -1350,8 +1412,11 @@ function renderRows() {
     return first && /\p{L}/u.test(first) ? first.toLocaleUpperCase(language()) : '#';
   };
   const collator = new Intl.Collator(language(), { sensitivity: 'base', numeric: true });
-  const shown = [...view].sort((a, b) => collator.compare(groupLetter(a), groupLetter(b)) ||
-    collator.compare(a.info?.title || '', b.info?.title || '')).filter(({ info }) => {
+  const { mode, direction } = collectionSort();
+  const byTitle = (a, b) => collator.compare(groupLetter(a), groupLetter(b)) ||
+    collator.compare(a.info?.title || '', b.info?.title || '');
+  const shown = [...view].sort((a, b) => mode === 'title' ? direction * byTitle(a, b)
+    : direction * ((lastUsed[b.id] ?? 0) - (lastUsed[a.id] ?? 0)) || byTitle(a, b)).filter(({ info }) => {
     if (tab === 'browse' && collection === 'shared' && sharedFilter !== 'all' && info?.direction !== sharedFilter) return false;
     if (filter && !info?.categories.includes(filter)) return false;
     const identifiers = preference('hideIdentifiers', 'false') === 'true'
@@ -1363,7 +1428,10 @@ function renderRows() {
     return terms.every(term => searchable.includes(term));
   });
   el('home-quick-label').hidden = tab !== 'home' || Boolean(terms.length || filter);
-  el('trash-empty-btn').hidden = !(tab === 'browse' && collection === 'trash' && view.length > 0);
+  renderCollectionSelection(shown);
+  el('trash-empty-group').hidden = !(tab === 'browse' && collection === 'trash');
+  el('trash-empty-btn').disabled = !view.some(row => !row.conflict);
+  if (notificationsOpen) renderNotifications();
   el('shared-filters').hidden = !(tab === 'browse' && collection === 'shared' && view.length);
   for (const btn of el('shared-filters').querySelectorAll('[data-shared-filter]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.sharedFilter === sharedFilter));
@@ -1409,7 +1477,7 @@ function renderRows() {
   const isDocsEmpty = tab === 'browse' && collection === 'document' && !folder && view.length === 0;
   const isContactEmpty = tab === 'browse' && collection === 'contact' && view.length === 0;
   const cleanHeader = collection === 'shared' || isDocsEmpty || isContactEmpty;
-  el('section-options').hidden = tab !== 'browse' || cleanHeader;
+  el('section-options').hidden = tab !== 'browse';
   el('add').hidden = tab === 'browse' && (cleanHeader || ['trash', 'passkey'].includes(collection));
   el('shared-empty').hidden = !isSharedEmpty;
   el('documents-empty').hidden = !isDocsEmpty;
@@ -1432,7 +1500,7 @@ function renderRows() {
   let previous;
   for (const row of shown) {
     const letter = groupLetter(row);
-    if (letter !== previous) list.append(node('h3', letter, 'letter-divider'));
+    if (mode === 'title' && letter !== previous) list.append(node('h3', letter, 'letter-divider'));
     list.append(renderRecord(row, folderCounts.get(row.id) ?? 0));
     previous = letter;
   }
@@ -1557,6 +1625,10 @@ async function showAccountIcon(box, info) {
   }
 }
 
+function folderCountLabel(count) {
+  return t('folder.count.' + new Intl.PluralRules(language()).select(count), { count: number(count) });
+}
+
 function itemIcon(info) {
   const type = info?.type || 'password';
   const box = node('span', '', 'item-icon type-' + type);
@@ -1566,7 +1638,7 @@ function itemIcon(info) {
       password: 'key',
       note: 'note',
       card: 'card',
-      folder: 'browse-folder',
+      folder: 'folder-filled',
       contact: 'browse-contact-book',
       document: 'browse-id-card',
       sharedItem: 'browse-shared',
@@ -1592,6 +1664,7 @@ function renderRecord(row, folderCount) {
   const primary = button('', () => {
     if (row.conflict) return void review(row);
     if (!info || info.trashed) return void showItem(row, true);
+    noteItemUse(row.id);
     if (info.type === 'folder') return openCollection('folder', row.id);
     if (['note', 'password', 'card'].includes(info.type)) return void openRecordView(row);
     void showItem(row, false);
@@ -1603,8 +1676,7 @@ function renderRecord(row, folderCount) {
   body.append(name);
   const identifier = preference('hideIdentifiers', 'false') !== 'true' && (info?.email || info?.username);
   if (info?.type === 'folder') {
-    const plural = new Intl.PluralRules(language()).select(folderCount);
-    body.append(node('small', t('folder.count.' + plural, { count: number(folderCount) }), 'folder-item-count'));
+    body.append(node('small', folderCountLabel(folderCount), 'folder-item-count'));
   }
   if (row.conflict) body.append(node('small', t('conflict.title')));
   else if (info?.trashed) {
@@ -1637,6 +1709,16 @@ function renderRecord(row, folderCount) {
     }
     body.append(metaLine);
   } else if (identifier) body.append(node('small', identifier));
+  if (selecting && !row.conflict) {
+    const label = node('label', '', 'record-open record-select');
+    const checkbox = node('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selectedRows.has(row.id);
+    checkbox.onchange = () => toggleRowSelection(row.id, checkbox.checked);
+    label.append(itemIcon(info), body, checkbox);
+    tile.append(label);
+    return tile;
+  }
   primary.append(itemIcon(info), body);
   tile.append(primary);
   if (!row.conflict && !info?.trashed && ['password', 'note'].includes(info?.type)) {
@@ -1672,6 +1754,7 @@ function closeRecordView() {
   const row = recordViewRow;
   clearRecordView();
   renderWorkspace();
+  if (collectionSort().mode === 'used') renderRows();
   if (row) {
     const open = [...el('records').querySelectorAll('.record-open')]
       .find(control => control.dataset.recordId === row.id);
@@ -2106,7 +2189,12 @@ async function showItem(row, menu) {
         caption.append(masked);
       }
     }
+    if (menu && item.type === 'folder' && !item.trashed) {
+      const count = rows.filter(entry => entry.info?.folderId === row.id && !entry.info.trashed).length;
+      caption.append(node('small', folderCountLabel(count), 'folder-item-count'));
+    }
     if (row.info.trashed) caption.append(node('small', trashExpiryLabel(item)));
+    dialog.classList.toggle('folder-menu', menu && item.type === 'folder' && !item.trashed);
     const close = button(menu ? '×' : t('action.back'), closeItem, menu ? 'sheet-close' : 'plain');
     close.setAttribute('aria-label', t(menu ? 'action.close' : 'action.back'));
     header.append(itemIcon(item), caption, close);
@@ -2141,8 +2229,14 @@ async function showItem(row, menu) {
           group(go('shared.revoke', () => void revokeSharedItemRow(row), 'destructive', 'shield'));
         }
         group(go('item.moveTrash', () => confirmRemove(row), 'destructive', 'trash'));
+      } else if (item.type === 'folder') {
+        group(go('folder.rename', () => void openEditor(row), '', 'edit'));
+        group(go('folder.delete', () => confirmRemove(row), '', 'trash'));
       } else {
         // Group 1: Quick Actions
+        if (item.type === 'contact' && item.fullName) {
+          group(go('contact.copyFullName', () => void copyField(row, 'fullName'), '', 'person'));
+        }
         if (item.type === 'password') {
           const launchLink = site && decorate(websiteLink(site, ''), 'item.launch', 'globe');
           if (launchLink) bindFieldCopy(launchLink, row, 'url');
@@ -2573,7 +2667,94 @@ async function purgeExpiredTrash(worker, item) {
 
 el('search').oninput = renderRows;
 el('category-all').onclick = () => setFilter('');
-el('home-options').onclick = el('section-options').onclick = () => el('collection-options').showModal();
+const collectionOptions = el('collection-options');
+el('home-options').onclick = el('section-options').onclick = () => {
+  const sort = collectionSort();
+  for (const mode of ['title', 'used']) {
+    const control = el('collection-sort-' + mode);
+    const active = sort.mode === mode;
+    control.setAttribute('aria-pressed', String(active));
+    const ascending = sort.direction === (mode === 'title' ? 1 : -1);
+    control.querySelector('.sort-direction').textContent = active ? (ascending ? '↑' : '↓') : '';
+  }
+  collectionOptions.showModal();
+};
+for (const mode of ['title', 'used']) {
+  el('collection-sort-' + mode).onclick = () => {
+    const current = collectionSort();
+    collectionSorts.set(collectionSortKey(), { mode, direction: current.mode === mode ? -current.direction : 1 });
+    collectionOptions.close();
+    renderRows();
+  };
+}
+el('collection-sync').onclick = () => {
+  collectionOptions.close();
+  if (!user || profile?.cloud !== connection?.identity(user)) {
+    el('cloud').click();
+    return;
+  }
+  void action(null, async () => {
+    await runSync(true);
+    if (session) message('sync.complete');
+  });
+};
+el('collection-select').onclick = () => {
+  collectionOptions.close();
+  selecting = true;
+  renderRows();
+  if (!el('selection-toolbar').hidden) el('selection-all').focus();
+};
+el('selection-all').onclick = () => {
+  if (visibleRows.every(row => selectedRows.has(row.id))) selectedRows.clear();
+  else for (const row of visibleRows) selectedRows.add(row.id);
+  for (const [index, control] of [...el('records').querySelectorAll('.record-select input')].entries()) {
+    control.checked = selectedRows.has(visibleRows[index].id);
+  }
+  renderCollectionSelection(visibleRows);
+};
+el('selection-done').onclick = () => {
+  selecting = false;
+  selectedRows.clear();
+  renderRows();
+  el(tab === 'home' ? 'home-options' : 'section-options').focus();
+};
+el('selection-apply').onclick = () => {
+  if (!selectedRows.size) return;
+  const targets = visibleRows.filter(row => selectedRows.has(row.id));
+  const restoring = tab === 'browse' && collection === 'trash';
+  if (restoring) {
+    void action(null, async () => {
+      await updateSelectedRows(targets, { trashed: false, trashedAt: 0 });
+      if (session) message('collection.restored');
+    }, el('selection-apply'));
+    return;
+  }
+  removal = undefined;
+  emptyTrashMode = false;
+  bulkRemoval = targets;
+  el('remove-caption').textContent = t('collection.trashPrompt', { count: number(targets.length) });
+  el('remove').showModal();
+};
+
+async function updateSelectedRows(targets, changes) {
+  const worker = session;
+  if (!worker) return;
+  try {
+    for (const target of targets) {
+      if (session !== worker) return;
+      const row = rows.find(entry => entry.id === target.id && entry.info && !entry.conflict);
+      if (!row || Boolean(row.info.trashed) === changes.trashed) continue;
+      await commitItemChange(row, changes);
+      selectedRows.delete(row.id);
+    }
+    selecting = false;
+  } finally {
+    if (session === worker) {
+      await refresh();
+      void runSync();
+    }
+  }
+}
 function addItem() {
   if (tab === 'home' || folder) el('create-item').showModal();
   else if (collection === 'document' && !folder) el('choose-document').showModal();
@@ -2945,6 +3126,7 @@ editor.onsubmit = event => {
       currentEnvelope = result.envelope;
     }
     if (session !== worker) return;
+    noteItemUse(id);
     el('editor').close();
     message('account.saved');
     await refresh();
@@ -2953,6 +3135,7 @@ editor.onsubmit = event => {
 };
 
 function confirmRemove(row) {
+  bulkRemoval = undefined;
   emptyTrashMode = false;
   removal = row;
   el('remove-caption').textContent = t(row.info.trashed ? 'item.purgePrompt' : 'item.trashPrompt', { title: row.info.title });
@@ -2963,6 +3146,7 @@ el('trash-empty-btn').onclick = () => {
   if (!session || collection !== 'trash') return;
   el('collection-options').close();
   emptyTrashMode = true;
+  bulkRemoval = undefined;
   removal = undefined;
   el('remove-caption').textContent = t('trash.emptyPrompt');
   el('remove').showModal();
@@ -2973,6 +3157,15 @@ el('remove-form').onsubmit = event => {
   void action(event.currentTarget, async () => {
     const worker = session;
     const item = profile;
+    if (bulkRemoval) {
+      const targets = bulkRemoval;
+      await updateSelectedRows(targets, { trashed: true, trashedAt: Date.now() });
+      if (session !== worker) return;
+      bulkRemoval = undefined;
+      el('remove').close();
+      message('collection.trashed');
+      return;
+    }
     if (emptyTrashMode) {
       const targets = rows.filter(row => row.info?.trashed && !row.conflict);
       for (const row of targets) {
@@ -2994,6 +3187,7 @@ el('remove-form').onsubmit = event => {
       return;
     }
     const row = removal;
+    if (!row) return;
     if (!row.info.trashed) {
       await changeItem(row, { trashed: true, trashedAt: Date.now() });
       if (session === worker) {
@@ -3242,7 +3436,10 @@ function copyField(row, field, index, active) {
     }
     return value;
   });
-  return copySecret(worker, secret, field === 'password' ? 'clipboard.copied' : 'item.copied', active);
+  return copySecret(worker, secret, field === 'password' ? 'clipboard.copied' : 'item.copied', active).then(copied => {
+    if (copied && session === worker) noteItemUse(row.id);
+    return copied;
+  });
 }
 
 async function copySecret(worker, secret, success = 'clipboard.copied', active = () => true) {
@@ -3408,6 +3605,19 @@ const modalObserver = new MutationObserver(records => {
 for (const dialog of dialogs) {
   modalObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
   for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = () => dialog.close();
+  if (dialog.classList.contains('vault-menu')) {
+    const outside = event => {
+      const bounds = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom);
+    };
+    let pressedBackdrop = false;
+    dialog.addEventListener('pointerdown', event => { pressedBackdrop = outside(event); });
+    dialog.addEventListener('click', event => {
+      if (pressedBackdrop && outside(event)) dialog.close();
+      pressedBackdrop = false;
+    });
+  }
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     if (notice.parentElement === dialog) message();
@@ -3418,6 +3628,7 @@ for (const dialog of dialogs) {
     if (dialog.id === 'manage-access') el('access-list').replaceChildren();
     if (dialog.id === 'remove') {
       removal = undefined;
+      bulkRemoval = undefined;
       emptyTrashMode = false;
       el('remove-caption').textContent = '';
     }
@@ -4036,6 +4247,9 @@ function setTab(next, kind = '', folderId = '') {
   el('history-list').replaceChildren();
   el('history-empty').hidden = true;
   clearRecordView();
+  selecting = false;
+  selectedRows.clear();
+  notificationsOpen = false;
   tab = next;
   collection = next === 'browse' ? kind : 'password';
   folder = folderId;
@@ -4051,16 +4265,60 @@ function openCollection(kind, folderId) {
   el('workspace-heading').focus({ preventScroll: true });
 }
 
+function renderNotifications() {
+  const documents = rows.filter(row => row.info?.type === 'document' && !row.info.trashed);
+  const due = findDueDocumentReminders(documents.map(row => ({ ...row.info, id: row.id })));
+  el('notifications-empty').hidden = due.length > 0;
+  el('notifications-list').replaceChildren(...due.map(({ item, reminder }) => {
+    const entry = button('', () => {
+      const row = documents.find(current => current.id === item.id);
+      if (!row) return;
+      noteItemUse(row.id);
+      closeNotifications();
+      void showItem(row, false);
+    }, 'notification-entry');
+    const body = node('span');
+    const status = reminder.status === 'expired'
+      ? t('document.expiredBadge')
+      : reminder.status === 'reminder_due' ? t('document.reminderDue')
+        : t('document.dueSoonBadge', { count: number(reminder.daysRemaining) });
+    body.append(node('strong', item.title), node('small', status));
+    entry.append(itemIcon(item), body);
+    return entry;
+  }));
+}
+
+function closeNotifications() {
+  notificationsOpen = false;
+  renderWorkspace();
+  el('notifications-open').focus();
+}
+
+el('notifications-open').onclick = () => {
+  notificationsOpen = true;
+  renderNotifications();
+  renderWorkspace();
+  window.scrollTo(0, 0);
+  el('notifications-back').focus();
+};
+el('notifications-back').onclick = closeNotifications;
+
 function renderWorkspace() {
   const browsing = tab === 'browse';
   const home = tab === 'home';
   const section = browsing && browseSections.find(([kind]) => kind === collection);
   const items = home || Boolean(section);
   el('shell').classList.toggle('collection-layout', Boolean(section));
+  el('shell').classList.toggle('folder-layout', browsing && collection === 'folder' && !folder);
   el('shell').classList.toggle('home-layout', home);
   el('shell').classList.toggle('overview-layout', (browsing && !section) || tab === 'tools');
   el('shell').classList.toggle('browse-overview', browsing && !section);
-  const addHost = el(home ? 'workspace-toolbar' : 'collection-actions');
+  const homeActions = home && !notificationsOpen && !recordViewRow && !historyViewRow;
+  el('notifications-open').hidden = !homeActions;
+  el('home-options').hidden = !homeActions;
+  el('notifications-view').hidden = !notificationsOpen;
+  el('shell').classList.toggle('notifications-layout', notificationsOpen);
+  const addHost = home ? document.querySelector('.top-actions') : el('collection-actions');
   if (el('add').parentElement !== addHost) addHost.append(el('add'));
   for (const control of document.querySelectorAll('[data-tab]')) {
     const selected = control.dataset.tab === tab;
@@ -4072,13 +4330,12 @@ function renderWorkspace() {
   el('workspace-heading').textContent = folderTitle || (section ? t(section[1]) : t(`tab.${tab}`));
   el('browse-back').hidden = !section;
   if (!section) el('section-options').hidden = true;
-  el('add').hidden = !items || ['trash', 'passkey', 'shared'].includes(collection);
+  el('add').hidden = !items || (home && !homeActions) || ['trash', 'passkey', 'shared'].includes(collection);
   el('password-history-view').hidden = !historyViewRow;
   el('note-view').hidden = !recordViewRow || Boolean(historyViewRow);
   el('workspace-title-bar').hidden = Boolean(recordViewRow) || Boolean(historyViewRow) || home || tab === 'profile';
   el('vault-header-bar').hidden = true;
-  el('workspace-records').hidden = !items || Boolean(recordViewRow) || Boolean(historyViewRow);
-  el('nav').hidden = !items || Boolean(historyViewRow);
+  el('workspace-records').hidden = !items || Boolean(recordViewRow) || Boolean(historyViewRow) || notificationsOpen;
   el('browse-panel').hidden = !browsing || Boolean(collection);
   el('shared-empty-import').hidden = !browsing || collection !== 'shared';
   el('tools-panel').hidden = tab !== 'tools';
@@ -4091,7 +4348,7 @@ function renderWorkspace() {
     ['tool.masking', 'tool-email-mask', () => openEmailMasking(), undefined, undefined, 'tool'],
     ['tool.breach', 'tool-breach-target', () => void openBreachScanner(), undefined, undefined, 'tool'],
     ['tool.health', 'tool-health-heart', () => void inspectPasswords(), undefined, undefined, 'tool'],
-    ['tool.generator', 'tool-generator', () => el('tool-generator').showModal(), undefined, undefined, 'tool'],
+    ['tool.generator', 'tool-generator', () => passwordGenerator.open(), undefined, undefined, 'tool'],
     ['tool.emergency', 'tool-emergency-lifebuoy', () => openEmergencyAccess(), undefined, undefined, 'tool'],
   ]);
   renderBackupReminder();
@@ -4148,7 +4405,7 @@ function setCardVisibility(control, visible) {
   control.setAttribute('aria-pressed', String(visible));
 }
 
-async function changeItem(row, changes) {
+async function commitItemChange(row, changes) {
   const worker = session;
   const item = profile;
   if (!worker || !item) return;
@@ -4158,6 +4415,12 @@ async function changeItem(row, changes) {
     { ...original, ...changes, modifiedAt: Date.now() });
   if (session !== worker) return;
   await store.commit(item.id, row.id, row.envelope, envelope);
+}
+
+async function changeItem(row, changes) {
+  const worker = session;
+  if (!worker) return;
+  await commitItemChange(row, changes);
   if (session !== worker) return;
   await refresh();
   void runSync();
@@ -4504,6 +4767,8 @@ if (android) window.addEventListener('hirz-android-back', () => {
     el('note-back').click();
   } else if (!el('browse-back').hidden) {
     el('browse-back').click();
+  } else if (notificationsOpen) {
+    closeNotifications();
   } else if (tab !== 'home') {
     setTab('home');
   }
@@ -4655,29 +4920,16 @@ el('allow-screenshots').onchange = async event => {
   }
 };
 
-const generatorForm = el('tool-generator-form');
-generatorForm.onsubmit = event => {
-  event.preventDefault();
-  void action(generatorForm, async () => {
-    const worker = session;
-    const options = ['upper', 'lower', 'digits', 'symbols'].map(key => generatorForm.elements[key].checked);
-    const value = await worker.call('generate', generatorForm.elements.namedItem('length').valueAsNumber, ...options);
-    if (worker === session && el('tool-generator').open) generatorForm.elements.result.value = value;
-  }, event.submitter);
-};
-bindInputCopy(generatorForm.elements.result);
-el('generator-copy-btn').onclick = () => {
-  const val = generatorForm.elements.result.value;
-  if (session && val) void copySecret(session, Promise.resolve(val), 'clipboard.copied');
-};
-el('generator-save-btn').onclick = () => {
-  const val = generatorForm.elements.result.value;
-  el('tool-generator').close();
-  void openEditor(undefined, 'password').then(() => {
-    if (el('editor').open && val) editor.elements.password.value = val;
-  });
-};
-el('tool-generator').addEventListener('close', () => generatorForm.reset());
+const passwordGenerator = createPasswordGenerator({
+  el, node, button, action, t, number, language, message, copySecret, bindCopy,
+  getSession: () => session,
+  getProfileId: () => profile?.id,
+  platform: android ? 'Android' : desktop ? 'Windows' : 'Web',
+  save: async (value, worker) => {
+    await openEditor(undefined, 'password');
+    if (worker === session && el('editor').open) editor.elements.password.value = value;
+  },
+});
 el('password-health').addEventListener('close', () => {
   lastHealthFindings = [];
   el('health-filters').hidden = true;

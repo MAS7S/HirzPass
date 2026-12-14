@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { formatCardExpiry } from '../web/src/editor-card.js';
+import { generateWords, recentGeneratorHistory } from '../web/src/tools/generator-history.js';
 import {
   appendPasswordHistory,
   MAX_PASSWORD_HISTORY,
@@ -23,6 +25,30 @@ import {
   getBackupHealthState,
   getLastBackupAt,
 } from '../web/src/storage/backup-health.js';
+
+test('card expiration inserts its slash and caps the year at two digits', () => {
+  assert.equal(formatCardExpiry('11'), '11/');
+  assert.equal(formatCardExpiry('11', { deleting: true }), '11');
+  assert.equal(formatCardExpiry('11/2955'), '11/29');
+  assert.equal(formatCardExpiry('112955'), '11/29');
+});
+
+test('generator history prunes expired entries and keeps the latest 200', () => {
+  const now = 100 * 86_400_000;
+  const entries = Array.from({ length: 202 }, (_, index) => ({
+    id: String(index), createdAt: now - index, envelope: {},
+  }));
+  entries.push({ id: 'expired', createdAt: now - 91 * 86_400_000, envelope: {} });
+  const recent = recentGeneratorHistory(entries.reverse(), now);
+  assert.equal(recent.length, 200);
+  assert.equal(recent[0].id, '0');
+  assert.equal(recent[199].id, '199');
+  assert.deepEqual(recentGeneratorHistory(entries.filter(entry => entry.id === 'expired'), now), []);
+  const words = generateWords(4, '-', true, false);
+  assert.match(words, /^[a-z]+(?:-[a-z]+){3}$/i);
+  assert.match(words, /[A-Z]/);
+  assert.match(generateWords(4, '_', false, true), /[0-9]/);
+});
 
 test('password history records previous passwords on change, caps at 15, and trims to fit 30 KiB', () => {
   let history = appendPasswordHistory('first-secret', [], 'second-secret', 1000);
