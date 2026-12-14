@@ -117,7 +117,8 @@ class Stage1HardeningTest {
         FillMemory.authorize(context, "profile-a")
         assertTrue(FillMemory.isAuthorized("profile-a"))
         assertFalse(FillMemory.isAuthorized("profile-b"))
-        assertEquals(generation + 1, FillMemory.requireAuthorization("profile-a"))
+        // Rejecting requireAuthorization() above clears once (+1), and authorize() clears again (+1).
+        assertEquals(generation + 2, FillMemory.requireAuthorization("profile-a"))
         assertThrows(UserNotAuthenticatedException::class.java) { FillMemory.requireAuthorization("profile-b") }
         FillMemory.clear()
         assertFalse(FillMemory.isAuthorized("profile-a"))
