@@ -1,8 +1,7 @@
 # HirzPass — Handoff
 
-- Goal: Fix `:app:compileReleaseJavaWithJavac` compilation error in `HirzDevicePlugin.java` introduced in Stage 1 (`323e4c9`).
-- Branch `fix/android-device-plugin-jsonarray` starts from `main` at `c691535`.
-- Root cause: `NativeVault.pending(profile)` returns `org.json.JSONArray`, so `(profile == null || profile.isEmpty()) ? new JSArray() : store.pending(profile)` resolved to `JSONArray` and could not be assigned to `JSArray changes`.
-- Fix: Imported `org.json.JSONArray` in `android/app/src/main/java/app/hirz/vault/HirzDevicePlugin.java` and changed `changes` at line 213 to `JSONArray` (matching `new JSArray()` -> `new JSONArray()`).
-- Regression check: Added check in `tests/android-stage1.test.mjs`.
-- Next: Run `verify` on PR and `:app:testDebugUnitTest :app:assembleRelease` after merging to `main`.
+- Goal: Fix `Stage1HardeningTest.h3BeginSnapshotAndPutDoNotAuthorizeWithoutExplicitAuthorize` generation assertion after `build_android` run `49231420075` (58/59 unit tests passed).
+- Branch `fix/stage1-fillmemory-generation-test` starts from `main` at `802b1e0`.
+- Root cause: `FillMemory.requireAuthorization("profile-a")` calls `clear()` (`generation++`) before throwing `UserNotAuthenticatedException`, and `FillMemory.authorize(context, "profile-a")` calls `clear()` again (`generation++`), making the expected generation `generation + 2` rather than `generation + 1`.
+- Fix: Updated `Stage1HardeningTest.kt` line 121 to expect `generation + 2` with a brief comment explaining both `clear()` increments.
+- Next: Merge PR to `main` and confirm all 59 Android unit tests, `:app:assembleRelease`, Windows build, Web deploy, and Release succeed.
