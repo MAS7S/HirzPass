@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
@@ -249,4 +250,11 @@ test('findAutoQuickUnlockCandidate selects newest owned usable passkey vault', (
     findAutoQuickUnlockCandidate([other, rotating], { supportsPasskeys: true, owner: 'alice', isUsable }),
     undefined,
   );
+});
+
+test('backup import waits for vault store initialization in startup and restore handlers', async () => {
+  const appJs = await readFile('web/src/app.js', 'utf8');
+  assert.match(appJs, /async function start\(\)\s*\{\s*el\('unlock-submit'\)\.disabled = true;\s*el\('import'\)\.disabled = true;/);
+  assert.match(appJs, /el\('unlock-submit'\)\.disabled = false;\s*el\('import'\)\.disabled = false;/);
+  assert.match(appJs, /el\('restore-form'\)\.onsubmit[\s\S]*await ensureStore\(\)/);
 });
