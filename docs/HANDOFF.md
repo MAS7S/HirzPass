@@ -1,11 +1,8 @@
 # HirzPass — Handoff
 
-- Goal: Stage 1 Android security hardening (H1–H4), gitignore hygiene, and cloud-backup exclusion rules.
-- Branch `security/android-stage1-hardening` starts from `main` at `51120c5`.
-- H1: Added `ComponentExposure.kt`; defaulted `ShizukuProvider` & `HirzQuickFillTile` disabled in `AndroidManifest.xml`; tied `LoginFocusService`, `ShizukuProvider`, and `HirzQuickFillTile` to user settings/profile state while keeping `HirzAutofillService`, `SiteCredentialService`, and `HirzKeyboardService` OS-bindable.
-- H2: Encrypted `NativeVault.stage()` (`pending.*`) via `WRAP_ALIAS` (`hirz.fill.unwrap.v1`) and enforced `UserNotAuthenticatedException` + `@Throws` in `pending()`.
-- H3: Removed `AutofillAuthActivity` bypass, tightened `FillPicker` window to 60s + `FillMemory.isAuthorized`, cleared `FillMemory` on `NativeVault.replace()`, and enforced `FillMemory.requireAuthorization()` in `NativeVault`.
-- H4: Wired `invalidateFillSnapshot({ profile, forget: true })` in `web/src/app.js` forget/delete/reconcile flows and purged profile-scoped `pending.*`/`passkey.*`/`passkey-index.*` in `NativeVault.invalidateSnapshot`.
-- Hygiene: Updated `.gitignore` & `android/.gitignore` (keeping `android/app/google-services.json` untouched locally) and added `data_extraction_rules.xml` + `backup_rules.xml`.
-- Verified: 50/50 Node unit tests (`android-stage1`, `android-csp`, `totp`, `auth-security`, `import-parsers`, `hibp`, `vault-features`, `sharing-attachments`) and `esbuild` check passed locally; Android Gradle/Robolectric and Rust/WASM await hosted GitHub Actions CI.
-- Next: Monitor PR CI checks (`verify`, Android unit tests & release build, WASM/Web build) before merge.
+- Goal: Fix intermittent `pwa-e2e.py` `device_backup_test` restore failure on `main`.
+- Branch `fix/restore-store-init-race` starts from `main` at `323e4c9`.
+- Root cause: `start()` in `web/src/app.js` unhid `#import` during `updateInterfaceLanguage()` -> `renderLocked()` before `openVaultStore()` resolved and disabled only `#unlock-submit`; a fast restore submit on a fresh browser context hit `store.install()` while `store` was still `undefined`, throwing `TypeError` (`error.generic`).
+- Fix: Added shared `ensureStore()` initialization promise in `web/src/app.js`, disabled `#import` alongside `#unlock-submit` until `reloadProfiles()` completes, awaited `ensureStore()` inside `restore-form` and `unlock-form`, and guarded missing backup file input.
+- Regression check: Added startup/restore store-readiness check in `tests/auth-security.test.mjs`.
+- Next: Open PR to `main` and verify hosted GitHub Actions `verify` (`pwa-e2e.py`, WASM, Android) passes.
