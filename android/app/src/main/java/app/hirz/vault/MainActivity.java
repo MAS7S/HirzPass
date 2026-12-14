@@ -1,6 +1,7 @@
 package app.hirz.vault;
 
 import android.os.Bundle;
+import android.graphics.Color;
 import android.view.WindowManager;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
@@ -35,6 +36,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HirzGooglePlugin.class);
         registerPlugin(HirzDevicePlugin.class);
         super.onCreate(savedInstanceState);
+        // Capacitor reserves the system insets on the decor view outside the WebView.
+        getWindow().getDecorView().setBackgroundColor(Color.BLACK);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if (getClass() == MainActivity.class) {
             getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

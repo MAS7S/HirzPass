@@ -761,6 +761,7 @@
   "generator.separator": "Separate words with",
   "generator.hyphen": "Hyphen",
   "generator.space": "Space",
+  "generator.comma": "Comma",
   "generator.period": "Period",
   "generator.underscore": "Underscore",
   "generator.noSeparator": "None",
@@ -776,6 +777,5 @@
   "generator.historyWriteError": "The generated password could not be added to history.",
   "generator.clearHistory": "Clear history",
   "generator.clearPrompt": "Delete all generated passwords from this device’s history?",
-  "generator.removeEntry": "Remove password from history",
-  "editor.customValue": "Field value"
+  "generator.removeEntry": "Remove password from history"
 }

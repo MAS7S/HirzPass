@@ -761,6 +761,7 @@
   "generator.separator": "الفاصل بين الكلمات",
   "generator.hyphen": "شرطة",
   "generator.space": "مسافة",
+  "generator.comma": "فاصلة",
   "generator.period": "نقطة",
   "generator.underscore": "شرطة سفلية",
   "generator.noSeparator": "بدون فاصل",
@@ -776,6 +777,5 @@
   "generator.historyWriteError": "تعذّرت إضافة كلمة المرور المولّدة إلى السجل.",
   "generator.clearHistory": "مسح السجل",
   "generator.clearPrompt": "هل تريد حذف جميع كلمات المرور المولّدة من سجل هذا الجهاز؟",
-  "generator.removeEntry": "إزالة كلمة المرور من السجل",
-  "editor.customValue": "قيمة الحقل"
+  "generator.removeEntry": "إزالة كلمة المرور من السجل"
 }

@@ -82,6 +82,10 @@ button:disabled { cursor: wait; opacity: .65; }
   outline-offset: 3px;
 }
 
+.android-pointer-focus :is(button, a, summary, select, input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: none;
+}
+
 h1 {
   font-size: clamp(2rem, 3.4vw, 3.5rem);
   line-height: 1.13;
@@ -2121,7 +2125,6 @@ dialog.vault-menu::backdrop, #item-view.folder-menu::backdrop { background: #000
 .selection-toolbar [role="status"] { color: var(--muted); padding-inline: 4px; }
 .record-select { cursor: pointer; }
 .record-select input { margin-inline-start: auto; margin-inline-end: 10px; width: 20px; height: 20px; accent-color: var(--accent); }
-#custom-field-form input[name=value] { background: #404040; color: #fff; border: 1px solid #919191; min-height: 58px; padding: 19px 10px 6px; }
 
 /* Notifications and generator screens */
 .notifications-layout.home-layout :is(.app-bar, #backup-reminder) { display: none; }
