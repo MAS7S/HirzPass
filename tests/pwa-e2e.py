@@ -1132,6 +1132,9 @@ def workspace_test(browser, url):
     )
     page.locator("[data-document-type=passport]").click()
     expect(page.locator("#editor-title")).to_have_text("Add Passport")
+    assert page.locator("#editor-other-note").evaluate("""note =>
+        Boolean(note.compareDocumentPosition(document.querySelector('#editor-document-details')) &
+                Node.DOCUMENT_POSITION_FOLLOWING)""")
     page.locator("#editor [name=title]").fill("Travel passport")
     page.locator("#editor-document-details summary").click()
     page.locator("#editor [name=documentNumber]").fill("P-EXAMPLE")
@@ -1190,14 +1193,29 @@ def workspace_test(browser, url):
         expect(row).to_be_visible()
         assert not row.evaluate("(field) => field.matches(':focus-within')")
         expect(page.locator("#custom-field-name")).to_be_hidden()
+        expect(row.locator("input")).to_have_attribute("readonly", "")
+        row.locator(".custom-field-value").click()
+        assert not row.evaluate("(field) => field.matches(':focus-within')")
+        expect(row.locator("input")).to_have_attribute("readonly", "")
         return row
 
-    text_field = add_field("text", "Reference").locator("input")
-    text_field.click()
-    expect(text_field).to_be_focused()
+    def edit_field_value(row):
+        row.get_by_role("button", name="Field options").click()
+        page.locator("#custom-field-edit-value").click()
+        value = row.locator("input")
+        expect(value).to_be_focused()
+        expect(value).to_be_editable()
+        return value
+
+    text_row = add_field("text", "Reference")
+    text_field = edit_field_value(text_row)
     text_field.fill("private-reference-fixture")
+    text_field.press("Tab")
+    expect(text_field).to_have_attribute("readonly", "")
+    text_row.locator(".custom-field-value").click()
+    expect(text_field).not_to_be_focused()
     hidden = add_field("hidden", "Private key")
-    hidden_value = hidden.locator("input")
+    hidden_value = edit_field_value(hidden)
     hidden_value.fill("secret-fixture")
     expect(hidden_value).to_have_attribute("type", "password")
     hidden.get_by_role("button", name="Show", exact=True).click()
@@ -1205,7 +1223,7 @@ def workspace_test(browser, url):
     hidden.get_by_role("button", name="Hide", exact=True).click()
     expect(hidden_value).to_have_attribute("type", "password")
     date = add_field("date", "Review date")
-    date.locator("input").fill("2030-08-07")
+    edit_field_value(date).fill("2030-08-07")
     date.get_by_role("button", name="Field options").click()
     expect(page.locator("#custom-field-menu-title")).to_have_text("Review date")
     page.locator("#custom-field-rename").click()

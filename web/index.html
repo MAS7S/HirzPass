@@ -417,6 +417,7 @@
         </section>
         <h3 data-i18n="editor.other"></h3>
         <label id="item-folder-field" class="editor-float editor-float-select editor-float-always"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
+        <div id="editor-other-note"><label id="editor-note-label" class="editor-float editor-note-field"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" placeholder=" " maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
         <details id="editor-document-details" hidden><summary data-i18n="editor.documentDetails">Document details</summary>
           <div class="editor-document-details-fields">
           <label class="editor-float editor-float-always"><span data-i18n="document.choose"></span><select name="documentKind"><option value="id" data-i18n="document.id">ID card</option><option value="license" data-i18n="document.license">Driver’s license</option><option value="passport" data-i18n="document.passport">Passport</option><option value="contract" data-i18n="document.contract">Contract</option><option value="other" data-i18n="document.other">Other document</option></select></label>
@@ -433,7 +434,6 @@
           </select></label>
           </div>
         </details>
-        <div id="editor-other-note"><label id="editor-note-label" class="editor-float editor-note-field"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" placeholder=" " maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
         <input type="hidden" name="type">
         <p class="form-message" role="status"></p>
       </div>
@@ -451,6 +451,7 @@
   <dialog id="custom-field-menu" class="action-sheet field-sheet" aria-labelledby="custom-field-menu-title">
     <div class="dialog-title"><h2 id="custom-field-menu-title" dir="auto"></h2><button type="button" data-close class="close" data-i18n-label="action.close">×</button></div>
     <div class="field-sheet-options">
+      <button type="button" id="custom-field-edit-value"><span class="icon icon-edit" aria-hidden="true"></span><span data-i18n="editor.customEditValue">Edit Value</span></button>
       <button type="button" id="custom-field-rename"><span class="icon icon-edit" aria-hidden="true"></span><span data-i18n="editor.customRename">Edit Field Name</span></button>
       <button type="button" id="custom-field-delete"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="editor.customDelete">Delete</span></button>
     </div>

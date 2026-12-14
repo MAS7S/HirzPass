@@ -1891,12 +1891,13 @@ dialog #notice { inset-block-end: 12px; }
   color: #f7f7f7;
   color-scheme: dark;
 }
-.editor-custom-row:focus-within { border-color: #44e3ce; }
+.editor-custom-row:has(input:focus:not([readonly])) { border-color: #44e3ce; }
 #editor .custom-field-value { position: relative; display: block; min-width: 0; flex: 1; }
 #editor .editor-custom-row .custom-field-value input {
   width: 100%; min-height: 56px; padding: 20px 4px 4px;
   border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; color: inherit;
 }
+.custom-field-value input[readonly] { pointer-events: none; }
 .custom-field-caption {
   position: absolute; inset-inline: 4px; inset-block-start: 50%; transform: translateY(-50%);
   color: #c7c7c7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

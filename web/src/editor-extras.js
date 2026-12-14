@@ -16,6 +16,7 @@ export function createEditorExtras({ el, node, button, t, language }) {
   const save = el('custom-field-save');
   let activeField;
   let nextType;
+  let nextFieldId = 0;
 
   function iconButton(label, icon, handler) {
     const control = button('', handler, 'field-icon-button');
@@ -44,9 +45,17 @@ export function createEditorExtras({ el, node, button, t, language }) {
     input.maxLength = MAX_CUSTOM_FIELD_VALUE;
     input.placeholder = ' ';
     input.dir = 'auto';
+    input.readOnly = true;
+    input.tabIndex = -1;
+    input.addEventListener('blur', () => {
+      input.readOnly = true;
+      input.tabIndex = -1;
+    });
     const caption = node('span', label, 'custom-field-caption');
     caption.dir = 'auto';
-    const wrapper = node('label', '', 'custom-field-value');
+    caption.id = 'custom-field-caption-' + ++nextFieldId;
+    input.setAttribute('aria-labelledby', caption.id);
+    const wrapper = node('div', '', 'custom-field-value');
     wrapper.append(input, caption);
     const eye = iconButton(t('action.show'), 'field-eye-icon', () => {
       const revealed = input.type === 'password';
@@ -105,6 +114,14 @@ export function createEditorExtras({ el, node, button, t, language }) {
       add.focus({ preventScroll: true });
       addRow({ label, value: '', type });
     }
+  };
+  el('custom-field-edit-value').onclick = () => {
+    const input = activeField?.querySelector('input');
+    menu.close();
+    if (!input?.isConnected) return;
+    input.readOnly = false;
+    input.tabIndex = 0;
+    input.focus();
   };
   el('custom-field-rename').onclick = () => {
     const row = activeField;

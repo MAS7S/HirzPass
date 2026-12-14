@@ -707,6 +707,7 @@
   "editor.customText": "نص",
   "editor.customHidden": "نص مخفي",
   "editor.customDate": "تاريخ",
+  "editor.customEditValue": "تعديل القيمة",
   "editor.customRename": "تعديل اسم الحقل",
   "editor.customDelete": "حذف",
   "editor.customOptions": "خيارات الحقل",
