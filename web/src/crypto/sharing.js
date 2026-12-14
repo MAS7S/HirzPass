@@ -49,7 +49,7 @@ function sanitizeSharePayload(payload) {
     'username', 'password', 'url', 'notes', 'totp',
     'cardholder', 'cardNumber', 'expiry', 'cardCode', 'cardPin', 'cardPostal',
     'fullName', 'email', 'phone', 'street', 'unit', 'city', 'region', 'postal', 'country',
-    'documentKind', 'documentNumber', 'issuingAuthority', 'documentIssueDate', 'documentExpiry',
+    'documentKind', 'documentNumber', 'issuingAuthority', 'documentIssueDate', 'documentExpiry', 'reminderDate',
   ];
   for (const key of stringKeys) {
     if (typeof payload[key] === 'string' && payload[key]) {
@@ -70,6 +70,7 @@ function sanitizeSharePayload(payload) {
         label: f.label.trim().slice(0, 80),
         value: f.value.slice(0, 512),
         secret: Boolean(f.secret),
+        ...(f.type === 'date' && !f.secret && { type: 'date' }),
       }));
   }
   return clean;

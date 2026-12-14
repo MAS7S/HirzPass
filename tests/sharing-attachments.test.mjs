@@ -233,3 +233,13 @@ test('document reminders parse dates, classify expiry windows, and sort due docu
   const due = findDueDocumentReminders([farFuture, dueSoon, trashed, expired], now);
   assert.deepEqual(due.map(d => d.item.title), ['Old ID', 'Passport']);
 });
+
+
+test('a document date reminder can become due without an expiry date', () => {
+  const now = new Date(2026, 5, 15, 12).getTime();
+  const doc = { type: 'document', reminderDate: '2026-06-15', reminderDaysBefore: 0 };
+  assert.equal(getDocumentReminderState(doc, now).status, 'reminder_due');
+  assert.equal(getDocumentReminderState({ ...doc, reminderDate: '2026-06-16' }, now).status, 'none');
+  assert.equal(getDocumentReminderState({ ...doc, reminderDate: '2026-02-30' }, now).status, 'none');
+  assert.equal(findDueDocumentReminders([doc], now).length, 1);
+});

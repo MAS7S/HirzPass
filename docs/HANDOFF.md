@@ -1,12 +1,10 @@
 # HirzPass — Handoff
 
-- Active goal: unblock verification after the Settings/Profile/Browse UI changes merged in PR #23.
-- Branch: `fix/cloud-settings-language-test`, based on merged `main` at `9e17804`.
-- Exact failure: main run `49155122631` failed in `cloud_test` at the hidden `#settings-language` selector; release jobs were skipped.
-- Changed files: `tests/pwa-e2e.py` and this handoff only.
-- Fix: open Settings before selecting Arabic/English in the two-device conflict test, then close Settings before continuing record actions.
-- No production UI, crates, Firestore rules, Firebase config, native sources, or workflow changes.
-- Validation: Python compilation and git diff checks pass; focused browser localization verification passed (English/Arabic, RTL/LTR, Settings switching and offline preference).
-- Full Google-popup tests remain blocked locally by the documented Cloud environment restriction; GitHub previously reached the conflict scenario successfully.
-- Recommended next tier: Tier 4 review and GitHub verification of this test correction before merge.
-- Publication status: PR #23 is merged, but web deployment and Android/Windows releases have not completed because main verification failed.
+- Active goal: implement the user's updated custom field and reminder designs using their own screenshots.
+- Branch `feat/custom-fields-and-reminder-calendar` starts from `main` at `2fc114b`.
+- Changed the shared editor for Text, Hidden text and Date, with naming, masking, renaming and deletion. The rename form retains the previous ability to change value visibility.
+- Added the document reminder calendar and preserved the expiry lead-time choices. Calendar dates feed the existing in-app document reminders, including documents without expiry dates.
+- Removed Favorite controls, badges and filtering from the UI. Legacy favorite data remains readable for backup and import compatibility.
+- Changes are in `web/` and the browser and reminder tests. No native, crate, workflow or Firestore changes.
+- Verified web and emulator builds, 42 WASM/feature checks, and browser coverage for custom fields, reminder persistence and 320/393/1280 px calendar layout.
+- Next tier: Tier 1 for review and GitHub verification before merge.

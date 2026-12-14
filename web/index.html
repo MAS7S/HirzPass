@@ -124,7 +124,6 @@
           <div class="note-view-nav">
             <button id="note-back" class="browse-back" type="button" data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
             <div class="note-view-nav-end">
-              <button id="note-favorite" class="plain favorite-toggle" type="button" aria-pressed="false" data-i18n-label="item.favoriteAdd" aria-label="Add to favorites">☆</button>
               <button id="note-edit" class="link" type="button" data-i18n="account.edit">Edit</button>
             </div>
           </div>
@@ -176,10 +175,6 @@
               <button id="shared-import-btn" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
             </div>
             <div id="documents-reminders" class="document-reminders-banner" role="status" hidden></div>
-            <section id="favorites-quick" class="favorites-quick" hidden>
-              <h2 class="favorites-quick-heading" data-i18n="workspace.favorites">Favorites</h2>
-              <div id="favorites-records" class="favorites-records"></div>
-            </section>
             <div class="list-meta">
               <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
               <div id="list-heading" class="list-heading"></div>
@@ -363,7 +358,7 @@
           <button id="editor-add-website" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addWebsite"></span></button>
         </section>
         <section data-editor-kind="note">
-          <button id="editor-scan-note" type="button" class="editor-option"><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="editor.scan">Scan note</span></button>
+          <button id="editor-scan-note" type="button" class="editor-option"><span class="icon icon-note-camera" aria-hidden="true"></span><span data-i18n="editor.scan">Scan note</span></button>
           <input id="editor-scan-file" type="file" accept=".txt,text/plain,image/png,image/jpeg,image/webp" hidden>
         </section>
         <section data-editor-kind="card">
@@ -400,6 +395,11 @@
           <label><span data-i18n="document.issuer"></span><input name="issuingAuthority" maxlength="200" dir="auto" autocomplete="off" ></label>
           <label><span data-i18n="document.issueDate"></span><input name="documentIssueDate" type="date" dir="ltr" autocomplete="off"></label>
           <label><span data-i18n="card.expiry"></span><input name="documentExpiry" type="date" dir="ltr" autocomplete="off"></label>
+          <div class="reminder-controls">
+            <button id="editor-set-reminder" type="button" class="editor-option"><span class="icon icon-reminder-date" aria-hidden="true"></span><span data-i18n="document.setReminder">Set Reminder</span></button>
+            <output id="editor-reminder-summary" hidden></output>
+            <button id="editor-clear-reminder" type="button" class="plain" data-i18n="document.clearReminder" hidden>Clear date</button>
+          </div>
           <label><span data-i18n="document.reminder"></span><select name="reminderDaysBefore">
             <option value="30" data-i18n="document.reminderDays" data-i18n-count="30">30 days before</option>
             <option value="7" data-i18n="document.reminderDays" data-i18n-count="7">7 days before</option>
@@ -411,19 +411,53 @@
         <div id="editor-extra">
           <h3 data-i18n="editor.custom"></h3>
           <div id="editor-custom-fields" class="editor-custom-fields"></div>
-          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add field</span></button>
+          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add Field</span></button>
           <h3 data-i18n="editor.attachments"></h3>
           <div id="editor-attachments-list" class="editor-attachments-list"></div>
           <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-paperclip" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
         </div>
         <h3 data-i18n="editor.other"></h3>
-        <label id="editor-favorite-field" class="check-setting"><input type="checkbox" name="favorite"><span data-i18n="item.favorite">Favorite</span></label>
         <label id="item-folder-field"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
         <div id="editor-other-note"><label id="editor-note-label"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
         <input type="hidden" name="type">
         <p class="form-message" role="status"></p>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="custom-field-types" class="action-sheet field-sheet" aria-labelledby="custom-field-types-title">
+    <div class="dialog-title"><h2 id="custom-field-types-title" data-i18n="editor.addCustom">Add custom field</h2><button type="button" data-close class="close" data-i18n-label="action.close">×</button></div>
+    <div class="field-sheet-options">
+      <button type="button" data-custom-type="text" data-i18n="editor.customText">Text</button>
+      <button type="button" data-custom-type="hidden" data-i18n="editor.customHidden">Hidden text</button>
+      <button type="button" data-custom-type="date" data-i18n="editor.customDate">Date</button>
+    </div>
+  </dialog>
+  <dialog id="custom-field-menu" class="action-sheet field-sheet" aria-labelledby="custom-field-menu-title">
+    <div class="dialog-title"><h2 id="custom-field-menu-title" dir="auto"></h2><button type="button" data-close class="close" data-i18n-label="action.close">×</button></div>
+    <div class="field-sheet-options">
+      <button type="button" id="custom-field-rename"><span class="icon icon-edit" aria-hidden="true"></span><span data-i18n="editor.customRename">Edit Field Name</span></button>
+      <button type="button" id="custom-field-delete"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="editor.customDelete">Delete</span></button>
+    </div>
+  </dialog>
+  <dialog id="custom-field-name" class="field-name-dialog" aria-labelledby="custom-field-name-title">
+    <form id="custom-field-form">
+      <h2 id="custom-field-name-title" data-i18n="editor.customLabel">Field name</h2>
+      <label class="field-name-input"><span data-i18n="editor.customLabel">Field name</span><input name="label" dir="auto" maxlength="80" required autofocus autocomplete="off"></label>
+      <label id="custom-field-hidden-option" class="check-setting" hidden><input type="checkbox" name="secret"><span data-i18n="editor.customSecret">Hide value</span></label>
+      <div class="dialog-actions"><button type="button" data-close class="plain" data-i18n="action.cancel">Cancel</button><button class="primary" id="custom-field-save" type="submit" data-i18n="action.save" disabled>Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="reminder-calendar" class="reminder-calendar" aria-labelledby="reminder-calendar-title">
+    <div class="calendar-heading">
+      <span id="calendar-year"></span><h2 id="reminder-calendar-title" aria-live="polite"></h2>
+    </div>
+    <div class="calendar-body">
+      <div class="calendar-navigation"><button type="button" id="calendar-prev" data-i18n-label="calendar.previous">‹</button><strong id="calendar-month" aria-live="polite"></strong><button type="button" id="calendar-next" data-i18n-label="calendar.next">›</button></div>
+      <div class="calendar-grid calendar-weekdays" id="calendar-weekdays" aria-hidden="true"></div>
+      <div class="calendar-grid" id="calendar-days" role="group" aria-labelledby="calendar-month"></div>
+      <div class="dialog-actions"><button type="button" class="link" data-close data-i18n="action.cancel">Cancel</button><button type="button" class="link" id="calendar-confirm" data-i18n="calendar.ok">OK</button></div>
+    </div>
   </dialog>
 
   <dialog id="editor-app-picker" aria-labelledby="editor-app-picker-title">

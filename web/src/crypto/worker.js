@@ -3,7 +3,7 @@ import {
   contactFields, documentFields, documentTypes,
   MAX_CUSTOM_FIELDS, MAX_CUSTOM_FIELD_LABEL, MAX_CUSTOM_FIELD_VALUE,
 } from '../item-types.js';
-import { normalizeReminderDays } from '../storage/document-reminders.js';
+import { normalizeReminderDate, normalizeReminderDays } from '../storage/document-reminders.js';
 import { sanitizeAttachmentsMetadata } from './attachments.js';
 import { parseRangeResponse, sha1Hex, splitSha1Hash } from './hibp.js';
 import { sanitizePasswordHistory, trimRecordToSizeLimit } from './password-history.js';
@@ -37,7 +37,8 @@ function sanitizeCustomFields(list) {
     const label = typeof field.label === 'string' ? field.label.trim().slice(0, MAX_CUSTOM_FIELD_LABEL) : '';
     const value = typeof field.value === 'string' ? field.value.slice(0, MAX_CUSTOM_FIELD_VALUE) : '';
     if (!label && !value) continue;
-    out.push({ label: label || 'Field', value, secret: field.secret === true });
+    out.push({ label: label || 'Field', value, secret: field.secret === true,
+      ...(field.type === 'date' && !field.secret && { type: 'date' }) });
     if (out.length >= MAX_CUSTOM_FIELDS) break;
   }
   return out;
@@ -88,6 +89,7 @@ function read(id, envelope, source = vault) {
       ...Object.fromEntries(Object.keys({ ...contactFields, ...documentFields }).map(key => [key, typeof value[key] === 'string' ? value[key] : ''])),
       documentKind: documentTypes.includes(value.documentKind) ? value.documentKind : 'other',
       reminderDaysBefore: normalizeReminderDays(value.reminderDaysBefore),
+      ...(value.reminderDate && { reminderDate: normalizeReminderDate(value.reminderDate) }),
       favorite: value.favorite === true,
       trashed: value.trashed === true,
       trashedAt: Number.isSafeInteger(value.trashedAt) && value.trashedAt >= 0 ? value.trashedAt : 0,
@@ -331,7 +333,7 @@ const operations = {
     }
     const {
       type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
-      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore,
+      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore, reminderDate,
       attachments, sharedWith,
     } = account;
     return {
@@ -339,7 +341,7 @@ const operations = {
       androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner,
       type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
       ...(type === 'contact' ? { email: account.email } : {}),
-      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore,
+      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore, reminderDate,
       attachmentCount: attachments?.length ?? 0,
       sharedCount: sharedWith?.filter(s => s.status === 'active').length ?? 0,
       ...(type === 'sharedItem' ? {

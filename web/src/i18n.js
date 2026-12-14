@@ -47,7 +47,8 @@ export function applyLanguage() {
   document.documentElement.lang = current;
   document.documentElement.dir = current === 'ar' ? 'rtl' : 'ltr';
   for (const element of document.querySelectorAll('[data-i18n]')) {
-    element.textContent = t(element.dataset.i18n);
+    const { i18n, i18nCount } = element.dataset;
+    element.textContent = t(i18n, i18nCount === undefined ? undefined : { count: number(Number(i18nCount)) });
   }
   for (const [selector, attribute, key] of [
     ['[data-i18n-label]', 'aria-label', 'i18nLabel'],
