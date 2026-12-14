@@ -9,12 +9,15 @@ import android.content.Intent;
 import android.content.UriPermission;
 import android.database.Cursor;
 import android.net.Uri;
+import android.nfc.NfcAdapter;
+import android.nfc.tech.IsoDep;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSArray;
@@ -26,6 +29,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -42,11 +46,108 @@ public final class HirzDevicePlugin extends Plugin {
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
+        foreground = true;
         // Android resumes the Activity even when WebView does not emit focus/visibility events.
         notifyListeners("serviceSettingsChanged", new JSObject(), true);
     }
 
     private VaultUnlockPrompt unlockPrompt;
+    private volatile PluginCall cardRead;
+    private NfcAdapter cardAdapter;
+    private final Handler cardTimer = new Handler(Looper.getMainLooper());
+    private final Runnable cardTimeout = () -> finishCardRead(null);
+    private boolean foreground;
+
+    private NfcAdapter paymentCardAdapter() {
+        return getActivity().getClass() == MainActivity.class ? NfcAdapter.getDefaultAdapter(getContext()) : null;
+    }
+
+    @PluginMethod
+    public void cardNfcStatus(PluginCall call) {
+        NfcAdapter adapter = paymentCardAdapter();
+        call.resolve(new JSObject().put("supported", adapter != null).put("enabled", adapter != null && adapter.isEnabled()));
+    }
+
+    @PluginMethod
+    public void openCardNfcSettings(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (paymentCardAdapter() == null) { call.reject("NFC unavailable"); return; }
+            try {
+                getActivity().startActivity(new Intent(Settings.ACTION_NFC_SETTINGS));
+                call.resolve();
+            } catch (android.content.ActivityNotFoundException error) {
+                call.reject("NFC settings unavailable");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void readCardNfc(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            NfcAdapter adapter = paymentCardAdapter();
+            if (!foreground || adapter == null || !adapter.isEnabled() || cardRead != null) {
+                call.resolve();
+                return;
+            }
+            cardRead = call;
+            cardAdapter = adapter;
+            AtomicBoolean reading = new AtomicBoolean();
+            try {
+                adapter.enableReaderMode(getActivity(), tag -> {
+                    if (cardRead != call || !reading.compareAndSet(false, true)) return;
+                    ContactlessCardReader.Card result = null;
+                    try (IsoDep connection = IsoDep.get(tag)) {
+                        if (connection != null && cardRead == call) {
+                            connection.connect();
+                            connection.setTimeout(1000);
+                            result = ContactlessCardReader.read(command -> {
+                                if (cardRead != call) throw new IOException("Card read ended");
+                                return connection.transceive(command);
+                            });
+                        }
+                    } catch (IOException | RuntimeException ignored) {
+                        // An unsupported or removed card leaves manual entry available.
+                    }
+                    ContactlessCardReader.Card card = result;
+                    getActivity().runOnUiThread(() -> {
+                        if (cardRead == call) finishCardRead(card);
+                    });
+                }, NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null);
+                cardTimer.postDelayed(cardTimeout, 20_000);
+            } catch (RuntimeException ignored) {
+                finishCardRead(null);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopCardReader(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            finishCardRead(null);
+            call.resolve();
+        });
+    }
+
+    private void finishCardRead(ContactlessCardReader.Card result) {
+        PluginCall call = cardRead;
+        cardRead = null;
+        cardTimer.removeCallbacks(cardTimeout);
+        if (cardAdapter != null) {
+            try { cardAdapter.disableReaderMode(getActivity()); }
+            catch (RuntimeException ignored) { /* The activity can already be paused. */ }
+            cardAdapter = null;
+        }
+        if (call == null) return;
+        if (result == null || !foreground) call.resolve();
+        else call.resolve(new JSObject().put("number", result.number()).put("expiry", result.expiry()));
+    }
+
+    @Override
+    protected void handleOnPause() {
+        foreground = false;
+        finishCardRead(null);
+        super.handleOnPause();
+    }
 
     @PluginMethod
     public void vaultUnlock(PluginCall call) {
@@ -58,6 +159,8 @@ public final class HirzDevicePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        foreground = false;
+        finishCardRead(null);
         if (unlockPrompt != null) unlockPrompt.cancel();
         super.handleOnDestroy();
     }

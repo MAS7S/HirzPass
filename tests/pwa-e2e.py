@@ -1133,8 +1133,10 @@ def workspace_test(browser, url):
     page.locator("[data-document-type=passport]").click()
     expect(page.locator("#editor-title")).to_have_text("Add Passport")
     page.locator("#editor [name=title]").fill("Travel passport")
+    page.locator("#editor-document-details summary").click()
     page.locator("#editor [name=documentNumber]").fill("P-EXAMPLE")
     expect(page.locator('[name=reminderDaysBefore] option[value="30"]')).to_have_text("30 days before")
+    page.locator("#editor-document-details summary").click()
     page.locator("#editor-set-reminder").click()
     calendar = page.locator("#reminder-calendar")
     expect(calendar).to_be_visible()
@@ -1255,6 +1257,16 @@ def workspace_test(browser, url):
     expect(page.locator("#notice")).to_have_text("This card field is empty.")
     card.locator(".more-item").click()
     page.get_by_role("button", name="Edit", exact=True).click()
+    expect(page.locator("#editor-card-nfc")).to_be_hidden()
+    expiry = page.locator("#editor [name=expiry]")
+    expiry.fill("")
+    expiry.press_sequentially("11")
+    expect(expiry).to_have_value("11/")
+    expiry.press_sequentially("29")
+    expect(expiry).to_have_value("11/29")
+    page.locator("[data-reveal-field=cardCode]").click()
+    expect(page.locator("#editor [name=cardCode]")).to_have_attribute("type", "text")
+    expect(page.locator("#editor [name=cardPin]")).to_have_attribute("type", "password")
     page.locator("#editor [name=cardPostal]").fill("03103")
     page.locator("#editor #editor-save").click()
     expect(page.locator("#editor")).to_be_hidden()
@@ -1741,10 +1753,13 @@ def android_autofill_test(browser, url):
         window.androidBridge = {};
         const methods = ['autofillStatus', 'installedAutofillApps', 'autofillSigner', 'autofillTarget', 'completeAutofill',
             'openAutofillSettings', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
-            'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser'];
+            'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser', 'cardNfcStatus', 'openCardNfcSettings', 'readCardNfc', 'stopCardReader'];
         window.Capacitor = {
             PluginHeaders: [{ name: 'HirzDevice', methods: methods.map(name => ({ name, rtype: 'promise' })) }],
             async nativePromise(plugin, method, options) {
+                if (method === 'cardNfcStatus') return { supported: true, enabled: Boolean(window.nfcEnabled) };
+                if (method === 'openCardNfcSettings') { window.nfcEnabled = true; return {}; }
+                if (method === 'readCardNfc') return { number: '4111111111111111', expiry: '11/29' };
                 if (method === 'autofillStatus') return { supported: true, enabled: true };
                 if (method === 'installedAutofillApps') return { apps: [
                     { pkg: 'app.example', signature: 'fixture-signature', label: 'Example App' },
@@ -1779,6 +1794,18 @@ def android_autofill_test(browser, url):
     page = context.new_page()
     page.goto(url)
     open_vault(page, create=True)
+    page.locator("#add").click()
+    page.locator("[data-create-item=card]").click()
+    nfc = page.locator("#editor-card-nfc")
+    expect(nfc).to_contain_text("Turn on NFC")
+    nfc.click()
+    assert page.evaluate("window.nfcEnabled")
+    page.evaluate("window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator("#editor [name=cardNumber]")).to_have_value("4111111111111111")
+    expect(page.locator("#editor [name=expiry]")).to_have_value("11/29")
+    expect(page.locator("#editor [name=cardCode]")).to_have_value("")
+    expect(page.locator("#editor [name=cardPin]")).to_have_value("")
+    page.locator("#editor [data-close]").click()
     open_settings(page)
     expect(page.locator("#fill-settings [data-i18n]")).to_have_text("Autofill")
     expect(page.locator("#autofill-enabled-state")).to_have_text("Enabled")
