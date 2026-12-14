@@ -1,7 +1,7 @@
 # HirzPass — Handoff
 
-- Branch `feat/refine-vault-action-sheets` starts from `main` at `5a9e604`.
-- The shared web interface uses the outlined cloud glyph ahead of Notifications and clears residual pointer button focus on resume while preserving keyboard focus.
-- Secure notes, passkeys, passwords, cards and contacts use their reference action sheets. Passkey credential ID copying stays available in Passkeys details.
-- Duplicate creates an independent encrypted contact and independently encrypted attachments in one storage transaction. Sharing grants remain attached to the source.
-- Changes are in `web/`, `tests/pwa-e2e.py`, and this handoff. GitHub Actions `verify` gates the existing unified Web, Android and Windows release.
+- Goal: Stop the focus rectangle around the last tapped control after returning to HirzPass.
+- Branch `fix/resume-button-focus` starts from `main` at `1c63e73`.
+- Action controls show focus cues after keyboard navigation. Bottom navigation uses an underline for keyboard focus. Pointer-driven button focus clears when the app loses or regains focus.
+- Chromium coverage simulates restored focus and a forced focus-visible state after returning, then verifies keyboard navigation retains its cue.
+- Changes are in `web/src/app.js`, `web/style.css`, `tests/pwa-e2e.py`, and this handoff. The existing CI workflow verifies and publishes the fix to Web, Android, and Windows.
