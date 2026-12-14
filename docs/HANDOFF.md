@@ -1,13 +1,11 @@
 # HirzPass — Handoff
 
-- Goal: complete the queued vault editor, collection, Home notification, and Password Generator updates.
-- Branch feat/vault-menus-generator is based on main 5087d6a.
-- Shared custom fields remain unfocused after creation. The field menu has Edit Field Name and Delete. The edit dialog preserves value editing.
-- Card expiry caps manual entry at MM/YY. Contact Info menus now copy the full name.
-- Home and collection menus support selection, title and last-used sorting, and sync. Trash retains Empty Trash. Folders show item counts and Rename/Delete.
-- Notifications show the existing document reminders. The generator has Characters/Words, retained options, and a separate History screen.
-- Generator history is encrypted with the vault worker and stored on this device. It retains the most recent 200 entries for 90 days.
-- Changed web markup, styles, application modules, localized strings, icons, and focused regression tests.
-- Verified web builds, 44 web/WASM tests, TOTP/CSP, changed flows in Chromium, and 52 Android unit tests with debug APK assembly.
-- Local Firebase Google-popup test was blocked by access to apis.google.com. The device-backup restore passed on a focused rerun.
-- Next: Tier 4 review and hosted CI verification before the signed unified release.
+- Goal: finish the five follow-up changes to the Android and web UI.
+- Branch fix/android-system-bars-and-ui starts from merged PR #28 at 532a2c0.
+- Edit Field Name displays the label and existing Hide value option. Renaming preserves the stored value.
+- Words mode includes Comma in both locales. The Home header places Cloud sync immediately after Notifications.
+- Android touch controls suppress the stale blue outline while keyboard focus keeps a visible indicator.
+- Android supplies black behind the system insets and light system icons. Native styles disable the contrast scrims.
+- Changed shared HTML, CSS, editor and focus behavior, localized separator labels, Android activity/theme, Capacitor config, and Chromium checks.
+- Web build, focused Chromium flows, 52 Android tests and debug APK assembly passed. The physical Samsung system bars remain unverified.
+- Next: Tier 4 review and hosted CI before publishing the signed release.
