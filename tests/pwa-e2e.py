@@ -1047,7 +1047,9 @@ def workspace_test(browser, url):
     expect(page.locator("#workspace-title-bar")).to_be_hidden()
     search_bounds = page.locator("#search").bounding_box()
     assert search_bounds["height"] < 40
-    expect(page.locator(".app-bar #add, .app-bar #home-options, .app-bar #notifications-open")).to_have_count(3)
+    assert page.locator(".app-bar .top-actions button").evaluate_all(
+        "(buttons) => buttons.map(button => button.id)"
+    ) == ["notifications-open", "cloud", "home-options", "add"]
     page.locator("#notifications-open").click()
     expect(page.locator("#notifications-view")).to_be_visible()
     expect(page.locator("#notifications-empty")).to_contain_text("No notifications to show")
@@ -1207,36 +1209,34 @@ def workspace_test(browser, url):
         expect(row.locator("input")).to_have_attribute("readonly", "")
         return row
 
-    def edit_field_value(row, new_value):
+    def rename_field(row, label, existing_value):
+        # Seed a stored value independent of the rename dialog.
+        value = row.locator("input")
+        value.evaluate("(input, fixture) => { input.value = fixture; }", existing_value)
         row.get_by_role("button", name="Field options").click()
         expect(page.locator("#custom-field-menu .field-sheet-options button")).to_have_text(["Edit Field Name", "Delete"])
         page.locator("#custom-field-rename").click()
-        value = page.locator("#custom-field-form [name=value]")
-        expect(value).to_be_editable()
-        value.fill(new_value)
+        expect(page.locator("#custom-field-form [name=value]")).to_have_count(0)
+        page.locator("#custom-field-form [name=label]").fill(label)
         page.locator("#custom-field-save").click()
-        expect(row.locator("input")).to_have_value(new_value)
-        return row.locator("input")
+        expect(row.locator(".custom-field-caption")).to_have_text(label)
+        expect(value).to_have_value(existing_value)
+        return value
 
     text_row = add_field("text", "Reference")
-    text_field = edit_field_value(text_row, "private-reference-fixture")
+    text_field = rename_field(text_row, "Reference code", "private-reference-fixture")
     expect(text_field).to_have_attribute("readonly", "")
     text_row.locator(".custom-field-value").click()
     expect(text_field).not_to_be_focused()
     hidden = add_field("hidden", "Private key")
-    hidden_value = edit_field_value(hidden, "secret-fixture")
+    hidden_value = rename_field(hidden, "Private token", "secret-fixture")
     expect(hidden_value).to_have_attribute("type", "password")
     hidden.get_by_role("button", name="Show", exact=True).click()
     expect(hidden_value).to_have_attribute("type", "text")
     hidden.get_by_role("button", name="Hide", exact=True).click()
     expect(hidden_value).to_have_attribute("type", "password")
     date = add_field("date", "Review date")
-    edit_field_value(date, "2030-08-07")
-    date.get_by_role("button", name="Field options").click()
-    expect(page.locator("#custom-field-menu-title")).to_have_text("Review date")
-    page.locator("#custom-field-rename").click()
-    page.locator("#custom-field-form [name=label]").fill("Review by")
-    page.locator("#custom-field-save").click()
+    rename_field(date, "Review by", "2030-08-07")
     add_field("text", "Delete fixture").get_by_role("button", name="Field options").click()
     page.locator("#custom-field-delete").click()
     expect(page.locator(".editor-custom-row")).to_have_count(3)
@@ -1474,6 +1474,8 @@ def workspace_test(browser, url):
     expect(page.locator("#generator-result")).to_have_text(re.compile(".{20}"))
     page.locator("[data-generator-mode=words]").click()
     expect(page.locator("#generator-result")).to_have_text(re.compile(r"^[A-Za-z]+(?:-[A-Za-z]+){3}$"))
+    page.locator("#tool-generator select[name=separator]").select_option(label="Comma")
+    expect(page.locator("#generator-result")).to_have_text(re.compile(r"^[A-Za-z]+(?:,[A-Za-z]+){3}$"))
     page.locator("#generator-regenerate").click()
     page.wait_for_function("""() => Object.keys(localStorage).some(key =>
         key.startsWith('hirz.generator-history.') && JSON.parse(localStorage.getItem(key)).length >= 2)""")
@@ -2015,6 +2017,16 @@ def android_autofill_test(browser, url):
     expect(page.locator("#browse-panel")).to_be_visible()
     page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
     expect(page.locator('[data-tab="home"]')).to_have_attribute("aria-current", "page")
+
+    browse_tab = page.locator('[data-tab="browse"]')
+    browse_tab.click()
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(browse_tab).to_have_attribute("aria-current", "page")
+    expect(browse_tab).to_have_css("outline-style", "none")
+    expect(page.locator("html")).to_have_class(re.compile(r"\bandroid-pointer-focus\b"))
+    page.keyboard.press("Tab")
+    expect(page.locator("html")).not_to_have_class(re.compile(r"\bandroid-pointer-focus\b"))
+    page.locator('[data-tab="home"]').click()
 
     provider = "https://icons.duckduckgo.com/ip3/"
     website_image = provider + "logos.example.test.ico"

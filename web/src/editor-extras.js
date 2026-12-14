@@ -13,9 +13,7 @@ export function createEditorExtras({ el, node, button, t, language }) {
   const naming = el('custom-field-name');
   const form = el('custom-field-form');
   const name = form.elements.label;
-  const fieldValue = form.elements.value;
   const visibility = form.elements.secret;
-  fieldValue.maxLength = MAX_CUSTOM_FIELD_VALUE;
   const save = el('custom-field-save');
   let activeField;
   let nextType;
@@ -83,10 +81,6 @@ export function createEditorExtras({ el, node, button, t, language }) {
     const canChangeVisibility = row && type !== 'date';
     el('custom-field-hidden-option').hidden = !canChangeVisibility;
     visibility.checked = type === 'hidden';
-    el('custom-field-value-option').hidden = !row;
-    fieldValue.disabled = !row;
-    fieldValue.type = type === 'hidden' ? 'password' : type;
-    fieldValue.value = row?.querySelector('input').value ?? '';
     name.value = row?.querySelector('.custom-field-caption').textContent ?? '';
     save.disabled = !name.value.trim();
     naming.showModal();
@@ -101,23 +95,17 @@ export function createEditorExtras({ el, node, button, t, language }) {
     };
   }
   name.oninput = () => { save.disabled = !name.value.trim(); };
-  visibility.onchange = () => { fieldValue.type = visibility.checked ? 'password' : 'text'; };
-  naming.addEventListener('close', () => {
-    if (!naming.open) fieldValue.value = '';
-  });
   form.onsubmit = event => {
     event.preventDefault();
     const label = name.value.trim();
     if (!label) return;
     const row = activeField;
     const type = row && nextType !== 'date' ? (visibility.checked ? 'hidden' : 'text') : nextType;
-    const value = fieldValue.value;
     document.activeElement?.blur();
     naming.close();
     if (row) {
       row.querySelector('.custom-field-caption').textContent = label;
       setFieldType(row, type);
-      row.querySelector('input').value = value;
       row.querySelector('.custom-field-more').focus();
     } else {
       add.focus({ preventScroll: true });
@@ -220,7 +208,6 @@ export function createEditorExtras({ el, node, button, t, language }) {
 
   function load(account) {
     activeField = undefined;
-    fieldValue.value = '';
     fields.replaceChildren();
     add.disabled = false;
     for (const field of (account?.customFields ?? []).slice(0, MAX_CUSTOM_FIELDS)) {

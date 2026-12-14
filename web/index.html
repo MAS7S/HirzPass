@@ -30,8 +30,8 @@
         <div class="brand compact-brand"><img src="./icons/vault-192.png" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
         <div class="top-actions">
           <button id="notifications-open" class="action-icon" type="button" data-i18n-label="notifications.title" aria-label="Notifications" hidden><span class="icon icon-bell" aria-hidden="true"></span></button>
-          <button id="home-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options" hidden><span class="icon icon-options" aria-hidden="true"></span></button>
           <button class="header-button" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
+          <button id="home-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options" hidden><span class="icon icon-options" aria-hidden="true"></span></button>
         </div>
       </header>
 
@@ -319,7 +319,7 @@
         </div>
         <div id="generator-word-options" hidden>
           <label class="generator-option"><span><span data-i18n="generator.words">Words</span> <output for="generator-words"></output></span><input id="generator-words" name="words" type="range" value="4" min="3" max="12"></label>
-          <label class="generator-option"><span data-i18n="generator.separator">Separate words with</span><select name="separator"><option value="-" data-i18n="generator.hyphen">Hyphen</option><option value=" " data-i18n="generator.space">Space</option><option value="." data-i18n="generator.period">Period</option><option value="_" data-i18n="generator.underscore">Underscore</option><option value="" data-i18n="generator.noSeparator">None</option></select></label>
+          <label class="generator-option"><span data-i18n="generator.separator">Separate words with</span><select name="separator"><option value="-" data-i18n="generator.hyphen">Hyphen</option><option value=" " data-i18n="generator.space">Space</option><option value="," data-i18n="generator.comma">Comma</option><option value="." data-i18n="generator.period">Period</option><option value="_" data-i18n="generator.underscore">Underscore</option><option value="" data-i18n="generator.noSeparator">None</option></select></label>
           <label class="generator-option"><span data-i18n="generator.useUpper">Use capital letters (A–Z)</span><input type="checkbox" role="switch" name="wordUpper" checked></label>
           <label class="generator-option"><span data-i18n="generator.wordDigits">Use digits (e.g. replace A with 4)</span><input type="checkbox" role="switch" name="wordDigits"></label>
         </div>
@@ -545,7 +545,6 @@
     <form id="custom-field-form">
       <h2 id="custom-field-name-title" data-i18n="editor.customLabel">Field name</h2>
       <label class="field-name-input"><span data-i18n="editor.customLabel">Field name</span><input name="label" dir="auto" maxlength="80" required autofocus autocomplete="off"></label>
-      <label id="custom-field-value-option" class="field-name-input" hidden><span data-i18n="editor.customValue">Field value</span><input name="value" dir="auto" autocomplete="off"></label>
       <label id="custom-field-hidden-option" class="check-setting" hidden><input type="checkbox" name="secret"><span data-i18n="editor.customSecret">Hide value</span></label>
       <div class="dialog-actions"><button type="button" data-close class="plain" data-i18n="action.cancel">Cancel</button><button class="primary" id="custom-field-save" type="submit" data-i18n="action.save" disabled>Save</button></div>
     </form>

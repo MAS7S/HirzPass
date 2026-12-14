@@ -718,6 +718,11 @@ window.addEventListener('focus', () => {
 });
 
 for (const event of ['pointerdown', 'keydown', 'input', 'touchstart']) document.addEventListener(event, activity, { passive: true });
+if (android) {
+  const root = document.documentElement;
+  document.addEventListener('pointerdown', () => root.classList.add('android-pointer-focus'), { capture: true, passive: true });
+  document.addEventListener('keydown', () => root.classList.remove('android-pointer-focus'), { capture: true });
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hideRecordCode?.(true);
