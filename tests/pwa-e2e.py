@@ -1049,7 +1049,8 @@ def workspace_test(browser, url):
     assert search_bounds["height"] < 40
     assert page.locator(".app-bar .top-actions button").evaluate_all(
         "(buttons) => buttons.map(button => button.id)"
-    ) == ["notifications-open", "cloud", "home-options", "add"]
+    ) == ["cloud", "notifications-open", "home-options", "add"]
+    expect(page.locator("#cloud")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     page.locator("#notifications-open").click()
     expect(page.locator("#notifications-view")).to_be_visible()
     expect(page.locator("#notifications-empty")).to_contain_text("No notifications to show")
@@ -1061,6 +1062,12 @@ def workspace_test(browser, url):
     page.keyboard.press("Escape")
 
     browse.click()
+    expect(browse).to_be_focused()
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(browse).not_to_be_focused()
+    expect(browse).to_have_attribute("aria-current", "page")
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.matches(':focus-visible')")
     expect(page.locator("#shared-empty-import")).to_be_hidden()
     expect(page.locator(".app-bar")).to_be_hidden()
     expect(page.locator("#vault-header-bar")).to_be_hidden()
@@ -1240,6 +1247,11 @@ def workspace_test(browser, url):
     add_field("text", "Delete fixture").get_by_role("button", name="Field options").click()
     page.locator("#custom-field-delete").click()
     expect(page.locator(".editor-custom-row")).to_have_count(3)
+    with page.expect_file_chooser() as contact_attachment:
+        page.locator("#editor-attach-file").click()
+    contact_attachment.value.set_files({
+        "name": "contact-fixture.txt", "mimeType": "text/plain", "buffer": b"private-contact-bytes",
+    })
     page.locator("#editor #editor-save").click()
     expect(page.locator("#editor")).to_be_hidden()
     expect(page.locator("#section-options, #add").filter(visible=True)).to_have_count(2)
@@ -1259,6 +1271,23 @@ def workspace_test(browser, url):
     expect(page.get_by_label("Review by", exact=True)).to_have_value("2030-08-07")
     expect(page.get_by_label("Review by", exact=True)).to_have_attribute("type", "date")
     page.locator("#editor [data-close]").click()
+    original = page.locator("#records .record-open").get_attribute("data-record-id")
+    page.locator("#records .more-item").click()
+    contact_groups = page.locator("#item-view .sheet-group")
+    for index, labels in enumerate((["Copy Full Name"], ["Move"], ["Edit", "Duplicate"],
+                                    ["Share", "Manage Access"], ["Attach File"], ["Move to Trash"])):
+        expect(contact_groups.nth(index).get_by_role("button")).to_have_text(labels)
+    page.get_by_role("button", name="Duplicate", exact=True).click()
+    expect(page.locator("#notice")).to_have_text("Contact duplicated.")
+    contacts = page.locator("#records .record-open")
+    expect(contacts).to_have_count(2)
+    duplicate = page.locator(f'#records .record-open:not([data-record-id="{original}"])')
+    duplicate.click()
+    expect(page.locator("#item-view")).to_contain_text("Example Person")
+    with page.expect_download() as downloaded:
+        page.get_by_role("button", name="Decrypt & download", exact=True).click()
+    assert downloaded.value.path().read_bytes() == b"private-contact-bytes"
+    page.locator("#item-view").get_by_role("button", name="Back", exact=True).click()
     nav.get_by_role("button", name="Home", exact=True).click()
     expect(page.locator("#records").get_by_text("Wander folder", exact=True)).to_have_count(0)
     add_item("Private note", "note", notes="the fixture note body")
@@ -1336,7 +1365,11 @@ def workspace_test(browser, url):
     assert len(context.pages) == 1
     expect(page.locator("#password-view-fields")).to_contain_text("Weak")
     page.locator("#note-more").click()
-    expect(page.locator("#item-view").get_by_role("button", name="Copy Password", exact=True)).to_be_visible()
+    password_groups = page.locator("#item-view .sheet-group")
+    for index, labels in enumerate((["Launch Website", "Copy Email or Username", "Copy Password", "Copy Note"],
+                                    ["Move", "Remove from Folder"], ["Edit"], ["Share", "Manage Access"],
+                                    ["Attach File", "View Password History"], ["Move to Trash"])):
+        expect(password_groups.nth(index).locator(".sheet-action")).to_have_text(labels)
     page.locator("#item-view").get_by_role("button", name="Close", exact=True).click()
     page.locator("#note-back").click()
     note = page.locator("#records article").filter(has_text="Private note")
@@ -1372,10 +1405,10 @@ def workspace_test(browser, url):
     page.locator("#note-more").click()
     note_groups = page.locator("#item-view .sheet-group")
     expect(note_groups).to_have_count(6)
-    for index, actions in enumerate((["Copy Note"], ["Move"], ["Edit"], ["Share", "Manage Access"],
+    for index, actions in enumerate((["Copy Note"], ["Move", "Remove from Folder"], ["Edit"], ["Share", "Manage Access"],
                                      ["Attach File"], ["Move to Trash"])):
         expect(note_groups.nth(index).locator("button")).to_have_text(actions)
-    expect(page.locator("#item-view .sheet-close")).to_have_css("background-color", "rgb(255, 255, 255)")
+    expect(page.locator("#item-view .sheet-close .icon-menu-close")).to_have_css("background-color", "rgb(255, 255, 255)")
     page.locator("#item-view").get_by_role("button", name="Close", exact=True).click()
     page.locator("#note-view").get_by_role("button", name="Back", exact=True).click()
     expect(note.locator(".record-open")).to_be_focused()
@@ -2004,6 +2037,14 @@ def android_autofill_test(browser, url):
     expect(page.locator("#records .record-open").filter(has_text="Demo login")).to_have_count(1)
     page.locator('[data-tab="browse"]').click()
     page.get_by_role("button", name="Passkeys", exact=True).click()
+    page.locator("#records .more-item").click()
+    passkey_groups = page.locator("#item-view .sheet-group")
+    for index, labels in enumerate((["Launch Website", "Copy Email or Username", "Copy Note"],
+                                    ["Move"], ["Edit"], ["Share", "Manage Access"],
+                                    ["Attach File"], ["Move to Trash"])):
+        expect(passkey_groups.nth(index).locator(".sheet-action")).to_have_text(labels)
+    expect(page.locator("#item-view .sheet-action").first).to_have_attribute("href", "https://amazon.com/")
+    page.locator("#item-view").get_by_role("button", name="Close", exact=True).click()
     page.locator("#records .record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("amazon.com")
     fields = page.locator("#password-view-fields")
@@ -2023,9 +2064,9 @@ def android_autofill_test(browser, url):
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(browse_tab).to_have_attribute("aria-current", "page")
     expect(browse_tab).to_have_css("outline-style", "none")
-    expect(page.locator("html")).to_have_class(re.compile(r"\bandroid-pointer-focus\b"))
+    expect(page.locator("html")).to_have_class(re.compile(r"\bpointer-focus\b"))
     page.keyboard.press("Tab")
-    expect(page.locator("html")).not_to_have_class(re.compile(r"\bandroid-pointer-focus\b"))
+    expect(page.locator("html")).not_to_have_class(re.compile(r"\bpointer-focus\b"))
     page.locator('[data-tab="home"]').click()
 
     provider = "https://icons.duckduckgo.com/ip3/"
