@@ -22,3 +22,10 @@ Every session must respect its assigned tier to optimize subscription usage acro
 1. **Read First:** Always read `docs/HANDOFF.md` before scanning the repository to avoid wasting context and tokens.
 2. **Two-Strike Stop:** If a model fails twice to resolve the same error or build failure, it must stop immediately rather than looping.
 3. **Mandatory Handoff:** At the end of every task (or on a Two-Strike Stop), update `docs/HANDOFF.md` with no more than 20 concise lines covering: Active Goal, Changed Files, Exact Status/Error, and Recommended Next Model Tier.
+
+## Local Workflow Rules
+Work strictly inside this local repository.
+Before finishing any task, run the project build command to verify there are no errors.
+Do not commit or push if the build fails; fix the errors first.
+Only after the build succeeds cleanly, run git status to review changes, then stage, commit with a clear message describing the task, and push to GitHub.
+Never delete existing features or options unless explicitly requested.
