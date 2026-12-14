@@ -1,4 +1,8 @@
 {
+  "contact.duplicate": "Duplicate",
+  "contact.duplicated": "Contact duplicated.",
+  "clipboard.emptyText": "There is nothing to copy in this field.",
+  "item.noWebsite": "This item has no website to open.",
   "fill.diagnostics": "Autofill diagnostics",
   "fill.test": "Test autofill",
   "fill.enabled": "Enabled",

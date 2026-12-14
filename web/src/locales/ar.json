@@ -1,4 +1,8 @@
 {
+  "contact.duplicate": "إنشاء نسخة",
+  "contact.duplicated": "تم إنشاء نسخة من جهة الاتصال.",
+  "clipboard.emptyText": "لا توجد قيمة في هذا الحقل لنسخها.",
+  "item.noWebsite": "لا يوجد موقع لفتحه لهذا العنصر.",
   "fill.diagnostics": "تشخيص التعبئة التلقائية",
   "fill.test": "اختبار التعبئة",
   "fill.enabled": "مفعّلة",
