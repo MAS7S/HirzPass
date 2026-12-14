@@ -1891,12 +1891,13 @@ dialog #notice { inset-block-end: 12px; }
   color: #f7f7f7;
   color-scheme: dark;
 }
-.editor-custom-row:focus-within { border-color: #44e3ce; }
+.editor-custom-row:has(input:focus:not([readonly])) { border-color: #44e3ce; }
 #editor .custom-field-value { position: relative; display: block; min-width: 0; flex: 1; }
 #editor .editor-custom-row .custom-field-value input {
   width: 100%; min-height: 56px; padding: 20px 4px 4px;
   border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; color: inherit;
 }
+.custom-field-value input[readonly] { pointer-events: none; }
 .custom-field-caption {
   position: absolute; inset-inline: 4px; inset-block-start: 50%; transform: translateY(-50%);
   color: #c7c7c7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1962,3 +1963,87 @@ dialog.field-sheet {
   .reminder-calendar { width: min(88vw, 320px); }
   .calendar-body { padding-inline: 10px; }
 }
+
+/* Shared floating inputs across the item editors. */
+.icon-editor-passport { --icon: url('./icon-editor-passport.svg'); }
+.icon-editor-license { --icon: url('./icon-editor-license.svg'); }
+.icon-editor-document { --icon: url('./icon-editor-document.svg'); }
+.icon-card-nfc { --icon: url('./icon-card-nfc.svg'); }
+#editor:is([data-kind="password"], [data-kind="card"]) {
+  --canvas: #000;
+  --surface: #1b1b1b;
+  --ink: #fff;
+  --muted: #c7c7c7;
+  --line: #555;
+  color-scheme: dark;
+}
+#editor :is(.editor-bar, .editor-body) { color: var(--ink); }
+#editor .editor-body { gap: 16px; padding: 24px clamp(16px, 4vw, 24px) 44px; }
+#editor :is(.editor-body > section, #editor-extra, .editor-custom-section, .editor-reminder-section,
+    #editor-attachments-section, .editor-document-details-fields) { display: grid; gap: 14px; }
+#editor :is(#editor-default-attachments, #editor-document-attachments):empty { display: none; }
+.editor-body h3 { margin-block: 8px 2px; font-size: 1.1rem; font-weight: 600; }
+.editor-section-help, #editor-identity-help { margin: -7px 0 0; line-height: 1.4; }
+#editor .editor-float {
+  position: relative; display: block; min-width: 0; min-height: 58px; overflow: hidden;
+  border: 2px solid #818181; border-radius: 13px; background: #303030; color: #fff;
+}
+#editor .editor-float:focus-within { border-color: #e7e7e7; }
+#editor .editor-float > :where(span:first-child:not(.editor-note-input, #editor-kind-icon), .editor-floating-label, label) {
+  position: absolute; z-index: 1; inset-block-start: 50%; inset-inline: 11px;
+  display: block; transform: translateY(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: #d0d0d0; font-size: 1.08rem; font-weight: 500; pointer-events: none;
+}
+#editor .editor-float:is(:focus-within, :has(input:not(:placeholder-shown), textarea:not(:placeholder-shown)), .editor-float-always, :has(select:valid)) > :where(span:first-child:not(.editor-note-input, #editor-kind-icon), .editor-floating-label, label) {
+  inset-block-start: 6px; transform: none; font-size: .72rem;
+}
+#editor .editor-body .editor-float :is(input, select, textarea) {
+  width: 100%; min-height: 54px; padding: 19px 11px 4px;
+  border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; color: #fff;
+}
+#editor .editor-float :is(input, select, textarea):focus-visible { outline: 0; }
+#editor .editor-float select { appearance: none; padding-inline-end: 32px; }
+.editor-float:has(> select)::after {
+  position: absolute; content: ''; inset-inline-end: 14px; inset-block-start: calc(50% - 1px);
+  border-inline: 5px solid transparent; border-block-start: 5px solid #fff; pointer-events: none;
+}
+#editor .editor-float-select:not(.editor-float-always):has(select option[value=""]:checked):not(:focus-within) > span {
+  inset-block-start: 50%; transform: translateY(-50%); font-size: 1rem;
+}
+#editor .editor-float-select:not(.editor-float-always):has(select option[value=""]:checked):not(:focus-within) select { color: transparent; }
+#editor .editor-title-field { min-height: 58px; }
+#editor .editor-title-field .editor-floating-label { inset-inline-start: 52px; }
+#editor .editor-body .editor-title-field input { padding-left: 52px; }
+[dir=rtl] #editor .editor-body .editor-title-field input { padding-left: 11px; padding-right: 52px; }
+#editor .editor-title-field input::placeholder, #editor input[name=expiry]:not(:focus)::placeholder { color: transparent; }
+#editor .editor-title-field #editor-kind-icon { inset: auto; inset-inline-start: 7px; position: absolute; }
+#editor .editor-title-field #editor-kind-icon .item-icon { inline-size: 34px; block-size: 34px; flex-basis: 34px; border-radius: 10px; }
+#editor-kind-icon .type-card { background: #dac7ff; color: #412477; }
+#editor-kind-icon .type-contact { background: #ff825c; color: #6a210e; }
+#editor-kind-icon .type-document { background: #0ee0b1; color: #005644; }
+#editor-kind-icon .type-password { background: #30dbea; color: #005269; }
+#editor .editor-secret-field > label { inset-inline-end: 50px; }
+#editor .editor-body .editor-secret-field input { padding-right: 54px; }
+[dir=rtl] #editor .editor-body .editor-secret-field input { padding-right: 11px; padding-left: 54px; }
+#editor .editor-secret-field .editor-password-field { display: block; }
+#editor :is(#editor-reveal, .editor-reveal-value) {
+  position: absolute; inset-inline-end: 0; inset-block-start: 50%; transform: translateY(-50%);
+  width: 48px; height: 44px; display: grid; place-items: center; background: transparent; color: #fff;
+}
+.editor-reveal-value .icon { width: 22px; height: 22px; }
+.editor-reveal-value[aria-pressed=true]::after { content: ''; position: absolute; width: 24px; height: 2px; rotate: -45deg; background: currentColor; }
+#editor .editor-note-field:not(:has(textarea:focus)) textarea { resize: vertical; }
+#editor .editor-note-field textarea { display: block; height: 54px; min-height: 54px; }
+#editor .editor-note-field:has(textarea:not(:placeholder-shown)) textarea { height: auto; }
+#editor #editor-other-note .editor-note-field > span:first-child { z-index: 1; }
+#editor .editor-body .editor-option { min-height: 54px; border-radius: 14px; }
+#editor :is(#editor-attach-file, #editor-set-reminder) { color: #2fe3c9; }
+#editor :is(#generate, #editor-generate-mask) { justify-content: center; background: #303030; border: 1px solid #555; border-radius: 8px; color: #fff; }
+#editor #generate { width: 100%; }
+#editor .editor-generator { background: transparent; border: 0; padding: 0; }
+#editor-generator-options { width: 100%; }
+#editor .editor-nfc { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 10px 12px; text-align: start; background: #262c2c; border: 1px solid #455554; border-radius: 12px; color: #dff7f2; }
+.editor-nfc .icon { flex: none; width: 26px; height: 26px; color: #48e4ca; }
+#editor-document-details { padding: 11px 12px; border: 1px solid #595959; border-radius: 12px; }
+.editor-document-details-fields { padding-block-start: 14px; }
+#editor .field-hint .icon-info { --icon: url('./icon-editor-required.svg'); color: #d0d0d0; width: 16px; height: 16px; }

@@ -1,3 +1,4 @@
+import { connectCardReader, formatCardExpiry } from './editor-card.js';
 import { createEditorExtras } from './editor-extras.js';
 import { contactFields, documentFields } from './item-types.js';
 import { avatarId, coverId, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
@@ -2779,6 +2780,10 @@ function addWebsiteInput(value = '', focus = false) {
 addWebsite.onclick = () => addWebsiteInput('', true);
 
 const editorExtras = createEditorExtras({ el, node, button, t, language });
+const cardReader = android && Capacitor.isNativePlatform() ? connectCardReader({
+  device: devicePlugin, editor, dialog: el('editor'), control: el('editor-card-nfc'), label: el('editor-card-nfc-label'), t,
+  active: () => Boolean(session) && modalStack.findLast(dialog => dialog.open) === el('editor'),
+}) : null;
 
 function renderEditorAttachmentsList(attachments = []) {
   const list = el('editor-attachments-list');
@@ -2812,6 +2817,7 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     draftItem = account;
     pendingEditorFiles = [];
     editor.reset();
+    el('editor-document-details').open = false;
     editorApps = [...linkedApps(account)];
     autoWebsite = '';
     renderEditorApps();
@@ -2848,6 +2854,7 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     refreshEditorIcon();
     el('editor').showModal();
     el('editor').scrollTop = 0;
+    if (editor.elements.type.value === 'card') queueMicrotask(() => cardReader?.open());
   } catch (error) {
     if (session === worker) message(errorKey(error));
   }
@@ -3396,6 +3403,7 @@ const modalObserver = new MutationObserver(records => {
     if (index !== -1) modalStack.splice(index, 1);
     if (target.open) modalStack.push(target);
   }
+  if (modalStack.findLast(dialog => dialog.open) !== el('editor')) cardReader?.stop();
 });
 for (const dialog of dialogs) {
   modalObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
@@ -4098,21 +4106,31 @@ function renderEditorFields() {
   }
   el('editor').dataset.kind = kind;
   el(kind === 'note' ? 'editor-note-slot' : 'editor-other-note').append(el('editor-note-label'));
-  const noteKey = kind === 'note' ? 'editor.typeNote' : 'field.notes';
+  const noteKey = kind === 'note' ? 'editor.typeNote' : 'editor.note';
   el('editor-note-caption').dataset.i18n = noteKey;
   el('editor-note-caption').textContent = t(noteKey);
   resizeEditorNote();
+  const isDocument = kind === 'document';
+  el(isDocument ? 'editor-document-attachments' : 'editor-default-attachments').append(el('editor-attachments-section'));
+  el('editor-attachments-help').hidden = !isDocument;
+  el('editor-document-details').hidden = !isDocument;
+  for (const input of el('editor-document-details').querySelectorAll('input, select')) input.disabled = !isDocument;
   el('editor-extra').hidden = kind === 'folder';
   el('item-folder-field').hidden = kind === 'folder';
   el('editor-add-totp').hidden = !authenticatorEnabled() || !el('editor-totp-section').hidden;
   editor.elements.totp.disabled = kind !== 'password' || !authenticatorEnabled();
   editor.elements.cardNumber.required = kind === 'card' && !draft;
-  const label = t(kind === 'document' ? 'document.' + editor.elements.documentKind.value : 'item.' + kind);
+  el('card-number-required').hidden = !editor.elements.cardNumber.required;
+  const label = t(kind === 'document' ? 'editor.documentTitle.' + editor.elements.documentKind.value : kind === 'card' ? 'editor.creditCard' : 'item.' + kind);
   el('editor-title').textContent = kind === 'contact' ? t('editor.addContact')
     : kind === 'note' ? t(draft ? 'editor.editNote' : 'editor.addNote')
       : t(draft ? 'editor.editType' : 'editor.addType', { type: label });
-  el('editor-kind-icon').replaceChildren(itemIcon({ type: kind }));
-  setCardVisibility(false);
+  const typeIcon = itemIcon({ type: kind });
+  const documentIcon = { id: 'browse-id-card', passport: 'editor-passport', license: 'editor-license', other: 'editor-document', contract: 'browse-signature' };
+  if (kind === 'document') typeIcon.firstElementChild.className = 'icon icon-' + (documentIcon[editor.elements.documentKind.value] ?? documentIcon.other);
+  if (kind === 'password') typeIcon.firstElementChild.className = 'icon icon-browse-keyhole';
+  el('editor-kind-icon').replaceChildren(typeIcon);
+  for (const control of editor.querySelectorAll('[data-reveal-field]')) setCardVisibility(control, false);
 }
 
 function resizeEditorNote() {
@@ -4122,13 +4140,12 @@ function resizeEditorNote() {
 }
 editor.elements.notes.addEventListener('input', resizeEditorNote);
 
-function setCardVisibility(visible) {
-  for (const field of ['cardNumber', 'cardCode', 'cardPin']) {
-    editor.elements[field].type = visible ? 'text' : 'password';
-  }
-  const control = el('reveal-card');
-  control.dataset.i18n = visible ? 'card.hide' : 'card.reveal';
-  control.textContent = t(control.dataset.i18n);
+function setCardVisibility(control, visible) {
+  const input = editor.elements[control.dataset.revealField];
+  input.type = visible ? 'text' : 'password';
+  const label = input.parentElement.querySelector('label').textContent.replace(/\*$/, '');
+  control.setAttribute('aria-label', t(visible ? 'editor.hideNamed' : 'editor.showNamed', { field: label }));
+  control.setAttribute('aria-pressed', String(visible));
 }
 
 async function changeItem(row, changes) {
@@ -4375,6 +4392,7 @@ if (android) {
     if (!document.hidden) void refreshFillSettings().catch(() => {});
   });
   void devicePlugin.addListener('serviceSettingsChanged', () => {
+    void cardReader?.refresh();
     void refreshFillSettings().catch(() => {});
   }).catch(() => {});
 }
@@ -4548,9 +4566,21 @@ el('editor-scan-totp').onclick = async () => {
     }
   }
 };
-el('reveal-card').onclick = () => setCardVisibility(editor.elements.cardNumber.type === 'password');
+for (const control of editor.querySelectorAll('[data-reveal-field]')) {
+  control.onclick = () => setCardVisibility(control, editor.elements[control.dataset.revealField].type === 'password');
+}
+editor.elements.expiry.addEventListener('input', event => {
+  const input = event.currentTarget;
+  const end = input.selectionStart === input.value.length;
+  const position = input.selectionStart;
+  const value = formatCardExpiry(input.value, { deleting: event.inputType?.startsWith('delete') });
+  if (input.value === value) return;
+  input.value = value;
+  if (!end) input.setSelectionRange(position, position);
+});
 el('editor').addEventListener('close', () => {
   if (el('editor').open) return;
+  cardReader?.close();
   editor.reset();
   el('editor-note-measure').textContent = '';
   editor.elements.country.replaceChildren();
@@ -5391,16 +5421,16 @@ function passesLuhn(digits) {
   return sum % 10 === 0;
 }
 
-el('editor-validate-card').onclick = () => {
+editor.elements.cardNumber.addEventListener('change', () => {
   const digits = editor.elements.cardNumber.value.replace(/\D/g, '');
   const status = el('editor-card-check-status');
-  status.hidden = false;
+  status.hidden = !digits;
   if (passesLuhn(digits)) {
     status.textContent = t('editor.cardValid', { network: detectCardNetwork(digits) });
   } else {
     status.textContent = t('editor.cardInvalid');
   }
-};
+});
 
 el('editor-generate-mask').onclick = () => {
   for (const [field, value] of Object.entries(generateContactIdentity())) editor.elements[field].value = value;
