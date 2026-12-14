@@ -1,4 +1,5 @@
-import { contactFields, documentFields, MAX_CUSTOM_FIELDS } from './item-types.js';
+import { createEditorExtras } from './editor-extras.js';
+import { contactFields, documentFields } from './item-types.js';
 import { avatarId, coverId, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
 import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
 import { pressToCopy } from './press-copy.js';
@@ -582,7 +583,7 @@ function lock(reason = '') {
   el('manage-share-list').replaceChildren();
   el('attachments-list').replaceChildren();
   el('mfa-summary-list').replaceChildren();
-  el('editor-custom-fields').replaceChildren();
+  editorExtras.clear();
   el('editor-attachments-list').replaceChildren();
   el('share-output').hidden = true;
   el('share-package-text').value = '';
@@ -611,8 +612,6 @@ function lock(reason = '') {
   el('verify-backup-result').textContent = '';
   el('verify-backup-result').classList.remove('verify-ok');
   el('backup-reminder').hidden = true;
-  el('favorites-quick').hidden = true;
-  el('favorites-records').replaceChildren();
   el('trash-empty-btn').hidden = true;
   filter = '';
   clearTimeout(idleTimer);
@@ -1329,19 +1328,11 @@ function renderRows() {
     return (info.type ?? 'password') === collection;
   });
   const categories = [...new Set(view.flatMap(row => row.info?.categories ?? []))].sort((a, b) => a.localeCompare(b, language()));
-  const hasFavorites = !folder && collection !== 'trash' && collection !== 'shared' && view.some(row => row.info?.favorite);
-  if (filter && filter !== '__favorites__' && !categories.includes(filter)) filter = '';
-  if (filter === '__favorites__' && !hasFavorites) filter = '';
+  if (filter && !categories.includes(filter)) filter = '';
   el('category-all').setAttribute('aria-pressed', String(!filter));
-  el('home-options').hidden = tab !== 'home' || (categories.length === 0 && !hasFavorites);
-  el('category-navigation').hidden = categories.length === 0 && !hasFavorites;
+  el('home-options').hidden = tab !== 'home' || categories.length === 0;
+  el('category-navigation').hidden = categories.length === 0;
   const categoryButtons = [];
-  if (hasFavorites) {
-    const favBtn = button('', () => setFilter('__favorites__'));
-    favBtn.setAttribute('aria-pressed', String(filter === '__favorites__'));
-    favBtn.append(node('span', '★ ' + t('item.favoritesFilter')));
-    categoryButtons.push(favBtn);
-  }
   for (const tag of categories) {
     const item = button('', () => setFilter(tag));
     item.setAttribute('aria-pressed', String(filter === tag));
@@ -1361,8 +1352,7 @@ function renderRows() {
   const shown = [...view].sort((a, b) => collator.compare(groupLetter(a), groupLetter(b)) ||
     collator.compare(a.info?.title || '', b.info?.title || '')).filter(({ info }) => {
     if (tab === 'browse' && collection === 'shared' && sharedFilter !== 'all' && info?.direction !== sharedFilter) return false;
-    if (filter === '__favorites__' && !info?.favorite) return false;
-    if (filter && filter !== '__favorites__' && !info?.categories.includes(filter)) return false;
+    if (filter && !info?.categories.includes(filter)) return false;
     const identifiers = preference('hideIdentifiers', 'false') === 'true'
       ? []
       : [info?.username, info?.email, info?.url, ...(info?.websites ?? []), info?.senderEmail, info?.recipientEmail];
@@ -1387,7 +1377,8 @@ function renderRows() {
         const line = node('div', '', 'document-reminder-row');
         const badgeText = reminder.status === 'expired'
           ? t('document.expiredBadge')
-          : t('document.dueSoonBadge', { count: number(reminder.daysRemaining) });
+          : reminder.status === 'reminder_due' ? t('document.reminderDue')
+            : t('document.dueSoonBadge', { count: number(reminder.daysRemaining) });
         line.append(
           node('span', `${docInfo.title} · ${badgeText}`),
           rowMatch ? button(t('action.show'), () => void showItem(rowMatch, false), 'plain') : null,
@@ -1413,13 +1404,6 @@ function renderRows() {
       folderCounts.set(info.folderId, (folderCounts.get(info.folderId) ?? 0) + 1);
     }
   }
-  const favoritesQuick = tab === 'home' && !terms.length && !filter
-    ? view.filter(row => row.info?.favorite).sort((a, b) => collator.compare(a.info?.title || '', b.info?.title || ''))
-    : [];
-  el('favorites-quick').hidden = favoritesQuick.length === 0;
-  el('favorites-records').replaceChildren(
-    ...favoritesQuick.map(row => renderRecord(row, folderCounts.get(row.id) ?? 0)),
-  );
   const isSharedEmpty = tab === 'browse' && collection === 'shared' && view.length === 0;
   const isDocsEmpty = tab === 'browse' && collection === 'document' && !folder && view.length === 0;
   const isContactEmpty = tab === 'browse' && collection === 'contact' && view.length === 0;
@@ -1616,7 +1600,6 @@ function renderRecord(row, folderCount) {
   const name = node('span', title, 'record-name');
   name.dir = 'auto';
   body.append(name);
-  if (info?.favorite) name.append(node('span', ' ★', 'favorite-star'));
   const identifier = preference('hideIdentifiers', 'false') !== 'true' && (info?.email || info?.username);
   if (info?.type === 'folder') {
     const plural = new Intl.PluralRules(language()).select(folderCount);
@@ -1646,6 +1629,8 @@ function renderRecord(row, folderCount) {
     const metaLine = node('small', subParts.join(' · '));
     if (reminder.status === 'expired') {
       metaLine.append(' ', node('span', t('document.expiredBadge'), 'doc-expiry-badge is-expired'));
+    } else if (reminder.status === 'reminder_due') {
+      metaLine.append(' ', node('span', t('document.reminderDue'), 'doc-expiry-badge is-due'));
     } else if (reminder.status === 'due_soon') {
       metaLine.append(' ', node('span', t('document.dueSoonBadge', { count: number(reminder.daysRemaining) }), 'doc-expiry-badge is-due'));
     }
@@ -1702,11 +1687,6 @@ async function openRecordView(row, focus = true) {
     const item = await worker.call('detail', row.id, row.envelope);
     if (session !== worker || recordViewRequest !== ticket || !item) return;
     recordViewRow = row;
-    const isFav = Boolean(item.favorite);
-    const favBtn = el('note-favorite');
-    favBtn.textContent = isFav ? '★' : '☆';
-    favBtn.setAttribute('aria-pressed', String(isFav));
-    favBtn.setAttribute('aria-label', t(isFav ? 'item.favoriteRemove' : 'item.favoriteAdd'));
     const passkeyView = collection === 'passkey' && Boolean(item.siteKey?.rp);
     el('note-view').classList.toggle('passkey-view', passkeyView);
     el('note-view-title').textContent = passkeyView ? item.siteKey.rp : item.title;
@@ -1734,11 +1714,6 @@ bindCopy(el('note-view-card'), () => {
 el('note-back').onclick = closeRecordView;
 el('note-attach').onclick = () => { if (recordViewRow) void openAttachmentsDialog(recordViewRow); };
 el('note-share').onclick = () => { if (recordViewRow) void openShareDialog(recordViewRow); };
-el('note-favorite').onclick = () => {
-  if (!recordViewRow) return;
-  const target = recordViewRow;
-  void action(null, () => changeItem(target, { favorite: !target.info?.favorite }), el('note-favorite'));
-};
 el('note-edit').onclick = () => { if (recordViewRow) void openEditor(recordViewRow); };
 el('note-more').onclick = () => { if (recordViewRow) void showItem(recordViewRow, true); };
 
@@ -2204,12 +2179,9 @@ async function showItem(row, menu) {
             if (!item.folderId) return message('item.alreadyUnfiled');
             void action(null, () => changeItem(row, { folderId: '' }));
           }, '', 'browse-folder');
-          const favoriteInMenu = !['card', 'note'].includes(item.type);
           group(
             move,
             (item.type === 'card' || (item.type !== 'note' && item.folderId)) && removeFromFolder,
-            favoriteInMenu && go(item.favorite ? 'item.favoriteRemove' : 'item.favoriteAdd',
-              () => void action(null, () => changeItem(row, { favorite: !item.favorite })), '', 'key'),
           );
         }
 
@@ -2806,47 +2778,7 @@ function addWebsiteInput(value = '', focus = false) {
 }
 addWebsite.onclick = () => addWebsiteInput('', true);
 
-function renderEditorCustomFields(fields = []) {
-  const container = el('editor-custom-fields');
-  container.replaceChildren();
-  for (const field of fields.slice(0, MAX_CUSTOM_FIELDS)) {
-    addEditorCustomFieldRow(field.label ?? '', field.value ?? '', Boolean(field.secret));
-  }
-}
-
-function addEditorCustomFieldRow(label = '', value = '', secret = false) {
-  const container = el('editor-custom-fields');
-  if (container.childElementCount >= MAX_CUSTOM_FIELDS) return;
-  const row = node('div', '', 'editor-custom-row');
-  const labelInput = document.createElement('input');
-  labelInput.type = 'text';
-  labelInput.name = 'customLabel';
-  labelInput.maxLength = 80;
-  labelInput.placeholder = t('editor.customLabel');
-  labelInput.value = label;
-  labelInput.dir = 'auto';
-  const valueInput = document.createElement('input');
-  valueInput.type = secret ? 'password' : 'text';
-  valueInput.name = 'customValue';
-  valueInput.maxLength = 512;
-  valueInput.placeholder = t('editor.customValue');
-  valueInput.value = value;
-  valueInput.dir = 'auto';
-  valueInput.autocomplete = 'off';
-  const controls = node('div', '', 'editor-custom-controls');
-  const secretLabel = node('label', '', 'check-setting');
-  const secretCheck = document.createElement('input');
-  secretCheck.type = 'checkbox';
-  secretCheck.name = 'customSecret';
-  secretCheck.checked = secret;
-  secretCheck.onchange = () => { valueInput.type = secretCheck.checked ? 'password' : 'text'; };
-  secretLabel.append(secretCheck, node('span', t('editor.customSecret')));
-  const removeBtn = button('×', () => { row.remove(); }, 'plain');
-  removeBtn.setAttribute('aria-label', t('editor.customRemove'));
-  controls.append(secretLabel, removeBtn);
-  row.append(labelInput, valueInput, controls);
-  container.append(row);
-}
+const editorExtras = createEditorExtras({ el, node, button, t, language });
 
 function renderEditorAttachmentsList(attachments = []) {
   const list = el('editor-attachments-list');
@@ -2892,7 +2824,6 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     editor.elements.folderId.replaceChildren(new Option(t('item.noFolder'), ''),
       ...folders.map(item => new Option(item.info.title, item.id)));
     editor.elements.folderId.value = account?.folderId ?? folder;
-    editor.elements.favorite.checked = Boolean(account?.favorite);
     editor.elements.documentKind.value = account?.documentKind ?? documentKind;
     if (editor.elements.reminderDaysBefore) {
       editor.elements.reminderDaysBefore.value = String(normalizeReminderDays(account?.reminderDaysBefore));
@@ -2910,7 +2841,7 @@ async function openEditor(row, requestedType, documentKind = 'other') {
         ...contactCountryOptions(language(), country).map(([value, label]) => new Option(label, value)));
       editor.elements.country.value = country;
     }
-    renderEditorCustomFields(account?.customFields ?? []);
+    editorExtras.load(account);
     renderEditorAttachmentsList(account?.attachments ?? []);
     el('editor-totp-section').hidden = !authenticatorEnabled() || !editor.elements.totp.value;
     renderEditorFields();
@@ -2950,18 +2881,14 @@ editor.onsubmit = event => {
     const type = editor.elements.type.value;
     const fields = editorFields[type] ?? [];
     const account = Object.fromEntries(['title', 'notes', ...fields].map(key => [key, data.get(key) ?? '']));
-    Object.assign(account, { type, favorite: type === 'folder' ? false : Boolean(editor.elements.favorite.checked),
+    Object.assign(account, { type, favorite: Boolean(previous?.favorite),
       folderId: type === 'folder' ? '' : editor.elements.folderId.value, modifiedAt: Date.now() });
     if (type === 'document') {
       account.reminderDaysBefore = normalizeReminderDays(editor.elements.reminderDaysBefore?.value);
+      account.reminderDate = editorExtras.reminderDate;
     }
     if (type !== 'folder') {
-      const customRows = [...el('editor-custom-fields').querySelectorAll('.editor-custom-row')];
-      account.customFields = customRows.map(r => ({
-        label: r.querySelector('[name=customLabel]')?.value.trim() ?? '',
-        value: r.querySelector('[name=customValue]')?.value ?? '',
-        secret: Boolean(r.querySelector('[name=customSecret]')?.checked),
-      })).filter(f => f.label || f.value).slice(0, MAX_CUSTOM_FIELDS);
+      account.customFields = editorExtras.readFields();
       account.attachments = previous?.attachments ?? [];
       account.sharedWith = previous?.sharedWith ?? [];
     }
@@ -3541,7 +3468,6 @@ async function review(row) {
         [t('document.choose'), item.type === 'document' ? t('document.' + item.documentKind) : ''],
         [t('document.issuer'), item.issuingAuthority], [t('card.expiry'), item.documentExpiry],
         [t('field.notes'), item.notes], [t('item.folder'), rows.find(row => row.id === item.folderId)?.info?.title],
-        [t('item.favorite'), t(item.favorite ? 'workspace.yes' : 'workspace.no')],
         [t('browse.trash'), t(item.trashed ? 'workspace.yes' : 'workspace.no')]];
       for (const [key, val] of fieldsToCompare) {
         if (!val) continue;
@@ -4177,7 +4103,6 @@ function renderEditorFields() {
   el('editor-note-caption').textContent = t(noteKey);
   resizeEditorNote();
   el('editor-extra').hidden = kind === 'folder';
-  el('editor-favorite-field').hidden = ['folder', 'note', 'contact'].includes(kind);
   el('item-folder-field').hidden = kind === 'folder';
   el('editor-add-totp').hidden = !authenticatorEnabled() || !el('editor-totp-section').hidden;
   editor.elements.totp.disabled = kind !== 'password' || !authenticatorEnabled();
@@ -4630,7 +4555,7 @@ el('editor').addEventListener('close', () => {
   el('editor-note-measure').textContent = '';
   editor.elements.country.replaceChildren();
   websiteInputs.replaceChildren();
-  el('editor-custom-fields').replaceChildren();
+  editorExtras.clear();
   el('editor-attachments-list').replaceChildren();
   pendingEditorFiles = [];
   draft = undefined;
@@ -5374,7 +5299,7 @@ for (const btn of el('shared-filters').querySelectorAll('[data-shared-filter]'))
 }
 
 // --- Editor Extra Capabilities ---
-el('editor-add-field').onclick = () => addEditorCustomFieldRow('', '', false);
+
 
 el('editor-attach-file').onclick = () => {
   if (!session) return;

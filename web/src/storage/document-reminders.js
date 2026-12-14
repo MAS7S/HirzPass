@@ -47,15 +47,24 @@ export function parseDocumentExpiryDate(raw) {
   return null;
 }
 
+export function normalizeReminderDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    parseDocumentExpiryDate(value) !== null ? value : '';
+}
+
 export function getDocumentReminderState(doc, now = Date.now()) {
   const reminderDaysBefore = normalizeReminderDays(doc?.reminderDaysBefore);
   const expiryTimestamp = parseDocumentExpiryDate(doc?.documentExpiry);
-  if (expiryTimestamp === null) {
-    return { expiryTimestamp: null, daysRemaining: null, status: 'none', reminderDaysBefore };
-  }
+  const reminderTimestamp = parseDocumentExpiryDate(normalizeReminderDate(doc?.reminderDate));
   const nowDate = new Date(now);
-  const todayUtc = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate());
-  const daysRemaining = Math.ceil((expiryTimestamp - todayUtc) / DAY_MS);
+  const todayUtc = Date.UTC(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  const daysRemaining = expiryTimestamp === null ? null : Math.ceil((expiryTimestamp - todayUtc) / DAY_MS);
+  if (reminderTimestamp !== null && reminderTimestamp <= todayUtc && (daysRemaining === null || daysRemaining >= 0)) {
+    return { expiryTimestamp, daysRemaining, status: 'reminder_due', reminderDaysBefore, reminderTimestamp };
+  }
+  if (expiryTimestamp === null) {
+    return { expiryTimestamp, daysRemaining, status: 'none', reminderDaysBefore };
+  }
   if (daysRemaining < 0) {
     return { expiryTimestamp, daysRemaining, status: 'expired', reminderDaysBefore };
   }
@@ -70,6 +79,7 @@ export function findDueDocumentReminders(items, now = Date.now()) {
   return items
     .filter(item => item && item.type === 'document' && !item.trashed)
     .map(item => ({ item, reminder: getDocumentReminderState(item, now) }))
-    .filter(({ reminder }) => reminder.status === 'expired' || reminder.status === 'due_soon')
-    .sort((a, b) => a.reminder.expiryTimestamp - b.reminder.expiryTimestamp);
+    .filter(({ reminder }) => ['expired', 'due_soon', 'reminder_due'].includes(reminder.status))
+    .sort((a, b) => (a.reminder.reminderTimestamp ?? a.reminder.expiryTimestamp) -
+      (b.reminder.reminderTimestamp ?? b.reminder.expiryTimestamp));
 }

@@ -823,7 +823,6 @@ button.collection-card:hover,
 .record-name, .record-body small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .record-name { font-weight: 650; }
 .record-body small, .item-view-header small { color: var(--muted); }
-.favorite-star { color: #ae8126; font-size: .8em; }
 .item-icon { display: inline-grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; overflow: hidden; border-radius: 11px; color: #264ea4; background: #c9d9ff; }
 .item-icon img { width: 25px; height: 25px; object-fit: contain; }
 .item-icon-letter { font-weight: 700; }
@@ -1131,14 +1130,8 @@ dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); backgroun
 dialog #notice { inset-block-end: 12px; }
 
 .note-view-nav-end { display: flex; align-items: center; gap: 6px; }
-.favorite-toggle { min-width: 40px; min-height: 40px; padding: 4px 10px; font-size: 1.25rem; line-height: 1; border-radius: 10px; color: var(--muted); }
-.favorite-toggle[aria-pressed="true"] { color: #ae8126; }
 
 .list-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.favorites-quick { display: grid; gap: 8px; margin-block-end: 14px; }
-.favorites-quick-heading { font-size: .95rem; color: var(--muted); padding-inline: 4px; }
-.favorites-records { border: 1px solid var(--line); background: var(--surface); padding: 6px 10px; border-radius: 20px; }
-.favorites-records .record:first-child { border-block-start: 0; }
 
 .backup-reminder {
   display: flex;
@@ -1496,20 +1489,6 @@ dialog #notice { inset-block-end: 12px; }
 .editor-attachments-list:empty {
   display: none;
 }
-.editor-custom-row {
-  display: grid;
-  gap: 6px;
-  padding: 10px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface-elevated, var(--tint));
-}
-.editor-custom-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
 .attach-upload-label {
   display: grid;
   gap: 6px;
@@ -1737,7 +1716,7 @@ dialog #notice { inset-block-end: 12px; }
 #item-view.action-sheet .sheet-group > * + * { border-color: #38383c; }
 #item-view.action-sheet select { background: #232326; color: #fff; border-color: #38383c; }
 
-#editor:is([data-kind="note"], [data-kind="contact"]) {
+#editor:is([data-kind="note"], [data-kind="contact"], [data-kind="document"]) {
   --canvas: #000;
   --surface: #1b1b1e;
   --line: #3b3b41;
@@ -1745,7 +1724,7 @@ dialog #notice { inset-block-end: 12px; }
   --muted: #b2b2b8;
   color-scheme: dark;
 }
-#editor:is([data-kind="note"], [data-kind="contact"]) :is(input:not([type="checkbox"]), select, textarea) {
+#editor:is([data-kind="note"], [data-kind="contact"], [data-kind="document"]) :is(input:not([type="checkbox"]), select, textarea) {
   background-color: #242428;
   color: var(--ink);
   border-color: var(--line);
@@ -1892,3 +1871,94 @@ dialog #notice { inset-block-end: 12px; }
   .browse-overview #browse-panel .collection-card { padding: 8px 12px; gap: 4px; }
 }
 #profile-panel #active-account { color: #f4f4f6; max-width: 100%; overflow-wrap: anywhere; }
+
+/* Shared custom fields and document reminder picker. */
+#editor :is(#editor-add-field, #editor-attach-file, #editor-set-reminder) {
+  min-height: 56px; border: 1px dashed #646464; border-radius: 14px;
+}
+#editor-set-reminder .icon, #editor-attach-file { color: #44e3ce; }
+#editor-scan-note { justify-content: center; min-height: 42px; }
+.icon-note-camera { --icon: url('./icon-note-camera.svg'); }
+.icon-reminder-date { --icon: url('./icon-reminder-date.svg'); }
+.editor-custom-row {
+  display: flex;
+  align-items: center;
+  min-height: 58px;
+  padding-inline: 12px 4px;
+  border: 2px solid #858585;
+  border-radius: 14px;
+  background: #303030;
+  color: #f7f7f7;
+  color-scheme: dark;
+}
+.editor-custom-row:focus-within { border-color: #44e3ce; }
+#editor .custom-field-value { position: relative; display: block; min-width: 0; flex: 1; }
+#editor .editor-custom-row .custom-field-value input {
+  width: 100%; min-height: 56px; padding: 20px 4px 4px;
+  border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; color: inherit;
+}
+.custom-field-caption {
+  position: absolute; inset-inline: 4px; inset-block-start: 50%; transform: translateY(-50%);
+  color: #c7c7c7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  pointer-events: none; transition: font-size .12s, inset-block-start .12s, transform .12s;
+}
+.custom-field-value input:focus + .custom-field-caption,
+.custom-field-value input:not(:placeholder-shown) + .custom-field-caption {
+  inset-block-start: 7px; transform: none; font-size: .72rem;
+}
+.field-icon-button { position: relative; display: grid; place-items: center; width: 44px; height: 44px; flex: none; color: #fff; }
+.field-icon-button .icon { width: 20px; height: 20px; }
+.custom-field-more .icon { rotate: 90deg; }
+.custom-field-more::before { content: ''; position: absolute; inset-inline-start: 0; height: 24px; border-inline-start: 1px solid #616161; }
+.field-eye-icon { --icon: url('./icon-field-eye.svg'); }
+.custom-field-eye[aria-pressed=true]::after { content: ''; position: absolute; width: 24px; height: 2px; rotate: -45deg; background: currentColor; }
+
+.field-sheet, .field-name-dialog, .reminder-calendar { color: #f7f8fa; color-scheme: dark; border: 1px solid #373737; }
+.field-sheet::backdrop, .field-name-dialog::backdrop, .reminder-calendar::backdrop { background: #0009; backdrop-filter: none; }
+dialog.field-sheet {
+  width: min(100%, 560px); max-width: 100%; margin: auto auto 0;
+  border-radius: 22px 22px 0 0; padding: 0 16px max(24px, env(safe-area-inset-bottom)); background: #1b1b1b;
+}
+.field-sheet .dialog-title { justify-content: space-between; margin: 0 -16px 16px; padding: 24px 28px 24px 16px; border-bottom: 1px solid #373737; }
+.field-sheet h2 { overflow-wrap: anywhere; }
+.field-sheet .close { display: grid; flex: none; place-items: center; width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; font-size: 1.25rem; border-radius: 50%; background: #eef1f6; color: #171920; }
+.field-sheet-options { display: grid; border-radius: 14px; background: #2b2b2b; overflow: hidden; }
+.field-sheet-options button { display: flex; gap: 12px; align-items: center; padding: 13px 16px; min-height: 48px; text-align: start; color: inherit; }
+.field-sheet-options button + button { border-block-start: 1px solid #3d3d3d; }
+.field-sheet-options button:is(:hover, :focus-visible) { background: #393939; }
+.field-name-dialog { width: min(calc(100% - 32px), 420px); padding: 24px; border-radius: 18px; background: #2c2c2c; }
+#custom-field-form { padding: 0; gap: 18px; }
+.field-name-input { position: relative; }
+.field-name-input span { position: absolute; inset-block-start: 7px; inset-inline-start: 12px; color: #ddd; font-size: .78rem; pointer-events: none; }
+#custom-field-form input[name=label] { background: #404040; color: #fff; border: 2px solid #f3f4f7; min-height: 58px; padding: 19px 10px 6px; }
+#custom-field-form input[name=label]:focus { outline: none; }
+.field-name-dialog .dialog-actions, .reminder-calendar .dialog-actions { justify-content: flex-end; }
+.field-name-dialog .plain { color: #f7f8fa; background: #414141; }
+.field-name-dialog .primary { color: #fff; background: #414141; border: 1px solid #666; }
+.field-name-dialog button:disabled { opacity: .45; }
+.reminder-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reminder-controls .editor-option { flex-basis: 100%; }
+.reminder-controls output { color: var(--ink); }
+.reminder-calendar { width: min(75vw, 354px); padding: 0; border-radius: 5px; background: #141414; }
+.calendar-heading { padding: 16px 24px; background: #525252; }
+.calendar-heading span { font-size: .88rem; color: #e1e1e1; }
+.calendar-heading h2 { margin: 2px 0 0; font-size: 1.08rem; }
+.calendar-body { padding: 14px 18px 12px; }
+.calendar-navigation { display: grid; grid-template-columns: 38px 1fr 38px; align-items: center; text-align: center; }
+.calendar-navigation button { color: #f7f8fa; font-size: 1.35rem; min-height: 42px; }
+:root[dir=rtl] .calendar-navigation button { transform: scaleX(-1); }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.calendar-weekdays { margin-block: 12px 8px; font-size: .78rem; color: #a8a8a8; }
+#calendar-days { grid-auto-rows: 40px; min-height: 240px; align-content: start; }
+.calendar-day { place-self: center; width: min(100%, 40px); aspect-ratio: 1; border-radius: 50%; color: #f7f8fa; padding: 0; }
+.calendar-day[aria-current=date] { color: #44e3ce; }
+.calendar-day[aria-pressed=true] { background: #44e3ce; color: #102422; }
+.calendar-day:disabled, .calendar-navigation button:disabled { color: #858585; }
+.calendar-day:enabled:hover { box-shadow: inset 0 0 0 1px #44e3ce; }
+.reminder-calendar .dialog-actions { margin-block-start: 14px; }
+.reminder-calendar .link { color: #44e3ce; text-transform: uppercase; }
+
+@media (max-width: 360px) {
+  .reminder-calendar { width: min(88vw, 320px); }
+  .calendar-body { padding-inline: 10px; }
+}
