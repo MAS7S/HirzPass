@@ -82,8 +82,17 @@ button:disabled { cursor: wait; opacity: .65; }
   outline-offset: 3px;
 }
 
-.pointer-focus :is(button, a, summary, select, input[type="checkbox"], input[type="radio"]):focus-visible {
+:is(button, a, summary, select, input[type="checkbox"], input[type="radio"]) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(button, a, summary, select, input[type="checkbox"], input[type="radio"]):focus {
   outline: none;
+}
+
+.keyboard-navigation :is(button, a, summary, select, input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 h1 {
@@ -1560,6 +1569,7 @@ dialog #notice { inset-block-end: 12px; }
   margin-inline: auto;
 }
 .workspace-nav button {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1572,6 +1582,19 @@ dialog #notice { inset-block-end: 12px; }
 }
 .workspace-nav button:hover,
 .workspace-nav button[aria-current="page"] { color: #fff; }
+.keyboard-navigation .workspace-nav button:focus-visible { outline: none; }
+.keyboard-navigation .workspace-nav button:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 1px;
+  width: 22px;
+  height: 2px;
+  margin-inline: auto;
+  border-radius: 2px;
+  background: currentColor;
+}
+
 
 .shell[data-view="unlocked"].home-layout .app-bar {
   min-height: 51px;

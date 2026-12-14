@@ -1063,11 +1063,31 @@ def workspace_test(browser, url):
 
     browse.click()
     expect(browse).to_be_focused()
-    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    page.keyboard.press("Escape")
+    page.evaluate("window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus'))")
     expect(browse).not_to_be_focused()
     expect(browse).to_have_attribute("aria-current", "page")
+
+    # WebViews may restore focus after the foreground event and mark it focus-visible.
+    cdp = context.new_cdp_session(page)
+    cdp.send("DOM.enable")
+    cdp.send("CSS.enable")
+    root_id = cdp.send("DOM.getDocument")["root"]["nodeId"]
+    targets = cdp.send("DOM.querySelectorAll", {
+        "nodeId": root_id, "selector": '[data-tab="browse"], #browse-panel .collection-card:first-child',
+    })["nodeIds"]
+    assert len(targets) == 2
+    for node_id, target in zip(targets, [browse, page.locator("#browse-panel .collection-card").first]):
+        target.focus()
+        cdp.send("CSS.forcePseudoState", {"nodeId": node_id, "forcedPseudoClasses": ["focus", "focus-visible"]})
+        expect(target).to_have_css("outline-style", "none")
+        cdp.send("CSS.forcePseudoState", {"nodeId": node_id, "forcedPseudoClasses": []})
+    cdp.detach()
+    home.focus()
     page.keyboard.press("Tab")
-    assert page.evaluate("document.activeElement.matches(':focus-visible')")
+    expect(browse).to_be_focused()
+    expect(browse).to_have_css("outline-style", "none")
+    assert browse.evaluate("el => getComputedStyle(el, '::after').height") == "2px"
     expect(page.locator("#shared-empty-import")).to_be_hidden()
     expect(page.locator(".app-bar")).to_be_hidden()
     expect(page.locator("#vault-header-bar")).to_be_hidden()
@@ -2064,9 +2084,9 @@ def android_autofill_test(browser, url):
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(browse_tab).to_have_attribute("aria-current", "page")
     expect(browse_tab).to_have_css("outline-style", "none")
-    expect(page.locator("html")).to_have_class(re.compile(r"\bpointer-focus\b"))
+    expect(page.locator("html")).not_to_have_class(re.compile(r"\bkeyboard-navigation\b"))
     page.keyboard.press("Tab")
-    expect(page.locator("html")).not_to_have_class(re.compile(r"\bpointer-focus\b"))
+    expect(page.locator("html")).to_have_class(re.compile(r"\bkeyboard-navigation\b"))
     page.locator('[data-tab="home"]').click()
 
     provider = "https://icons.duckduckgo.com/ip3/"

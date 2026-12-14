@@ -731,15 +731,28 @@ window.addEventListener('focus', () => {
 
 for (const event of ['pointerdown', 'keydown', 'input', 'touchstart']) document.addEventListener(event, activity, { passive: true });
 const root = document.documentElement;
-document.addEventListener('pointerdown', () => root.classList.add('pointer-focus'), { capture: true, passive: true });
-document.addEventListener('keydown', () => root.classList.remove('pointer-focus'), { capture: true });
+const keyboardNavigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+function usePointerFocus() {
+  root.classList.remove('keyboard-navigation');
+}
+document.addEventListener('pointerdown', usePointerFocus, { capture: true, passive: true });
+document.addEventListener('touchstart', usePointerFocus, { capture: true, passive: true });
+document.addEventListener('click', event => {
+  if (event.detail > 0) usePointerFocus();
+}, { capture: true });
+document.addEventListener('keydown', event => {
+  if (!event.altKey && !event.ctrlKey && !event.metaKey && keyboardNavigationKeys.has(event.key)) {
+    root.classList.add('keyboard-navigation');
+  }
+}, { capture: true });
 
-function resetPointerButtonFocus() {
-  if (root.classList.contains('pointer-focus') && document.activeElement instanceof HTMLButtonElement) {
+function clearNonKeyboardButtonFocus() {
+  if (!root.classList.contains('keyboard-navigation') && document.activeElement instanceof HTMLButtonElement) {
     document.activeElement.blur();
   }
 }
-window.addEventListener('focus', resetPointerButtonFocus);
+window.addEventListener('blur', clearNonKeyboardButtonFocus);
+window.addEventListener('focus', clearNonKeyboardButtonFocus);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hideRecordCode?.(true);
@@ -750,7 +763,7 @@ document.addEventListener('visibilitychange', () => {
   } else {
     checkIdle();
     if (!document.hidden) {
-      resetPointerButtonFocus();
+      clearNonKeyboardButtonFocus();
       if (filePickerPending) clearFilePickerPendingSoon(1000);
       if (navigator.onLine && authUser) {
         const account = authUser;
