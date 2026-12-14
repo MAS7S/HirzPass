@@ -7,5 +7,6 @@
 - Card editor shows automatic expiry formatting, individual reveal controls and inline card validation. The standalone Verify card number button is removed as requested.
 - Android-only NFC uses a foreground reader scoped to the card editor. It fills number and expiry only, links disabled NFC to device settings, and retains manual entry.
 - Local verification passed: 42 web/WASM checks, Chromium editor and simulated NFC flows, 52 Android unit tests and Android debug APK assembly. No physical NFC card or handset was available.
+- Custom fields now return focus to Add Field after saving the name. The new input stays idle until tapped.
 - Changed web, Android manifest/device bridge/reader, and regression tests. No crates, Firestore rules or release workflow changes.
 - Next: Tier 4 review before merge, then verify the signed unified release. Use a supported physical card and handset to confirm NFC interoperability.

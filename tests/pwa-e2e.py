@@ -1186,10 +1186,16 @@ def workspace_test(browser, url):
         expect(page.locator("#custom-field-save")).to_be_disabled()
         field_name.fill(name)
         page.locator("#custom-field-save").click()
-        return page.locator(".editor-custom-row").last
+        row = page.locator(".editor-custom-row").last
+        expect(row).to_be_visible()
+        assert not row.evaluate("(field) => field.matches(':focus-within')")
+        expect(page.locator("#custom-field-name")).to_be_hidden()
+        return row
 
-    add_field("text", "Reference")
-    page.locator("#editor [name=customValue]").fill("private-reference-fixture")
+    text_field = add_field("text", "Reference").locator("input")
+    text_field.click()
+    expect(text_field).to_be_focused()
+    text_field.fill("private-reference-fixture")
     hidden = add_field("hidden", "Private key")
     hidden_value = hidden.locator("input")
     hidden_value.fill("secret-fixture")

@@ -67,7 +67,6 @@ export function createEditorExtras({ el, node, button, t, language }) {
     input.value = value;
     fields.append(row);
     add.disabled = fields.childElementCount >= MAX_CUSTOM_FIELDS;
-    return input;
   }
 
   function openName(type, row) {
@@ -96,13 +95,15 @@ export function createEditorExtras({ el, node, button, t, language }) {
     if (!label) return;
     const row = activeField;
     const type = row && nextType !== 'date' ? (form.elements.secret.checked ? 'hidden' : 'text') : nextType;
+    name.blur();
     naming.close();
     if (row) {
       row.querySelector('.custom-field-caption').textContent = label;
       setFieldType(row, type);
       row.querySelector('.custom-field-more').focus();
     } else {
-      addRow({ label, value: '', type })?.focus();
+      add.focus({ preventScroll: true });
+      addRow({ label, value: '', type });
     }
   };
   el('custom-field-rename').onclick = () => {
