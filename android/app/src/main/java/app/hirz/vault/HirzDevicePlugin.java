@@ -34,6 +34,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONArray;
 
 @CapacitorPlugin(name = "HirzDevice")
 public final class HirzDevicePlugin extends Plugin {
@@ -209,7 +210,7 @@ public final class HirzDevicePlugin extends Plugin {
             String token = call.getString("token");
             if (token != null && !token.isEmpty()) store.acknowledge(token);
             String profile = call.getString("profile", "");
-            JSArray changes = (profile == null || profile.isEmpty()) ? new JSArray() : store.pending(profile);
+            JSONArray changes = (profile == null || profile.isEmpty()) ? new JSONArray() : store.pending(profile);
             call.resolve(new JSObject().put("changes", changes));
         } catch (android.security.keystore.UserNotAuthenticatedException authError) {
             call.reject("Pending changes unavailable", "AUTH_REQUIRED");
