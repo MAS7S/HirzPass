@@ -89,6 +89,8 @@ class HirzAutofillService : AutofillService() {
             for (i in 0 until node.childCount) read(node.getChildAt(i))
         }
         try {
+            val autofill = getSystemService(android.view.autofill.AutofillManager::class.java)
+            require(autofill == null || autofill.hasEnabledAutofillServices())
             val target = state.getString("pkg")
             for (context in request.fillContexts) {
                 val structure = context.structure
@@ -98,9 +100,11 @@ class HirzAutofillService : AutofillService() {
             require(password.isNotBlank())
             val browser = target in autofillBrowsers
             val vault = NativeVault(this)
+            val expectedProfile = requireNotNull(state.getString("profile"))
+            require(vault.profile == expectedProfile)
             val recordId = matchingSavedAccount(vault.index(), username, state.getString("host"),
                 target, state.getString("signature"), browser)
-            NativeVault(this).stage(state.getString("profile")!!, org.json.JSONObject()
+            vault.stage(expectedProfile, org.json.JSONObject()
                 .put("username", username).put("password", password).put("pkg", target)
                 .put("host", state.getString("host")).put("signature", state.getString("signature"))
                 .put("browser", browser).apply { if (recordId != null) put("recordId", recordId) })
@@ -131,10 +135,14 @@ class HirzAutofillService : AutofillService() {
 
     private fun buildResponse(structure: AssistStructure, audit: org.json.JSONObject, cancellation: CancellationSignal,
         manual: Boolean, inlineRequest: InlineSuggestionsRequest?, priorState: android.os.Bundle?, searchOnly: Boolean = false): FillResponse? {
+        val autofill = getSystemService(android.view.autofill.AutofillManager::class.java)
+        if (autofill != null && !autofill.hasEnabledAutofillServices()) return null
         val pkg = structure.activityComponent?.packageName ?: return null
         val signature = runCatching { signer(pkg) }.getOrNull()
         val browser = (pkg in autofillBrowsers)
         if (pkg == packageName && structure.activityComponent?.className != AutofillTestActivity::class.java.name) return null
+        val vault = NativeVault(this)
+        val profileId = vault.profile ?: return null
         val fields = mutableListOf<AutofillField>()
         var compatibilityDomain: String? = null
         fun findAddress(node: AssistStructure.ViewNode, insideWeb: Boolean, depth: Int) {
@@ -147,11 +155,10 @@ class HirzAutofillService : AutofillService() {
             for (i in 0 until node.childCount) findAddress(node.getChildAt(i), web, depth + 1)
         }
         if (browser) for (i in 0 until structure.windowNodeCount) findAddress(structure.getWindowNodeAt(i).rootViewNode, false, 0)
-        val vault = NativeVault(this)
-        val profileId = vault.profile
-        val cached = FillMemory.read(profileId)
+        val authorized = FillMemory.isAuthorized(profileId)
+        val cached = if (authorized) FillMemory.read(profileId) else null
         val unlockedRows = cached?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.optString("id") } }
-        val locked = cached == null
+        val locked = !authorized || cached == null
         var currentWindow = 0
         fun visit(node: AssistStructure.ViewNode, inherited: String?, parentScheme: String?, insideWeb: Boolean, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return

@@ -16,7 +16,8 @@ internal object KeyboardSwitch {
     ).getBoolean(HirzKeyboardSettingsActivity.ENABLE_AUTOMATIC_SWITCHING, true)
     fun granted(context: Context) = context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
     fun activate(context: Context, editorPackage: String) {
-        if (manualOverride.blocks(editorPackage) || !automaticEnabled(context) || !granted(context)) return
+        if (manualOverride.blocks(editorPackage) || !automaticEnabled(context) || !granted(context) ||
+            NativeVault.activeProfile(context) == null) return
         val own = ComponentName(context, HirzKeyboardService::class.java).flattenToShortString()
         val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         val enabled = context.getSystemService(InputMethodManager::class.java).enabledInputMethodList.any { it.id == own }
@@ -72,8 +73,11 @@ internal class ManualKeyboardOverride {
 }
 class LoginFocusService : AccessibilityService() {
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == HirzKeyboardSettingsActivity.ENABLE_AUTOMATIC_SWITCHING && !KeyboardSwitch.automaticEnabled(this)) {
-            KeyboardSwitch.restore(this)
+        if (key == HirzKeyboardSettingsActivity.ENABLE_AUTOMATIC_SWITCHING) {
+            ComponentExposure.syncLoginFocusService(this)
+            if (!KeyboardSwitch.automaticEnabled(this)) {
+                KeyboardSwitch.restore(this)
+            }
         }
     }
     private val keyboardPreferences by lazy {
@@ -88,7 +92,11 @@ class LoginFocusService : AccessibilityService() {
         super.onServiceConnected()
         active = this
         keyboardPreferences.registerOnSharedPreferenceChangeListener(settingsListener)
-        if (!KeyboardSwitch.automaticEnabled(this)) KeyboardSwitch.restore(this)
+        if (!KeyboardSwitch.automaticEnabled(this)) {
+            KeyboardSwitch.restore(this)
+            ComponentExposure.syncLoginFocusService(this)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) disableSelf()
+        }
     }
 
     private fun password(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
@@ -503,6 +511,13 @@ class LoginFocusService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() == packageName) return
+        if (!KeyboardSwitch.automaticEnabled(this) || NativeVault.activeProfile(this) == null) {
+            detectionHandler.removeCallbacks(detectFocused)
+            detectionPending = false
+            cancelRestore()
+            KeyboardSwitch.restore(this)
+            return
+        }
         eventPackage = event.packageName?.toString()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val root = rootInActiveWindow ?: return
@@ -525,13 +540,6 @@ class LoginFocusService : AccessibilityService() {
                 updateManualOverride(pkg, source.takeIf { event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED })
                 inspectSamsung(pkg, source, true)
             } finally { source?.recycle() }
-            return
-        }
-        if (!KeyboardSwitch.automaticEnabled(this)) {
-            detectionHandler.removeCallbacks(detectFocused)
-            detectionPending = false
-            cancelRestore()
-            KeyboardSwitch.restore(this)
             return
         }
         when (event.eventType) {

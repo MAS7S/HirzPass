@@ -47,6 +47,7 @@ public final class HirzDevicePlugin extends Plugin {
     protected void handleOnResume() {
         super.handleOnResume();
         foreground = true;
+        ComponentExposure.INSTANCE.syncAll(getContext());
         // Android resumes the Activity even when WebView does not emit focus/visibility events.
         notifyListeners("serviceSettingsChanged", new JSObject(), true);
     }
@@ -174,7 +175,10 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void invalidateFillSnapshot(PluginCall call) {
         try {
-            NativeVault.Companion.invalidateSnapshot(getContext(), call.getString("profile", ""));
+            String profile = call.getString("profile", "");
+            boolean forget = Boolean.TRUE.equals(call.getBoolean("forget", false));
+            NativeVault.Companion.invalidateSnapshot(getContext(), profile, forget);
+            ComponentExposure.INSTANCE.syncQuickFillTile(getContext());
             call.resolve();
         } catch (Exception error) {
             call.reject("Could not invalidate autofill snapshot");
@@ -202,8 +206,13 @@ public final class HirzDevicePlugin extends Plugin {
     public void autofillPending(PluginCall call) {
         try {
             NativeVault store = new NativeVault(getContext());
-            if (call.hasOption("token")) store.acknowledge(call.getString("token"));
-            call.resolve(new JSObject().put("changes", store.pending(call.getString("profile", ""))));
+            String token = call.getString("token");
+            if (token != null && !token.isEmpty()) store.acknowledge(token);
+            String profile = call.getString("profile", "");
+            JSArray changes = (profile == null || profile.isEmpty()) ? new JSArray() : store.pending(profile);
+            call.resolve(new JSObject().put("changes", changes));
+        } catch (android.security.keystore.UserNotAuthenticatedException authError) {
+            call.reject("Pending changes unavailable", "AUTH_REQUIRED");
         } catch (Exception e) { call.reject("Pending changes unavailable"); }
     }
 
