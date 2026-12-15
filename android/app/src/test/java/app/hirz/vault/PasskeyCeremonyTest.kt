@@ -53,6 +53,9 @@ class PasskeyCeremonyTest {
             for (origin in listOf(apk, browser)) {
                 val local = ceremonyClient(create, "YQ==", origin, if (origin == apk) supplied else null)
                 val bytes = NativePasskeys.decode(local.json)
+                val kind = if (create) "webauthn.create" else "webauthn.get"
+                val expected = """{"type":"$kind","challenge":"YQ","origin":"$origin","crossOrigin":false}"""
+                assertArrayEquals(expected.toByteArray(), bytes)
                 val data = JSONObject(bytes.decodeToString())
                 assertEquals(origin, data.getString("origin"))
                 assertEquals("YQ", data.getString("challenge"))
@@ -166,8 +169,13 @@ class PasskeyCeremonyTest {
     @Test fun exactAppBindingAndRpChecks() {
         assertEquals(rp, passkeyRpId("EXAMPLE.ORG"))
         val noId = JSONObject().put("rp", JSONObject())
-        assertEquals("login.example.org", creationRpId(noId) { browser })
-        assertThrows(CredentialFailure::class.java) { creationRpId(noId) { apk } }
+        for (create in listOf(true, false)) {
+            assertEquals("login.example.org", requestRpId(noId, create) { browser })
+            for (origin in listOf(apk, "http://example.org", null)) {
+                assertThrows(CredentialFailure::class.java) { requestRpId(noId, create) { origin } }
+            }
+        }
+        assertEquals(rp, requestRpId(JSONObject().put("rpId", "EXAMPLE.ORG"), false) { error("explicit RP") })
         for (bad in listOf("org", "co.uk", "github.io", "127.0.0.1", "https://example.org", "example.org:443", "a..org")) {
             assertThrows(CredentialFailure::class.java) { passkeyRpId(bad) }
         }
