@@ -1,6 +1,6 @@
-# GEMINI.md — Operational Guide & Permanent Project Rules (HirzPass)
+# AGENTS.md & GEMINI.md — Permanent Governance, Architecture & Operating Rules (HirzPass)
 
-This file defines the permanent architecture, security boundaries, build pipelines, and collaboration workflow for **MAS7S/HirzPass**. Follow it alongside [`AGENTS.md`](./AGENTS.md) and [`docs/HANDOFF.md`](./docs/HANDOFF.md).
+Unified operational guide for **MAS7S/HirzPass**. Keep `AGENTS.md` and `GEMINI.md` identical and concise, and follow them alongside [`docs/HANDOFF.md`](./docs/HANDOFF.md).
 
 ## 1. Architecture & Core Technologies
 HirzPass is a zero-knowledge, offline-first password and passkey vault built from a shared Rust cryptographic core and unified web frontend across three platforms:
@@ -10,17 +10,44 @@ HirzPass is a zero-knowledge, offline-first password and passkey vault built fro
 - **Windows Desktop (`src-tauri/`, `desktop/`):** Tauri 2 desktop application integrating native storage and Windows Hello / DPAPI protection.
 - **Cloud Sync & Hosting (`firebase.json`, `firestore.rules`):** Firebase Authentication, Cloud Firestore encrypted replica sync (project `hirz-bd58e`), and Firebase Hosting.
 
-## 2. Strict Security & Immutability Rules
-- **Do NOT modify `firestore.rules`, `firebase.json`, or `.github/workflows/firebase.yml`** unless explicitly requested by the repository owner and reviewed under Tier 4 (`Antigravity / Gemini`).
-- **Do NOT modify cryptographic primitives or vault format code in `crates/`** unless explicitly requested and approved with `[APPROVED-SECURITY]` on a separate feature branch with security review.
-- Keep all plaintext secrets strictly inside client memory / Web Worker boundaries; never log or persist unencrypted secrets to storage or cloud sync.
+## 2. Role Parity, Ownership & Hard Security Boundaries
+- **Role Parity & Flexibility:** Either **OpenAI Codex** or **Google Antigravity / Gemini** may act as **Executor** or **Reviewer** depending on user choice and available quota, with unified commitment to code style, quality standards, and clean handoff.
+- **Default Domain Focus:**
+  - **OpenAI Codex Family (Execution & Engineering):** Application code, features, bug fixes, tests, and docs across `crates/`, `web/`, `android/`, `capacitor.config.json`, `src-tauri/`, and `desktop/`.
+  - **Google Antigravity / Gemini (Architecture, Security & Firebase):** Architectural planning, cryptographic and security reviews, PR approvals, and Firebase infrastructure (`firestore.rules`, `firebase.json`, `.github/workflows/firebase.yml`).
+  - **Claude Family (Optional Reserve — Currently Inactive):** Reserved for secondary code audits and long-form documentation only when explicitly enabled by the repository owner.
+- **Hard Lock & Immutability Rules:**
+  - Codex models are strictly forbidden from modifying `firestore.rules`, `firebase.json`, `.github/workflows/firebase.yml`, or cryptographic primitives / vault format code (`crates/`, Argon2id / XChaCha20-Poly1305) unless explicitly requested by the repository owner with `[APPROVED-SECURITY]` on a separate feature branch with security review under Tier 4 (`Antigravity / Gemini`).
+  - Keep all plaintext secrets strictly inside client memory / Web Worker boundaries; never log or persist unencrypted secrets to storage or cloud sync.
 
-## 3. GitHub Actions Build & Deployment Pipelines
-- **`.github/workflows/firebase.yml` (`Verify and deploy HirzPass`):** Runs on `pull_request`, `push` to `main`, and `workflow_dispatch`. Executes TOTP, Rust/WASM, Firestore rules, and Playwright E2E checks (`verify`), and deploys `firestore:rules` + `hosting` on `main`.
-- **`.github/workflows/android.yml` (`Build HirzPass for Android`):** Runs on `push` to `main` (for Android/Web/Rust changes) and `workflow_dispatch`. Runs `:app:testDebugUnitTest`, builds & signs the release APK (`HirzPass.apk`), verifies the signature, and publishes to GitHub Releases.
-- **`.github/workflows/desktop.yml` (`Build HirzPass for Windows`):** Builds and packages the Windows desktop installer (`HirzPass-Setup-x64.exe`).
+## 3. Tiered Model Routing Matrix (Quota Optimization)
+Every session must respect its assigned tier to optimize subscription usage across model generations:
 
-## 4. Approved Development & Handoff Workflow
-- **Read First:** Read [`docs/HANDOFF.md`](./docs/HANDOFF.md) and [`AGENTS.md`](./AGENTS.md) before starting any task.
-- **Branch & Pull Request Discipline:** Never push feature or multi-file code changes directly to `main`. Create a dedicated feature branch, open a Pull Request, and wait for `.github/workflows/firebase.yml` (`verify`) to pass before merging to `main`.
-- **Mandatory Handoff:** Update [`docs/HANDOFF.md`](./docs/HANDOFF.md) (maximum 20 concise lines covering Active Goal, Changed Files, Status/Error, and Next Recommended Tier) at the end of every task or upon a Two-Strike Stop.
+| Tier | Assigned Models & Effort | Allowed Scope |
+| :--- | :--- | :--- |
+| **Tier 0: Scout & Prep** | `GPT-5.6 Luna` → `GPT-6 Luna` (Low) | Repository scouting, reading files, updating `docs/HANDOFF.md`, Arabic/English copy, translations, docs, boilerplate, simple unit tests. |
+| **Tier 1: Daily Builder** | `GPT-6 Sol` → `GPT-6.1 Sol` → `GPT-6.2 Sol` (Medium) | Everyday UI/web features (`web/`), CSS/UX adjustments, standard bug fixes, routine Capacitor/Tauri wiring. Start with `GPT-6 Sol` and step up only on quota limits or complexity. |
+| **Tier 2: Visual Specialist** | `GPT-6.1 Terra` (Medium) | Exclusively UI/UX screenshot analysis, Android/Windows layout bugs, and visual verification. |
+| **Tier 3: Heavy Surgeon** | `GPT-6 Astra` (Medium) → `GPT-6.2 Astra` (High) | Rust/WASM crypto core (`crates/`), Android Keystore/Biometrics/Autofill, Windows Hello/DPAPI, Tauri IPC hardening, complex sync bugs, release builds. Start with `GPT-6 Astra`; escalate to `GPT-6.2 Astra (High)` only for stubborn blockers. |
+| **Tier 4: Architect & Firebase** | Antigravity (`Gemini 4 Hydrogen Medium` / `Gemini Pro`) | Architecture plans, PR reviews, GitHub Actions log audits, `firestore.rules`, and Firebase deployments via MCP. |
+
+## 4. Balanced Operating Workflow (Fast Track vs. Mandatory Consultation)
+- **First-Time-Right Standard:** Before editing, inspect cross-platform coupling across Web, Android, Windows, and Rust (`crates/`) when relevant. Follow official specifications, handle edge cases, verify security headers (CSP, Referrer-Policy) and key/credential constraints remain intact, and pass local build + tests before merge.
+- **Fast Track (Non-Sensitive Changes):** For UI, styling, copy/translations, and minor improvements, the active agent may implement, test, and merge directly into `main` without waiting for the other agent.
+- **Mandatory Consultation (Sensitive / Risky / Multi-File Changes):** Do not push risky or multi-file changes directly to `main`. For changes touching cryptography (`crates/`), WebAuthn/passkeys, auth/login, Firebase rules/config, security headers, Android/Windows permissions, or build/deploy workflows, open a **draft PR** on a feature branch with a concise technical consultation summary for independent review by the other agent and CI `verify` checks (`.github/workflows/firebase.yml` / `.github/workflows/ci-release.yml`) before merge.
+- **Solo Override:** If the user directs the active agent to finish a sensitive task solo (due to quota exhaustion or continuous work), run a strict self-security checklist review plus the full test suite, merge, and state explicitly in the PR description that the review was self-performed.
+- **Large Architectural Features:** Write a concise design proposal in `CONSULTATION.md` at the repo root for review before coding, then delete `CONSULTATION.md` upon approval.
+
+## 5. Token Optimization & Context Discipline
+- **Read First:** Always read `docs/HANDOFF.md` before scanning the repository to avoid wasting context and tokens.
+- **Targeted Inspection:** Use targeted searches and read only necessary line ranges. Ignore build outputs (`dist/`, `target/`, `build/`, `.gradle/`), dependencies (`node_modules/`), and lockfiles (`Cargo.lock`, `package-lock.json`) unless editing them.
+- **Diff-First Review:** Reviewers inspect `git diff` and the consultation/PR summary first before opening full files.
+- **Focused Verification:** During development, run only tests for the modified scope and keep terminal output to errors and summaries; run the full verification suite once before opening a PR.
+- **Brevity:** Keep `AGENTS.md`, `GEMINI.md`, `CONSULTATION.md`, PR summaries, and replies concise without fluff.
+
+## 6. Two-Strike Escalation, Local Rules & Cycle Closure
+- **Two-Strike Stop:** If a model fails twice to resolve the same error or build failure, stop immediately rather than looping.
+- **Mandatory Handoff:** At the end of every task (or on a Two-Strike Stop), update `docs/HANDOFF.md` (max 20 concise lines: Active Goal, Changed Files, Exact Status/Error, Recommended Next Model Tier) and include a concise resume summary in the PR description or commit messages so the other agent can continue immediately without re-reading the repo.
+- **Local Workflow Rules:** Work strictly inside this local repository. Never delete existing features or options unless explicitly requested. Before finishing any task, run the project build command to verify zero errors (never commit or push if the build fails). Only after the build succeeds cleanly, run `git status` to review changes, then stage, commit with a clear message describing the task, and push to GitHub.
+- **GitHub Actions Pipelines:** `.github/workflows/firebase.yml` (`Verify and deploy HirzPass`: runs on `pull_request`, `push` to `main`, `workflow_dispatch`; executes TOTP, Rust/WASM, Firestore rules, Playwright E2E `verify`, and deploys `firestore:rules` + `hosting` on `main`), `.github/workflows/android.yml` (`Build HirzPass for Android`: `:app:testDebugUnitTest`, builds/signs/verifies `HirzPass.apk`, publishes to GitHub Releases), `.github/workflows/desktop.yml` (`Build HirzPass for Windows`: builds `HirzPass-Setup-x64.exe`), and `.github/workflows/ci-release.yml` (unified CI & release).
+- **Cycle Closure:** After merging to `main`, the merging agent must monitor GitHub Actions build and deployment workflows until they succeed, then update the local repository by pulling the latest changes.
