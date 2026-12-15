@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { generateRegistrationOptions, generateAuthenticationOptions,
+  verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import init, { newRecordId, VaultSession } from '../web/wasm/vault.js';
 import { nativeSiteKey, signSiteKey, siteAlgorithm, siteClient, siteResponse } from '../web/src/crypto/site-passkey.js';
 
@@ -56,6 +58,50 @@ test('delegated hash takes precedence without misrepresenting the original brows
   assert.equal((await siteClient({ hash: encode(opaque) })).clientDataJSON, '');
   await assert.rejects(siteClient({ hash: 'YQ' }));
   await assert.rejects(siteClient({}));
+});
+
+test('an independent RP accepts registrations and assertions for browser and APK origins', async () => {
+  const vault = VaultSession.create(new TextEncoder().encode('temporary RP verification vault'));
+  const web = 'https://login.example.org';
+  const apk = 'android:apk-key-hash:' + encode(digest('fixture signing certificate'));
+  try {
+    for (const alg of [-7, -8, -257]) for (const origin of [web, apk]) {
+      const checks = { expectedOrigin: origin, expectedRPID: rp, requireUserVerification: true };
+      const client = (type, challenge) => encode(JSON.stringify({ type, challenge, origin,
+        crossOrigin: false, ...(origin === web && { browserField: true }) }));
+      const request = await generateRegistrationOptions({ rpID: rp, rpName: 'Example', userName: 'fixture',
+        supportedAlgorithmIDs: [-37, alg], extensions: { credProps: true },
+        authenticatorSelection: { userVerification: 'required', residentKey: 'required' } });
+      const keyId = newRecordId();
+      const registration = JSON.parse(vault.createSitePasskey(keyId, rp, siteAlgorithm(request)));
+      const { credentialId: id, sealedKey, ...attestation } = registration;
+      const args = { ...checks, expectedChallenge: request.challenge, supportedAlgorithmIDs: [alg],
+        response: siteResponse(true, request, id, { ...attestation, transports: ['internal'],
+          clientDataJSON: client('webauthn.create', request.challenge) }) };
+      const accepted = await verifyRegistrationResponse(args);
+      assert.ok(accepted.verified);
+      const { credential, fmt, credentialDeviceType, credentialBackedUp } = accepted.registrationInfo;
+      assert.equal(fmt, 'none');
+      assert.equal(credentialDeviceType, 'multiDevice');
+      assert.equal(credentialBackedUp, false);
+      await assert.rejects(verifyRegistrationResponse({ ...args, expectedRPID: 'other.org' }));
+      await assert.rejects(verifyRegistrationResponse({ ...args, expectedOrigin: 'https://other.org' }));
+
+      const key = { rp, keyId, id, sealedKey, handle: request.user.id };
+      for (const snapshot of [key, await nativeSiteKey(vault, key)]) {
+        const auth = await generateAuthenticationOptions({ rpID: rp, userVerification: 'required' });
+        // Only the browser knows the exact signed bytes when it supplies a digest.
+        const clientDataJSON = client('webauthn.get', auth.challenge);
+        const { hash } = await siteClient(origin === web
+          ? { hash: encode(digest(decode(clientDataJSON))) } : { client: clientDataJSON });
+        const { id: assertionId, ...signed } = await signSiteKey(vault, keyId, snapshot, rp, hash, []);
+        const assertion = { ...checks, expectedChallenge: auth.challenge, credential,
+          response: siteResponse(false, auth, assertionId, { ...signed, clientDataJSON }) };
+        assert.ok((await verifyAuthenticationResponse(assertion)).verified);
+        await assert.rejects(verifyAuthenticationResponse({ ...assertion, expectedChallenge: 'changed' }));
+      }
+    }
+  } finally { vault.free(); }
 });
 
 // Check the complete canonical CBOR against an independently decoded SPKI.

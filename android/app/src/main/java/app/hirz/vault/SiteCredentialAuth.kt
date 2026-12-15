@@ -43,11 +43,16 @@ internal fun passkeyRpId(value: String): String {
 }
 
 // Only a verified web origin supplies a default RP. A package name is never an RP ID.
-internal fun creationRpId(options: JSONObject, origin: () -> String?): String {
-    val rp = options.getJSONObject("rp")
-    if (rp.has("id")) return passkeyRpId(rp.getString("id"))
-    val host = origin()?.let { URI(it).host } ?: throw PasskeyFailure.RPID_INVALID.error()
-    return passkeyRpId(host)
+internal fun requestRpId(options: JSONObject, create: Boolean, origin: () -> String?): String {
+    val container = if (create) options.getJSONObject("rp") else options
+    val field = if (create) "id" else "rpId"
+    if (container.has(field)) return passkeyRpId(container.getString(field))
+    val web = origin() ?: throw PasskeyFailure.RPID_INVALID.error()
+    val uri = runCatching { URI(web) }.getOrNull()
+    if (uri?.host == null || !uri.scheme.equals("https", ignoreCase = true)) {
+        throw PasskeyFailure.RPID_INVALID.error()
+    }
+    return passkeyRpId(uri.host)
 }
 
 // Validate without rebuilding the origin string: its bytes are part of the signed ceremony.
@@ -78,7 +83,9 @@ internal fun passkeyOrigin(
 internal fun passkeyClientData(create: Boolean, challenge: String, origin: String): ByteArray =
     JSONObject().put("type", if (create) "webauthn.create" else "webauthn.get")
         .put("challenge", challenge).put("origin", origin).put("crossOrigin", false)
-        .toString().toByteArray(Charsets.UTF_8)
+        // Android's JSONStringer escapes '/' in HTTPS origins. WebAuthn's
+        // limited verification algorithm compares the UTF-8 prefix bytewise.
+        .toString().replace("\\/", "/").toByteArray(Charsets.UTF_8)
 
 internal fun normalizedBase64Url(value: String): String {
     require(value.matches(Regex("[A-Za-z0-9_-]+={0,2}")))
@@ -250,17 +257,17 @@ class SiteCredentialAuth : Activity() {
                     caller = request.callingAppInfo
                     options = JSONObject(pk.requestJson)
                     suppliedHash = pk.clientDataHash
-                    require(creationRpId(options) { browserOrigin(caller) } == rp)
+                    require(requestRpId(options, true) { browserOrigin(caller) } == rp)
                     val user = options.getJSONObject("user")
                     val handle = normalizedBase64Url(user.getString("id"))
                     require(NativePasskeys.decode(handle).size in 1..64)
                     user.put("id", handle)
                 } else {
                     val request = requireNotNull(PendingIntentHandler.retrieveProviderGetCredentialRequest(intent))
-                    val pk = request.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().single {
-                        runCatching { passkeyRpId(JSONObject(it.requestJson).getString("rpId")) }.getOrNull() == rp
-                    }
                     caller = request.callingAppInfo
+                    val pk = request.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().single {
+                        runCatching { requestRpId(JSONObject(it.requestJson), false) { browserOrigin(caller) } }.getOrNull() == rp
+                    }
                     options = JSONObject(pk.requestJson)
                     suppliedHash = pk.clientDataHash
                 }

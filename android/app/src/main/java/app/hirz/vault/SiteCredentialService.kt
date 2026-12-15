@@ -36,7 +36,9 @@ class SiteCredentialService : CredentialProviderService() {
             val entries = mutableListOf<CredentialEntry>()
             if (profile != null) for (option in request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()) {
                 val options = JSONObject(option.requestJson)
-                val rp = runCatching { passkeyRpId(options.getString("rpId")) }.getOrNull() ?: continue
+                val rp = runCatching {
+                    requestRpId(options, false) { request.callingAppInfo?.let { browserOrigin(it) } }
+                }.getOrNull() ?: continue
                 for (row in vault.index().objects()) {
                     if (cancellationSignal.isCanceled) return
                     val key = row.optJSONObject("siteKey") ?: continue
@@ -69,7 +71,7 @@ class SiteCredentialService : CredentialProviderService() {
             val entries = if (profile != null && request is BeginCreatePublicKeyCredentialRequest) {
                 val options = JSONObject(request.requestJson)
                 if (NativePasskeys.algorithm(options) != null) {
-                    val rp = creationRpId(options) { request.callingAppInfo?.let { browserOrigin(it) } }
+                    val rp = requestRpId(options, true) { request.callingAppInfo?.let { browserOrigin(it) } }
                     listOf(CreateEntry(getString(R.string.app_name), launch(profile, rp)))
                 } else emptyList()
             } else emptyList()
