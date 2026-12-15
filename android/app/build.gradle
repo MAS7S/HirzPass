@@ -28,6 +28,10 @@ android {
     testOptions.unitTests.includeAndroidResources = true
     testOptions.unitTests.all {
         dependsOn(prepareRobolectricSdks)
+        def repo = rootProject.projectDir.parentFile
+        inputs.files(new File(repo, 'tests/passkey-interop.mjs'), new File(repo, 'web/src/crypto/site-passkey.js'),
+            new File(repo, 'web/wasm/vault.js'), new File(repo, 'web/wasm/vault_bg.wasm'))
+        systemProperty 'hirz.repo', repo.absolutePath
         systemProperty 'robolectric.offline', 'true'
         systemProperty 'robolectric.dependency.dir', robolectricSdkDir.get().asFile.absolutePath
         testLogging.exceptionFormat = 'full'
