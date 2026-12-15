@@ -5,6 +5,7 @@ import {
 } from '../item-types.js';
 import { normalizeReminderDate, normalizeReminderDays } from '../storage/document-reminders.js';
 import { sanitizeAttachmentsMetadata } from './attachments.js';
+import { nativeSiteKey, signSiteKey } from './site-passkey.js';
 import { parseRangeResponse, sha1Hex, splitSha1Hash } from './hibp.js';
 import { sanitizePasswordHistory, trimRecordToSizeLimit } from './password-history.js';
 import init, { VaultSession, generatePassword, newRecordId } from '../../wasm/vault.js';
@@ -201,38 +202,24 @@ const operations = {
     }
     return updated;
   }),
-  nativeSiteKey: (id, envelope) => {
-    const key = read(id, envelope)?.siteKey;
-    if (!key) return null;
-    if (key.scalar) return key;
-    const bytes = vault.openRecord(key.keyId, JSON.stringify(key.sealedKey));
-    try {
-      if (bytes?.length !== 96) throw new Error('Invalid passkey');
-      const scalar = btoa(String.fromCharCode(...bytes.slice(64))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      return { rp: key.rp, id: key.id, handle: key.handle, scalar };
-    } finally { bytes?.fill(0); }
-  },
-  createSitePasskey: (id, rp, user) => {
-    const { credentialId, attestationObject, sealedKey } = JSON.parse(vault.createSitePasskey(id, rp));
+  nativeSiteKey: (id, envelope) => nativeSiteKey(vault, read(id, envelope)?.siteKey),
+  createSitePasskey: (id, rp, user, alg) => {
+    const { credentialId, sealedKey, ...registration } = JSON.parse(vault.createSitePasskey(id, rp, alg));
     const siteKey = { rp, id: credentialId, handle: user.id, keyId: id, sealedKey, createdAt: Date.now() };
-    const account = { type: 'password', title: user.displayName || user.name, username: user.name,
+    const account = { type: 'password', title: user.displayName || user.name || rp, username: user.name,
       url: 'https://' + rp, modifiedAt: Date.now(), siteKey };
-    return { id: credentialId, attestationObject, envelope: seal(id, 1, account) };
+    return { id: credentialId, ...registration, envelope: seal(id, 1, account) };
   },
   signSitePasskey: (id, envelope, rp, hash, allowed) => {
     const account = read(id, envelope);
-    const key = account?.siteKey;
-    if (account?.trashed || key?.rp !== rp || (allowed.length && !allowed.includes(key.id))) {
-      throw new Error('Passkey unavailable');
-    }
-    return { id: key.id, userHandle: key.handle,
-      ...JSON.parse(vault.signSitePasskey(key.keyId, JSON.stringify(key.sealedKey), rp, key.id, hash)) };
+    if (account?.trashed) throw new Error('Passkey unavailable');
+    return signSiteKey(vault, id, account?.siteKey, rp, hash, allowed);
   },
   open: read,
   detail: (id, envelope) => {
     const account = read(id, envelope);
     if (!account) return null;
-    const { password, cardNumber, cardCode, cardPin, documentNumber, totp, passwordHistory, customFields, payload, ...detail } = account;
+    const { password, cardNumber, cardCode, cardPin, documentNumber, totp, passwordHistory, customFields, payload, siteKey, ...detail } = account;
     let safePayload;
     if (account.type === 'sharedItem' && payload && typeof payload === 'object') {
       const pCardNum = typeof payload.cardNumber === 'string' ? payload.cardNumber : '';
@@ -257,6 +244,7 @@ const operations = {
     }
     return {
       ...detail,
+      ...(siteKey && { siteKey: { rp: siteKey.rp, id: siteKey.id, createdAt: siteKey.createdAt } }),
       ...(safePayload ? { payload: safePayload } : {}),
       passwordHistory: (passwordHistory ?? []).map(({ changedAt, updatedByEmail }) => ({
         changedAt,

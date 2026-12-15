@@ -66,7 +66,7 @@ export async function createVaultPasskey(vaultId, signal) {
       challenge: random(32),
       rp: { name: 'HirzPass', id: relyingParty() },
       user: { id: random(32), name: 'HirzPass vault', displayName: 'HirzPass vault unlock' },
-      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      pubKeyCredParams: [-7, -8, -257].map(alg => ({ type: 'public-key', alg })),
       authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
       attestation: 'none',
       timeout: 60_000,

@@ -1,16 +1,31 @@
-//! ES256 authenticator operations. The platform adapter must authenticate the
+//! Site authenticator operations. The platform adapter must authenticate the
 //! user and authorize the calling origin for the RP before invoking either.
 use crate::{RecordEnvelope, RecordPayload, Result, Vault, VaultError};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use minicbor::Encoder;
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+use rsa::{
+    pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey},
+    traits::PublicKeyParts,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
+
+pub(crate) const ES256: i32 = -7;
+pub(crate) const EDDSA: i32 = -8;
+pub(crate) const RS256: i32 = -257;
+const VERIFIED: u8 = 0x05; // UP | UV
+const BACKUP_ELIGIBLE: u8 = 0x08; // Syncable; no proof of a completed backup.
+const ATTESTED: u8 = 0x40;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasskeyRegistration {
     pub credential_id: String,
+    pub public_key_algorithm: i32,
+    pub public_key: String,
+    pub authenticator_data: String,
     pub attestation_object: String,
     pub sealed_key: RecordEnvelope,
 }
@@ -32,39 +47,187 @@ pub(crate) fn auth_data(rp: &str, flags: u8) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+fn cose_key(key: &SigningKey) -> Result<Vec<u8>> {
+    let point = key.verifying_key().to_encoded_point(false);
+    let mut encoder = Encoder::new(Vec::new());
+    // RFC 8949 deterministic key order: 1, 3, -1, -2, -3.
+    let mut encode =
+        || -> std::result::Result<(), minicbor::encode::Error<std::convert::Infallible>> {
+            encoder
+                .map(5)?
+                .u8(1)?
+                .u8(2)?
+                .u8(3)?
+                .i8(-7)?
+                .i8(-1)?
+                .u8(1)?
+                .i8(-2)?
+                .bytes(&point.as_bytes()[1..33])?
+                .i8(-3)?
+                .bytes(&point.as_bytes()[33..65])?;
+            Ok(())
+        };
+    encode().map_err(|_| VaultError::InvalidEncoding)?;
+    Ok(encoder.into_writer())
+}
+
+pub(crate) fn attestation(data: &[u8]) -> Result<Vec<u8>> {
+    let mut enc = Encoder::new(Vec::new());
+    let mut encode =
+        || -> std::result::Result<(), minicbor::encode::Error<std::convert::Infallible>> {
+            enc.map(3)?
+                .str("fmt")?
+                .str("none")?
+                .str("attStmt")?
+                .map(0)?
+                .str("authData")?
+                .bytes(data)?;
+            Ok(())
+        };
+    encode().map_err(|_| VaultError::InvalidEncoding)?;
+    Ok(enc.into_writer())
+}
+
+pub(crate) struct KeyMaterial {
+    pub(crate) private: Zeroizing<Vec<u8>>,
+    pub(crate) cose: Vec<u8>,
+    spki: Vec<u8>,
+}
+
+pub(crate) fn generate(alg: i32) -> Result<KeyMaterial> {
+    let mut enc = minicbor::Encoder::new(Vec::new());
+    let bad_cbor = |_| VaultError::InvalidEncoding;
+    let (private, spki) = match alg {
+        ES256 => {
+            let mut scalar = Zeroizing::new(vec![0; 32]);
+            loop {
+                crate::crypto::randomize(&mut scalar)?;
+                if let Ok(key) = SigningKey::from_slice(&scalar) {
+                    // RFC 5480 id-ecPublicKey, prime256v1 and an uncompressed point.
+                    let mut spki =
+                        hex::decode("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+                            .map_err(|_| VaultError::InvalidEncoding)?;
+                    spki.extend(key.verifying_key().to_encoded_point(false).as_bytes());
+                    return Ok(KeyMaterial {
+                        private: scalar,
+                        cose: cose_key(&key)?,
+                        spki,
+                    });
+                }
+            }
+        }
+        EDDSA => {
+            let mut seed = Zeroizing::new([0; 32]);
+            crate::crypto::randomize(&mut seed[..])?;
+            let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+            // OKP, EdDSA, Ed25519, compressed public key.
+            enc.map(4)
+                .and_then(|e| {
+                    e.u8(1)?
+                        .u8(1)?
+                        .u8(3)?
+                        .i32(alg)?
+                        .i8(-1)?
+                        .u8(6)?
+                        .i8(-2)?
+                        .bytes(key.verifying_key().as_bytes())
+                })
+                .map_err(bad_cbor)?;
+            // RFC 8410 id-Ed25519 SubjectPublicKeyInfo.
+            let mut spki = vec![0x30, 42, 0x30, 5, 6, 3, 43, 101, 112, 3, 33, 0];
+            spki.extend(key.verifying_key().as_bytes());
+            (Zeroizing::new(seed.to_vec()), spki)
+        }
+        RS256 => {
+            let key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048)
+                .map_err(|_| VaultError::Cryptography)?;
+            enc.map(4)
+                .and_then(|e| {
+                    e.u8(1)?
+                        .u8(3)?
+                        .u8(3)?
+                        .i32(alg)?
+                        .i8(-1)?
+                        .bytes(&key.n().to_be_bytes())?
+                        .i8(-2)?
+                        .bytes(&key.e().to_be_bytes_trimmed_vartime())
+                })
+                .map_err(bad_cbor)?;
+            let der = key.to_pkcs8_der().map_err(|_| VaultError::Cryptography)?;
+            let spki = key
+                .to_public_key()
+                .to_public_key_der()
+                .map_err(|_| VaultError::Cryptography)?;
+            (
+                Zeroizing::new(der.as_bytes().to_vec()),
+                spki.as_bytes().to_vec(),
+            )
+        }
+        _ => return Err(VaultError::InvalidInput("unsupported passkey algorithm")),
+    };
+    Ok(KeyMaterial {
+        private,
+        cose: enc.into_writer(),
+        spki,
+    })
+}
+
+pub(crate) fn sign(alg: i32, secret: &[u8], message: &[u8]) -> Result<Vec<u8>> {
+    match alg {
+        ES256 => {
+            let key = SigningKey::from_slice(secret).map_err(|_| VaultError::Cryptography)?;
+            let signature: Signature = key.sign(message);
+            Ok(signature.to_der().as_bytes().to_vec())
+        }
+        EDDSA => {
+            let key = ed25519_dalek::SigningKey::try_from(secret)
+                .map_err(|_| VaultError::Cryptography)?;
+            Ok(key.sign(message).to_bytes().to_vec())
+        }
+        RS256 => rsa::PrivateKey::from_pkcs8_der(secret)
+            .map_err(|_| VaultError::InvalidEncoding)?
+            .pkcs1v15_sign::<Sha256>(message)
+            .map_err(|_| VaultError::Cryptography),
+        _ => Err(VaultError::InvalidEncoding),
+    }
+}
+
 impl Vault {
     pub fn create_site_passkey(&self, record_id: &str, rp: &str) -> Result<PasskeyRegistration> {
-        let mut data = auth_data(rp, 0x45)?;
-        let mut scalar = Zeroizing::new([0u8; 32]);
-        let key = loop {
-            crate::crypto::randomize(&mut scalar[..])?;
-            if let Ok(key) = SigningKey::from_slice(&scalar[..]) {
-                break key;
-            }
-        };
+        self.create_site_passkey_with_alg(record_id, rp, ES256)
+    }
+
+    pub fn create_site_passkey_with_alg(
+        &self,
+        record_id: &str,
+        rp: &str,
+        alg: i32,
+    ) -> Result<PasskeyRegistration> {
+        let mut data = auth_data(rp, VERIFIED | BACKUP_ELIGIBLE | ATTESTED)?;
+        let KeyMaterial {
+            private,
+            cose,
+            spki,
+        } = generate(alg)?;
         let id = crate::crypto::random_bytes::<32>()?;
-        let mut secret = Zeroizing::new(data[..32].to_vec());
-        secret.reserve_exact(64);
+        // Legacy records contain rpHash || id || scalar. New records insert
+        // a signed big-endian COSE algorithm before the private key.
+        let mut secret = Zeroizing::new(Vec::with_capacity(68 + private.len()));
+        secret.extend_from_slice(&data[..32]);
         secret.extend(id);
-        secret.extend_from_slice(&scalar[..]);
+        secret.extend(alg.to_be_bytes());
+        secret.extend_from_slice(&private);
         let sealed_key = self.seal_record(record_id, 1, &secret)?;
-        scalar.zeroize();
         data.extend([0; 16]); // No identifying AAGUID.
         data.extend([0, 32]);
         data.extend(id);
-        let point = key.verifying_key().to_encoded_point(false);
-        // COSE_Key {1:2, 3:-7, -1:1, -2:x, -3:y}.
-        data.extend([0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32]);
-        data.extend_from_slice(&point.as_bytes()[1..33]);
-        data.extend([0x22, 0x58, 32]);
-        data.extend_from_slice(&point.as_bytes()[33..]);
-        // Canonical CBOR attestation object with "none" attestation.
-        let mut attestation = b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58".to_vec();
-        attestation.push(data.len() as u8);
-        attestation.extend(data);
+        data.extend(cose);
         Ok(PasskeyRegistration {
             credential_id: B64.encode(id),
-            attestation_object: B64.encode(attestation),
+            public_key_algorithm: alg,
+            public_key: B64.encode(spki),
+            authenticator_data: B64.encode(&data),
+            attestation_object: B64.encode(attestation(&data)?),
             sealed_key,
         })
     }
@@ -77,24 +240,32 @@ impl Vault {
         credential_id: &str,
         client_hash: &[u8],
     ) -> Result<PasskeyAssertion> {
-        let data = auth_data(rp, 5)?;
         let RecordPayload::Active(secret) = self.open_record(record_id, sealed)? else {
             return Err(VaultError::AuthenticationFailed);
         };
-        if secret.len() != 96
+        let legacy = secret.len() == 96;
+        let data = auth_data(rp, VERIFIED | if legacy { 0 } else { BACKUP_ELIGIBLE })?;
+        if secret.len() < 96
             || secret[..32] != data[..32]
             || B64.encode(&secret[32..64]) != credential_id
             || client_hash.len() != 32
         {
             return Err(VaultError::AuthenticationFailed);
         }
-        let key = SigningKey::from_slice(&secret[64..]).map_err(|_| VaultError::Cryptography)?;
+        let (alg, private) = if legacy {
+            (ES256, &secret[64..])
+        } else {
+            (
+                i32::from_be_bytes(secret[64..68].try_into().unwrap()),
+                &secret[68..],
+            )
+        };
         let mut message = data.clone();
         message.extend_from_slice(client_hash);
-        let signature: Signature = key.sign(&message);
+        let signature = sign(alg, private, &message)?;
         Ok(PasskeyAssertion {
             authenticator_data: B64.encode(data),
-            signature: B64.encode(signature.to_der().as_bytes()),
+            signature: B64.encode(signature),
         })
     }
 }
@@ -113,7 +284,7 @@ mod tests {
         let attestation = B64.decode(registration.attestation_object).unwrap();
         let data = &attestation[attestation.len() - 164..];
         assert_eq!(&data[..32], &Sha256::digest(rp.as_bytes())[..]);
-        assert_eq!(data[32], 0x45);
+        assert_eq!(data[32], 0x4d);
         assert_eq!(B64.encode(&data[55..87]), registration.credential_id);
         let mut point = vec![4];
         point.extend_from_slice(&data[97..129]);
