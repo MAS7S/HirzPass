@@ -183,6 +183,11 @@ test('firebase hosting and Tauri desktop enforce hardened CSP and security heade
   assert.ok(!tauriDirectives.some(d => d.startsWith('worker-src ') && d.includes('blob:')));
   assert.ok(!tauriDirectives.some(d => d.startsWith('img-src ') && d.includes('blob:')));
   assert.equal(tauri.app.security.headers['Cross-Origin-Opener-Policy'], 'same-origin');
-  assert.match(tauri.app.security.headers['Strict-Transport-Security'], /max-age=\d+.*includeSubDomains/);
+  assert.equal(tauri.app.security.headers['X-Content-Type-Options'], 'nosniff');
   assert.ok(tauri.app.security.headers['Permissions-Policy'].includes('camera=(self)'));
+  const tauriSchema = JSON.parse(await readFile('node_modules/@tauri-apps/cli/config.schema.json', 'utf8'));
+  const allowedHeaderKeys = Object.keys(tauriSchema.definitions.HeaderConfig.properties);
+  for (const key of Object.keys(tauri.app.security.headers)) {
+    assert.ok(allowedHeaderKeys.includes(key), `Unsupported Tauri HeaderConfig key: ${key}`);
+  }
 });
