@@ -164,11 +164,16 @@ impl VaultSession {
     }
 
     #[wasm_bindgen(js_name = createSitePasskey)]
-    pub fn create_site_passkey(&self, id: &str, rp: &str) -> Result<String, JsError> {
+    pub fn create_site_passkey(
+        &self,
+        id: &str,
+        rp: &str,
+        alg: Option<i32>,
+    ) -> Result<String, JsError> {
         write_json(
             &self
                 .vault
-                .create_site_passkey(id, rp)
+                .create_site_passkey_with_alg(id, rp, alg.unwrap_or(-7))
                 .map_err(vault_error)?,
         )
     }

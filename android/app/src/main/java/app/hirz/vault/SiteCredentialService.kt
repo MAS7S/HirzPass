@@ -14,7 +14,9 @@ import org.json.JSONObject
 internal fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
 internal fun JSONObject.permits(list: String, id: String): Boolean {
     val entries = optJSONArray(list) ?: return true
-    return entries.length() == 0 || entries.objects().any { it.optString("type") == "public-key" && it.optString("id") == id }
+    return entries.length() == 0 || entries.objects().any {
+        it.optString("type") == "public-key" && it.optString("id").trimEnd('=') == id
+    }
 }
 
 @RequiresApi(34)
@@ -34,7 +36,7 @@ class SiteCredentialService : CredentialProviderService() {
             val entries = mutableListOf<CredentialEntry>()
             if (profile != null) for (option in request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()) {
                 val options = JSONObject(option.requestJson)
-                val rp = options.getString("rpId")
+                val rp = runCatching { passkeyRpId(options.getString("rpId")) }.getOrNull() ?: continue
                 for (row in vault.index().objects()) {
                     if (cancellationSignal.isCanceled) return
                     val key = row.optJSONObject("siteKey") ?: continue
@@ -66,8 +68,9 @@ class SiteCredentialService : CredentialProviderService() {
             val profile = NativeVault(this).profile
             val entries = if (profile != null && request is BeginCreatePublicKeyCredentialRequest) {
                 val options = JSONObject(request.requestJson)
-                if (options.getJSONArray("pubKeyCredParams").objects().any { it.optString("type") == "public-key" && it.optInt("alg") == -7 }) {
-                    listOf(CreateEntry(getString(R.string.app_name), launch(profile, options.getJSONObject("rp").getString("id"))))
+                if (NativePasskeys.algorithm(options) != null) {
+                    val rp = creationRpId(options) { request.callingAppInfo?.let { browserOrigin(it) } }
+                    listOf(CreateEntry(getString(R.string.app_name), launch(profile, rp)))
                 } else emptyList()
             } else emptyList()
             callback.onResult(BeginCreateCredentialResponse(entries))

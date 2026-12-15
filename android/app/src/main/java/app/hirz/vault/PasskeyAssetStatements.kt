@@ -133,7 +133,11 @@ internal fun checkPasskeyStatementList(
             val relations = entry.optJSONArray("relation") ?: continue
             val fingerprints = target.optJSONArray("sha256_cert_fingerprints") ?: continue
             if ((0 until relations.length()).any { relations.optString(it) in PASSKEY_APP_LINK_RELATIONS } &&
-                (0 until fingerprints.length()).any { fingerprints.optString(it).equals(fingerprint, ignoreCase = true) }) {
+                (0 until fingerprints.length()).any {
+                    val candidate = fingerprints.optString(it).trim()
+                    candidate.equals(fingerprint, ignoreCase = true) ||
+                        (candidate.length == 64 && candidate.equals(fingerprint.replace(":", ""), ignoreCase = true))
+                }) {
                 return AppLinkStatus.LINKED
             }
         }

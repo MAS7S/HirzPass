@@ -23,9 +23,9 @@ use the current "Sample FIDO2 Non-CTAP" template and populate:
 - AAGUID: `8f92fe5b-d775-4f7b-856c-e3c4187bb608`
 - Friendly name (en-US): `HirzPass`
 - Friendly name (ar): `حرز`
-- Description: `HirzPass Android credential provider supporting ES256 passkeys.`
-- Authentication algorithm: P-256 ECDSA with SHA-256, using the registry value
-  required by the current template.
+- Description: `HirzPass Android credential provider supporting ES256, EdDSA and RS256 passkeys.`
+- Authentication algorithms include P-256 ECDSA with SHA-256, Ed25519, and
+  RSA-2048 PKCS#1 v1.5 with SHA-256. Use the current template's registry values.
 - Provider logos: the owned HirzPass artwork in the format required by FIDO.
 
 This file records preparation, not an approved metadata entry or certification.

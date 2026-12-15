@@ -27,12 +27,15 @@ class NativePasskeyIdentityTest {
                 .putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
             assertArrayEquals(expected, auth.copyOfRange(37, 53))
             assertFalse(expected.all { it == 0.toByte() })
-            assertEquals(0x45, auth[32].toInt() and 0xff)
-            // Assertions do not include AAGUID, so legacy keys use the same signing path.
+            assertEquals(0x4d, auth[32].toInt() and 0xff)
+            // BE stays stable, and legacy keys retain BE=0.
             val assertion = NativePasskeys.sign(key, "example.com", ByteArray(32))
             val signed = NativePasskeys.decode(assertion.getString("authenticatorData"))
             assertEquals(37, signed.size)
-            assertEquals(5, signed[32].toInt() and 0xff)
+            assertEquals(0x0d, signed[32].toInt() and 0xff)
+            key.remove("alg")
+            val old = NativePasskeys.sign(key, "example.com", ByteArray(32))
+            assertEquals(5, NativePasskeys.decode(old.getString("authenticatorData"))[32].toInt())
         }
     }
 }
