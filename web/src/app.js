@@ -730,11 +730,29 @@ window.addEventListener('focus', () => {
 });
 
 for (const event of ['pointerdown', 'keydown', 'input', 'touchstart']) document.addEventListener(event, activity, { passive: true });
-if (android) {
-  const root = document.documentElement;
-  document.addEventListener('pointerdown', () => root.classList.add('android-pointer-focus'), { capture: true, passive: true });
-  document.addEventListener('keydown', () => root.classList.remove('android-pointer-focus'), { capture: true });
+const root = document.documentElement;
+const keyboardNavigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+function usePointerFocus() {
+  root.classList.remove('keyboard-navigation');
 }
+document.addEventListener('pointerdown', usePointerFocus, { capture: true, passive: true });
+document.addEventListener('touchstart', usePointerFocus, { capture: true, passive: true });
+document.addEventListener('click', event => {
+  if (event.detail > 0) usePointerFocus();
+}, { capture: true });
+document.addEventListener('keydown', event => {
+  if (!event.altKey && !event.ctrlKey && !event.metaKey && keyboardNavigationKeys.has(event.key)) {
+    root.classList.add('keyboard-navigation');
+  }
+}, { capture: true });
+
+function clearNonKeyboardButtonFocus() {
+  if (!root.classList.contains('keyboard-navigation') && document.activeElement instanceof HTMLButtonElement) {
+    document.activeElement.blur();
+  }
+}
+window.addEventListener('blur', clearNonKeyboardButtonFocus);
+window.addEventListener('focus', clearNonKeyboardButtonFocus);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hideRecordCode?.(true);
@@ -745,6 +763,7 @@ document.addEventListener('visibilitychange', () => {
   } else {
     checkIdle();
     if (!document.hidden) {
+      clearNonKeyboardButtonFocus();
       if (filePickerPending) clearFilePickerPendingSoon(1000);
       if (navigator.onLine && authUser) {
         const account = authUser;
@@ -1976,6 +1995,10 @@ function renderCredentialView(item, row, worker, ticket) {
         new Intl.DateTimeFormat(language(), { dateStyle: 'long', timeStyle: 'short' }).format(dateValue));
     }
     if (item.username) section('editor.username', item.username);
+    if (item.siteKey.id) fields.append(button(t('passkey.copyId'), () => {
+      void copySecret(worker, Promise.resolve(item.siteKey.id), 'item.copied',
+        () => recordViewRequest === ticket && recordViewRow === row);
+    }, 'plain'));
     const site = safeWebsite('https://' + item.siteKey.rp);
     if (site) {
       const { value } = section('passkey.website', site.hostname);
@@ -2198,10 +2221,16 @@ async function showItem(row, menu) {
     const caption = node('div');
     caption.append(title);
     if (item.type === 'document') caption.append(node('small', t('document.' + item.documentKind)));
-    if (menu && item.username) {
+    if (menu && item.username && preference('hideIdentifiers', 'false') !== 'true') {
       const user = node('small', item.username);
       bindFieldCopy(user, row, 'username');
       caption.append(user);
+    }
+    if (menu && item.type === 'contact' && item.fullName && preference('hideIdentifiers', 'false') !== 'true') {
+      const fullName = node('small', item.fullName);
+      fullName.dir = 'auto';
+      bindFieldCopy(fullName, row, 'fullName');
+      caption.append(fullName);
     }
     if (menu && item.type === 'card') {
       const lastFour = item.cardLastFour;
@@ -2217,9 +2246,16 @@ async function showItem(row, menu) {
     }
     if (row.info.trashed) caption.append(node('small', trashExpiryLabel(item)));
     dialog.classList.toggle('folder-menu', menu && item.type === 'folder' && !item.trashed);
+    const referenceMenu = menu && !item.trashed && ['password', 'card', 'note', 'contact'].includes(item.type);
+    dialog.classList.toggle('item-action-menu', referenceMenu);
     const close = button(menu ? '×' : t('action.back'), closeItem, menu ? 'sheet-close' : 'plain');
+    if (referenceMenu) close.replaceChildren(node('span', '', 'icon icon-menu-close'));
     close.setAttribute('aria-label', t(menu ? 'action.close' : 'action.back'));
-    header.append(itemIcon(item), caption, close);
+    const headerIcon = itemIcon(item);
+    if (referenceMenu && item.type === 'note') {
+      headerIcon.replaceChildren(node('i', '', 'icon icon-note-menu'));
+    }
+    header.append(headerIcon, caption, close);
     content.replaceChildren(header);
     function group(...controls) {
       const group = node('div', '', 'sheet-group');
@@ -2238,7 +2274,8 @@ async function showItem(row, menu) {
       return menu ? decorate(control, key, icon) : control;
     }
     const edit = go('account.edit', () => void openEditor(row), '', 'edit');
-    const site = safeWebsite(item.url || (item.siteKey?.rp ? 'https://' + item.siteKey.rp : ''));
+    const passkey = item.type === 'password' && Boolean(item.siteKey?.id);
+    const site = safeWebsite(passkey && item.siteKey.rp ? 'https://' + item.siteKey.rp : item.url);
     if (row.info.trashed) {
       group(go('item.restore', () => void action(null, () => changeItem(row, { trashed: false, trashedAt: 0 }))),
         go('item.purge', () => confirmRemove(row), 'destructive'));
@@ -2255,74 +2292,53 @@ async function showItem(row, menu) {
         group(go('folder.rename', () => void openEditor(row), '', 'edit'));
         group(go('folder.delete', () => confirmRemove(row), '', 'trash'));
       } else {
-        // Group 1: Quick Actions
-        if (item.type === 'contact' && item.fullName) {
-          group(go('contact.copyFullName', () => void copyField(row, 'fullName'), '', 'person'));
-        }
         if (item.type === 'password') {
-          const launchLink = site && decorate(websiteLink(site, ''), 'item.launch', 'globe');
-          if (launchLink) bindFieldCopy(launchLink, row, 'url');
-          const copyUser = item.username && go('item.copyUser', () => void copyField(row, 'username'), '', 'users');
-          const copySecretBtn = item.siteKey?.id
-            ? go('passkey.copyId', () => void copySecret(worker, Promise.resolve(item.siteKey.id), 'item.copied'), '', 'browse-passkey')
-            : (item.password && go('account.copy', () => void copyField(row, 'password'), '', 'key'));
-          const copyNoteBtn = go('item.copyNote', () => void copyField(row, 'notes'), '', 'copy');
-          group(launchLink, copyUser, copySecretBtn, copyNoteBtn);
+          const launch = site ? websiteLink(site, '') : button('', () => message('item.noWebsite'));
+          decorate(launch, 'item.launch', 'launch');
+          if (site && !passkey) bindFieldCopy(launch, row, 'url');
+          const copyUser = go('item.copyUser', () => void copyField(row, 'username'), '', 'copy');
+          const copyPassword = !passkey && go('account.copy', () => void copyField(row, 'password'), '', 'password-menu');
+          group(launch, copyUser, copyPassword, go('item.copyNote', () => void copyField(row, 'notes'), '', 'copy'));
         } else if (item.type === 'card') {
-          group(
-            ...Object.entries(cardCopyLabels).map(([field, label]) => go(label, () => void copyField(row, field), '', 'copy')),
-          );
+          group(...Object.entries(cardCopyLabels).map(([field, [label, icon]]) =>
+            go(label, () => void copyField(row, field), '', icon)));
         } else if (item.type === 'note') {
           group(go('item.copyNote', () => void copyField(row, 'notes'), '', 'copy'));
-        } else if (item.type !== 'folder') {
+        } else if (item.type === 'contact') {
+          group(go('contact.copyFullName', () => void copyField(row, 'fullName'), '', 'person'));
+        } else {
           group(
-            item.notes && go('item.copyNote', () => void copyField(row, 'notes'), '', 'note'),
-            item.email && go('item.copyUser', () => void copyField(row, 'email'), '', 'users'),
+            item.notes && go('item.copyNote', () => void copyField(row, 'notes'), '', 'copy'),
+            item.email && go('item.copyUser', () => void copyField(row, 'email'), '', 'copy'),
           );
         }
 
-        if (item.type !== 'folder') {
-          const move = button(t('item.move'), () => {
-            const select = node('select');
-            select.setAttribute('aria-label', t('item.move'));
-            select.append(new Option(t('item.noFolder'), ''), ...rows.filter(r => r.info?.type === 'folder' && !r.info.trashed)
-              .map(r => new Option(r.info.title, r.id)));
-            select.value = item.folderId;
-            move.replaceWith(select, go('item.move', () => void action(null, () => changeItem(row, { folderId: select.value }))));
-            select.focus();
-          });
-          decorate(move, 'item.move', 'move');
-          const removeFromFolder = go('item.unfile', () => {
-            if (!item.folderId) return message('item.alreadyUnfiled');
-            void action(null, () => changeItem(row, { folderId: '' }));
-          }, '', 'browse-folder');
-          group(
-            move,
-            (item.type === 'card' || (item.type !== 'note' && item.folderId)) && removeFromFolder,
-          );
-        }
+        const move = button(t('item.move'), () => {
+          const select = node('select');
+          select.setAttribute('aria-label', t('item.move'));
+          select.append(new Option(t('item.noFolder'), ''), ...rows.filter(r => r.info?.type === 'folder' && !r.info.trashed)
+            .map(r => new Option(r.info.title, r.id)));
+          select.value = item.folderId;
+          move.replaceWith(select, go('item.move', () => void action(null, () => changeItem(row, { folderId: select.value })), '', 'move'));
+          select.focus();
+        });
+        decorate(move, 'item.move', 'move');
+        const showUnfile = !passkey && (['password', 'card', 'note'].includes(item.type) || (item.type !== 'contact' && item.folderId));
+        group(move, showUnfile && go('item.unfile', () => {
+          if (!item.folderId) return message('item.alreadyUnfiled');
+          void action(null, () => changeItem(row, { folderId: '' }));
+        }, '', 'unfile'));
 
-        // Group 3: Edit
-        group(edit);
-
-        // Group 4: Active Sharing (Share, Manage Access)
-        if (item.type !== 'folder') {
-          group(
-            go('item.share', () => void openShareDialog(row), '', 'share-person'),
-            go('item.shareAccess', () => void openManageShareDialog(row), '', 'manage-person'),
-          );
-        }
-
-        // Group 5: Attachments & Password History
-        if (item.type !== 'folder') {
-          group(
-            go('item.attach', () => void openAttachmentsDialog(row), '', 'paperclip'),
-            item.type === 'password' && go('history.view', () => void openPasswordHistoryScreen(row), '', 'lock'),
-          );
-        }
-
-        // Group 6: Trash
-        group(go('item.moveTrash', () => confirmRemove(row), '', 'trash'));
+        group(edit, item.type === 'contact' && go('contact.duplicate', () => void action(null, () => duplicateContact(row)), '', 'duplicate'));
+        group(
+          go('item.share', () => void openShareDialog(row), '', 'share-person'),
+          go('item.shareAccess', () => void openManageShareDialog(row), '', 'manage-person'),
+        );
+        group(
+          go('item.attach', () => void openAttachmentsDialog(row), '', 'paperclip'),
+          item.type === 'password' && !passkey && go('history.view', () => void openPasswordHistoryScreen(row), '', 'clock-history'),
+        );
+        group(go('item.moveTrash', () => confirmRemove(row), '', 'trash-solid'));
       }
     } else {
       if (item.type === 'sharedItem') {
@@ -2798,8 +2814,12 @@ for (const control of el('choose-document').querySelectorAll('[data-document-typ
   };
 }
 const cardCopyLabels = {
-  cardholder: 'card.copyHolder', cardNumber: 'card.copyNumber', expiry: 'card.copyExpiry',
-  cardCode: 'card.copyCode', cardPin: 'card.copyPin', cardPostal: 'card.copyPostal',
+  cardholder: ['card.copyHolder', 'person'],
+  cardNumber: ['card.copyNumber', 'card-menu'],
+  expiry: ['card.copyExpiry', 'expiration-menu'],
+  cardCode: ['card.copyCode', 'cvv'],
+  cardPin: ['card.copyPin', 'pin'],
+  cardPostal: ['card.copyPostal', 'map-pin'],
 };
 const editorFields = {
   password: ['username', 'password', 'url', 'totp'],
@@ -3453,7 +3473,8 @@ function copyField(row, field, index, active) {
     if (session !== worker) throw new VaultUiError('error.locked');
     if (!value || (field === 'notes' && !value.trim())) {
       const key = field === 'notes' ? 'clipboard.emptyNote'
-        : editorFields.card.includes(field) ? 'clipboard.emptyField' : 'error.passwordUnavailable';
+        : editorFields.card.includes(field) ? 'clipboard.emptyField'
+          : ['username', 'fullName'].includes(field) ? 'clipboard.emptyText' : 'error.passwordUnavailable';
       throw new VaultUiError(key);
     }
     return value;
@@ -4444,6 +4465,46 @@ async function commitItemChange(row, changes) {
     { ...original, ...changes, modifiedAt: Date.now() });
   if (session !== worker) return;
   await store.commit(item.id, row.id, row.envelope, envelope);
+}
+
+async function duplicateContact(row) {
+  const worker = session;
+  const vault = profile;
+  if (!worker || !vault) return;
+  const original = await worker.call('open', row.id, row.envelope);
+  if (session !== worker || original?.type !== 'contact' || original.trashed) return;
+  const id = await worker.call('id');
+  const pending = [];
+  const attachments = [];
+  if (original.attachments.length) {
+    const envelopes = new Map((await store.list(vault.id)).map(entry => [entry.id, entry.envelope]));
+    for (const attachment of original.attachments) {
+      const attachmentId = await worker.call('id');
+      const chunkIds = [];
+      for (const [index, chunkId] of attachment.chunkIds.entries()) {
+        if (session !== worker || !envelopes.has(chunkId)) throw new VaultUiError('attach.failed');
+        const chunk = await worker.call('openAttachmentChunk', chunkId, envelopes.get(chunkId));
+        if (!chunk || chunk.parentId !== row.id || chunk.attachmentId !== attachment.id || chunk.index !== index) {
+          throw new VaultUiError('attach.failed');
+        }
+        const newId = await worker.call('id');
+        const envelope = await worker.call('seal', newId, 1, {
+          ...chunk, type: 'attachmentChunk', title: 'Attachment chunk', parentId: id, attachmentId,
+        });
+        chunkIds.push(newId);
+        pending.push({ id: newId, envelope });
+      }
+      attachments.push({ ...attachment, id: attachmentId, chunkIds });
+    }
+  }
+  const envelope = await worker.call('seal', id, 1, { ...original, attachments, sharedWith: [], modifiedAt: Date.now() });
+  if (session !== worker) return;
+  await store.append(vault.id, [...pending, { id, envelope }]);
+  if (session !== worker) return;
+  await refresh();
+  if (session !== worker) return;
+  message('contact.duplicated');
+  void runSync();
 }
 
 async function changeItem(row, changes) {
