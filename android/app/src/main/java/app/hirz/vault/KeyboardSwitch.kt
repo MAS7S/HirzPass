@@ -8,6 +8,35 @@ import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 
+internal fun httpsAddressHost(text: String?): String? = compatibilityHost(text ?: "")
+
+internal fun normalizeHttpsPage(address: String?): String? {
+    val uri = parseHttpsUri(address) ?: return null
+    val host = uri.host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.') ?: return null
+    return host + uri.rawPath.orEmpty().ifEmpty { "/" }
+}
+
+internal fun isFillBothPostDelayValid(
+    sameWindowPackage: Boolean,
+    refreshed: Boolean,
+    nodePackage: String?,
+    targetPackage: String,
+    visible: Boolean,
+    editable: Boolean,
+    isPassword: Boolean,
+    requireHostMatch: Boolean,
+    initialHost: String?,
+    currentHost: String?,
+): Boolean {
+    if (!sameWindowPackage || !refreshed) return false
+    if (nodePackage != targetPackage || !visible || !editable || !isPassword) return false
+    if (requireHostMatch) {
+        if (initialHost.isNullOrBlank() || currentHost.isNullOrBlank()) return false
+        if (!currentHost.equals(initialHost, ignoreCase = true)) return false
+    }
+    return true
+}
+
 internal object KeyboardSwitch {
     private var previous: String? = null
     private val manualOverride = ManualKeyboardOverride()
@@ -117,13 +146,28 @@ class LoginFocusService : AccessibilityService() {
         return result
     }
 
-    fun fillBoth(pkg: String, username: String, secret: String, complete: () -> Unit): Boolean {
+    private fun verifiedBrowserPackage(pkg: String?): Boolean =
+        pkg != null && isVerifiedBrowser(pkg, runCatching { signer(pkg) }.getOrNull())
+
+    fun fillBoth(
+        pkg: String,
+        username: String,
+        secret: String,
+        expectedHost: String? = null,
+        complete: () -> Unit,
+    ): Boolean {
+        val verifiedBrowser = verifiedBrowserPackage(pkg)
+        val initialHost = expectedHost ?: if (verifiedBrowser) browserHost(pkg) else null
+        if (verifiedBrowser && initialHost == null) return false
         val root = rootInActiveWindow ?: return false
         if (root.packageName?.toString() != pkg) { root.recycle(); return false }
         val entries = fields(root)
         val pass = entries.firstOrNull { password(it) }
         val user = pass?.let { entries.take(entries.indexOf(it)).lastOrNull { node -> !password(node) } }
-        if (user == null || pass == null) { entries.forEach { it.recycle() }; return false }
+        if (user == null || pass == null || !pass.isVisibleToUser || !pass.isEditable || !password(pass)) {
+            entries.forEach { it.recycle() }
+            return false
+        }
         fun write(node: android.view.accessibility.AccessibilityNodeInfo, value: String) =
             node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,
                 android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) })
@@ -131,9 +175,23 @@ class LoginFocusService : AccessibilityService() {
         android.os.Handler(mainLooper).postDelayed({
             try {
                 val current = rootInActiveWindow
-                val same = current?.packageName?.toString() == pkg
+                val samePackage = current?.packageName?.toString() == pkg
                 current?.recycle()
-                if (same && pass.refresh() && write(pass, secret)) complete()
+                val refreshed = pass.refresh()
+                val currentHost = if (verifiedBrowser || initialHost != null) browserHost(pkg) else null
+                val validAfterDelay = isFillBothPostDelayValid(
+                    sameWindowPackage = samePackage,
+                    refreshed = refreshed,
+                    nodePackage = pass.packageName?.toString(),
+                    targetPackage = pkg,
+                    visible = pass.isVisibleToUser,
+                    editable = pass.isEditable,
+                    isPassword = password(pass),
+                    requireHostMatch = verifiedBrowser || initialHost != null,
+                    initialHost = initialHost,
+                    currentHost = currentHost,
+                )
+                if (validAfterDelay && write(pass, secret)) complete()
             } finally { entries.forEach { it.recycle() } }
         }, 150)
         return true
@@ -229,10 +287,11 @@ class LoginFocusService : AccessibilityService() {
     private fun samsung(pkg: String?) = pkg?.contains("sbrowser") == true
 
     fun browserPage(pkg: String): String? {
+        if (!verifiedBrowserPackage(pkg)) return null
         val ids = when {
             samsung(pkg) -> listOf("location_bar_edit_text", "url_bar", "location_bar_text", "location_bar")
             pkg.startsWith("org.mozilla.") -> listOf("mozac_browser_toolbar_url_view", "mozac_browser_toolbar_edit_url_view")
-            pkg in autofillBrowsers -> listOf("url_bar")
+            pkg in browsers -> listOf("url_bar")
             else -> return null
         }
         val root = rootInActiveWindow ?: return null
@@ -243,11 +302,7 @@ class LoginFocusService : AccessibilityService() {
                 try {
                     for (node in nodes) {
                         if (!node.isVisibleToUser || node.isFocused || inWebContent(node)) continue
-                        val address = node.text?.toString()?.trim() ?: continue
-                        val host = addressHost(address) ?: continue
-                        val uri = runCatching { java.net.URI(if (address.contains("://")) address else "https://$address") }
-                            .getOrNull() ?: continue
-                        return host + uri.rawPath.orEmpty().ifEmpty { "/" }
+                        normalizeHttpsPage(node.text?.toString())?.let { return it }
                     }
                 } finally { nodes.forEach { it.recycle() } }
             }
@@ -256,7 +311,7 @@ class LoginFocusService : AccessibilityService() {
     }
 
     private fun updateManualOverride(pkg: String, clicked: android.view.accessibility.AccessibilityNodeInfo?) {
-        if (pkg !in autofillBrowsers || !KeyboardSwitch.pausedIn(pkg)) return
+        if (!verifiedBrowserPackage(pkg) || !KeyboardSwitch.pausedIn(pkg)) return
         val reload = clicked != null && !inWebContent(clicked) && (
             clicked.viewIdResourceName.orEmpty().substringAfter(":id/") in
                 setOf("reload_menu_id", "refresh_menu_id", "reload_button", "refresh_button") ||
@@ -281,12 +336,7 @@ class LoginFocusService : AccessibilityService() {
         return false
     }
 
-    private fun addressHost(text: String?): String? {
-        val value = text?.trim()?.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) } ?: return null
-        val uri = runCatching { java.net.URI(if (value.contains("://")) value else "https://$value") }.getOrNull() ?: return null
-        if (uri.scheme !in listOf("http", "https") || uri.rawUserInfo != null) return null
-        return uri.host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.')?.takeIf { it.contains('.') }
-    }
+    private fun addressHost(text: String?): String? = httpsAddressHost(text)
 
     // Whole words keep app names such as Codex from matching the OTP word "code".
     internal fun loginLabel(context: String): Boolean {
@@ -320,21 +370,19 @@ class LoginFocusService : AccessibilityService() {
         val typed = kind == InputType.TYPE_CLASS_PHONE || kind == InputType.TYPE_CLASS_TEXT && variation in listOf(
             InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
         val pkg = node.packageName?.toString().orEmpty()
-        val browsers = setOf("com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
-            "com.sec.android.app.sbrowser", "com.sec.android.app.sbrowser.beta", "com.microsoft.emmx",
-            "org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix", "com.brave.browser",
-            "com.duckduckgo.mobile.android", "com.opera.browser", "com.opera.mini.native")
-        if (samsung(pkg) && inWebContent(node)) return named || typed || hasPassword || node.isEditable
-        if (pkg in browsers) return named
+        val verifiedBrowser = verifiedBrowserPackage(pkg)
+        if (verifiedBrowser && samsung(pkg) && inWebContent(node)) return named || typed || hasPassword || node.isEditable
+        if (verifiedBrowser) return named
         return named || typed || hasPassword && (kind == InputType.TYPE_CLASS_TEXT || node.isEditable)
     }
 
     fun browserHost(pkg: String): String? {
+        if (!verifiedBrowserPackage(pkg)) return null
         if (samsung(pkg)) return samsungHost(pkg)
-        val addressIds = when (pkg) {
-            "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary", "com.brave.browser", "com.microsoft.emmx" -> listOf("url_bar")
-            "com.sec.android.app.sbrowser", "com.sec.android.app.sbrowser.beta" -> listOf("location_bar_edit_text", "location_bar_text", "url_bar", "location_bar")
-            "org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix" -> listOf("mozac_browser_toolbar_url_view", "mozac_browser_toolbar_edit_url_view")
+        val addressIds = when {
+            pkg.startsWith("org.mozilla.") -> listOf("mozac_browser_toolbar_url_view", "mozac_browser_toolbar_edit_url_view")
+            samsung(pkg) -> listOf("location_bar_edit_text", "location_bar_text", "url_bar", "location_bar")
+            pkg in browsers -> listOf("url_bar")
             else -> return null
         }
         val root = rootInActiveWindow ?: return null
@@ -346,15 +394,7 @@ class LoginFocusService : AccessibilityService() {
                     for (node in nodes) {
                         if (!node.isVisibleToUser || node.isFocused) continue
                         if (samsung(pkg) && inWebContent(node)) continue
-                        if (samsung(pkg)) {
-                            addressHost(node.text?.toString())?.let { return it }
-                            addressHost(node.contentDescription?.toString())?.let { return it }
-                        }
-                        val text = node.text?.toString()?.trim() ?: continue
-                        val uri = runCatching { java.net.URI(if (text.contains("://")) text else "https://$text") }.getOrNull() ?: continue
-                        if (uri.scheme !in listOf("http", "https") || uri.rawUserInfo != null) continue
-                        val host = uri.host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.') ?: continue
-                        if (host.contains('.') && !host.contains(' ')) return host
+                        httpsAddressHost(node.text?.toString())?.let { return it }
                     }
                 } finally { nodes.forEach { it.recycle() } }
             }
@@ -369,8 +409,8 @@ class LoginFocusService : AccessibilityService() {
                     val area = android.graphics.Rect()
                     node.getBoundsInScreen(area)
                     if (!node.isFocused && area.top >= bounds.top && area.bottom <= toolbarBottom && area.height() > 0) {
-                        addressHost(node.text?.toString())?.let { return it }
-                        addressHost(node.contentDescription?.toString())?.let { return it }
+                        httpsAddressHost(node.text?.toString())?.let { return it }
+                        httpsAddressHost(node.contentDescription?.toString())?.let { return it }
                     }
                     for (i in 0 until node.childCount) {
                         val child = node.getChild(i) ?: continue
@@ -400,15 +440,16 @@ class LoginFocusService : AccessibilityService() {
     }
 
     private fun samsungHost(pkg: String): String? {
+        if (!verifiedBrowserPackage(pkg)) return null
         val roots = samsungRoots(pkg)
         try {
             // Prefer actual browser chrome; never select a link from website content.
             for (root in roots) for (id in listOf("location_bar_edit_text", "url_bar", "location_bar", "location_bar_text")) {
                 val nodes = root.findAccessibilityNodeInfosByViewId("$pkg:id/$id")
                 try {
-                    for (node in nodes) if (node.isVisibleToUser && !inWebContent(node)) {
-                        addressHost(node.text?.toString())?.let { return it }
-                        addressHost(node.contentDescription?.toString())?.let { return it }
+                    for (node in nodes) if (!node.isFocused && node.isVisibleToUser && !inWebContent(node)) {
+                        httpsAddressHost(node.text?.toString())?.let { return it }
+                        httpsAddressHost(node.contentDescription?.toString())?.let { return it }
                     }
                 } finally { nodes.forEach { it.recycle() } }
             }
@@ -417,9 +458,9 @@ class LoginFocusService : AccessibilityService() {
                 fun scan(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int): String? {
                     if (++count > 600 || depth > 40 || !node.isVisibleToUser ||
                         node.className?.toString()?.contains("WebView", true) == true) return null
-                    if (!node.isPassword) {
-                        addressHost(node.text?.toString())?.let { return it }
-                        addressHost(node.contentDescription?.toString())?.let { return it }
+                    if (!node.isFocused && !node.isPassword) {
+                        httpsAddressHost(node.text?.toString())?.let { return it }
+                        httpsAddressHost(node.contentDescription?.toString())?.let { return it }
                     }
                     for (i in 0 until node.childCount) {
                         val child = node.getChild(i) ?: continue

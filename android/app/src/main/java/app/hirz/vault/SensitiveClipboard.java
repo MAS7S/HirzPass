@@ -44,22 +44,51 @@ final class SensitiveClipboard {
 
     static void clear(Activity activity) {
         expiry = 0;
-        clearExpired(activity, activity.hasWindowFocus());
+        clearExpired(activity, true);
     }
 
-    static void clearExpired(Context context, boolean hasFocus) {
+    static void clearExpired(Context context, boolean allowMissingDescription) {
         if (mark == null || SystemClock.elapsedRealtime() < expiry) return;
-        ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
-        ClipDescription description = clipboard == null ? null : clipboard.getPrimaryClipDescription();
-        // Android may block background clipboard access. Retry when HirzPass regains focus.
-        if (description == null && !hasFocus) return;
-        if (description != null && description.getExtras() != null &&
-            mark.equals(description.getExtras().getString(MARK))) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip();
-            else clipboard.setPrimaryClip(ClipData.newPlainText("HirzPass", ""));
+        if (clearOwnedClip(context, mark, allowMissingDescription)) {
+            mark = null;
+            cancelTimer();
         }
-        mark = null;
-        cancelTimer();
+    }
+
+    static boolean clearOwnedClip(Context context, String expectedMark, boolean allowMissingDescription) {
+        if (expectedMark == null || context == null) return true;
+        ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
+        ClipDescription description = null;
+        try {
+            description = clipboard == null ? null : clipboard.getPrimaryClipDescription();
+        } catch (SecurityException ignored) {
+            // Retry on next focus if background clipboard inspection is restricted.
+            return allowMissingDescription;
+        }
+        if (description == null) {
+            if (!allowMissingDescription) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && clipboard != null) {
+                    try {
+                        clipboard.clearPrimaryClip();
+                        return true;
+                    } catch (SecurityException ignored) {
+                        return false;
+                    }
+                }
+                return false;
+            }
+            return true;
+        }
+        if (description.getExtras() != null &&
+            expectedMark.equals(description.getExtras().getString(MARK))) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip();
+                else clipboard.setPrimaryClip(ClipData.newPlainText("HirzPass", ""));
+            } catch (SecurityException ignored) {
+                return allowMissingDescription;
+            }
+        }
+        return true;
     }
 
     private static void cancelTimer() {

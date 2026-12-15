@@ -102,9 +102,13 @@ class AutofillAuthActivity : FillAuthentication() {
                     AlertDialog.Builder(this).setTitle(record.optString("title"))
                         .setItems(arrayOf(getString(android.R.string.copy) + " · Username", getString(android.R.string.copy) + " · Password")) { _, choice ->
                             val value = record.optString(if (choice == 0) "username" else "password")
-                            val clip = android.content.ClipData.newPlainText("HirzPass", value)
-                            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-                            getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(clip)
+                            if (choice == 1) {
+                                runCatching { SensitiveClipboard.copy(this, value, 15_000L) }
+                            } else {
+                                val clip = android.content.ClipData.newPlainText("HirzPass", value)
+                                clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                                getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(clip)
+                            }
                             finish()
                         }.show()
                     return@setOnItemClickListener

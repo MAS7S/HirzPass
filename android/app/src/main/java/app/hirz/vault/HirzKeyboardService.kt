@@ -365,12 +365,14 @@ class HirzKeyboardService : InputMethodService() {
             return
         }
         if (field == "all" && LoginFocusService.active?.fillBoth(active.pkg, record.optString("username"),
-                record.optString("password")) { returnAfterFill() } == true) {
+                record.optString("password"), expectedHost = sessionHost) { returnAfterFill() } == true) {
             closePicker()
             return
         }
         if (field == "all" && keyboardPasswordField(active.type)) { fillError("Tap the username field first, or use Pass."); return }
         val password = if (field == "all") record.optString("password") else null
+        val verifiedBrowser = isVerifiedBrowser(active.pkg, signer(active.pkg))
+        val initialHost = sessionHost
         insertText(active, value, passwordField = field == "password") {
             if (password == null) { returnAfterFill(); return@insertText }
             if (currentInputConnection?.performEditorAction(EditorInfo.IME_ACTION_NEXT) != true)
@@ -379,8 +381,10 @@ class HirzKeyboardService : InputMethodService() {
             val fillNext = Runnable {
                 delayedFill = null
                 val next = currentInputEditorInfo
+                val sameHost = !verifiedBrowser || (initialHost != null &&
+                    LoginFocusService.active?.browserHost(active.pkg)?.equals(initialHost, ignoreCase = true) == true)
                 if (next?.packageName == active.pkg &&
-                    currentInputBinding?.uid == active.uid && keyboardPasswordField(next.inputType)) {
+                    currentInputBinding?.uid == active.uid && sameHost && keyboardPasswordField(next.inputType)) {
                     val nextTarget = active.copy(field = next.fieldId, type = next.inputType)
                     insertText(nextTarget, password) { returnAfterFill() }
                 }
@@ -582,7 +586,7 @@ class HirzKeyboardService : InputMethodService() {
     private fun updateAccounts(vault: NativeVault, active: Target, rows: org.json.JSONArray, selectedId: String? = null) {
         val records = rows.objects()
         val signature = signer(active.pkg)
-        val pageHost = LoginFocusService.active?.browserHost(active.pkg)
+        val pageHost = if (isVerifiedBrowser(active.pkg, signature)) LoginFocusService.active?.browserHost(active.pkg) else null
         val host = pageHost ?: packageDomain(active.pkg, resources.getStringArray(R.array.autofill_package_domains)
             .associate { it.substringBefore('=') to it.substringAfter('=') })
         val ranks = vault.index().objects().associate { row ->
