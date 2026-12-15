@@ -434,6 +434,21 @@ fn validate_envelope_v2(
     Ok(())
 }
 
+fn select_hardware_envelope<F>(mut try_provider: F) -> Result<HelloEnvelopeV2, &'static str>
+where
+    F: FnMut(&str, *const u16) -> Result<HelloEnvelopeV2, HelloWrapError>,
+{
+    match try_provider(PROVIDER_NGC, NGC_PROVIDER_NAME) {
+        Ok(env) => Ok(env),
+        Err(HelloWrapError::Canceled) => Err("passkey.windowsCanceled"),
+        Err(HelloWrapError::Unavailable) => match try_provider(PROVIDER_PCP, PCP_PROVIDER_NAME) {
+            Ok(env) => Ok(env),
+            Err(HelloWrapError::Canceled) => Err("passkey.windowsCanceled"),
+            Err(HelloWrapError::Unavailable) => Err("passkey.windowsHardwareUnavailable"),
+        },
+    }
+}
+
 pub fn enroll(
     store: &ClientStore,
     hwnd: isize,
@@ -457,59 +472,33 @@ pub fn enroll(
     bound.extend_from_slice(secret.as_slice());
     let key_name = derive_key_name(profile_id, &credential_id);
 
-    let envelope = match create_and_wrap_with_provider(
-        PROVIDER_NGC,
-        NGC_PROVIDER_NAME,
-        hwnd,
-        arabic,
-        profile_id,
-        &credential_id,
-        &key_name,
-        bound.as_slice(),
-    ) {
-        Ok(env) => Some(env),
-        Err(HelloWrapError::Canceled) => {
-            delete_ncrypt_key_everywhere(&key_name);
-            return Err("passkey.windowsCanceled");
-        }
-        Err(HelloWrapError::Unavailable) => {
-            delete_ncrypt_key_in_provider(NGC_PROVIDER_NAME, &key_name);
-            match create_and_wrap_with_provider(
-                PROVIDER_PCP,
-                PCP_PROVIDER_NAME,
-                hwnd,
-                arabic,
-                profile_id,
-                &credential_id,
-                &key_name,
-                bound.as_slice(),
-            ) {
-                Ok(env) => Some(env),
-                Err(HelloWrapError::Canceled) => {
-                    delete_ncrypt_key_everywhere(&key_name);
-                    return Err("passkey.windowsCanceled");
-                }
-                Err(HelloWrapError::Unavailable) => {
-                    delete_ncrypt_key_in_provider(PCP_PROVIDER_NAME, &key_name);
-                    None
-                }
+    let envelope = select_hardware_envelope(|provider_label, provider_name| {
+        let result = create_and_wrap_with_provider(
+            provider_label,
+            provider_name,
+            hwnd,
+            arabic,
+            profile_id,
+            &credential_id,
+            &key_name,
+            bound.as_slice(),
+        );
+        if let Err(ref err) = result {
+            match err {
+                HelloWrapError::Canceled => delete_ncrypt_key_everywhere(&key_name),
+                HelloWrapError::Unavailable => delete_ncrypt_key_in_provider(provider_name, &key_name),
             }
         }
-    };
+        result
+    })?;
 
-    let protected = if let Some(env) = envelope {
-        let json = Zeroizing::new(serde_json::to_vec(&env).map_err(|_| "passkey.failed")?);
-        match store.seal_hello_v2(profile_id, &credential_id, json.to_vec()) {
-            Ok(sealed) => sealed,
-            Err(_) => {
-                delete_ncrypt_key_everywhere(&key_name);
-                return Err("passkey.failed");
-            }
+    let json = Zeroizing::new(serde_json::to_vec(&envelope).map_err(|_| "passkey.failed")?);
+    let protected = match store.seal_hello_v2(profile_id, &credential_id, json.to_vec()) {
+        Ok(sealed) => sealed,
+        Err(_) => {
+            delete_ncrypt_key_everywhere(&key_name);
+            return Err("passkey.failed");
         }
-    } else {
-        store
-            .protect_hello_key(profile_id, &credential_id, &secret)
-            .map_err(|_| "passkey.failed")?
     };
 
     Ok(HelloEnrollment {
@@ -627,8 +616,9 @@ pub fn remove(
 #[cfg(test)]
 mod tests {
     use super::{
-        HelloEnvelopeV2, PADDING_OAEP_SHA256, PROVIDER_NGC, PROVIDER_PCP, derive_key_name,
-        extract_v2_secret, is_user_cancelled, validate_envelope_v2,
+        HelloEnvelopeV2, HelloWrapError, PADDING_OAEP_SHA256, PROVIDER_NGC, PROVIDER_PCP,
+        derive_key_name, extract_v2_secret, is_user_cancelled, select_hardware_envelope,
+        validate_envelope_v2,
     };
     use vault_desktop_store::client::hello_v2_context;
     use windows_sys::Win32::Foundation::ERROR_CANCELLED;
@@ -689,5 +679,53 @@ mod tests {
         assert!(is_user_cancelled(0x8007_04C7_u32 as i32));
         assert!(is_user_cancelled(ERROR_CANCELLED as i32));
         assert!(!is_user_cancelled(0x8009_0016_u32 as i32));
+    }
+
+    #[test]
+    fn hardware_provider_failure_rejects_software_dpapi_fallback() {
+        let sample = |provider: &str| HelloEnvelopeV2 {
+            version: 2,
+            provider: provider.to_owned(),
+            profile_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+            credential_id: "C".repeat(43),
+            key_name: "hirz-vault-test".to_owned(),
+            padding: PADDING_OAEP_SHA256.to_owned(),
+            require_consent: false,
+            wrapped_secret: vec![1, 2, 3],
+        };
+
+        let mut seen = Vec::new();
+        let ngc_ok = select_hardware_envelope(|label, _| {
+            seen.push(label.to_owned());
+            Ok(sample(label))
+        })
+        .unwrap();
+        assert_eq!(ngc_ok.provider, PROVIDER_NGC);
+        assert_eq!(seen, vec![PROVIDER_NGC]);
+
+        let mut seen = Vec::new();
+        let pcp_ok = select_hardware_envelope(|label, _| {
+            seen.push(label.to_owned());
+            if label == PROVIDER_NGC {
+                Err(HelloWrapError::Unavailable)
+            } else {
+                Ok(sample(label))
+            }
+        })
+        .unwrap();
+        assert_eq!(pcp_ok.provider, PROVIDER_PCP);
+        assert_eq!(seen, vec![PROVIDER_NGC, PROVIDER_PCP]);
+
+        let canceled = select_hardware_envelope(|label, _| {
+            if label == PROVIDER_NGC {
+                Err(HelloWrapError::Canceled)
+            } else {
+                unreachable!("PCP must not be attempted after NGC cancellation")
+            }
+        });
+        assert_eq!(canceled.unwrap_err(), "passkey.windowsCanceled");
+
+        let refused = select_hardware_envelope(|_, _| Err(HelloWrapError::Unavailable));
+        assert_eq!(refused.unwrap_err(), "passkey.windowsHardwareUnavailable");
     }
 }

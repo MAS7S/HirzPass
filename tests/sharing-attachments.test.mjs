@@ -91,9 +91,16 @@ test('zero-knowledge share packages encrypt, verify AAD/expiry, and decrypt with
   assert.ok(keyShare.packageText.startsWith(SHARE_PREFIX));
   assert.ok(keyShare.shareKey.length > 20);
   assert.ok(!keyShare.packageText.includes('super-secret-password'));
+  assert.equal('senderEmail' in keyShare.bundleObject, false);
+  assert.equal('recipientEmail' in keyShare.bundleObject, false);
+  const decodedEnvelope = parseSharePackage(keyShare.packageText);
+  assert.equal('senderEmail' in decodedEnvelope, false);
+  assert.equal('recipientEmail' in decodedEnvelope, false);
 
   const opened = await openSharePackage(keyShare.packageText, keyShare.shareKey, 1_750_000_100_000);
   assert.equal(opened.shareId, 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4');
+  assert.equal(opened.senderEmail, 'alice@example.com');
+  assert.equal(opened.recipientEmail, 'bob@example.com');
   assert.equal(opened.permission, 'view');
   assert.equal(opened.payload.password, 'super-secret-password');
 
@@ -111,15 +118,33 @@ test('zero-knowledge share packages encrypt, verify AAD/expiry, and decrypt with
   // Passcode-based share
   const passShare = await createSharePackage(
     { type: 'card', title: 'Corp Card', cardholder: 'Alice', cardNumber: '4111111111111111', cardCode: '999' },
-    { senderEmail: 'alice@example.com', permission: 'edit', passcode: 'correct-horse-battery' },
+    { senderEmail: 'alice@example.com', recipientEmail: 'bob@example.com', permission: 'edit', passcode: 'correct-horse-battery' },
   );
+  assert.equal('senderEmail' in passShare.bundleObject, false);
+  assert.equal('recipientEmail' in passShare.bundleObject, false);
   const openedPass = await openSharePackage(passShare.packageText, 'correct-horse-battery');
+  assert.equal(openedPass.senderEmail, 'alice@example.com');
+  assert.equal(openedPass.recipientEmail, 'bob@example.com');
   assert.equal(openedPass.permission, 'edit');
   assert.equal(openedPass.payload.cardNumber, '4111111111111111');
   await assert.rejects(() => openSharePackage(passShare.packageText, 'wrong-passcode'));
 
-  // Short passcode (< 8 chars) is rejected
-  await assert.rejects(() => createSharePackage(payload, { passcode: '1234' }), /8 characters/i);
+  // Legacy share packages with outer envelope emails and shorter passcodes remain readable
+  const legacyBundle = {
+    ...passShare.bundleObject,
+    senderEmail: 'legacy-sender@example.com',
+    recipientEmail: 'legacy-recipient@example.com',
+  };
+  const legacyPackageText = SHARE_PREFIX + Buffer.from(JSON.stringify(legacyBundle)).toString('base64url');
+  const openedLegacy = await openSharePackage(legacyPackageText, 'correct-horse-battery');
+  assert.equal(openedLegacy.senderEmail, 'alice@example.com');
+  assert.equal(openedLegacy.recipientEmail, 'bob@example.com');
+  const openedLegacyObj = await openSharePackage(legacyBundle, 'correct-horse-battery');
+  assert.equal(openedLegacyObj.senderEmail, 'alice@example.com');
+
+  // Short passcode (< 12 chars) is rejected
+  await assert.rejects(() => createSharePackage(payload, { passcode: '1234' }), /12 characters/i);
+  await assert.rejects(() => createSharePackage(payload, { passcode: '12345678901' }), /12 characters/i);
 });
 
 test('encrypted attachments split under plaintext budget, sanitize names, and verify SHA-256', async () => {
