@@ -17,39 +17,95 @@ import java.security.MessageDigest
 import java.util.UUID
 
 // Release signing fingerprints from Google's privileged-browser registry.
-internal val browsers = mapOf(
-    "com.duckduckgo.mobile.android" to "BB7BB31C573C46A1DA7FC5C528A6ACF432108456FEEC50810C7F33694EB3D2D4",
-    "com.sec.android.app.sbrowser" to "34DF0E7A9F1CF1892E45C056B4973CD81CCF148A4050D11AEA4AC5A65F900A42",
-    "com.brave.browser" to "9C2DB70513515FDBFBBC585B3EDF3D7123D4DC67C94FFD306361C1D79BBF18AC",
-    "org.mozilla.firefox" to "A78B62A5165B4494B2FEAD9E76A280D22D937FEE6251AECE599446B2EA319B04",
-    "com.android.chrome" to "F0FD6C5B410F25CB25C3B53346C8972FAE30F8EE7411DF910480AD6B2D60DB83",
-    "com.chrome.beta" to "DA633D34B69E63AE2103B49D53CE052FC5F7F3C53AB94FDC2A208BDFD14249C",
-    "com.chrome.dev" to "9044EE5FEE4BBC5E21DD44665431C4EB1F1F71A32716A0BC927BCBB39233CABF",
-    "com.microsoft.emmx" to "01E1999710A82C2749B4D50C445DC85D670B6136089D0A766A73827C82A1EAC9"
+internal val browsers: Map<String, Set<String>> = mapOf(
+    "com.duckduckgo.mobile.android" to setOf("BB7BB31C573C46A1DA7FC5C528A6ACF432108456FEEC50810C7F33694EB3D2D4"),
+    "com.sec.android.app.sbrowser" to setOf("34DF0E7A9F1CF1892E45C056B4973CD81CCF148A4050D11AEA4AC5A65F900A42"),
+    "com.sec.android.app.sbrowser.beta" to setOf("34DF0E7A9F1CF1892E45C056B4973CD81CCF148A4050D11AEA4AC5A65F900A42"),
+    "com.brave.browser" to setOf("9C2DB70513515FDBFBBC585B3EDF3D7123D4DC67C94FFD306361C1D79BBF18AC"),
+    "org.mozilla.firefox" to setOf("A78B62A5165B4494B2FEAD9E76A280D22D937FEE6251AECE599446B2EA319B04"),
+    "org.mozilla.firefox_beta" to setOf("A78B62A5165B4494B2FEAD9E76A280D22D937FEE6251AECE599446B2EA319B04"),
+    "org.mozilla.fenix" to setOf("5004779088E7F988D5BC5CC5F8798FEBF4F8CD084A1B2A46EFD4C8EE4AEAF211"),
+    "com.android.chrome" to setOf("F0FD6C5B410F25CB25C3B53346C8972FAE30F8EE7411DF910480AD6B2D60DB83"),
+    "com.chrome.beta" to setOf(
+        "DA633D34B69E63AE2103B49D53CE052FC5F7F3C53AB94FDC2A208BDFD14249C",
+        "3D7A1223019AA39D9EA0E3436AB7C0896BFB4FB679F4DE5FE7C23F326C8F994A",
+    ),
+    "com.chrome.dev" to setOf(
+        "9044EE5FEE4BBC5E21DD44665431C4EB1F1F71A32716A0BC927BCBB39233CABF",
+        "3D7A1223019AA39D9EA0E3436AB7C0896BFB4FB679F4DE5FE7C23F326C8F994A",
+    ),
+    "com.chrome.canary" to setOf("2019DFA1FB23EFBF70C5BCD1443C5BEAB04F3F2FF4366E9AC1E3457639A24CFC"),
+    "com.microsoft.emmx" to setOf("01E1999710A82C2749B4D50C445DC85D670B6136089D0A766A73827C82A1EAC9"),
+    "com.opera.browser" to setOf("5D6AFBF87F652AF04647ADA0DF634CF22370900B164B09D50BD23AA2CB5285B8"),
+    "com.opera.mini.native" to setOf("57ACBC525F1B2EBD19196CD6F014397CC910FD18841E0AE850FEBC3E1E593FF2"),
 )
 
-internal val autofillBrowsers = browsers.keys + setOf("com.sec.android.app.sbrowser.beta", "com.microsoft.bing")
+internal val autofillBrowsers = browsers.keys + setOf("com.microsoft.bing")
+
+internal fun isVerifiedBrowser(pkg: String?, signature: String?): Boolean {
+    if (pkg.isNullOrEmpty() || signature.isNullOrEmpty()) return false
+    val expected = browsers[pkg] ?: return false
+    return expected.any { it.equals(signature, ignoreCase = true) }
+}
 
 // Compatibility-mode URL bars are browser chrome, never arbitrary website links.
-internal fun compatibilityHost(value: String): String? = runCatching {
-    val text = value.trim()
-    if (text.isEmpty() || text.any(Char::isWhitespace)) return null
+internal fun parseHttpsUri(value: String?): java.net.URI? = runCatching {
+    val text = value?.trim()?.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) } ?: return null
+    if (text.startsWith("http:", ignoreCase = true)) return null
     val uri = java.net.URI(if (text.contains("://")) text else "https://$text")
-    if (uri.scheme !in setOf("https", "http") || uri.rawUserInfo != null) return null
-    uri.host?.lowercase(java.util.Locale.ROOT)?.takeIf { it.contains('.') }
+    if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return null
+    val host = uri.host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.') ?: return null
+    if (!host.contains('.')) return null
+    uri
 }.getOrNull()
+
+internal fun compatibilityHost(value: String): String? =
+    parseHttpsUri(value)?.host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.')
+
+internal fun resolveWebOrigin(
+    domain: String?,
+    scheme: String?,
+    inherited: String?,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): String? {
+    if (!scheme.isNullOrBlank() && !scheme.equals("https", ignoreCase = true)) return ""
+    if (domain == null) return inherited
+    if (domain.isBlank()) return ""
+    if (sdkInt >= 28 && !scheme.equals("https", ignoreCase = true)) return ""
+    return domain.lowercase(java.util.Locale.ROOT)
+}
+
+internal fun resolveAutofillBrowserHost(origin: String?, compatibilityDomain: String?): String? =
+    if (origin != null) origin.takeIf { it.isNotBlank() } else compatibilityDomain
 
 internal fun packageDomain(pkg: String, mappings: Map<String, String>): String? = mappings[pkg]
 
 internal enum class FieldKind { USERNAME, PASSWORD, OTP, UNKNOWN }
 private data class AutofillField(val id: AutofillId, val kind: FieldKind, val focused: Boolean, val origin: String?, val window: Int, val webInput: Boolean)
 
-@Suppress("DEPRECATION")
 internal fun Context.signer(pkg: String): String? {
-    val signature = try {
-        packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures?.singleOrNull()
-    } catch (_: PackageManager.NameNotFoundException) { null } ?: return null
-    return MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02X".format(it) }
+    val certBytes = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    pkg,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            val signingInfo = info.signingInfo
+            if (signingInfo == null || signingInfo.hasMultipleSigners()) return null
+            signingInfo.apkContentsSigners?.singleOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures?.singleOrNull()?.toByteArray()
+        }
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } ?: return null
+    return MessageDigest.getInstance("SHA-256").digest(certBytes).joinToString("") { "%02X".format(it) }
 }
 
 internal fun Context.autofillBrandBitmap(): android.graphics.Bitmap {
@@ -98,15 +154,18 @@ class HirzAutofillService : AutofillService() {
                 for (i in 0 until structure.windowNodeCount) read(structure.getWindowNodeAt(i).rootViewNode)
             }
             require(password.isNotBlank())
-            val browser = target in autofillBrowsers
+            val signature = runCatching { target?.let { signer(it) } }.getOrNull()
+            val browser = target != null && isVerifiedBrowser(target, signature)
+            val host = state.getString("host")
+            if (browser) require(!host.isNullOrBlank())
             val vault = NativeVault(this)
             val expectedProfile = requireNotNull(state.getString("profile"))
             require(vault.profile == expectedProfile)
-            val recordId = matchingSavedAccount(vault.index(), username, state.getString("host"),
+            val recordId = matchingSavedAccount(vault.index(), username, host,
                 target, state.getString("signature"), browser)
             vault.stage(expectedProfile, org.json.JSONObject()
                 .put("username", username).put("password", password).put("pkg", target)
-                .put("host", state.getString("host")).put("signature", state.getString("signature"))
+                .put("host", host).put("signature", state.getString("signature"))
                 .put("browser", browser).apply { if (recordId != null) put("recordId", recordId) })
             callback.onSuccess()
         } catch (_: Exception) { callback.onFailure(getString(R.string.fill_unlock_first)) }
@@ -139,7 +198,7 @@ class HirzAutofillService : AutofillService() {
         if (autofill != null && !autofill.hasEnabledAutofillServices()) return null
         val pkg = structure.activityComponent?.packageName ?: return null
         val signature = runCatching { signer(pkg) }.getOrNull()
-        val browser = (pkg in autofillBrowsers)
+        val browser = isVerifiedBrowser(pkg, signature)
         if (pkg == packageName && structure.activityComponent?.className != AutofillTestActivity::class.java.name) return null
         val vault = NativeVault(this)
         val profileId = vault.profile ?: return null
@@ -148,7 +207,8 @@ class HirzAutofillService : AutofillService() {
         fun findAddress(node: AssistStructure.ViewNode, insideWeb: Boolean, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return
             val web = insideWeb || node.className?.contains("WebView", true) == true || node.htmlInfo != null || node.webDomain != null
-            if (!web && node.idEntry in setOf("url_bar", "location_bar", "location_bar_edit_text", "location_bar_text",
+            if (!web && !node.isFocused && node.visibility == android.view.View.VISIBLE &&
+                node.idEntry in setOf("url_bar", "location_bar", "location_bar_edit_text", "location_bar_text",
                     "mozac_browser_toolbar_url_view", "mozac_browser_toolbar_edit_url_view", "search_box")) {
                 compatibilityHost(node.text?.toString().orEmpty())?.let { compatibilityDomain = it }
             }
@@ -166,8 +226,7 @@ class HirzAutofillService : AutofillService() {
             val webInput = insideWeb || node.webDomain != null || html != null || node.className?.contains("WebView", true) == true
             val scheme = if (Build.VERSION.SDK_INT >= 28) node.webScheme ?: parentScheme else parentScheme
             val domain = node.webDomain
-            val origin = if (domain == null) inherited else if (Build.VERSION.SDK_INT >= 28 &&
-                (scheme.isNullOrBlank() || scheme.equals("https", true) || scheme.equals("http", true))) domain.lowercase() else ""
+            val origin = resolveWebOrigin(domain, scheme, inherited)
             if (html?.tag.equals("iframe", true) && domain.isNullOrBlank()) return
             val attrs = html?.attributes.orEmpty().associate { it.first.lowercase() to it.second.lowercase() }
             val id = node.autofillId
@@ -203,7 +262,7 @@ class HirzAutofillService : AutofillService() {
             val otp = (if (focus.kind == FieldKind.OTP) focus else eligible.singleOrNull { it.kind == FieldKind.OTP })?.id
             audit.put("users", eligible.count { it.kind == FieldKind.USERNAME }).put("passwords", eligible.count { it.kind == FieldKind.PASSWORD })
             val candidate = packageDomain(pkg, packageDomains)
-            val host = if (browser) focus.origin?.takeIf { it.isNotBlank() } ?: compatibilityDomain else candidate
+            val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain) else candidate
             val response = FillResponse.Builder()
             fun addOption(label: String, recordId: String?, index: Int) {
                 val intent = Intent(this, AutofillAuthActivity::class.java).apply {

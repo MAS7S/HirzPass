@@ -2,7 +2,6 @@ package app.hirz.vault;
 
 import android.app.Activity;
 import android.content.ClipData;
-import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Intent;
@@ -40,7 +39,7 @@ import org.json.JSONArray;
 public final class HirzDevicePlugin extends Plugin {
     private static final String MARK = "app.hirz.clipboard";
     private final Handler clipboardTimer = new Handler(Looper.getMainLooper());
-    private final Runnable clearTask = this::clearOwnedClipboard;
+    private final Runnable clearTask = () -> clearOwnedClipboard(false);
     private String clipboardMark;
     private long clipboardExpiry;
 
@@ -499,26 +498,23 @@ public final class HirzDevicePlugin extends Plugin {
     public void clearClipboard(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             clipboardExpiry = 0;
-            clearOwnedClipboard();
+            clearOwnedClipboard(true);
             call.resolve();
         });
     }
 
     void clearExpiredClipboard() {
-        if (clipboardMark != null && SystemClock.elapsedRealtime() >= clipboardExpiry) clearOwnedClipboard();
+        if (clipboardMark != null && SystemClock.elapsedRealtime() >= clipboardExpiry) {
+            clearOwnedClipboard(true);
+        }
     }
 
-    private void clearOwnedClipboard() {
-        if (clipboardMark == null || !getActivity().hasWindowFocus()) return;
+    private void clearOwnedClipboard(boolean allowMissingDescription) {
+        if (clipboardMark == null) return;
         clipboardTimer.removeCallbacks(clearTask);
-        ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
-        ClipDescription description = clipboard == null ? null : clipboard.getPrimaryClipDescription();
-        if (description != null && description.getExtras() != null &&
-            clipboardMark.equals(description.getExtras().getString(MARK))) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip();
-            else clipboard.setPrimaryClip(ClipData.newPlainText("HirzPass", ""));
+        if (SensitiveClipboard.clearOwnedClip(getContext(), clipboardMark, allowMissingDescription)) {
+            clipboardMark = null;
         }
-        clipboardMark = null;
     }
 
     @PluginMethod
