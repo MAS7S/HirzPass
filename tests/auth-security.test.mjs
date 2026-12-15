@@ -258,3 +258,34 @@ test('backup import waits for vault store initialization in startup and restore 
   assert.match(appJs, /el\('unlock-submit'\)\.disabled = false;\s*el\('import'\)\.disabled = false;/);
   assert.match(appJs, /el\('restore-form'\)\.onsubmit[\s\S]*await ensureStore\(\)/);
 });
+
+test('Stage 2 medium-severity security invariants hold across Rust, Android, and CI config', async () => {
+  const helloRs = await readFile('src-tauri/src/windows_hello.rs', 'utf8');
+  assert.doesNotMatch(helloRs, /\.protect_hello_key\(/);
+  assert.match(helloRs, /passkey\.windowsHardwareUnavailable/);
+
+  const domainsKt = await readFile('android/app/src/main/java/app/hirz/vault/AutofillDomains.kt', 'utf8');
+  const deviceJava = await readFile('android/app/src/main/java/app/hirz/vault/HirzDevicePlugin.java', 'utf8');
+  assert.doesNotMatch(domainsKt, /strict_domains/);
+  assert.match(domainsKt, /subdomain_domains/);
+  assert.match(domainsKt, /removePrefix\("www\."\)/);
+  assert.match(deviceJava, /subdomainDomains/);
+
+  const workflow = await readFile('.github/workflows/ci-release.yml', 'utf8');
+  const usesRefs = [...workflow.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map(m => m[1]);
+  assert.ok(usesRefs.length > 0);
+  for (const ref of usesRefs) {
+    assert.match(ref, /@[0-9a-f]{40}$/, `Action not pinned to full commit SHA: ${ref}`);
+  }
+  const checkoutCount = usesRefs.filter(r => r.startsWith('actions/checkout@')).length;
+  const persistFalseCount = (workflow.match(/persist-credentials:\s*false/g) ?? []).length;
+  assert.equal(persistFalseCount, checkoutCount);
+  assert.doesNotMatch(workflow, /gstatic\.com\/gpm-passkeys-privileged-apps/);
+  assert.doesNotMatch(workflow, /cp\s+[^\n]*privileged_apps\.json/);
+  assert.doesNotMatch(workflow, /^\s*environment:\s*production\b/m);
+
+  const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+  assert.ok(Object.hasOwn(pkg.dependencies, 'firebase'));
+  assert.ok(!Object.hasOwn(pkg.devDependencies, 'firebase'));
+  assert.equal(pkg.devDependencies.esbuild, '0.28.2');
+});

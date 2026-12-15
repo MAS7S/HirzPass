@@ -17,8 +17,7 @@
     "@capacitor/cli": "^8.6.3",
     "@firebase/rules-unit-testing": "6.0.0",
     "@tauri-apps/cli": "2.13.0",
-    "esbuild": "0.27.3",
-    "firebase": "13.4.0",
+    "esbuild": "0.28.2",
     "firebase-tools": "15.38.1"
   },
   "dependencies": {
@@ -26,6 +25,7 @@
     "@capacitor/core": "^8.6.3",
     "@capgo/capacitor-native-biometric": "^8.9.3",
     "@tauri-apps/api": "2.13.0",
+    "firebase": "13.4.0",
     "jsqr": "1.4.0"
   },
   "overrides": {
