@@ -301,13 +301,13 @@ class HirzAutofillService : AutofillService() {
             addOption(getString(R.string.autofill_search), null, 0)
             if (searchOnly || locked) return response.build()
             val index = runCatching { NativeVault(this).index() }.getOrElse { org.json.JSONArray() }
-            val strictDomains = AutofillDomains.strict(this)
+            val subdomainDomains = AutofillDomains.subdomainDomains(this)
             val matched = mutableListOf<Pair<Boolean, org.json.JSONObject>>()
             for (i in 0 until index.length()) {
                 val row = index.optJSONObject(i) ?: continue
                 val domains = row.optJSONArray("hosts")
                 val domainMatch = host != null && domains != null && (0 until domains.length()).any {
-                    matchesAutofillHost(domains.optString(it), host, strictDomains)
+                    matchesAutofillHost(domains.optString(it), host, subdomainDomains)
                 }
                 val apps = row.optJSONArray("apps")
                 val linked = !browser && signature != null && (

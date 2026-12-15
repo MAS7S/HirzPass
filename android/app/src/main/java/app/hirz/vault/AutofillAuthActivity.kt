@@ -56,8 +56,8 @@ class AutofillAuthActivity : FillAuthentication() {
         val selectedId = intent.getStringExtra("recordId")
         val all = (0 until records.length()).map { records.getJSONObject(it) }.filter { selectedId == null || it.optString("id") == selectedId }
         val index = runCatching { vault.index() }.getOrElse { org.json.JSONArray() }
-        val strictDomains = AutofillDomains.strict(this)
-        val exactOnly = host?.let(::registrableAutofillDomain)?.let { it in strictDomains } == true
+        val subdomainDomains = AutofillDomains.subdomainDomains(this)
+        val exactOnly = host?.let(::registrableAutofillDomain)?.let { it !in subdomainDomains } == true
         val matches = (0 until index.length()).map { index.getJSONObject(it) }.associate { row ->
             val hosts = row.optJSONArray("hosts")
             val bound = pkg.isNotEmpty() && row.optString("pkg") == pkg &&
@@ -69,7 +69,7 @@ class AutofillAuthActivity : FillAuthentication() {
                 app?.optString("pkg") == pkg && app?.optString("signature") == signature
             }
             val domain = host != null && hosts != null && (0 until hosts.length()).any {
-                matchesAutofillHost(hosts.optString(it), host, strictDomains)
+                matchesAutofillHost(hosts.optString(it), host, subdomainDomains)
             }
             row.getString("id") to if (bound || extraBinding) 0 else if (domain) 1 else 2
         }

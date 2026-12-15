@@ -3,6 +3,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 export const SHARE_PREFIX = 'hirzshare1.';
 export const SHARE_PBKDF2_ITERATIONS = 600_000;
+export const SHARE_MIN_PASSCODE_LENGTH = 12;
 export const SHAREABLE_TYPES = new Set(['password', 'note', 'card', 'contact', 'document']);
 export const SHARE_PERMISSIONS = new Set(['view', 'edit']);
 
@@ -110,8 +111,8 @@ export async function createSharePackage(payload, options = {}) {
   const expiresAt = Number.isSafeInteger(options.expiresAt) && options.expiresAt > 0 ? options.expiresAt : 0;
   const createdAt = Number.isSafeInteger(options.createdAt) && options.createdAt > 0 ? options.createdAt : Date.now();
   const passcode = typeof options.passcode === 'string' ? options.passcode : '';
-  if (passcode && passcode.length < 8) {
-    throw new Error('Share passcode must be at least 8 characters');
+  if (passcode && passcode.length < SHARE_MIN_PASSCODE_LENGTH) {
+    throw new Error(`Share passcode must be at least ${SHARE_MIN_PASSCODE_LENGTH} characters`);
   }
   const cleanPayload = sanitizeSharePayload(payload);
 
@@ -153,8 +154,6 @@ export async function createSharePackage(payload, options = {}) {
       v: 1,
       mode,
       shareId,
-      senderEmail,
-      recipientEmail,
       permission,
       expiresAt,
       createdAt,
@@ -173,14 +172,18 @@ export async function createSharePackage(payload, options = {}) {
 }
 
 export function parseSharePackage(packageTextOrJson) {
-  let raw = typeof packageTextOrJson === 'string' ? packageTextOrJson.trim() : '';
-  if (!raw) throw new Error('Empty share package');
   let obj;
-  if (raw.startsWith(SHARE_PREFIX)) {
-    const jsonBytes = fromBase64Url(raw.slice(SHARE_PREFIX.length));
-    obj = JSON.parse(decoder.decode(jsonBytes));
+  if (packageTextOrJson && typeof packageTextOrJson === 'object' && !Array.isArray(packageTextOrJson)) {
+    obj = packageTextOrJson;
   } else {
-    obj = typeof packageTextOrJson === 'object' ? packageTextOrJson : JSON.parse(raw);
+    const raw = typeof packageTextOrJson === 'string' ? packageTextOrJson.trim() : '';
+    if (!raw) throw new Error('Empty share package');
+    if (raw.startsWith(SHARE_PREFIX)) {
+      const jsonBytes = fromBase64Url(raw.slice(SHARE_PREFIX.length));
+      obj = JSON.parse(decoder.decode(jsonBytes));
+    } else {
+      obj = JSON.parse(raw);
+    }
   }
   if (!obj || obj.v !== 1 || !['passcode', 'key'].includes(obj.mode) ||
       typeof obj.shareId !== 'string' || !obj.shareId ||

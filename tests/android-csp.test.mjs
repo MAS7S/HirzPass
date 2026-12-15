@@ -127,3 +127,62 @@ test('Android credential URLs identify packages independently of website URLs', 
     assert.equal(androidIconPackage(address), undefined);
   }
 });
+
+test('firebase hosting and Tauri desktop enforce hardened CSP and security headers', async () => {
+  const firebase = JSON.parse(await readFile('firebase.json', 'utf8'));
+  const tauri = JSON.parse(await readFile('src-tauri/tauri.conf.json', 'utf8'));
+
+  const [rootRule, authRule] = firebase.hosting.headers;
+  assert.equal(rootRule.source, '**');
+  assert.equal(authRule.source, '/auth.html');
+  assert.equal(rootRule.headers[0].key, 'Content-Security-Policy');
+  assert.equal(authRule.headers[0].key, 'Content-Security-Policy');
+
+  const rootHeaders = new Map(rootRule.headers.map(h => [h.key, h.value]));
+  const rootDirectives = rootHeaders.get('Content-Security-Policy').split('; ');
+  for (const directive of [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "font-src 'self'",
+    "manifest-src 'self'",
+    "worker-src 'self'",
+    "object-src 'none'",
+    "frame-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+  ]) {
+    assert.ok(rootDirectives.includes(directive), `firebase.json missing ${directive}`);
+  }
+  assert.ok(rootHeaders.get('Content-Security-Policy').includes("connect-src 'self'"));
+  assert.equal(rootHeaders.get('Cross-Origin-Opener-Policy'), 'same-origin');
+  assert.match(rootHeaders.get('Strict-Transport-Security'), /max-age=\d+.*includeSubDomains/);
+  assert.ok(rootHeaders.get('Permissions-Policy').includes('camera=(self)'));
+  assert.ok(rootHeaders.get('Permissions-Policy').includes('microphone=()'));
+
+  const authHeaders = new Map(authRule.headers.map(h => [h.key, h.value]));
+  assert.ok(authHeaders.get('Content-Security-Policy').includes("connect-src 'self'"));
+  assert.ok(authHeaders.get('Content-Security-Policy').includes('frame-src '));
+  assert.equal(authHeaders.get('Cross-Origin-Opener-Policy'), 'same-origin-allow-popups');
+
+  const tauriDirectives = tauri.app.security.csp.split('; ');
+  for (const directive of [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "font-src 'self'",
+    "manifest-src 'self'",
+    "worker-src 'self'",
+    "object-src 'none'",
+    "frame-src 'none'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ]) {
+    assert.ok(tauriDirectives.includes(directive), `tauri.conf.json missing ${directive}`);
+  }
+  assert.ok(!tauriDirectives.some(d => d.startsWith('worker-src ') && d.includes('blob:')));
+  assert.ok(!tauriDirectives.some(d => d.startsWith('img-src ') && d.includes('blob:')));
+  assert.equal(tauri.app.security.headers['Cross-Origin-Opener-Policy'], 'same-origin');
+  assert.match(tauri.app.security.headers['Strict-Transport-Security'], /max-age=\d+.*includeSubDomains/);
+  assert.ok(tauri.app.security.headers['Permissions-Policy'].includes('camera=(self)'));
+});

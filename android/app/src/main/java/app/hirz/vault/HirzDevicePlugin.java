@@ -318,9 +318,9 @@ public final class HirzDevicePlugin extends Plugin {
                 String domain = AutofillDomains.INSTANCE.root(hosts.getString(i));
                 if (domain != null) domains.add(domain);
             }
-            var strict = AutofillDomains.INSTANCE.strict(getContext());
+            var subdomains = AutofillDomains.INSTANCE.subdomainDomains(getContext());
             var result = new JSArray();
-            for (String domain : domains) result.put(new JSObject().put("domain", domain).put("enabled", !strict.contains(domain)));
+            for (String domain : domains) result.put(new JSObject().put("domain", domain).put("enabled", subdomains.contains(domain)));
             call.resolve(new JSObject().put("domains", result));
         } catch (Exception error) { call.reject("Unable to load autofill domains"); }
     }
@@ -328,7 +328,7 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void setAutofillDomain(PluginCall call) {
         String domain = call.getString("domain", "");
-        if (AutofillDomains.INSTANCE.setEnabled(getContext(), domain, call.getBoolean("enabled", true))) call.resolve();
+        if (AutofillDomains.INSTANCE.setEnabled(getContext(), domain, call.getBoolean("enabled", false))) call.resolve();
         else call.reject("Unable to save autofill domain");
     }
 
