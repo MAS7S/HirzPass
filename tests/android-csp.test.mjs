@@ -156,6 +156,7 @@ test('firebase hosting and Tauri desktop enforce hardened CSP and security heade
   }
   assert.ok(rootHeaders.get('Content-Security-Policy').includes("connect-src 'self'"));
   assert.equal(rootHeaders.get('Cross-Origin-Opener-Policy'), 'same-origin');
+  assert.equal(rootHeaders.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
   assert.match(rootHeaders.get('Strict-Transport-Security'), /max-age=\d+.*includeSubDomains/);
   assert.ok(rootHeaders.get('Permissions-Policy').includes('camera=(self)'));
   assert.ok(rootHeaders.get('Permissions-Policy').includes('microphone=()'));
