@@ -118,6 +118,8 @@ dependencies {
     implementation "dev.rikka.shizuku:api:13.1.5"
     implementation "dev.rikka.shizuku:provider:13.1.5"
     implementation "com.google.guava:guava:33.4.8-android"
+    // Lightweight Ed25519 API, independent of the installed JCA providers.
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
     implementation "com.squareup.okhttp3:okhttp:5.3.2"
     implementation "androidx.biometric:biometric:1.1.0"
     implementation "androidx.autofill:autofill:1.1.0"

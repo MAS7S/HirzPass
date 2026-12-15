@@ -1,10 +1,12 @@
 # HirzPass — Handoff
 
-- Goal: Complete Stage 2 medium-severity security fixes on top of `main` (`992884c`) in branch `medium_severity_security_fixes`.
-- Windows Hello (M-7): Removed silent `HELLO_DPAPI_MAGIC` fallback in `src-tauri/src/windows_hello.rs`; enrollment now rejects with `passkey.windowsHardwareUnavailable` when NGC and PCP hardware providers are unavailable, with unit tests + en/ar locale keys.
-- Android Autofill (M-8): Inverted `AutofillDomains.kt` (and `HirzDevicePlugin.java`, `HirzAutofillService.kt`, `AutofillAuthActivity.kt`) so strict host matching with `www` equivalence is default and subdomain matching is per-domain opt-in (`subdomain_domains`), with updated JUnit/Robolectric tests.
-- CSP & Headers (M-9): Tightened CSP (`frame-src 'none'`, `font-src 'self'`, `manifest-src 'self'`, removed `blob:` from Tauri `img-src`/`worker-src`) and added COOP, HSTS, and `Permissions-Policy` in `firebase.json` and `src-tauri/tauri.conf.json`.
-- Sharing (M-11): Removed `senderEmail`/`recipientEmail` from the unencrypted outer `bundleObject` in `web/src/crypto/sharing.js`, raised min passcode length to 12 (`web/index.html` + locales), and fixed `parseSharePackage` object handling while preserving legacy v1 decryption compatibility.
-- Supply Chain (M-6/H-6): Updated `esbuild` to `0.28.2`, moved `firebase` to `dependencies`, pinned all `uses:` in `.github/workflows/ci-release.yml` to full 40-char commit SHAs with `persist-credentials: false`, and removed unverified `privileged_apps.json` network overwrite.
-- Verification: Passed all 56 Node tests (`android-csp`, `android-stage1`, `android-stage2`, `auth-security`, `import-parsers`, `hibp`, `vault-features`, `sharing-attachments`, `totp`) and `esbuild` bundle check (`app.js`, `auth.js`, 0 errors). Rust/Android unit tests pending CI (`verify` / `build_windows` / `build_android`).
-- Next: Tier 4 (`Antigravity / Gemini`) — monitor PR CI checks (`verify`) before merge.
+- Active goal — fix passkey registration and subsequent assertions on `codex/passkey-registration-compat` from `237a98e`.
+- Android changes — NativePasskeys, SiteCredentialService, SiteCredentialAuth, PasskeyAssetStatements, app/build.gradle and PASSKEY_PROVIDER_REGISTRATION.md.
+- Rust changes — vault-core WebAuthn and synchronized credential modules, vault-wasm bindings, vault-core/Cargo.toml and Cargo.lock.
+- Web changes — app.js, crypto/{passkey,site-passkey,worker}.js and package.json. The Java bridge already forwards the complete JSON.
+- Tests — NativePasskeyIdentityTest, PasskeyCeremonyTest and tests/passkey-provider.test.mjs.
+- Status — ES256, Ed25519 and RSA-2048 creation and signing, legacy ES256, browser hashes, native DAL, credProps, none attestation and backup flags covered.
+- Local verification passed — 15 release Rust tests, optimized WASM, 49 Node/WASM tests, 15 additional Node tests and npm run build.
+- Android verification passed — Capacitor sync, 70 debug unit tests and assembleDebug. No live RP or physical-device validation.
+- Limits — platform credentials only. A roaming-only request or a server requiring attestation evidence cannot be satisfied.
+- Next tier — Tier 4 Antigravity for security review and PR checks in ci-release.yml before merge.

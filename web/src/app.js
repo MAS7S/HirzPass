@@ -18,6 +18,7 @@ import {
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
 } from './crypto/quick-unlock.js';
 import { CryptoSession } from './crypto/session.js';
+import { siteAlgorithm, siteClient, siteResponse } from './crypto/site-passkey.js';
 import { vaultAttempts } from './crypto/attempts.js';
 import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from './crypto/vault-revision.js';
 import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
@@ -4543,21 +4544,25 @@ async function completeSiteCredential(worker, item, ticket) {
     const target = JSON.parse(targetRequest.request);
     const current = () => worker === session && item.id === profile?.id && ticket === renderVersion;
     if (!current() || target.profile !== item.id) throw new Error('Vault changed');
+    const { hash, clientDataJSON } = await siteClient(target);
+    if (!current()) throw new Error('Vault changed');
     let id, result;
     if (target.create) {
-      const excluded = new Set((target.options.excludeCredentials ?? []).filter(x => x.type === 'public-key').map(x => x.id));
+      const alg = siteAlgorithm(target.options);
+      const excluded = new Set((target.options.excludeCredentials ?? []).filter(x => x.type === 'public-key').map(x => x.id.replace(/=+$/, '')));
       if (excluded.size) {
         for (const row of rows.filter(x => x.info?.type === 'password' && !x.info.trashed)) {
-          const { siteKey } = await worker.call('open', row.id, row.envelope);
+          const { siteKey } = await worker.call('detail', row.id, row.envelope);
           if (siteKey?.rp === target.rp && excluded.has(siteKey.id)) throw new Error('Already registered');
         }
       }
       const recordId = await worker.call('id');
-      const key = await worker.call('createSitePasskey', recordId, target.rp, target.options.user);
+      const key = await worker.call('createSitePasskey', recordId, target.rp, target.options.user, alg);
       if (!current()) throw new Error('Vault changed');
       await store.commit(item.id, recordId, undefined, key.envelope);
       id = key.id;
-      result = { attestationObject: key.attestationObject, transports: ['internal'] };
+      result = { attestationObject: key.attestationObject, authenticatorData: key.authenticatorData,
+        publicKeyAlgorithm: key.publicKeyAlgorithm, publicKey: key.publicKey, transports: ['internal'] };
       // Publish the new credential to the native selection index before returning.
       await refresh();
       void runSync();
@@ -4565,15 +4570,14 @@ async function completeSiteCredential(worker, item, ticket) {
       const row = rows.find(x => x.id === target.record && !x.conflict && !x.info?.trashed);
       if (!row) throw new Error('Account unavailable');
       const allowed = target.options.allowCredentials ?? [];
-      const hash = Uint8Array.from(atob(target.hash.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
       const assertion = await worker.call('signSitePasskey', row.id, row.envelope, target.rp, hash,
-        allowed.map(x => x.type === 'public-key' ? x.id : null));
+        allowed.map(x => x.type === 'public-key' ? x.id.replace(/=+$/, '') : null));
       if (!current()) throw new Error('Vault changed');
       ({ id, ...result } = assertion);
     }
     if (worker !== session || item.id !== profile?.id) throw new Error('Vault changed');
-    if (target.client) result.clientDataJSON = target.client;
-    const response = JSON.stringify({ id, rawId: id, type: 'public-key', response: result, clientExtensionResults: {} });
+    result.clientDataJSON = clientDataJSON;
+    const response = JSON.stringify(siteResponse(target.create, target.options, id, result));
     await devicePlugin.finishSiteCredential({ response });
   } catch {
     await devicePlugin.finishSiteCredential({});
