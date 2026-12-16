@@ -1273,3 +1273,44 @@ select:disabled {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+
+/* Quick-Fill Silent Status Mode */
+body.is-quickfill .topbar-controls {
+  display: none;
+}
+
+.quickfill-status-view {
+  justify-content: center;
+  align-items: center;
+}
+
+.quickfill-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 20px 12px;
+}
+
+.quickfill-logo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 68px;
+}
+
+.quickfill-logo-wrap .hero-logo {
+  margin: 0;
+}
+
+.quickfill-spinner {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-top-color: var(--accent);
+  animation: hirz-spin 0.9s linear infinite;
+}

@@ -192,6 +192,19 @@
         </div>
       </section>
 
+      <!-- State 2a: Quick-Fill Silent Status View -->
+      <section id="view-quickfill-status" class="view view-padded quickfill-status-view" hidden>
+        <div class="quickfill-center">
+          <div class="quickfill-logo-wrap">
+            <img class="hero-logo" src="icons/vault-192.png" alt="" width="52" height="52">
+            <span class="quickfill-spinner" aria-hidden="true"></span>
+          </div>
+          <h1 id="quickfill-status-title" class="view-title">Verifying biometrics…</h1>
+          <p id="quickfill-status-desc" class="view-desc">Unlocking HirzPass for instant autofill.</p>
+          <button type="button" id="btn-quickfill-master" class="btn btn-secondary btn-sm" hidden>Use master password</button>
+        </div>
+      </section>
+
       <!-- State 2b: Quick-Pick View (Multi-match Quick Fill) -->
       <section id="view-quickpick" class="view view-padded" hidden>
         <div class="section-heading-row">
