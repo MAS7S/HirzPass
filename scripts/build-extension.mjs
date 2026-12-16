@@ -41,11 +41,17 @@ if (options) {
   }
 }
 
+const rawGoogleClientId = (process.env.GOOGLE_OAUTH_CLIENT_ID ?? process.env.HIRZ_EXTENSION_GOOGLE_CLIENT_ID ?? '').trim();
+if (rawGoogleClientId && !/^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(rawGoogleClientId)) {
+  throw new Error('GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth client ID.');
+}
+const googleClientId = rawGoogleClientId || null;
+
 const firebaseConfigPlugin = {
   name: 'firebase-web-config',
   setup(plugin) {
     plugin.onLoad({ filter: /extension[\\/]src[\\/]core[\\/]config\.js$/ }, () => ({
-      contents: `export const firebaseOptions = ${JSON.stringify(options)};\nexport const useEmulators = ${emulator};\n`,
+      contents: `export const firebaseOptions = ${JSON.stringify(options)};\nexport const useEmulators = ${emulator};\nexport const googleClientId = ${JSON.stringify(googleClientId)};\n`,
       loader: 'js',
     }));
   },

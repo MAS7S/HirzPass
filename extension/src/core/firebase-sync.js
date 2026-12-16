@@ -1,10 +1,12 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
+  GoogleAuthProvider,
   connectAuthEmulator,
   indexedDBLocalPersistence,
   initializeAuth,
   onAuthStateChanged,
   sendEmailVerification,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
 } from 'firebase/auth/web-extension';
@@ -201,6 +203,7 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     currentUser: () => auth.currentUser,
     waitForAuthReady,
     signInWithPassword: (email, password) => signInWithEmailAndPassword(auth, email, password),
+    signInWithGoogleToken: idToken => signInWithCredential(auth, GoogleAuthProvider.credential(idToken)),
     verifyEmail: user => sendEmailVerification(user),
     signOut: account => (!account || auth.currentUser === account ? firebaseSignOut(auth) : Promise.resolve()),
     access,

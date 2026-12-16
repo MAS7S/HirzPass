@@ -41,6 +41,9 @@ function collectElements() {
   els.signinTitle = $('signin-title');
   els.signinDesc = $('signin-desc');
   els.signinBanner = $('signin-banner');
+  els.btnGoogleSignin = $('btn-google-signin');
+  els.labelGoogleSignin = $('label-google-signin');
+  els.labelSigninOr = $('label-signin-or');
   els.signinForm = $('signin-form');
   els.labelSigninEmail = $('label-signin-email');
   els.signinEmail = $('signin-email');
@@ -189,6 +192,8 @@ function applyLanguage(lang) {
 
   els.signinTitle.textContent = t('auth.title');
   els.signinDesc.textContent = t('auth.description');
+  els.labelGoogleSignin.textContent = t('auth.google');
+  els.labelSigninOr.textContent = t('auth.or');
   els.labelSigninEmail.textContent = t('auth.email');
   els.signinEmail.placeholder = t('auth.emailPlaceholder');
   els.labelSigninPassword.textContent = t('auth.password');
@@ -230,6 +235,7 @@ function setBusy(busy, mode = '') {
   const controls = [
     els.btnHeaderSync,
     els.btnHeaderLock,
+    els.btnGoogleSignin,
     els.signinEmail,
     els.signinPassword,
     els.toggleSigninPassword,
@@ -249,6 +255,7 @@ function setBusy(busy, mode = '') {
   }
 
   els.btnHeaderSync.classList.toggle('is-spinning', busy && mode === 'sync');
+  els.labelGoogleSignin.textContent = busy && mode === 'google' ? t('auth.googleBusy') : t('auth.google');
   els.btnSigninSubmit.textContent = busy && mode === 'signin' ? t('auth.signingIn') : t('auth.submit');
   els.btnUnlockSubmit.textContent = busy && mode === 'unlock' ? t('unlock.unlocking') : t('unlock.submit');
   els.btnUnlockSync.textContent = busy && mode === 'sync' ? t('unlock.syncing') : t('unlock.syncNow');
@@ -549,6 +556,31 @@ async function handleSignInSubmit(event) {
   }
 }
 
+async function handleGoogleSignIn() {
+  if (state.busy) return;
+  setBanner(els.signinBanner, '', 'error');
+  els.signinPassword.value = '';
+  setBusy(true, 'google');
+  try {
+    const res = await sendBackgroundMessage('hirz:signInWithGoogle');
+    if (!res.ok) {
+      const key = res.errorKey || 'access.googleFailed';
+      const variant = key === 'access.verificationSent' || key === 'access.pending' ? 'info' : 'error';
+      setBanner(els.signinBanner, t(key), variant);
+      return;
+    }
+    els.signinEmail.value = '';
+    renderState(res.state);
+    if (res.state?.unlocked) {
+      await loadItems();
+    } else {
+      els.unlockMaster.focus();
+    }
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function handleUnlockSubmit(event) {
   event.preventDefault();
   if (state.busy) return;
@@ -654,6 +686,10 @@ async function handleAutoLockChange(event) {
 }
 
 function bindEvents() {
+  els.btnGoogleSignin.addEventListener('click', () => {
+    void handleGoogleSignIn();
+  });
+
   els.signinForm.addEventListener('submit', event => {
     void handleSignInSubmit(event);
   });
