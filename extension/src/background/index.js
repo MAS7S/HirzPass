@@ -1,16 +1,28 @@
 import { credentialFeedback, isRevokedSession } from '../../../web/src/auth-feedback.js';
+import { appendPasswordHistory } from '../../../web/src/crypto/password-history.js';
 import { VaultUiError } from '../../../web/src/errors.js';
-import { sameHeader } from '../../../web/src/storage/vault-store.js';
+import { safeWebsite } from '../../../web/src/site-icons.js';
+import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.js';
+import { parseTotp } from '../../../web/src/totp.js';
+import { translate } from '../popup/i18n.js';
+import { googleClientId } from '../core/config.js';
 import {
   ALLOWED_SECRET_FIELDS,
+  generateNewRecordId,
+  generatePasswordValue,
   lockSession,
   mapCryptoErrorKey,
+  openName,
   openRecordField,
+  openRecordForEdit,
+  openRecordFull,
   openRecordSummary,
+  openRecordTotpCode,
+  sealPasswordRecord,
   unlockSession,
   wrapPasskey,
 } from '../core/crypto.js';
-import { googleClientId } from '../core/config.js';
+import { findMatchingItems, matchPageUrl, parseMatchUrl } from '../core/domain-match.js';
 import { createExtensionFirebase } from '../core/firebase-sync.js';
 import { createSessionManager } from '../core/session-manager.js';
 import {
@@ -23,6 +35,19 @@ import {
   savePrefs,
   saveVaultCache,
 } from '../core/storage.js';
+
+export const CLIPBOARD_CLEAR_ALARM = 'hirz-clipboard-clear';
+const PENDING_SAVE_TTL_MS = 120_000;
+
+const CONTENT_ALLOWED_ACTIONS = new Set([
+  'hirz:getContentConfig',
+  'hirz:getMatchesForTab',
+  'hirz:getFillCredentials',
+  'hirz:reportCapturedCredentials',
+  'hirz:getPendingSave',
+  'hirz:confirmPendingSave',
+  'hirz:dismissPendingSave',
+]);
 
 function isNewerCursor(next, saved) {
   if (!next) return false;
@@ -51,6 +76,52 @@ function createDefaultFirebaseGetter() {
     if (!instance) instance = createExtensionFirebase();
     return instance;
   };
+}
+
+function defaultAlarmsApi() {
+  return globalThis.chrome?.alarms;
+}
+
+function defaultTabsApi() {
+  return globalThis.chrome?.tabs;
+}
+
+async function defaultClearClipboardOffscreen() {
+  const runtime = globalThis.chrome?.runtime;
+  const offscreen = globalThis.chrome?.offscreen;
+  if (!offscreen?.createDocument || !runtime?.sendMessage) {
+    return false;
+  }
+
+  let hasDoc = false;
+  try {
+    if (typeof runtime.getContexts === 'function') {
+      const contexts = await runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT'],
+        documentUrls: [runtime.getURL('offscreen.html')],
+      });
+      hasDoc = contexts.length > 0;
+    } else if (typeof offscreen.hasDocument === 'function') {
+      hasDoc = await offscreen.hasDocument();
+    }
+  } catch {
+    hasDoc = false;
+  }
+
+  if (!hasDoc) {
+    await offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['CLIPBOARD'],
+      justification: 'Clear copied HirzPass secret after timeout',
+    });
+  }
+
+  try {
+    await runtime.sendMessage({ action: 'hirz:clearClipboardOffscreen' });
+  } finally {
+    await offscreen.closeDocument?.().catch(() => {});
+  }
+  return true;
 }
 
 function randomOAuthToken() {
@@ -118,6 +189,29 @@ export async function launchGoogleOAuthIdToken({
   return idToken;
 }
 
+function buildContentStrings(lang) {
+  return {
+    autofillLabel: translate(lang, 'content.autofillLabel'),
+    lockedPrompt: translate(lang, 'content.lockedPrompt'),
+    noMatches: translate(lang, 'content.noMatches'),
+    saveTitle: translate(lang, 'content.saveTitle'),
+    updateTitle: translate(lang, 'content.updateTitle'),
+    saveBtn: translate(lang, 'content.saveBtn'),
+    updateBtn: translate(lang, 'content.updateBtn'),
+    dismissBtn: translate(lang, 'content.dismissBtn'),
+  };
+}
+
+function normalizeWebsiteInput(raw) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+  const parsed = safeWebsite(trimmed);
+  if (!parsed) {
+    throw new VaultUiError('editor.invalidWebsite');
+  }
+  return parsed.href;
+}
+
 export function createBackgroundController({
   getFirebase = createDefaultFirebaseGetter(),
   storage = {
@@ -130,11 +224,55 @@ export function createBackgroundController({
     savePrefs,
   },
   sessionManager = createSessionManager(),
-  cryptoOps = { openRecordSummary, openRecordField, wrapPasskey, unlockSession, lockSession },
+  cryptoOps = {
+    openRecordSummary,
+    openRecordField,
+    openRecordFull,
+    openRecordForEdit,
+    openRecordTotpCode,
+    sealPasswordRecord,
+    generateNewRecordId,
+    generatePasswordValue,
+    wrapPasskey,
+    unlockSession,
+    lockSession,
+  },
   launchGoogleAuth = () => launchGoogleOAuthIdToken(),
+  alarms = defaultAlarmsApi(),
+  tabs = defaultTabsApi(),
+  clearClipboard = defaultClearClipboardOffscreen,
+  now = () => Date.now(),
 } = {}) {
   let prefsReadyPromise = null;
   let syncInFlight = null;
+  let clipboardDirty = false;
+  const pendingSavesByTab = new Map();
+
+  function clearPendingSave(tabId) {
+    if (tabId === undefined) {
+      pendingSavesByTab.clear();
+      return;
+    }
+    pendingSavesByTab.delete(tabId);
+  }
+
+  function pruneExpiredPendingSaves() {
+    const currentNow = now();
+    for (const [tabId, entry] of pendingSavesByTab.entries()) {
+      if (!entry || entry.expiresAt <= currentNow) {
+        pendingSavesByTab.delete(tabId);
+      }
+    }
+  }
+
+  async function clearClipboardIfDirty() {
+    if (alarms?.clear) {
+      await alarms.clear(CLIPBOARD_CLEAR_ALARM).catch(() => {});
+    }
+    if (!clipboardDirty) return false;
+    clipboardDirty = false;
+    return clearClipboard().catch(() => false);
+  }
 
   async function ensurePrefsLoaded() {
     if (!prefsReadyPromise) {
@@ -183,6 +321,47 @@ export function createBackgroundController({
     };
   }
 
+  async function flushOutbox(fb, user, header, cache) {
+    const outbox = Array.isArray(cache?.outbox) ? cache.outbox : [];
+    if (!outbox.length || typeof fb?.write !== 'function') {
+      return {
+        records: [...(cache?.records ?? [])],
+        outbox,
+        flushedAny: false,
+      };
+    }
+
+    const recordsMap = new Map((cache?.records ?? []).map(row => [row.id, row]));
+    const remainingOutbox = [];
+    const blocked = new Set();
+    let flushedAny = false;
+
+    for (const op of outbox) {
+      if (blocked.has(op.id)) {
+        remainingOutbox.push(op);
+        continue;
+      }
+      const frame = await fb.write(user.uid, header, op);
+      flushedAny = true;
+      if (frame) {
+        recordsMap.set(frame.id, {
+          id: frame.id,
+          envelope: frame.envelope,
+          ...(frame.updatedAt ? { updatedAt: frame.updatedAt } : {}),
+        });
+      }
+      if (frame && !sameEnvelope(frame.envelope, op.envelope)) {
+        blocked.add(op.id);
+      }
+    }
+
+    return {
+      records: [...recordsMap.values()],
+      outbox: remainingOutbox,
+      flushedAny,
+    };
+  }
+
   async function syncVaultForUser(user) {
     if (syncInFlight) return syncInFlight;
     syncInFlight = (async () => {
@@ -192,19 +371,21 @@ export function createBackgroundController({
       const accountIdentity = fb.identity(user);
 
       if (!header) {
+        clearPendingSave();
         await sessionManager.lock('no_vault');
         await storage.saveVaultCache({
           account: {
             uid: user.uid,
             email: user.email ?? '',
             cloud: accountIdentity,
-            lastSyncAt: Date.now(),
+            lastSyncAt: now(),
           },
           header: null,
           nameEnvelope: null,
           cursor: null,
           records: [],
           biometric: null,
+          outbox: [],
         });
         return { header: null };
       }
@@ -216,13 +397,20 @@ export function createBackgroundController({
       );
 
       if (!isSameVault) {
+        clearPendingSave();
         await sessionManager.checkHeaderConsistency(header);
       }
 
+      let baseRecords = isSameVault ? (cache.records ?? []) : [];
+      let remainingOutbox = [];
+      if (isSameVault && cache.outbox?.length) {
+        const flushed = await flushOutbox(fb, user, header, cache);
+        baseRecords = flushed.records;
+        remainingOutbox = flushed.outbox;
+      }
+
       let cursor = isSameVault ? (cache.cursor ?? null) : null;
-      const recordsMap = new Map(
-        isSameVault ? (cache.records ?? []).map(row => [row.id, row]) : [],
-      );
+      const recordsMap = new Map(baseRecords.map(row => [row.id, row]));
 
       for await (const page of fb.pull(user.uid, cursor)) {
         for (const frame of page) {
@@ -239,13 +427,14 @@ export function createBackgroundController({
           uid: user.uid,
           email: user.email ?? '',
           cloud: accountIdentity,
-          lastSyncAt: Date.now(),
+          lastSyncAt: now(),
         },
         header,
         nameEnvelope: nameEnvelope ?? null,
         cursor,
         records: [...recordsMap.values()],
         biometric: isSameVault ? (cache.biometric ?? null) : null,
+        outbox: remainingOutbox,
       });
 
       return { header };
@@ -259,6 +448,7 @@ export function createBackgroundController({
     try {
       const result = await fb.access(user);
       if (!result?.approved) {
+        clearPendingSave();
         await sessionManager.lock('access_denied');
         await fb.signOut(user).catch(() => {});
         await storage.clearVaultCache();
@@ -267,6 +457,7 @@ export function createBackgroundController({
       return result;
     } catch (error) {
       if (isRevokedSession(error?.code)) {
+        clearPendingSave();
         await sessionManager.lock('session_revoked');
         await fb.signOut(user).catch(() => {});
         await storage.clearVaultCache();
@@ -276,8 +467,133 @@ export function createBackgroundController({
     }
   }
 
+  function listActivePasswordItems(session, cache) {
+    const items = [];
+    for (const row of cache?.records ?? []) {
+      const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
+      if (!summary || summary.trashed || summary.type !== 'password') continue;
+      items.push(summary);
+    }
+    items.sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title));
+    return items;
+  }
+
+  async function persistAndSyncRecord({ id, revision, nextData, existingRow }) {
+    const session = sessionManager.getSession();
+    const cache = await storage.loadVaultCache();
+    if (!cache?.header) {
+      throw new VaultUiError('error.missingLocal');
+    }
+
+    const envelope = cryptoOps.sealPasswordRecord(session, id, revision, nextData);
+    const existingOutbox = Array.isArray(cache.outbox) ? cache.outbox : [];
+    const priorQueued = existingOutbox.find(entry => entry.id === id);
+    const parent = priorQueued ? priorQueued.parent : (existingRow?.envelope ?? null);
+    const op = { id, revision, envelope, parent };
+
+    const nextRecords = [...(cache.records ?? [])];
+    const rowIdx = nextRecords.findIndex(row => row.id === id);
+    const newRow = {
+      id,
+      envelope,
+      ...(existingRow?.updatedAt ? { updatedAt: existingRow.updatedAt } : {}),
+    };
+    if (rowIdx >= 0) nextRecords[rowIdx] = newRow;
+    else nextRecords.push(newRow);
+
+    const nextOutbox = [...existingOutbox.filter(entry => entry.id !== id), op];
+    let updatedCache = await storage.saveVaultCache({
+      ...cache,
+      records: nextRecords,
+      outbox: nextOutbox,
+    });
+
+    let synced = false;
+    try {
+      const fb = getFirebase();
+      const user = await fb.waitForAuthReady();
+      if (user && typeof fb.write === 'function' && updatedCache.account?.cloud === fb.identity(user)) {
+        const frame = await fb.write(user.uid, updatedCache.header, op);
+        const syncedRecords = updatedCache.records.map(row => (
+          row.id === id && frame
+            ? {
+                id: frame.id,
+                envelope: frame.envelope,
+                ...(frame.updatedAt ? { updatedAt: frame.updatedAt } : {}),
+              }
+            : row
+        ));
+        updatedCache = await storage.saveVaultCache({
+          ...updatedCache,
+          account: {
+            ...updatedCache.account,
+            lastSyncAt: now(),
+          },
+          records: syncedRecords,
+          outbox: (updatedCache.outbox ?? []).filter(entry => entry.id !== id),
+        });
+        synced = true;
+      }
+    } catch (error) {
+      const mapped = mapErrorKey(error, 'error.sync');
+      if (mapped !== 'error.syncOffline' && mapped !== 'error.sync') {
+        throw error;
+      }
+    }
+
+    const summary = cryptoOps.openRecordSummary(session, id, updatedCache.records.find(r => r.id === id)?.envelope ?? envelope);
+    return { id, synced, summary };
+  }
+
+  async function buildUpdatedRecord({ existingRow, username, password, editorEmail }) {
+    const session = sessionManager.getSession();
+    const previous = cryptoOps.openRecordFull(session, existingRow.id, existingRow.envelope);
+    const ts = now();
+    const nextPassword = typeof password === 'string' ? password : previous.password;
+    const passwordChanged = nextPassword !== (previous.password || '');
+    const nextHistory = passwordChanged
+      ? appendPasswordHistory(
+          previous.password,
+          previous.passwordHistory,
+          nextPassword,
+          previous.passwordChangedAt || previous.modifiedAt || ts,
+          editorEmail,
+        )
+      : previous.passwordHistory;
+
+    return {
+      ...previous,
+      type: 'password',
+      username: typeof username === 'string' && username ? username : (previous.username || ''),
+      password: nextPassword,
+      passwordChangedAt: passwordChanged ? ts : (previous.passwordChangedAt || 0),
+      lastUpdatedByEmail: passwordChanged ? editorEmail : (previous.lastUpdatedByEmail || ''),
+      passwordHistory: nextHistory ?? [],
+      modifiedAt: ts,
+    };
+  }
+
   const handlers = {
     async 'hirz:getState'() {
+      return { ok: true, state: await buildState() };
+    },
+
+    async 'hirz:getContentConfig'() {
+      const prefs = await ensurePrefsLoaded();
+      const lang = prefs.language === 'ar' ? 'ar' : 'en';
+      return {
+        ok: true,
+        lang,
+        dir: lang === 'ar' ? 'rtl' : 'ltr',
+        strings: buildContentStrings(lang),
+      };
+    },
+
+    async 'hirz:setLanguage'(payload) {
+      const prefs = await ensurePrefsLoaded();
+      const language = payload?.language === 'ar' ? 'ar' : 'en';
+      await storage.savePrefs({ ...prefs, language });
+      prefsReadyPromise = Promise.resolve({ ...prefs, language });
       return { ok: true, state: await buildState() };
     },
 
@@ -333,6 +649,8 @@ export function createBackgroundController({
     },
 
     async 'hirz:signOut'() {
+      clearPendingSave();
+      await clearClipboardIfDirty();
       await sessionManager.lock('signout');
       try {
         const fb = getFirebase();
@@ -401,6 +719,8 @@ export function createBackgroundController({
     },
 
     async 'hirz:lockVault'() {
+      clearPendingSave();
+      await clearClipboardIfDirty();
       await sessionManager.lock('manual');
       return { ok: true, state: await buildState() };
     },
@@ -531,13 +851,7 @@ export function createBackgroundController({
       try {
         const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
-        const items = [];
-        for (const row of cache?.records ?? []) {
-          const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
-          if (!summary || summary.trashed || summary.type !== 'password') continue;
-          items.push(summary);
-        }
-        items.sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title));
+        const items = listActivePasswordItems(session, cache);
         await sessionManager.touchActivity();
         return { ok: true, items };
       } catch (error) {
@@ -573,6 +887,520 @@ export function createBackgroundController({
       }
     },
 
+    async 'hirz:getItemForEdit'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id) {
+        return { ok: false, errorKey: 'error.missingLocal' };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const row = (cache?.records ?? []).find(entry => entry.id === id);
+        if (!row) {
+          return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        const item = cryptoOps.openRecordForEdit(session, row.id, row.envelope);
+        await sessionManager.touchActivity();
+        return { ok: true, item };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
+      }
+    },
+
+    async 'hirz:saveItem'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const idInput = typeof payload?.id === 'string' ? payload.id.trim() : '';
+        const title = typeof payload?.title === 'string' ? payload.title.trim() : '';
+        if (!title || title.length > 120) {
+          return { ok: false, errorKey: 'error.inputLength' };
+        }
+
+        const username = typeof payload?.username === 'string' ? payload.username.slice(0, 320) : '';
+        const password = typeof payload?.password === 'string' ? payload.password : '';
+        if (password.length > 4096) {
+          return { ok: false, errorKey: 'error.inputLength' };
+        }
+        const url = normalizeWebsiteInput(payload?.url ?? '');
+        const rawWebsites = Array.isArray(payload?.websites) ? payload.websites : [];
+        const websites = [...new Set(rawWebsites.map(normalizeWebsiteInput).filter(Boolean))]
+          .filter(site => site !== url)
+          .slice(0, 6);
+
+        const totpRaw = typeof payload?.totp === 'string' ? payload.totp.trim() : '';
+        if (totpRaw) {
+          try {
+            parseTotp(totpRaw);
+          } catch {
+            return { ok: false, errorKey: 'totp.invalid' };
+          }
+        }
+
+        const notes = typeof payload?.notes === 'string' ? payload.notes : '';
+        const favorite = payload?.favorite === true;
+        const editorEmail = cache?.account?.email ?? '';
+        const ts = now();
+
+        let id;
+        let revision;
+        let existingRow = null;
+        let nextData;
+
+        if (idInput) {
+          existingRow = (cache?.records ?? []).find(entry => entry.id === idInput) ?? null;
+          if (!existingRow) {
+            return { ok: false, errorKey: 'error.missingLocal' };
+          }
+          const previous = cryptoOps.openRecordFull(session, existingRow.id, existingRow.envelope);
+          const passwordChanged = password !== (previous.password || '');
+          const nextHistory = passwordChanged
+            ? appendPasswordHistory(
+                previous.password,
+                previous.passwordHistory,
+                password,
+                previous.passwordChangedAt || previous.modifiedAt || ts,
+                editorEmail,
+              )
+            : previous.passwordHistory;
+          id = existingRow.id;
+          revision = existingRow.envelope.revision + 1;
+          nextData = {
+            ...previous,
+            type: 'password',
+            title,
+            username,
+            password,
+            url,
+            websites,
+            totp: totpRaw,
+            notes,
+            favorite,
+            passwordChangedAt: passwordChanged ? ts : (previous.passwordChangedAt || 0),
+            lastUpdatedByEmail: passwordChanged ? editorEmail : (previous.lastUpdatedByEmail || ''),
+            passwordHistory: nextHistory ?? [],
+            modifiedAt: ts,
+          };
+        } else {
+          id = await cryptoOps.generateNewRecordId();
+          revision = 1;
+          nextData = {
+            type: 'password',
+            title,
+            username,
+            password,
+            url,
+            websites,
+            totp: totpRaw,
+            notes,
+            favorite,
+            trashed: false,
+            modifiedAt: ts,
+            passwordChangedAt: password ? ts : 0,
+            lastUpdatedByEmail: password ? editorEmail : '',
+            passwordHistory: [],
+          };
+        }
+
+        const saved = await persistAndSyncRecord({ id, revision, nextData, existingRow });
+        await sessionManager.touchActivity();
+        return {
+          ok: true,
+          id: saved.id,
+          synced: saved.synced,
+          item: saved.summary,
+          state: await buildState(),
+        };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:getTotpCode'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id) {
+        return { ok: false, errorKey: 'error.missingLocal' };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const row = (cache?.records ?? []).find(entry => entry.id === id);
+        if (!row) {
+          return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        const totpResult = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
+        await sessionManager.touchActivity();
+        return { ok: true, ...totpResult };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'totp.invalid') };
+      }
+    },
+
+    async 'hirz:generatePassword'(payload) {
+      try {
+        const password = await cryptoOps.generatePasswordValue({
+          length: payload?.length ?? 20,
+          uppercase: payload?.uppercase ?? true,
+          lowercase: payload?.lowercase ?? true,
+          digits: payload?.digits ?? true,
+          symbols: payload?.symbols ?? true,
+        });
+        if (sessionManager.isUnlocked()) {
+          await sessionManager.touchActivity();
+        }
+        return { ok: true, password };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.inputLength') };
+      }
+    },
+
+    async 'hirz:getMatchesForTab'(_payload, sender) {
+      const pageUrl = sender?.url || '';
+      if (!parseMatchUrl(pageUrl)) {
+        return { ok: true, unlocked: sessionManager.isUnlocked(), matches: [] };
+      }
+      if (!sessionManager.isUnlocked()) {
+        return { ok: true, unlocked: false, matches: [] };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const items = listActivePasswordItems(session, cache);
+        const matches = findMatchingItems(pageUrl, items).map(({ item, match }) => ({
+          id: item.id,
+          title: item.title,
+          username: item.username,
+          hasTotp: Boolean(item.hasTotp),
+          matchType: match.matchType,
+        }));
+        await sessionManager.touchActivity();
+        return { ok: true, unlocked: true, matches };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:getFillCredentials'(payload, sender) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const pageUrl = sender?.url || '';
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id || !parseMatchUrl(pageUrl)) {
+        return { ok: false, errorKey: 'autofill.tabMismatch' };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const row = (cache?.records ?? []).find(entry => entry.id === id);
+        if (!row) {
+          return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
+        if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(pageUrl, summary)) {
+          return { ok: false, errorKey: 'autofill.tabMismatch' };
+        }
+        const username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
+        const password = cryptoOps.openRecordField(session, row.id, row.envelope, 'password');
+        let totpCode = '';
+        if (payload?.includeTotp && summary.hasTotp) {
+          try {
+            const totpRes = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
+            totpCode = totpRes.code;
+          } catch {
+            totpCode = '';
+          }
+        }
+        await sessionManager.touchActivity();
+        return { ok: true, username, password, ...(totpCode ? { totpCode } : {}) };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
+      }
+    },
+
+    async 'hirz:reportCapturedCredentials'(payload, sender) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: true, mode: 'locked' };
+      }
+      const parsedPage = parseMatchUrl(sender?.url || '');
+      const tabId = sender?.tab?.id;
+      if (!parsedPage || tabId === undefined || tabId === null) {
+        return { ok: true, mode: 'none' };
+      }
+
+      const username = typeof payload?.username === 'string' ? payload.username.trim().slice(0, 320) : '';
+      const password = typeof payload?.password === 'string' ? payload.password : '';
+      if (!password || password.length > 4096) {
+        return { ok: true, mode: 'none' };
+      }
+
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const items = listActivePasswordItems(session, cache);
+        const matches = findMatchingItems(sender.url, items);
+
+        const rowMap = new Map((cache?.records ?? []).map(r => [r.id, r]));
+        let updateCandidate = null;
+
+        for (const { item } of matches) {
+          const row = rowMap.get(item.id);
+          if (!row) continue;
+          const savedPassword = cryptoOps.openRecordField(session, row.id, row.envelope, 'password');
+          const savedUser = (item.username || '').trim().toLowerCase();
+          const capUser = username.toLowerCase();
+          if (savedPassword === password && (!capUser || !savedUser || savedUser === capUser)) {
+            return { ok: true, mode: 'none' };
+          }
+          if (!updateCandidate && (!capUser || !savedUser || savedUser === capUser)) {
+            updateCandidate = item;
+          }
+        }
+
+        pruneExpiredPendingSaves();
+        const domain = parsedPage.hostname.replace(/^www\./, '');
+        const entry = {
+          mode: updateCandidate ? 'update' : 'save',
+          candidateId: updateCandidate?.id ?? null,
+          title: updateCandidate?.title || domain,
+          domain,
+          origin: parsedPage.origin,
+          etld1: parsedPage.etld1,
+          username,
+          password,
+          expiresAt: now() + PENDING_SAVE_TTL_MS,
+        };
+        pendingSavesByTab.set(tabId, entry);
+        await sessionManager.touchActivity();
+
+        return {
+          ok: true,
+          mode: entry.mode,
+          candidateId: entry.candidateId,
+          title: entry.title,
+          domain: entry.domain,
+          username: entry.username,
+        };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:getPendingSave'(_payload, sender) {
+      if (!sessionManager.isUnlocked()) {
+        clearPendingSave();
+        return { ok: true, pending: null };
+      }
+      pruneExpiredPendingSaves();
+      const tabId = sender?.tab?.id;
+      const parsedPage = parseMatchUrl(sender?.url || '');
+      if (tabId === undefined || tabId === null || !parsedPage) {
+        return { ok: true, pending: null };
+      }
+      const entry = pendingSavesByTab.get(tabId);
+      if (!entry || entry.etld1 !== parsedPage.etld1) {
+        return { ok: true, pending: null };
+      }
+      return {
+        ok: true,
+        pending: {
+          mode: entry.mode,
+          candidateId: entry.candidateId,
+          title: entry.title,
+          domain: entry.domain,
+          username: entry.username,
+        },
+      };
+    },
+
+    async 'hirz:confirmPendingSave'(payload, sender) {
+      if (!sessionManager.isUnlocked()) {
+        clearPendingSave();
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      pruneExpiredPendingSaves();
+      const tabId = sender?.tab?.id;
+      const parsedPage = parseMatchUrl(sender?.url || '');
+      const entry = tabId !== undefined && tabId !== null ? pendingSavesByTab.get(tabId) : null;
+      if (!entry || !parsedPage || entry.etld1 !== parsedPage.etld1) {
+        return { ok: false, errorKey: 'error.missingLocal' };
+      }
+
+      pendingSavesByTab.delete(tabId);
+      const { username, password, origin, domain, mode } = entry;
+
+      if (
+        typeof payload?.candidateId === 'string' &&
+        payload.candidateId &&
+        payload.candidateId !== entry.candidateId
+      ) {
+        return { ok: false, errorKey: 'error.unsupportedAction' };
+      }
+
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const editorEmail = cache?.account?.email ?? '';
+        const targetId = entry.candidateId;
+
+        if (mode === 'update' && targetId) {
+          const existingRow = (cache?.records ?? []).find(row => row.id === targetId);
+          if (!existingRow) {
+            return { ok: false, errorKey: 'error.missingLocal' };
+          }
+          const summary = cryptoOps.openRecordSummary(session, existingRow.id, existingRow.envelope);
+          if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(origin, summary)) {
+            return { ok: false, errorKey: 'autofill.tabMismatch' };
+          }
+          const nextData = await buildUpdatedRecord({
+            existingRow,
+            username,
+            password,
+            editorEmail,
+          });
+          const saved = await persistAndSyncRecord({
+            id: existingRow.id,
+            revision: existingRow.envelope.revision + 1,
+            nextData,
+            existingRow,
+          });
+          await sessionManager.touchActivity();
+          return { ok: true, id: saved.id, synced: saved.synced };
+        }
+
+        const id = await cryptoOps.generateNewRecordId();
+        const ts = now();
+        const nextData = {
+          type: 'password',
+          title: domain,
+          username,
+          password,
+          url: origin,
+          websites: [],
+          totp: '',
+          notes: '',
+          favorite: false,
+          trashed: false,
+          modifiedAt: ts,
+          passwordChangedAt: ts,
+          lastUpdatedByEmail: editorEmail,
+          passwordHistory: [],
+        };
+        const saved = await persistAndSyncRecord({
+          id,
+          revision: 1,
+          nextData,
+          existingRow: null,
+        });
+        await sessionManager.touchActivity();
+        return { ok: true, id: saved.id, synced: saved.synced };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:dismissPendingSave'(_payload, sender) {
+      if (sender?.tab?.id !== undefined && sender?.tab?.id !== null) {
+        clearPendingSave(sender.tab.id);
+      }
+      return { ok: true };
+    },
+
+    async 'hirz:fillTab'(payload) {
+      const tabId = Number(payload?.tabId);
+      const kind = payload?.kind;
+      if (!Number.isInteger(tabId) || tabId < 0 || !['login', 'totp', 'generated'].includes(kind)) {
+        return { ok: false, errorKey: 'error.unsupportedAction' };
+      }
+      if (!tabs?.get || !tabs?.sendMessage) {
+        return { ok: false, errorKey: 'error.generic' };
+      }
+
+      if (kind === 'generated') {
+        const value = typeof payload?.value === 'string' ? payload.value : '';
+        if (!value) return { ok: false, errorKey: 'error.inputLength' };
+        try {
+          const response = await tabs.sendMessage(
+            tabId,
+            {
+              action: 'hirz:fillFromPopup',
+              kind: 'generated',
+              value,
+            },
+            { frameId: 0 },
+          );
+          return response?.ok ? { ok: true } : { ok: false, errorKey: response?.errorKey || 'autofill.noFields' };
+        } catch {
+          return { ok: false, errorKey: 'autofill.noFields' };
+        }
+      }
+
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id) {
+        return { ok: false, errorKey: 'error.missingLocal' };
+      }
+
+      try {
+        const tab = await tabs.get(tabId);
+        const tabUrl = tab?.url || '';
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const row = (cache?.records ?? []).find(entry => entry.id === id);
+        if (!row) return { ok: false, errorKey: 'error.missingLocal' };
+
+        const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
+        if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(tabUrl, summary)) {
+          return { ok: false, errorKey: 'autofill.tabMismatch' };
+        }
+
+        const msg = { action: 'hirz:fillFromPopup', kind };
+        if (kind === 'login') {
+          msg.username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
+          msg.password = cryptoOps.openRecordField(session, row.id, row.envelope, 'password');
+        }
+        if (summary.hasTotp) {
+          try {
+            const totpRes = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
+            msg.totpCode = totpRes.code;
+          } catch {
+            if (kind === 'totp') return { ok: false, errorKey: 'totp.invalid' };
+          }
+        } else if (kind === 'totp') {
+          return { ok: false, errorKey: 'totp.invalid' };
+        }
+
+        const response = await tabs.sendMessage(tabId, msg, { frameId: 0 });
+        await sessionManager.touchActivity();
+        return response?.ok ? { ok: true } : { ok: false, errorKey: response?.errorKey || 'autofill.noFields' };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'autofill.noFields') };
+      }
+    },
+
+    async 'hirz:scheduleClipboardClear'() {
+      clipboardDirty = true;
+      if (alarms?.clear) {
+        await alarms.clear(CLIPBOARD_CLEAR_ALARM).catch(() => {});
+      }
+      if (alarms?.create) {
+        await alarms.create(CLIPBOARD_CLEAR_ALARM, { delayInMinutes: 0.5 });
+      }
+      return { ok: true };
+    },
+
     async 'hirz:setAutoLockMinutes'(payload) {
       const minutes = Number(payload?.minutes);
       if (!ALLOWED_AUTO_LOCK_MINUTES.includes(minutes)) {
@@ -582,6 +1410,7 @@ export function createBackgroundController({
         const prefs = await ensurePrefsLoaded();
         await sessionManager.setAutoLockMinutes(minutes);
         await storage.savePrefs({ ...prefs, autoLockMinutes: minutes });
+        prefsReadyPromise = Promise.resolve({ ...prefs, autoLockMinutes: minutes });
         return { ok: true, autoLockMinutes: minutes, state: await buildState() };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
@@ -594,18 +1423,38 @@ export function createBackgroundController({
     },
   };
 
-  async function handleMessage(message) {
+  async function handleMessage(message, sender) {
     const action = message?.action;
     if (typeof action !== 'string' || !Object.hasOwn(handlers, action)) {
       return { ok: false, errorKey: 'error.unsupportedAction' };
     }
-    return handlers[action](message);
+    const isContentScript = Boolean(sender?.tab);
+    if (isContentScript && !CONTENT_ALLOWED_ACTIONS.has(action)) {
+      return { ok: false, errorKey: 'error.unsupportedAction' };
+    }
+    return handlers[action](message, sender);
+  }
+
+  async function handleAlarm(alarm) {
+    if (alarm?.name === CLIPBOARD_CLEAR_ALARM) {
+      await clearClipboardIfDirty();
+      return true;
+    }
+    const locked = await sessionManager.handleAlarm(alarm);
+    if (locked) {
+      clearPendingSave();
+      await clearClipboardIfDirty();
+    }
+    return locked;
   }
 
   return {
     handleMessage,
-    handleAlarm: alarm => sessionManager.handleAlarm(alarm),
+    handleAlarm,
+    handleTabRemoved: tabId => clearPendingSave(tabId),
     ensurePrefsLoaded,
+    isClipboardDirty: () => clipboardDirty,
+    getPendingSaveCount: () => pendingSavesByTab.size,
   };
 }
 
@@ -624,11 +1473,29 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     void controller.handleAlarm(alarm).catch(() => {});
   });
 
+  chrome.tabs?.onRemoved?.addListener(tabId => {
+    controller.handleTabRemoved(tabId);
+  });
+
+  chrome.commands?.onCommand?.addListener(command => {
+    if (command !== 'hirz-quick-fill') return;
+    void (async () => {
+      try {
+        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (activeTab?.id !== undefined) {
+          await chrome.tabs.sendMessage(activeTab.id, { action: 'hirz:quickFill' }, { frameId: 0 });
+        }
+      } catch {
+        // Ignore pages where content scripts cannot run (e.g. chrome://).
+      }
+    })();
+  });
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!sender || sender.id !== chrome.runtime.id) {
       return false;
     }
-    controller.handleMessage(message)
+    controller.handleMessage(message, sender)
       .then(result => sendResponse(result))
       .catch(error => sendResponse({ ok: false, errorKey: mapErrorKey(error, 'error.generic') }));
     return true;
