@@ -7,13 +7,14 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <main class="quickfill-status-view" style="display:flex;width:100%;height:100vh;min-height:0;padding:16px;">
-    <div class="quickfill-center" style="padding:0;">
-      <div class="quickfill-logo-wrap">
-        <img class="hero-logo" src="icons/vault-192.png" alt="" width="52" height="52">
-        <span class="quickfill-spinner" aria-hidden="true"></span>
-      </div>
-      <h1 id="bridge-title" class="view-title">Verifying biometrics…</h1>
+  <main class="quickfill-status-view" style="display:flex;width:100%;height:100vh;min-height:0;padding:14px;">
+    <div class="quickfill-center" style="padding:0;width:100%;gap:8px;">
+      <img class="hero-logo" src="icons/vault-192.png" alt="" width="40" height="40" style="margin:0;">
+      <h1 id="bridge-title" class="view-title" style="font-size:1rem;">Confirm with Biometrics</h1>
+      <p id="bridge-error" class="banner banner-error" role="alert" hidden style="width:100%;padding:6px 10px;font-size:0.78rem;"></p>
+      <button type="button" id="btn-bridge-verify" class="btn btn-biometric" style="height:36px;">
+        <span id="label-bridge-verify">Unlock with Biometrics</span>
+      </button>
     </div>
   </main>
   <script type="module" src="unlock-bridge.js"></script>
