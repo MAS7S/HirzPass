@@ -1,7 +1,7 @@
 const SKIP_INPUT_TYPES = new Set([
   'hidden', 'submit', 'button', 'reset', 'image', 'file',
   'checkbox', 'radio', 'range', 'color', 'date', 'datetime-local',
-  'month', 'time', 'week',
+  'month', 'time', 'week', 'search',
 ]);
 
 const CARD_OR_IGNORED_RE = /\b(cc[-_ ]?(number|num|name|exp|csc|cvc|cvv)|card[-_ ]?(number|num|holder|code|pin)|cvv|cvc|iban|routing|postal|zip|ssn|search|query|filter|captcha)\b/i;
@@ -9,12 +9,16 @@ const OTP_RE = /(one[-_ ]?time|totp|otp|2fa|mfa|passcode|pin[-_ ]?code|auth[-_ ]
 const USERNAME_RE = /(user(name)?|e-?mail|login|account|identifier|handle|member|phone|mobile|اسم المستخدم|البريد)/i;
 
 function getInputHints(input) {
+  const labelText = input.labels
+    ? Array.from(input.labels, label => label.textContent || '').join(' ')
+    : '';
   return [
     input.getAttribute('autocomplete') || '',
     input.name || '',
     input.id || '',
     input.placeholder || '',
     input.getAttribute('aria-label') || '',
+    labelText,
   ].join(' ');
 }
 
@@ -71,15 +75,46 @@ export function classifyInput(input) {
   return null;
 }
 
+function isGenericUsernameCandidate(input) {
+  if (!isVisibleInput(input)) return false;
+  const type = (input.type || 'text').toLowerCase();
+  if (type !== 'text' && type !== 'email' && type !== 'tel') return false;
+  const hints = getInputHints(input);
+  return !CARD_OR_IGNORED_RE.test(hints) && !OTP_RE.test(hints);
+}
+
 export function scanLoginInputs(root = document) {
-  const inputs = root.querySelectorAll('input');
+  const inputs = Array.from(root.querySelectorAll('input'));
   const results = [];
+  const classified = new Map();
+
   for (const input of inputs) {
     const kind = classifyInput(input);
     if (kind) {
+      classified.set(input, kind);
       results.push({ input, kind });
     }
   }
+
+  // Fallback for forms with a password field whose preceding username text input has an obscure name/id.
+  for (let i = 0; i < inputs.length; i++) {
+    if (classified.get(inputs[i]) !== 'password') continue;
+    const form = inputs[i].form;
+    const hasUserInScope = results.some(
+      entry => entry.kind === 'username' && (form ? entry.input.form === form : true),
+    );
+    if (hasUserInScope) continue;
+    for (let j = i - 1; j >= 0; j--) {
+      const prev = inputs[j];
+      if (form && prev.form !== form) continue;
+      if (!classified.has(prev) && isGenericUsernameCandidate(prev)) {
+        classified.set(prev, 'username');
+        results.push({ input: prev, kind: 'username' });
+        break;
+      }
+    }
+  }
+
   return results;
 }
 
@@ -108,7 +143,9 @@ export function findRelatedFields(anchorInput) {
     }
   }
 
-  const anchorKind = anchorInput ? classifyInput(anchorInput) : null;
+  const anchorKind = anchorInput
+    ? (all.find(entry => entry.input === anchorInput)?.kind ?? classifyInput(anchorInput))
+    : null;
   if (anchorKind === 'username') usernameInput = anchorInput;
   if (anchorKind === 'password') passwordInput = anchorInput;
   if (anchorKind === 'totp') totpInput = anchorInput;
@@ -144,7 +181,7 @@ export function observeLoginFields(onChange) {
     clearTimeout(timer);
     timer = setTimeout(() => {
       onChange(scanLoginInputs(document));
-    }, 150);
+    }, 120);
   };
 
   const observer = new MutationObserver(mutations => {

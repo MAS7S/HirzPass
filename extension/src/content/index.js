@@ -1,4 +1,4 @@
-import { findRelatedFields, observeLoginFields, scanLoginInputs, setNativeInputValue } from './detector.js';
+import { classifyInput, findRelatedFields, observeLoginFields, scanLoginInputs, setNativeInputValue } from './detector.js';
 import { createAutofillOverlay } from './overlay.js';
 import { createSaveBanner } from './save-banner.js';
 import { createSaveDetector } from './save-detector.js';
@@ -12,6 +12,16 @@ function sendRuntimeMessage(action, payload = {}) {
   } catch {
     return Promise.resolve({ ok: false });
   }
+}
+
+function pickPreferredInput(entries, currentPreferred) {
+  if (currentPreferred && currentPreferred.isConnected && entries.some(e => e.input === currentPreferred)) {
+    return currentPreferred;
+  }
+  return entries.find(e => e.kind === 'password')?.input
+    || entries.find(e => e.kind === 'username')?.input
+    || entries.find(e => e.kind === 'totp')?.input
+    || null;
 }
 
 function initContentScript() {
@@ -63,23 +73,18 @@ function initContentScript() {
   });
 
   observeLoginFields(entries => {
+    overlay.syncInputs(entries);
     const active = document.activeElement;
     if (active instanceof HTMLInputElement && entries.some(e => e.input === active)) {
       lastPreferredInput = active;
       overlay.attachToInput(active);
       return;
     }
-    if (!lastPreferredInput || !lastPreferredInput.isConnected) {
-      const firstPass = entries.find(e => e.kind === 'password')?.input
-        || entries.find(e => e.kind === 'username')?.input
-        || entries.find(e => e.kind === 'totp')?.input
-        || null;
-      lastPreferredInput = firstPass;
-    }
+    lastPreferredInput = pickPreferredInput(entries, lastPreferredInput);
   });
 
   document.addEventListener('focusin', event => {
-    if (event.target instanceof HTMLInputElement) {
+    if (event.target instanceof HTMLInputElement && classifyInput(event.target)) {
       lastPreferredInput = event.target;
     }
   }, true);
@@ -108,12 +113,9 @@ function initContentScript() {
 
       if (message?.action === 'hirz:quickFill') {
         const scanned = scanLoginInputs(document);
-        const fallback = lastPreferredInput
-          || scanned.find(e => e.kind === 'password')?.input
-          || scanned.find(e => e.kind === 'username')?.input
-          || scanned.find(e => e.kind === 'totp')?.input
-          || null;
-        overlay.quickFill(fallback)
+        overlay.syncInputs(scanned);
+        const target = pickPreferredInput(scanned, lastPreferredInput);
+        overlay.quickFill(target)
           .then(ok => sendResponse({ ok }))
           .catch(() => sendResponse({ ok: false }));
         return true;
@@ -121,11 +123,7 @@ function initContentScript() {
 
       if (message?.action === 'hirz:fillFromPopup') {
         const scanned = scanLoginInputs(document);
-        const anchor = (lastPreferredInput && lastPreferredInput.isConnected ? lastPreferredInput : null)
-          || scanned.find(e => e.kind === 'password')?.input
-          || scanned.find(e => e.kind === 'username')?.input
-          || scanned.find(e => e.kind === 'totp')?.input
-          || null;
+        const anchor = pickPreferredInput(scanned, lastPreferredInput);
 
         if (!anchor) {
           sendResponse({ ok: false, errorKey: 'autofill.noFields' });
