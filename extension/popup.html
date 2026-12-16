@@ -192,6 +192,18 @@
         </div>
       </section>
 
+      <!-- State 2b: Quick-Pick View (Multi-match Quick Fill) -->
+      <section id="view-quickpick" class="view view-padded" hidden>
+        <div class="section-heading-row">
+          <h1 id="quickpick-title" class="view-title">Choose an account</h1>
+          <span id="quickpick-host" class="matching-host-pill"></span>
+        </div>
+        <ul id="quickpick-list" class="account-list"></ul>
+        <div class="unlock-footer">
+          <button type="button" id="btn-quickpick-open-vault" class="btn-link accent-link">Open full vault</button>
+        </div>
+      </section>
+
       <!-- State 3: Unlocked Vault View -->
       <section id="view-vault" class="view view-vault" hidden>
         <nav class="tab-bar" role="tablist">

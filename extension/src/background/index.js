@@ -1097,11 +1097,19 @@ function getSenderPageUrl(sender) {
       const saved = setPendingFill(tabId, pageUrl);
       let openedPopup = false;
       if (saved && typeof chrome !== 'undefined' && typeof chrome?.action?.openPopup === 'function') {
+        const quickUrl = `popup.html?mode=quickfill&tabId=${encodeURIComponent(String(tabId))}`;
         try {
+          if (typeof chrome.action?.setPopup === 'function') {
+            await chrome.action.setPopup({ popup: quickUrl });
+          }
           await chrome.action.openPopup();
           openedPopup = true;
         } catch {
           openedPopup = false;
+        } finally {
+          if (typeof chrome.action?.setPopup === 'function') {
+            await chrome.action.setPopup({ popup: 'popup.html' }).catch(() => {});
+          }
         }
       }
       return { ok: true, openedPopup };
@@ -1550,11 +1558,19 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
         if (!controller.isUnlocked()) {
           controller.setPendingFillForTab(activeTab.id, activeTab.url || '');
           if (typeof chrome.action?.openPopup === 'function') {
+            const quickUrl = `popup.html?mode=quickfill&tabId=${encodeURIComponent(String(activeTab.id))}`;
             try {
+              if (typeof chrome.action?.setPopup === 'function') {
+                await chrome.action.setPopup({ popup: quickUrl });
+              }
               await chrome.action.openPopup();
               return;
             } catch {
               // Fall back to showing the locked dropdown in the active tab.
+            } finally {
+              if (typeof chrome.action?.setPopup === 'function') {
+                await chrome.action.setPopup({ popup: 'popup.html' }).catch(() => {});
+              }
             }
           }
         }
