@@ -2040,7 +2040,8 @@ def android_autofill_test(browser, url):
         {"recordId": "a" * 32, "token": "passkey.fixture", "account": {
             "type": "password", "title": "Fixture passkey", "username": "fixture-user",
             "url": "https://example.org", "siteKey": {"rp": "amazon.com", "id": "fixture-id",
-                "scalar": "fixture-only", "createdAt": 1704067200000}}},
+                # Jan 2 UTC keeps the displayed year 2024 in every device time zone.
+                "scalar": "fixture-only", "createdAt": 1704153600000}}},
     ]
     page.evaluate("""changes => {
         sessionStorage.setItem('pending', JSON.stringify(changes));
