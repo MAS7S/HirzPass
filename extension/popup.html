@@ -135,6 +135,26 @@
           <button type="button" id="btn-unlock-sync" class="btn btn-secondary btn-sm">Sync now</button>
         </div>
 
+        <div id="biometric-unlock-wrap" class="biometric-unlock-wrap" hidden>
+          <button type="button" id="btn-biometric-unlock" class="btn btn-biometric">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path>
+              <path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path>
+              <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"></path>
+              <path d="M2 12a10 10 0 0 1 18-6"></path>
+              <path d="M2 16h.01"></path>
+              <path d="M21.8 16c.2-2 .131-5.354 0-6"></path>
+              <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"></path>
+              <path d="M8.65 22c.21-.66.45-1.32.57-2"></path>
+              <path d="M9 6.8a6 6 0 0 1 9 5.2v2"></path>
+            </svg>
+            <span id="label-biometric-unlock">Unlock with Biometrics</span>
+          </button>
+          <div class="auth-divider">
+            <span id="label-unlock-or">or</span>
+          </div>
+        </div>
+
         <form id="unlock-form" class="stack-form" novalidate>
           <div class="field">
             <label id="label-master-password" for="unlock-master">Master password</label>
@@ -202,6 +222,22 @@
             <h2 id="empty-title" class="empty-title"></h2>
             <p id="empty-desc" class="empty-desc"></p>
           </div>
+        </div>
+
+        <div id="biometric-bar" class="biometric-bar" hidden>
+          <button type="button" id="btn-biometric-enable" class="btn-link biometric-link" hidden>Enable biometric unlock</button>
+          <div id="biometric-active-row" class="biometric-active-row" hidden>
+            <span id="label-biometric-active" class="biometric-status-label">Biometric unlock enabled</span>
+            <button type="button" id="btn-biometric-disable" class="btn-link danger-link">Disable</button>
+          </div>
+          <form id="biometric-enroll-form" class="biometric-enroll-form" novalidate hidden>
+            <label id="label-biometric-master" for="biometric-enroll-master">Confirm master password</label>
+            <div class="biometric-enroll-row">
+              <input id="biometric-enroll-master" type="password" autocomplete="current-password" required>
+              <button type="submit" id="btn-biometric-confirm" class="btn btn-primary btn-sm">Enable</button>
+              <button type="button" id="btn-biometric-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+            </div>
+          </form>
         </div>
 
         <footer class="vault-footer">

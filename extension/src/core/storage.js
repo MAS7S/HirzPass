@@ -59,6 +59,8 @@ function assertExactKeys(obj, allowedKeys) {
 
 const HEADER_KEYS = new Set(['version', 'vaultId', 'salt', 'nonce', 'ciphertext']);
 const ENVELOPE_KEYS = new Set(['version', 'revision', 'nonce', 'ciphertext']);
+const BIOMETRIC_ENVELOPE_KEYS = new Set(['version', 'nonce', 'ciphertext']);
+const BIOMETRIC_KEYS = new Set(['vaultId', 'credentialId', 'salt', 'envelope']);
 const CURSOR_KEYS = new Set(['seconds', 'nanoseconds']);
 const RECORD_KEYS = new Set(['id', 'envelope', 'updatedAt']);
 
@@ -101,6 +103,37 @@ export function validateEnvelope(envelope) {
 export function validateNameEnvelope(nameEnvelope) {
   if (nameEnvelope === null || nameEnvelope === undefined) return null;
   return validateEnvelope(nameEnvelope);
+}
+
+export function validateBiometric(biometric) {
+  if (biometric === null || biometric === undefined) return null;
+  if (typeof biometric !== 'object' || Array.isArray(biometric)) {
+    throw new VaultUiError('error.localSyncFormat');
+  }
+  assertNoForbiddenKeys(biometric);
+  assertExactKeys(biometric, BIOMETRIC_KEYS);
+  if (typeof biometric.vaultId !== 'string' || !/^[0-9a-f]{32}$/.test(biometric.vaultId)) {
+    throw new VaultUiError('error.localSyncFormat');
+  }
+  const envelope = biometric.envelope;
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    throw new VaultUiError('error.localSyncFormat');
+  }
+  assertNoForbiddenKeys(envelope);
+  assertExactKeys(envelope, BIOMETRIC_ENVELOPE_KEYS);
+  if (envelope.version !== 1) {
+    throw new VaultUiError('error.localSyncFormat');
+  }
+  return {
+    vaultId: biometric.vaultId,
+    credentialId: assertBase64Url(biometric.credentialId, 16),
+    salt: assertBase64Url(biometric.salt, 40),
+    envelope: {
+      version: 1,
+      nonce: assertBase64Url(envelope.nonce, 30),
+      ciphertext: assertBase64Url(envelope.ciphertext, 60),
+    },
+  };
 }
 
 function validateCursor(cursor) {
@@ -168,12 +201,15 @@ function validateVaultCache(cache) {
     records.push(validated);
   }
 
+  const header = validateHeader(cache.header);
+  const biometric = validateBiometric(cache.biometric);
   return {
     account: validateAccount(cache.account),
-    header: validateHeader(cache.header),
+    header,
     nameEnvelope: validateNameEnvelope(cache.nameEnvelope),
     cursor: validateCursor(cache.cursor),
     records,
+    biometric: biometric && header && biometric.vaultId === header.vaultId ? biometric : null,
   };
 }
 
@@ -213,6 +249,24 @@ export async function saveVaultCache(cache, backend = defaultBackend()) {
 
 export async function clearVaultCache(backend = defaultBackend()) {
   await backend.remove(VAULT_CACHE_KEY);
+}
+
+export async function saveBiometricEnrollment(biometric, backend = defaultBackend()) {
+  const current = await loadVaultCache(backend);
+  if (!current?.header) {
+    throw new VaultUiError('error.missingLocal');
+  }
+  const validated = validateBiometric(biometric);
+  if (!validated || validated.vaultId !== current.header.vaultId) {
+    throw new VaultUiError('error.localSyncFormat');
+  }
+  return saveVaultCache({ ...current, biometric: validated }, backend);
+}
+
+export async function clearBiometricEnrollment(backend = defaultBackend()) {
+  const current = await loadVaultCache(backend);
+  if (!current) return null;
+  return saveVaultCache({ ...current, biometric: null }, backend);
 }
 
 export async function loadPrefs(backend = defaultBackend()) {

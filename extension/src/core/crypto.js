@@ -51,6 +51,70 @@ export function mapCryptoErrorKey(error, fallback = 'error.generic') {
   return fallback;
 }
 
+function decodePrfSecret(prfSecret) {
+  let bytes;
+  if (prfSecret instanceof Uint8Array) {
+    bytes = new Uint8Array(prfSecret);
+    prfSecret.fill(0);
+  } else if (Array.isArray(prfSecret)) {
+    bytes = Uint8Array.from(prfSecret);
+    prfSecret.fill(0);
+  } else if (typeof prfSecret === 'string' && /^[A-Za-z0-9_-]+$/.test(prfSecret)) {
+    const padded = prfSecret.replaceAll('-', '+').replaceAll('_', '/')
+      .padEnd(Math.ceil(prfSecret.length / 4) * 4, '=');
+    const binary = atob(padded);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+  } else {
+    throw new VaultUiError('passkey.failed');
+  }
+  if (bytes.byteLength !== 32) {
+    bytes.fill(0);
+    throw new VaultUiError('passkey.failed');
+  }
+  return bytes;
+}
+
+/**
+ * Wrap the vault key using a 32-byte WebAuthn PRF secret and verified master password.
+ * Always zeroes both password and PRF secret bytes in finally.
+ */
+export async function wrapPasskey(prfSecret, masterPassword, header) {
+  if (!header || typeof header !== 'object') {
+    throw new VaultUiError('error.missingLocal');
+  }
+  await initWasm();
+  const prfBytes = decodePrfSecret(prfSecret);
+  const passwordBytes = masterPassword instanceof Uint8Array
+    ? masterPassword
+    : encoder.encode(typeof masterPassword === 'string' ? masterPassword : '');
+  try {
+    return JSON.parse(VaultSession.wrapForPasskey(prfBytes, passwordBytes, JSON.stringify(header)));
+  } finally {
+    prfBytes.fill(0);
+    passwordBytes.fill(0);
+  }
+}
+
+/**
+ * Unlock an in-memory VaultSession using a 32-byte WebAuthn PRF secret and wrapped passkey envelope.
+ * Always zeroes PRF secret bytes in finally.
+ */
+export async function unlockSessionWithPasskey(prfSecret, header, envelope) {
+  if (!header || typeof header !== 'object' || !envelope || typeof envelope !== 'object') {
+    throw new VaultUiError('error.missingLocal');
+  }
+  await initWasm();
+  const prfBytes = decodePrfSecret(prfSecret);
+  try {
+    return VaultSession.unlockWithPasskey(prfBytes, JSON.stringify(header), JSON.stringify(envelope));
+  } finally {
+    prfBytes.fill(0);
+  }
+}
+
 /**
  * Unlock an in-memory VaultSession from a master password (string or Uint8Array) and header object.
  * Always zeroes password bytes in finally.

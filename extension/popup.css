@@ -482,6 +482,91 @@ select:disabled {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 
+.biometric-unlock-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.btn-biometric {
+  width: 100%;
+  background: var(--tint);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  gap: 8px;
+}
+
+.btn-biometric:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.biometric-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface-elevated);
+  border-block-start: 1px solid var(--line);
+  flex: none;
+}
+
+.biometric-active-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.biometric-status-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--success);
+}
+
+.biometric-link {
+  align-self: flex-start;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.biometric-enroll-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.biometric-enroll-form label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.biometric-enroll-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.biometric-enroll-row input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.84rem;
+}
+
+.biometric-enroll-row input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .google-icon {
   width: 18px;
   height: 18px;
