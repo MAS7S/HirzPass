@@ -1,0 +1,258 @@
+import init, { VaultSession } from '../../../web/wasm/vault.js';
+import { VaultUiError } from '../../../web/src/errors.js';
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
+
+export const RECORD_TYPES = new Set([
+  'password', 'note', 'card', 'folder', 'contact', 'document',
+  'sharedItem', 'emailMask', 'emergencyContact', 'attachmentChunk',
+]);
+
+export const ALLOWED_SECRET_FIELDS = new Set(['username', 'password']);
+
+let wasmReadyPromise = null;
+
+/**
+ * Lazily initialize the HirzPass WASM crypto module for MV3 Service Workers or Node tests.
+ */
+export async function initWasm(moduleOrPath) {
+  if (!wasmReadyPromise) {
+    const resolved = moduleOrPath !== undefined
+      ? moduleOrPath
+      : (typeof chrome !== 'undefined' && typeof chrome?.runtime?.getURL === 'function'
+          ? chrome.runtime.getURL('vault_bg.wasm')
+          : undefined);
+    const initArg = resolved === undefined
+      ? undefined
+      : (resolved && typeof resolved === 'object' && Object.getPrototypeOf(resolved) === Object.prototype
+          ? resolved
+          : { module_or_path: resolved });
+    wasmReadyPromise = init(initArg).catch(error => {
+      wasmReadyPromise = null;
+      throw error;
+    });
+  }
+  return wasmReadyPromise;
+}
+
+/**
+ * Map low-level WASM/crypto error messages to HirzPass i18n error keys.
+ */
+export function mapCryptoErrorKey(error, fallback = 'error.generic') {
+  if (error instanceof VaultUiError) return error.key;
+  const raw = error?.message ?? '';
+  if (/^vault authentication failed$/.test(raw)) return 'error.wrongMaster';
+  if (/at least 15/.test(raw)) return 'error.masterLength';
+  if (/too large|length is out of range/.test(raw)) return 'error.inputLength';
+  if (raw === 'Unsupported account format.') return 'error.unsupportedAccount';
+  if (/encoding|invalid vault JSON|format version/.test(raw)) return 'error.invalidBackup';
+  if (raw === 'vault is locked') return 'error.locked';
+  return fallback;
+}
+
+function decodePrfSecret(prfSecret) {
+  let bytes;
+  if (prfSecret instanceof Uint8Array) {
+    bytes = new Uint8Array(prfSecret);
+    prfSecret.fill(0);
+  } else if (Array.isArray(prfSecret)) {
+    bytes = Uint8Array.from(prfSecret);
+    prfSecret.fill(0);
+  } else if (typeof prfSecret === 'string' && /^[A-Za-z0-9_-]+$/.test(prfSecret)) {
+    const padded = prfSecret.replaceAll('-', '+').replaceAll('_', '/')
+      .padEnd(Math.ceil(prfSecret.length / 4) * 4, '=');
+    const binary = atob(padded);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+  } else {
+    throw new VaultUiError('passkey.failed');
+  }
+  if (bytes.byteLength !== 32) {
+    bytes.fill(0);
+    throw new VaultUiError('passkey.failed');
+  }
+  return bytes;
+}
+
+/**
+ * Wrap the vault key using a 32-byte WebAuthn PRF secret and verified master password.
+ * Always zeroes both password and PRF secret bytes in finally.
+ */
+export async function wrapPasskey(prfSecret, masterPassword, header) {
+  if (!header || typeof header !== 'object') {
+    throw new VaultUiError('error.missingLocal');
+  }
+  await initWasm();
+  const prfBytes = decodePrfSecret(prfSecret);
+  const passwordBytes = masterPassword instanceof Uint8Array
+    ? masterPassword
+    : encoder.encode(typeof masterPassword === 'string' ? masterPassword : '');
+  try {
+    return JSON.parse(VaultSession.wrapForPasskey(prfBytes, passwordBytes, JSON.stringify(header)));
+  } finally {
+    prfBytes.fill(0);
+    passwordBytes.fill(0);
+  }
+}
+
+/**
+ * Unlock an in-memory VaultSession using a 32-byte WebAuthn PRF secret and wrapped passkey envelope.
+ * Always zeroes PRF secret bytes in finally.
+ */
+export async function unlockSessionWithPasskey(prfSecret, header, envelope) {
+  if (!header || typeof header !== 'object' || !envelope || typeof envelope !== 'object') {
+    throw new VaultUiError('error.missingLocal');
+  }
+  await initWasm();
+  const prfBytes = decodePrfSecret(prfSecret);
+  try {
+    return VaultSession.unlockWithPasskey(prfBytes, JSON.stringify(header), JSON.stringify(envelope));
+  } finally {
+    prfBytes.fill(0);
+  }
+}
+
+/**
+ * Unlock an in-memory VaultSession from a master password (string or Uint8Array) and header object.
+ * Always zeroes password bytes in finally.
+ */
+export async function unlockSession(masterPassword, header) {
+  if (!header || typeof header !== 'object') {
+    throw new VaultUiError('error.missingLocal');
+  }
+  await initWasm();
+  const passwordBytes = masterPassword instanceof Uint8Array
+    ? masterPassword
+    : encoder.encode(typeof masterPassword === 'string' ? masterPassword : '');
+  try {
+    return VaultSession.unlock(passwordBytes, JSON.stringify(header));
+  } finally {
+    passwordBytes.fill(0);
+  }
+}
+
+/**
+ * Lock and free an active VaultSession instance safely.
+ */
+export function lockSession(session) {
+  if (!session) return;
+  try {
+    session.lock();
+  } catch {
+    // Ignore if already locked or freed.
+  }
+  try {
+    session.free();
+  } catch {
+    // Ignore if already freed.
+  }
+}
+
+/**
+ * Open the encrypted vault name envelope using an unlocked VaultSession.
+ */
+export function openName(session, vaultId, nameEnvelope) {
+  if (!session || !session.isUnlocked()) {
+    throw new VaultUiError('error.locked');
+  }
+  if (!nameEnvelope) return '';
+  const bytes = session.openRecord(vaultId, JSON.stringify(nameEnvelope));
+  if (!bytes) return '';
+  try {
+    const parsed = JSON.parse(decoder.decode(bytes));
+    const name = parsed?.vaultName;
+    if (typeof name !== 'string' || !name.trim() || name.length > 60) {
+      throw new Error('Invalid vault name.');
+    }
+    return name;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+function readDecryptedRecord(session, id, envelope) {
+  if (!session || !session.isUnlocked()) {
+    throw new VaultUiError('error.locked');
+  }
+  const bytes = session.openRecord(id, JSON.stringify(envelope));
+  if (!bytes) return null;
+  try {
+    const value = JSON.parse(decoder.decode(bytes));
+    if (!value || typeof value !== 'object' || typeof value.title !== 'string' || !value.title.trim()) {
+      throw new Error('Unsupported account format.');
+    }
+    return value;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/**
+ * Open a record and return ONLY sanitized summary fields.
+ * Never returns passwords, TOTP secrets, card numbers/codes/PINs, or notes.
+ */
+export function openRecordSummary(session, id, envelope) {
+  const value = readDecryptedRecord(session, id, envelope);
+  if (!value) return null;
+
+  if (value.type === 'avatar') {
+    return {
+      id,
+      type: 'avatar',
+      title: 'Vault photo',
+      username: '',
+      url: '',
+      websites: [],
+      favorite: false,
+      trashed: false,
+      modifiedAt: 0,
+    };
+  }
+
+  if (value.type === 'attachmentChunk') {
+    return {
+      id,
+      type: 'attachmentChunk',
+      title: 'Attachment chunk',
+      username: '',
+      url: '',
+      websites: [],
+      favorite: false,
+      trashed: false,
+      modifiedAt: 0,
+    };
+  }
+
+  const type = RECORD_TYPES.has(value.type) ? value.type : 'password';
+  return {
+    id,
+    type,
+    title: value.title,
+    username: typeof value.username === 'string' ? value.username : '',
+    url: typeof value.url === 'string' ? value.url : '',
+    websites: Array.isArray(value.websites)
+      ? value.websites.filter(link => typeof link === 'string').slice(0, 6)
+      : [],
+    favorite: value.favorite === true,
+    trashed: value.trashed === true,
+    modifiedAt: Number.isSafeInteger(value.modifiedAt) ? value.modifiedAt : 0,
+  };
+}
+
+/**
+ * Open a single allowed credential field ('username' | 'password') for an active, non-trashed item.
+ */
+export function openRecordField(session, id, envelope, field) {
+  if (!ALLOWED_SECRET_FIELDS.has(field)) {
+    throw new VaultUiError('error.unsupportedField');
+  }
+  const item = readDecryptedRecord(session, id, envelope);
+  if (!item || item.trashed === true || item.type === 'avatar' || item.type === 'attachmentChunk') {
+    throw new VaultUiError('error.passwordUnavailable');
+  }
+  const value = item[field];
+  return typeof value === 'string' ? value : '';
+}

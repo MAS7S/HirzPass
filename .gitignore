@@ -7,6 +7,9 @@
 /dist/
 /dist-emulator/
 /.web-build-*/
+/dist-extension/
+/dist-extension-emulator/
+/.extension-build-*/
 /.firebaserc
 
 __pycache__/
