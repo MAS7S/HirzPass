@@ -39,6 +39,14 @@ function mapErrorKey(error, fallback = 'error.generic') {
   return mapCryptoErrorKey(error, fallback);
 }
 
+function createDefaultFirebaseGetter() {
+  let instance = null;
+  return () => {
+    if (!instance) instance = createExtensionFirebase();
+    return instance;
+  };
+}
+
 export function createBackgroundController({
   getFirebase = createDefaultFirebaseGetter(),
   storage = { loadVaultCache, saveVaultCache, clearVaultCache, loadPrefs, savePrefs },
@@ -47,14 +55,6 @@ export function createBackgroundController({
 } = {}) {
   let prefsReadyPromise = null;
   let syncInFlight = null;
-
-  function createDefaultFirebaseGetter() {
-    let instance = null;
-    return () => {
-      if (!instance) instance = createExtensionFirebase();
-      return instance;
-    };
-  }
 
   async function ensurePrefsLoaded() {
     if (!prefsReadyPromise) {
