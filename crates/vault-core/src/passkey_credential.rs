@@ -213,7 +213,7 @@ impl Vault {
                 .ok_or(VaultError::InvalidInput("unsupported passkey algorithm"))?
         };
         let webauthn::KeyMaterial { private, cose, .. } = webauthn::generate(alg)?;
-        data.extend([0; 16]);
+        data.extend(webauthn::HIRZPASS_AAGUID);
         data.extend((credential_id.len() as u16).to_be_bytes());
         data.extend(credential_id);
         data.extend(&cose);
@@ -371,7 +371,8 @@ mod tests {
         assert_eq!(d.position(), r.attestation_object.len());
         assert_eq!(&data[..32], &Sha256::digest(c.rp_id)[..]);
         assert_eq!(data[32], 0x4d);
-        assert_eq!(&data[33..53], &[0; 20]);
+        assert_eq!(&data[33..37], &[0; 4]);
+        assert_eq!(&data[37..53], &webauthn::HIRZPASS_AAGUID);
         assert_eq!(&data[53..55], &[0, 32]);
         assert_eq!(&data[55..87], &r.credential_id);
         let mut cose = Decoder::new(&data[87..]);

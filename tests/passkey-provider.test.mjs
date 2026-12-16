@@ -130,7 +130,8 @@ test('real WASM registration, native snapshot, import, assertions and legacy key
       const data = decode(r.authenticatorData);
       assert.deepEqual(data.subarray(0, 32), digest(rp));
       assert.equal(data[32], 0x4d);
-      assert.deepEqual(data.subarray(33, 53), Buffer.alloc(20));
+      assert.equal(data.readUInt32BE(33), 0);
+      assert.equal(data.subarray(37, 53).toString('hex'), '8f92fe5bd7754f7b856ce3c4187bb608');
       assert.equal(data.readUInt16BE(53), 32);
       assert.equal(encode(data.subarray(55, 87)), id);
       assert.deepEqual(data.subarray(87), expectedCose(alg, publicKey));
