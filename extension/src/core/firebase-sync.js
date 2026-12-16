@@ -29,6 +29,7 @@ import {
   where,
 } from 'firebase/firestore/lite';
 import { VaultUiError } from '../../../web/src/errors.js';
+import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.js';
 import { firebaseOptions, useEmulators } from './config.js';
 
 function parseBytes(value, errorKey, min, max = min) {
@@ -46,6 +47,7 @@ function parseBytes(value, errorKey, min, max = min) {
   return value;
 }
 
+const pack = (value, min, max) => parseBytes(value, 'error.localSyncFormat', min, max);
 const unpack = (value, min, max) => parseBytes(value, 'error.cloudSyncFormat', min, max)
   .toBase64().replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 
@@ -198,6 +200,31 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     }
   }
 
+  const write = (uid, header, op) => runTransaction(db, async tx => {
+    const parent = headerRef(uid);
+    const ref = doc(parent, 'records', op.id);
+    if (!sameHeader(readHeader(await tx.get(parent)), header)) {
+      throw new VaultUiError('error.cloudMismatch');
+    }
+    const remote = frame(await tx.get(ref));
+    if (sameEnvelope(remote?.envelope, op.envelope)) return remote;
+    if (remote ? !sameEnvelope(remote.envelope, op.parent) : op.parent) {
+      if (!remote) throw new VaultUiError('error.parentMissing');
+      return remote;
+    }
+    const { version, revision, nonce, ciphertext } = op.envelope;
+    const fields = {
+      version,
+      revision,
+      nonce: pack(nonce, 24),
+      ciphertext: pack(ciphertext, 17, 32785),
+      updatedAt: serverTimestamp(),
+    };
+    if (remote) tx.update(ref, fields);
+    else tx.set(ref, { ...fields, createdAt: serverTimestamp() });
+    return { id: op.id, envelope: op.envelope, updatedAt: null };
+  });
+
   return {
     identity: user => `${options.projectId}:${user.uid}`,
     currentUser: () => auth.currentUser,
@@ -209,5 +236,6 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     access,
     getVault,
     pull,
+    write,
   };
 }

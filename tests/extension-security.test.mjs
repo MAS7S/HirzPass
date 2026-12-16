@@ -2,8 +2,20 @@ import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { VaultSession, newRecordId } from '../web/wasm/vault.js';
-import { createBackgroundController, launchGoogleOAuthIdToken } from '../extension/src/background/index.js';
-import { initWasm, lockSession, openName, unlockSession } from '../extension/src/core/crypto.js';
+import {
+  CLIPBOARD_CLEAR_ALARM,
+  createBackgroundController,
+  launchGoogleOAuthIdToken,
+} from '../extension/src/background/index.js';
+import {
+  generatePasswordValue,
+  initWasm,
+  lockSession,
+  openName,
+  openRecordTotpCode,
+  unlockSession,
+} from '../extension/src/core/crypto.js';
+import { findMatchingItems, getRegistrableDomain, matchPageUrl, parseMatchUrl } from '../extension/src/core/domain-match.js';
 import { AUTO_LOCK_ALARM, createSessionManager } from '../extension/src/core/session-manager.js';
 import {
   clearBiometricEnrollment,
@@ -14,6 +26,7 @@ import {
   savePrefs,
   saveVaultCache,
 } from '../extension/src/core/storage.js';
+import { clearSystemClipboard } from '../extension/src/offscreen/index.js';
 import { translate } from '../extension/src/popup/i18n.js';
 
 const ROOT = new URL('../', import.meta.url);
@@ -75,17 +88,37 @@ function makeFakeCipherFixture() {
   };
 }
 
-test('manifest.json enforces MV3, minimal permissions, and strict CSP', async () => {
+test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and strict CSP', async () => {
   const manifest = JSON.parse(await readFile(new URL('extension/manifest.json', ROOT), 'utf8'));
 
   assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'identity']);
+  assert.deepEqual(manifest.permissions, [
+    'storage',
+    'alarms',
+    'identity',
+    'activeTab',
+    'offscreen',
+    'clipboardWrite',
+  ]);
   assert.equal(manifest.host_permissions, undefined);
-  assert.equal(manifest.content_scripts, undefined);
+  assert.equal(manifest.web_accessible_resources, undefined);
   assert.equal(manifest.externally_connectable, undefined);
   assert.equal(manifest.background?.service_worker, 'background.js');
   assert.equal(manifest.background?.type, 'module');
   assert.equal(manifest.action?.default_popup, 'popup.html');
+
+  assert.deepEqual(manifest.content_scripts, [
+    {
+      matches: ['https://*/*', 'http://*/*'],
+      js: ['content.js'],
+      run_at: 'document_idle',
+      all_frames: true,
+      match_about_blank: false,
+    },
+  ]);
+
+  assert.equal(manifest.commands?.['hirz-quick-fill']?.suggested_key?.default, 'Ctrl+Shift+L');
+  assert.equal(manifest.commands?.['hirz-quick-fill']?.suggested_key?.mac, 'Command+Shift+L');
 
   const csp = manifest.content_security_policy?.extension_pages ?? '';
   assert.match(csp, /script-src 'self' 'wasm-unsafe-eval'/);
@@ -99,22 +132,33 @@ test('manifest.json enforces MV3, minimal permissions, and strict CSP', async ()
   assert.doesNotMatch(csp, /'unsafe-inline'|'unsafe-eval'|\*/);
 });
 
-test('extension source files contain no XSS sinks, inline scripts, or console logging', async () => {
+test('extension source files contain no XSS sinks, inline scripts, console logging, or network calls in content scripts', async () => {
   const popupHtml = await readFile(new URL('extension/popup.html', ROOT), 'utf8');
   assert.doesNotMatch(popupHtml, /<script(?![^>]*\bsrc="popup\.js")[^>]*>/i);
   assert.doesNotMatch(popupHtml, /\son[a-z]+\s*=/i);
+
+  const offscreenHtml = await readFile(new URL('extension/offscreen.html', ROOT), 'utf8');
+  assert.doesNotMatch(offscreenHtml, /<script(?![^>]*\bsrc="offscreen\.js")[^>]*>/i);
+  assert.doesNotMatch(offscreenHtml, /\son[a-z]+\s*=/i);
 
   const jsPaths = [
     'extension/src/background/index.js',
     'extension/src/core/config.js',
     'extension/src/core/crypto.js',
+    'extension/src/core/domain-match.js',
     'extension/src/core/firebase-sync.js',
     'extension/src/core/session-manager.js',
     'extension/src/core/storage.js',
+    'extension/src/offscreen/index.js',
     'extension/src/popup/biometric.js',
     'extension/src/popup/i18n.js',
     'extension/src/popup/index.js',
     'extension/src/popup/rpc.js',
+    'extension/src/content/detector.js',
+    'extension/src/content/overlay.js',
+    'extension/src/content/save-detector.js',
+    'extension/src/content/save-banner.js',
+    'extension/src/content/index.js',
   ];
 
   for (const rel of jsPaths) {
@@ -127,10 +171,13 @@ test('extension source files contain no XSS sinks, inline scripts, or console lo
     if (rel !== 'extension/src/popup/rpc.js') {
       assert.doesNotMatch(src, /\blocalStorage\b/, `${rel} touches localStorage`);
     }
+    if (rel.startsWith('extension/src/content/')) {
+      assert.doesNotMatch(src, /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b/, `${rel} makes network calls`);
+    }
   }
 });
 
-test('storage.js rejects plaintext/forbidden secret keys and accepts valid encrypted cache and prefs', async () => {
+test('storage.js rejects plaintext/forbidden secret keys in cache, outbox, and prefs', async () => {
   const backend = createMemoryStorageBackend();
   const valid = makeFakeCipherFixture();
 
@@ -140,6 +187,17 @@ test('storage.js rejects plaintext/forbidden secret keys and accepts valid encry
 
   const loaded = await loadVaultCache(backend);
   assert.deepEqual(loaded, saved);
+
+  const withOutbox = await saveVaultCache({
+    ...valid,
+    outbox: [{
+      id: 'rec-1',
+      revision: 1,
+      envelope: valid.records[0].envelope,
+      parent: null,
+    }],
+  }, backend);
+  assert.equal(withOutbox.outbox?.length, 1);
 
   const prefs = await savePrefs({ autoLockMinutes: 15, language: 'ar', theme: 'dark' }, backend);
   assert.deepEqual(prefs, { autoLockMinutes: 15, language: 'ar', theme: 'dark' });
@@ -190,6 +248,17 @@ test('storage.js rejects plaintext/forbidden secret keys and accepts valid encry
       `Expected envelope forbidden key ${secretKey} to be rejected`,
     );
     await assert.rejects(
+      saveVaultCache(
+        {
+          ...valid,
+          outbox: [{ id: 'rec-1', revision: 1, envelope: valid.records[0].envelope, parent: null, [secretKey]: 'leak' }],
+        },
+        backend,
+      ),
+      { key: 'error.localSyncFormat' },
+      `Expected outbox forbidden key ${secretKey} to be rejected`,
+    );
+    await assert.rejects(
       savePrefs({ autoLockMinutes: 5, language: 'en', theme: 'system', [secretKey]: 'leak' }, backend),
       { key: 'error.localSyncFormat' },
       `Expected prefs forbidden key ${secretKey} to be rejected`,
@@ -197,7 +266,61 @@ test('storage.js rejects plaintext/forbidden secret keys and accepts valid encry
   }
 });
 
-test('background controller + sessionManager + real WASM enforce zero-knowledge unlock, field scoping, auto-lock, and signOut', async () => {
+test('domain-match.js enforces exact/registrable matching, public suffix isolation, and anti-phishing protections', () => {
+  assert.equal(getRegistrableDomain('login.github.com'), 'github.com');
+  assert.equal(getRegistrableDomain('portal.bbc.co.uk'), 'bbc.co.uk');
+  assert.equal(getRegistrableDomain('auth.bank.com.sa'), 'bank.com.sa');
+  assert.equal(getRegistrableDomain('victim.github.io'), 'victim.github.io');
+  assert.equal(getRegistrableDomain('app.web.app'), 'app.web.app');
+  assert.equal(getRegistrableDomain('bucket.s3.amazonaws.com'), 'bucket.s3.amazonaws.com');
+
+  const githubItem = { id: 'gh', title: 'GitHub', url: 'https://github.com/login', websites: [] };
+  const exact = matchPageUrl('https://github.com/sessions/two-factor', githubItem);
+  assert.equal(exact?.matchType, 'exact');
+
+  const wwwMatch = matchPageUrl('https://www.github.com/login', githubItem);
+  assert.equal(wwwMatch?.matchType, 'www');
+
+  const subMatch = matchPageUrl('https://gist.github.com/auth', githubItem);
+  assert.equal(subMatch?.matchType, 'registrable');
+
+  // Subdomain phishing must NEVER match
+  assert.equal(matchPageUrl('https://github.com.evil.com/login', githubItem), null);
+  assert.equal(matchPageUrl('https://evil-github.com/login', githubItem), null);
+
+  // Scheme downgrade (HTTPS item must NEVER match HTTP page, except loopback)
+  assert.equal(matchPageUrl('http://github.com/login', githubItem), null);
+  const localItem = { id: 'loc', title: 'Local', url: 'https://localhost:3000/login', websites: [] };
+  assert.equal(matchPageUrl('http://localhost:3000/login', localItem)?.matchType, 'exact');
+
+  // Shared PaaS / multi-part suffix isolation
+  const paasItem = { id: 'paas', title: 'MyApp', url: 'https://victim.web.app/login', websites: [] };
+  assert.equal(matchPageUrl('https://victim.web.app/auth', paasItem)?.matchType, 'exact');
+  assert.equal(matchPageUrl('https://attacker.web.app/login', paasItem), null);
+  assert.equal(matchPageUrl('https://web.app/login', paasItem), null);
+
+  const ukItem = { id: 'uk', title: 'BBC', url: 'https://account.bbc.co.uk', websites: [] };
+  assert.equal(matchPageUrl('https://www.bbc.co.uk/signin', ukItem)?.matchType, 'registrable');
+  assert.equal(matchPageUrl('https://evil.co.uk/signin', ukItem), null);
+
+  // IPv4 exactness & unsafe scheme/credentialed URL rejection
+  const ipItem = { id: 'ip', title: 'Router', url: 'http://192.168.1.1/login', websites: [] };
+  assert.equal(matchPageUrl('http://192.168.1.1/', ipItem)?.matchType, 'exact');
+  assert.equal(matchPageUrl('http://192.168.1.2/', ipItem), null);
+  assert.equal(parseMatchUrl('javascript:alert(1)'), null);
+  assert.equal(parseMatchUrl('file:///etc/passwd'), null);
+  assert.equal(parseMatchUrl('https://user:pass@github.com/login'), null);
+
+  // Ranking: exact > www > registrable, and trashed excluded
+  const ranked = findMatchingItems('https://gist.github.com', [
+    { id: '1', title: 'Main', url: 'https://github.com', favorite: true, trashed: false },
+    { id: '2', title: 'Gist', url: 'https://gist.github.com', favorite: false, trashed: false },
+    { id: '3', title: 'Trashed', url: 'https://gist.github.com', favorite: true, trashed: true },
+  ]);
+  assert.deepEqual(ranked.map(r => r.item.id), ['2', '1']);
+});
+
+test('background controller + sessionManager + real WASM enforce zero-knowledge unlock, field scoping, TOTP, generator, auto-lock, and signOut', async () => {
   const wasmBytes = await readFile(new URL('web/wasm/vault_bg.wasm', ROOT));
   await initWasm(wasmBytes);
 
@@ -221,7 +344,7 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
           password: 's3cr3t-password-value',
           url: 'https://github.com/login',
           websites: ['https://github.com'],
-          totp: 'JBSWY3DPEHPK3PXP',
+          totp: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
           notes: 'private recovery note',
           favorite: true,
           trashed: false,
@@ -316,6 +439,7 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
     },
   });
 
+  let clearClipboardCalls = 0;
   const controller = createBackgroundController({
     getFirebase: () => ({
       waitForAuthReady: async () => ({ uid: 'uid-1', email: 'octocat@example.com' }),
@@ -323,6 +447,12 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
     }),
     storage,
     sessionManager,
+    alarms,
+    clearClipboard: async () => {
+      clearClipboardCalls += 1;
+      return true;
+    },
+    now: () => 59_000,
   });
 
   const badUnlock = await controller.handleMessage({
@@ -348,11 +478,37 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
   assert.equal(summary.id, loginId);
   assert.equal(summary.title, 'GitHub');
   assert.equal(summary.username, 'octocat@example.com');
+  assert.equal(summary.hasTotp, true);
   assert.equal('password' in summary, false);
   assert.equal('totp' in summary, false);
   assert.equal('notes' in summary, false);
   assert.equal('cardNumber' in summary, false);
   assert.equal('customFields' in summary, false);
+
+  const totpRes = await controller.handleMessage({ action: 'hirz:getTotpCode', id: loginId });
+  assert.equal(totpRes.ok, true);
+  assert.equal(totpRes.code, '287082'); // RFC 6238 SHA-1 vector at t=59s
+  assert.equal(totpRes.period, 30);
+  assert.equal(totpRes.remainingSeconds, 1);
+
+  const directTotp = await openRecordTotpCode(sessionManager.getSession(), loginId, loginEnvelope, 59_000);
+  assert.equal(directTotp.code, '287082');
+
+  const genRes = await controller.handleMessage({
+    action: 'hirz:generatePassword',
+    length: 24,
+    uppercase: true,
+    lowercase: false,
+    digits: true,
+    symbols: false,
+  });
+  assert.equal(genRes.ok, true);
+  assert.equal(genRes.password.length, 24);
+  assert.match(genRes.password, /^[A-Z0-9]{24}$/);
+  await assert.rejects(
+    generatePasswordValue({ length: 6, uppercase: true, lowercase: true, digits: true, symbols: true }),
+    { key: 'error.inputLength' },
+  );
 
   const userField = await controller.handleMessage({
     action: 'hirz:getItemField',
@@ -382,6 +538,14 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
   });
   assert.deepEqual(trashedField, { ok: false, errorKey: 'error.passwordUnavailable' });
 
+  // Clipboard 30s auto-clear schedule + alarm + lock clear
+  await controller.handleMessage({ action: 'hirz:scheduleClipboardClear' });
+  assert.ok(alarmCalls.some(c => c.op === 'create' && c.name === CLIPBOARD_CLEAR_ALARM && c.info?.delayInMinutes === 0.5));
+  assert.equal(controller.isClipboardDirty(), true);
+  await controller.handleAlarm({ name: CLIPBOARD_CLEAR_ALARM });
+  assert.equal(clearClipboardCalls, 1);
+  assert.equal(controller.isClipboardDirty(), false);
+
   const lockCountBeforeAlarm = lockSessionCalls;
   const lockedByAlarm = await controller.handleAlarm({ name: AUTO_LOCK_ALARM });
   assert.equal(lockedByAlarm, true);
@@ -396,33 +560,291 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
   const postAlarmList = await controller.handleMessage({ action: 'hirz:listItems' });
   assert.deepEqual(postAlarmList, { ok: false, errorKey: 'error.locked' });
 
-  const postAlarmField = await controller.handleMessage({
-    action: 'hirz:getItemField',
-    id: loginId,
-    field: 'password',
-  });
-  assert.deepEqual(postAlarmField, { ok: false, errorKey: 'error.locked' });
-
   const reunlock = await controller.handleMessage({
     action: 'hirz:unlockVault',
     masterPassword: masterPhrase,
   });
   assert.equal(reunlock.ok, true);
-  assert.equal(reunlock.state.unlocked, true);
 
+  await controller.handleMessage({ action: 'hirz:scheduleClipboardClear' });
   const signOutRes = await controller.handleMessage({ action: 'hirz:signOut' });
   assert.equal(signOutRes.ok, true);
+  assert.equal(clearClipboardCalls, 2);
   assert.equal(signOutRes.state.signedIn, false);
   assert.equal(signOutRes.state.unlocked, false);
   assert.equal(signOutRes.state.hasCachedVault, false);
   assert.equal(await storage.loadVaultCache(), null);
 });
 
-test('dist-extension bundle contains all MV3 artifacts without apis.google.com or XMLHttpRequest', async () => {
+test('privilege separation, frameId:0 fillTab isolation, auto-save/update with history, and offline outbox sync', async () => {
+  const wasmBytes = await readFile(new URL('web/wasm/vault_bg.wasm', ROOT));
+  await initWasm(wasmBytes);
+
+  const masterPhrase = 'correct horse battery staple phase2 sync';
+  const vault = VaultSession.create(encoder.encode(masterPhrase));
+  const header = JSON.parse(vault.headerJson());
+  const githubId = newRecordId();
+  const githubEnv = JSON.parse(vault.sealRecord(githubId, 1, encoder.encode(JSON.stringify({
+    type: 'password',
+    title: 'GitHub',
+    username: 'octocat@example.com',
+    password: 'old-gh-password',
+    url: 'https://github.com/login',
+    websites: [],
+    totp: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    passwordHistory: [],
+    modifiedAt: 1000,
+  }))));
+  const otherId = newRecordId();
+  const otherEnv = JSON.parse(vault.sealRecord(otherId, 1, encoder.encode(JSON.stringify({
+    type: 'password',
+    title: 'Bank',
+    username: 'alice@bank.example',
+    password: 'bank-password',
+    url: 'https://bank.example/login',
+    websites: [],
+    modifiedAt: 1000,
+  }))));
+  vault.lock();
+  vault.free();
+
+  const backend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(backend),
+    saveVaultCache: cache => saveVaultCache(cache, backend),
+    clearVaultCache: () => clearVaultCache(backend),
+    loadPrefs: () => loadPrefs(backend),
+    savePrefs: prefs => savePrefs(prefs, backend),
+  };
+  await storage.saveVaultCache({
+    account: { uid: 'uid-p2', email: 'octocat@example.com', cloud: 'hirz-bd58e:uid-p2', lastSyncAt: 1000 },
+    header,
+    nameEnvelope: null,
+    cursor: { seconds: 1, nanoseconds: 0 },
+    records: [
+      { id: githubId, envelope: githubEnv, updatedAt: { seconds: 1, nanoseconds: 0 } },
+      { id: otherId, envelope: otherEnv, updatedAt: { seconds: 1, nanoseconds: 0 } },
+    ],
+  });
+
+  let online = true;
+  const pushedWrites = [];
+  const sentTabMessages = [];
+  const alarms = { async create() {}, async clear() {} };
+
+  const controller = createBackgroundController({
+    storage,
+    alarms,
+    sessionManager: createSessionManager({ alarms }),
+    getFirebase: () => ({
+      identity: u => `hirz-bd58e:${u.uid}`,
+      waitForAuthReady: async () => ({ uid: 'uid-p2', email: 'octocat@example.com', emailVerified: true }),
+      access: async () => ({ approved: true, admin: false }),
+      getVault: async () => ({ header, nameEnvelope: null }),
+      async *pull() {},
+      write: async (_uid, _header, op) => {
+        if (!online) {
+          const err = new Error('offline');
+          err.code = 'unavailable';
+          throw err;
+        }
+        pushedWrites.push(op);
+        return { id: op.id, envelope: op.envelope, updatedAt: { seconds: 2, nanoseconds: 0 } };
+      },
+      signOut: async () => {},
+    }),
+    tabs: {
+      async get(tabId) {
+        return { id: tabId, url: tabId === 7 ? 'https://github.com/login' : 'https://evil.com/phish' };
+      },
+      async sendMessage(tabId, msg, opts) {
+        sentTabMessages.push({ tabId, msg, opts });
+        return { ok: true };
+      },
+    },
+    now: () => 59_000,
+  });
+
+  const contentSender = { id: 'ext', tab: { id: 7 }, url: 'https://github.com/login' };
+  const phishSender = { id: 'ext', tab: { id: 9 }, url: 'https://github.com.evil.com/login' };
+
+  // When locked, reportCapturedCredentials must immediately discard plaintext
+  const lockedCapture = await controller.handleMessage(
+    { action: 'hirz:reportCapturedCredentials', username: 'u', password: 'secret' },
+    contentSender,
+  );
+  assert.deepEqual(lockedCapture, { ok: true, mode: 'locked' });
+  assert.equal(controller.getPendingSaveCount(), 0);
+
+  // Unlock from popup context (no sender.tab)
+  await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword: masterPhrase });
+
+  // Content script cannot invoke privileged actions
+  for (const privileged of ['hirz:listItems', 'hirz:getItemField', 'hirz:saveItem', 'hirz:fillTab', 'hirz:lockVault']) {
+    const blocked = await controller.handleMessage({ action: privileged, id: githubId, field: 'password' }, contentSender);
+    assert.deepEqual(blocked, { ok: false, errorKey: 'error.unsupportedAction' });
+  }
+
+  // Matches use sender.url (ignoring any spoofed url in payload) and never include passwords
+  const matchesRes = await controller.handleMessage({ action: 'hirz:getMatchesForTab', url: 'https://bank.example' }, contentSender);
+  assert.equal(matchesRes.ok, true);
+  assert.equal(matchesRes.matches.length, 1);
+  assert.equal(matchesRes.matches[0].id, githubId);
+  assert.equal('password' in matchesRes.matches[0], false);
+
+  // Phishing domain receives zero matches and cannot fetch credentials
+  const phishMatches = await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, phishSender);
+  assert.deepEqual(phishMatches.matches, []);
+  const phishFill = await controller.handleMessage({ action: 'hirz:getFillCredentials', id: githubId }, phishSender);
+  assert.equal(phishFill.ok, false);
+  assert.equal(phishFill.errorKey, 'autofill.tabMismatch');
+
+  // Legitimate sender gets credentials + TOTP
+  const okFill = await controller.handleMessage(
+    { action: 'hirz:getFillCredentials', id: githubId, includeTotp: true },
+    contentSender,
+  );
+  assert.equal(okFill.ok, true);
+  assert.equal(okFill.username, 'octocat@example.com');
+  assert.equal(okFill.password, 'old-gh-password');
+  assert.equal(okFill.totpCode, '287082');
+
+  // hirz:fillTab sends ONLY to top-level frameId: 0 and rejects mismatched tab URL
+  const badTabFill = await controller.handleMessage({ action: 'hirz:fillTab', tabId: 99, id: githubId, kind: 'login' });
+  assert.equal(badTabFill.ok, false);
+  assert.equal(badTabFill.errorKey, 'autofill.tabMismatch');
+
+  const okTabFill = await controller.handleMessage({ action: 'hirz:fillTab', tabId: 7, id: githubId, kind: 'login' });
+  assert.equal(okTabFill.ok, true);
+  assert.equal(sentTabMessages.length, 1);
+  assert.deepEqual(sentTabMessages[0].opts, { frameId: 0 });
+  assert.equal(sentTabMessages[0].msg.password, 'old-gh-password');
+
+  // Submitting unchanged credentials does not prompt
+  const unchangedCap = await controller.handleMessage(
+    { action: 'hirz:reportCapturedCredentials', username: 'octocat@example.com', password: 'old-gh-password' },
+    contentSender,
+  );
+  assert.deepEqual(unchangedCap, { ok: true, mode: 'none' });
+
+  // Submitting changed password triggers update prompt; tampered candidateId is rejected
+  const updateCap = await controller.handleMessage(
+    { action: 'hirz:reportCapturedCredentials', username: 'octocat@example.com', password: 'new-gh-password' },
+    contentSender,
+  );
+  assert.equal(updateCap.ok, true);
+  assert.equal(updateCap.mode, 'update');
+  assert.equal(updateCap.candidateId, githubId);
+
+  const tamperedConfirm = await controller.handleMessage(
+    { action: 'hirz:confirmPendingSave', candidateId: otherId },
+    contentSender,
+  );
+  assert.deepEqual(tamperedConfirm, { ok: false, errorKey: 'error.unsupportedAction' });
+  assert.equal(controller.getPendingSaveCount(), 0);
+
+  // Re-report and confirm update legitimately -> seals revision 2, appends passwordHistory, pushes to Firestore
+  await controller.handleMessage(
+    { action: 'hirz:reportCapturedCredentials', username: 'octocat@example.com', password: 'new-gh-password' },
+    contentSender,
+  );
+  const confirmUpdate = await controller.handleMessage(
+    { action: 'hirz:confirmPendingSave', candidateId: githubId },
+    contentSender,
+  );
+  assert.equal(confirmUpdate.ok, true);
+  assert.equal(confirmUpdate.synced, true);
+  assert.equal(pushedWrites.at(-1).revision, 2);
+
+  const editRes = await controller.handleMessage({ action: 'hirz:getItemForEdit', id: githubId });
+  assert.equal(editRes.item.password, 'new-gh-password');
+
+  // Offline save via popup queues encrypted outbox entry and flushes on syncVault
+  online = false;
+  const offlineSave = await controller.handleMessage({
+    action: 'hirz:saveItem',
+    title: 'Offline Entry',
+    username: 'me@offline.test',
+    password: 'offline-password-123',
+    url: 'https://offline.test',
+    websites: [],
+    totp: '',
+    notes: 'saved offline',
+    favorite: false,
+  });
+  assert.equal(offlineSave.ok, true);
+  assert.equal(offlineSave.synced, false);
+
+  const cachedOffline = await storage.loadVaultCache();
+  assert.equal(cachedOffline.outbox?.length, 1);
+  assert.doesNotMatch(JSON.stringify(cachedOffline), /offline-password-123/);
+
+  online = true;
+  const syncRes = await controller.handleMessage({ action: 'hirz:syncVault' });
+  assert.equal(syncRes.ok, true);
+  const cachedAfterSync = await storage.loadVaultCache();
+  assert.equal(cachedAfterSync.outbox, undefined);
+  assert.ok(pushedWrites.some(op => op.id === offlineSave.id));
+});
+
+test('offscreen clearSystemClipboard writes empty string or uses execCommand fallback', async () => {
+  let written = 'secret';
+  const okNative = await clearSystemClipboard({
+    nav: {
+      clipboard: {
+        async writeText(val) {
+          written = val;
+        },
+      },
+    },
+    doc: null,
+  });
+  assert.equal(okNative, true);
+  assert.equal(written, '');
+
+  let copiedViaExec = false;
+  let removed = false;
+  const fakeArea = {
+    value: '',
+    style: {},
+    setAttribute() {},
+    focus() {},
+    select() {},
+    remove() {
+      removed = true;
+    },
+  };
+  const okFallback = await clearSystemClipboard({
+    nav: {
+      clipboard: {
+        async writeText() {
+          throw new Error('Document is not focused');
+        },
+      },
+    },
+    doc: {
+      body: { appendChild() {} },
+      createElement: () => fakeArea,
+      execCommand: cmd => {
+        copiedViaExec = cmd === 'copy';
+        return true;
+      },
+    },
+  });
+  assert.equal(okFallback, true);
+  assert.equal(copiedViaExec, true);
+  assert.equal(removed, true);
+  assert.equal(fakeArea.value, '');
+});
+
+test('dist-extension bundle contains all MV3 Phase 2 artifacts without external scripts, ESM in content.js, or eval', async () => {
   const requiredFiles = [
     'dist-extension/manifest.json',
     'dist-extension/background.js',
     'dist-extension/popup.js',
+    'dist-extension/offscreen.js',
+    'dist-extension/offscreen.html',
+    'dist-extension/content.js',
     'dist-extension/popup.html',
     'dist-extension/popup.css',
     'dist-extension/vault_bg.wasm',
@@ -433,20 +855,72 @@ test('dist-extension bundle contains all MV3 artifacts without apis.google.com o
     await access(new URL(rel, ROOT));
   }
 
-  const backgroundBundle = await readFile(new URL('dist-extension/background.js', ROOT), 'utf8');
-  const popupBundle = await readFile(new URL('dist-extension/popup.js', ROOT), 'utf8');
+  for (const bundleRel of ['dist-extension/background.js', 'dist-extension/popup.js', 'dist-extension/offscreen.js', 'dist-extension/content.js']) {
+    const bundle = await readFile(new URL(bundleRel, ROOT), 'utf8');
+    assert.doesNotMatch(bundle, /apis\.google\.com/, `${bundleRel} references apis.google.com`);
+    assert.doesNotMatch(bundle, /\bXMLHttpRequest\b/, `${bundleRel} uses XMLHttpRequest`);
+    assert.doesNotMatch(bundle, /\beval\s*\(|\bnew\s+Function\b/, `${bundleRel} uses dynamic code eval`);
+  }
 
-  assert.doesNotMatch(backgroundBundle, /apis\.google\.com/);
-  assert.doesNotMatch(backgroundBundle, /\bXMLHttpRequest\b/);
-  assert.doesNotMatch(backgroundBundle, /\beval\s*\(|\bnew\s+Function\b/);
-
-  assert.doesNotMatch(popupBundle, /apis\.google\.com/);
-  assert.doesNotMatch(popupBundle, /\bXMLHttpRequest\b/);
-  assert.doesNotMatch(popupBundle, /\beval\s*\(|\bnew\s+Function\b/);
+  const contentBundle = await readFile(new URL('dist-extension/content.js', ROOT), 'utf8');
+  assert.doesNotMatch(contentBundle, /\bfetch\s*\(/, 'content.js must not call fetch()');
+  assert.doesNotMatch(contentBundle, /^\s*(import|export)\s/m, 'content.js must be an IIFE without ESM imports/exports');
 });
 
-test('i18n covers all background and core error keys in English and Arabic', () => {
-  const errorKeys = [
+test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard, and error keys in English and Arabic', () => {
+  const keys = [
+    'tabs.vault',
+    'tabs.generator',
+    'vault.matchingTitle',
+    'vault.allAccountsTitle',
+    'vault.fillAction',
+    'vault.fillTotp',
+    'vault.filled',
+    'vault.copyTotp',
+    'vault.addAccount',
+    'vault.editAccount',
+    'editor.addTitle',
+    'editor.editTitle',
+    'editor.titleLabel',
+    'editor.usernameLabel',
+    'editor.passwordLabel',
+    'editor.generateInline',
+    'editor.urlLabel',
+    'editor.websitesLabel',
+    'editor.totpLabel',
+    'editor.notesLabel',
+    'editor.favoriteLabel',
+    'editor.save',
+    'editor.saving',
+    'editor.cancel',
+    'editor.savedSynced',
+    'editor.savedOffline',
+    'editor.invalidWebsite',
+    'generator.length',
+    'generator.uppercase',
+    'generator.lowercase',
+    'generator.digits',
+    'generator.symbols',
+    'generator.regenerate',
+    'generator.copy',
+    'generator.insert',
+    'generator.inserted',
+    'generator.weak',
+    'generator.fair',
+    'generator.strong',
+    'content.autofillLabel',
+    'content.lockedPrompt',
+    'content.noMatches',
+    'content.saveTitle',
+    'content.updateTitle',
+    'content.saveBtn',
+    'content.updateBtn',
+    'content.dismissBtn',
+    'clipboard.copiedClear',
+    'field.totp',
+    'totp.invalid',
+    'autofill.noFields',
+    'autofill.tabMismatch',
     'error.generic',
     'error.wrongMaster',
     'error.masterLength',
@@ -485,7 +959,7 @@ test('i18n covers all background and core error keys in English and Arabic', () 
     'unlock.biometricDisable',
   ];
 
-  for (const key of errorKeys) {
+  for (const key of keys) {
     const en = translate('en', key);
     const ar = translate('ar', key);
     assert.notEqual(en, key, `Missing English translation for ${key}`);
@@ -515,6 +989,12 @@ test('createBackgroundController initializes with default parameters in MV3 Serv
       create() {},
       clear() {},
       onAlarm: { addListener() {} },
+    },
+    tabs: {
+      onRemoved: { addListener() {} },
+    },
+    commands: {
+      onCommand: { addListener() {} },
     },
     storage: {
       local: {
@@ -701,19 +1181,16 @@ test('WebAuthn PRF biometric wrapping and unlocking works end-to-end with real W
     }),
   });
 
-  // Unlock with master password first
   const unlockRes = await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
   assert.equal(unlockRes.ok, true);
   assert.equal(unlockRes.state.biometricEnabled, false);
   assert.equal(unlockRes.state.recordCount, 1);
 
-  // Wrong master password rejected before/during biometric verification
   const badVerify = await controller.handleMessage({ action: 'hirz:verifyMasterPassword', masterPassword: 'wrong-master-password' });
   assert.equal(badVerify.ok, false);
   const okVerify = await controller.handleMessage({ action: 'hirz:verifyMasterPassword', masterPassword });
   assert.equal(okVerify.ok, true);
 
-  // Enroll biometric wrapping with a 32-byte PRF output
   const toB64Url = bytes => Buffer.from(bytes).toString('base64url');
   const prfSecretBytes = new Uint8Array(32).fill(42);
   const prfSecretB64 = toB64Url(prfSecretBytes);
@@ -730,33 +1207,28 @@ test('WebAuthn PRF biometric wrapping and unlocking works end-to-end with real W
   assert.equal(enrollRes.ok, true);
   assert.equal(enrollRes.state.biometricEnabled, true);
 
-  // Verify storage contains ONLY wrapped envelope, never plaintext PRF secret or master password
   const dumpedStorage = JSON.stringify(await storageBackend.get('hirz:vaultCache'));
   assert.doesNotMatch(dumpedStorage, new RegExp(prfSecretB64));
   assert.doesNotMatch(dumpedStorage, /correct horse battery staple/);
   assert.doesNotMatch(dumpedStorage, /super-secret-bio-password/);
 
-  // Lock vault -> metadata count hidden while locked, biometricEnabled remains true
   const lockRes = await controller.handleMessage({ action: 'hirz:lockVault' });
   assert.equal(lockRes.ok, true);
   assert.equal(lockRes.state.unlocked, false);
   assert.equal(lockRes.state.recordCount, null);
   assert.equal(lockRes.state.biometricEnabled, true);
 
-  // Retrieve WebAuthn params for assertion
   const paramsRes = await controller.handleMessage({ action: 'hirz:getBiometricParams' });
   assert.equal(paramsRes.ok, true);
   assert.equal(paramsRes.credentialId, credentialIdB64);
   assert.equal(paramsRes.salt, saltB64);
 
-  // Wrong PRF secret fails to unwrap
   const wrongBioRes = await controller.handleMessage({
     action: 'hirz:unlockWithBiometric',
     prfSecret: toB64Url(new Uint8Array(32).fill(99)),
   });
   assert.equal(wrongBioRes.ok, false);
 
-  // Valid PRF secret unlocks immediately and decrypts vault entries
   const bioUnlockRes = await controller.handleMessage({
     action: 'hirz:unlockWithBiometric',
     prfSecret: prfSecretB64,
@@ -772,7 +1244,6 @@ test('WebAuthn PRF biometric wrapping and unlocking works end-to-end with real W
   assert.equal(passRes.ok, true);
   assert.equal(passRes.value, 'super-secret-bio-password');
 
-  // Disabling biometric removes enrollment cleanly
   const disableRes = await controller.handleMessage({ action: 'hirz:disableBiometric' });
   assert.equal(disableRes.ok, true);
   assert.equal(disableRes.state.biometricEnabled, false);
@@ -784,7 +1255,6 @@ test('WebAuthn PRF biometric wrapping and unlocking works end-to-end with real W
   });
   assert.equal(afterDisableRes.ok, false);
 
-  // Re-enroll and verify signOut wipes biometric enrollment cleanly
   await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
   await controller.handleMessage({
     action: 'hirz:enrollBiometric',

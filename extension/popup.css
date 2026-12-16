@@ -741,13 +741,25 @@ select:disabled {
 
 .account-card {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   padding: 9px 10px;
   border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
   transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.account-card-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.account-card.is-matching {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--tint) 38%, var(--surface));
 }
 
 .account-card:hover {
@@ -935,4 +947,329 @@ select:disabled {
 .toast-region.is-error {
   background: var(--danger);
   color: #ffffff;
+}
+
+/* Phase 2: Tabs, Matching Section, TOTP, Editor & Generator */
+.tab-bar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-block-end: 1px solid var(--line);
+  flex: none;
+}
+
+.tab-btn {
+  flex: 1;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--muted);
+  background: var(--surface-elevated);
+  border: 1px solid transparent;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.tab-btn.is-active {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.search-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-toolbar .search-input-box {
+  flex: 1;
+  min-width: 0;
+}
+
+.add-btn {
+  height: 36px;
+  padding-inline: 10px;
+}
+
+.matching-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-end: 10px;
+}
+
+.section-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 2px;
+}
+
+.section-heading-spaced {
+  margin-block-start: 8px;
+}
+
+.section-heading {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+:root[lang="ar"] .section-heading {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.matching-host-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--accent);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-xs {
+  height: 26px;
+  padding-inline: 8px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  border-radius: 7px;
+  flex: none;
+}
+
+.copy-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.account-totp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block-start: 6px;
+  border-block-start: 1px dashed var(--line);
+}
+
+.totp-code-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.totp-badge {
+  font-size: 0.65rem;
+  font-weight: 750;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.totp-code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+
+.totp-timer {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--muted);
+  min-width: 26px;
+}
+
+.totp-timer.is-expiring {
+  color: var(--danger);
+}
+
+.totp-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Editor Panel */
+.editor-panel {
+  overflow-y: auto;
+  padding: 12px 14px 16px;
+  gap: 10px;
+}
+
+.editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.editor-title {
+  font-size: 0.98rem;
+  font-weight: 740;
+}
+
+.editor-form {
+  gap: 10px;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.accent-link {
+  color: var(--accent);
+}
+
+.compact-textarea {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+  resize: vertical;
+}
+
+.compact-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+/* Password Generator Panel */
+.generator-panel {
+  overflow-y: auto;
+  padding: 14px;
+  gap: 14px;
+}
+
+.generator-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.generator-output {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.45;
+  word-break: break-all;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+}
+
+.generator-preview-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.strength-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.strength-pill[data-strength="fair"] {
+  background: var(--warning-bg);
+  color: var(--accent);
+}
+
+.strength-pill[data-strength="weak"] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.generator-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.length-val {
+  font-family: ui-monospace, Consolas, monospace;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.length-slider {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.toggle-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-block-start: 4px;
+}
+
+.generator-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
