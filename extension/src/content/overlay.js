@@ -161,6 +161,81 @@ const OVERLAY_CSS = `
     font-size: 12px;
     color: #5e6d7b;
   }
+  .hirz-dd-unlock {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 6px;
+  }
+  .hirz-dd-bio-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 100%;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid #bfdbfe;
+    background: #edf6ff;
+    color: #125799;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .hirz-dd-bio-btn:hover:not(:disabled) {
+    background: #125799;
+    border-color: #125799;
+    color: #ffffff;
+  }
+  .hirz-dd-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hirz-dd-input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid #d0dbe6;
+    background: #f8fafc;
+    color: #1b2a37;
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .hirz-dd-input:focus {
+    outline: none;
+    border-color: #125799;
+    background: #ffffff;
+  }
+  .hirz-dd-submit {
+    flex: none;
+    height: 32px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 8px;
+    background: #125799;
+    color: #ffffff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .hirz-dd-submit:hover:not(:disabled) {
+    background: #0b4380;
+  }
+  .hirz-dd-bio-btn:disabled,
+  .hirz-dd-submit:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .hirz-dd-error {
+    font-size: 11.5px;
+    color: #d93848;
+    padding: 0 2px;
+  }
   @media (prefers-color-scheme: dark) {
     .hirz-badge {
       background: #161618;
@@ -197,6 +272,28 @@ const OVERLAY_CSS = `
       background: #1f2937;
       color: #60a5fa;
     }
+    .hirz-dd-bio-btn {
+      background: #1f2937;
+      border-color: #334155;
+      color: #60a5fa;
+    }
+    .hirz-dd-bio-btn:hover:not(:disabled) {
+      background: #2f81f7;
+      border-color: #2f81f7;
+      color: #ffffff;
+    }
+    .hirz-dd-input {
+      background: #222226;
+      border-color: #32323a;
+      color: #f4f4f6;
+    }
+    .hirz-dd-input:focus {
+      border-color: #2f81f7;
+      background: #1c1c20;
+    }
+    .hirz-dd-submit {
+      background: #2f81f7;
+    }
   }
 `;
 
@@ -207,7 +304,8 @@ export function createAutofillOverlay({
   getConfig,
   fetchMatches,
   fetchCredentials,
-  requestUnlockAndFill,
+  unlockInline,
+  unlockBiometricInline,
   onAutofilled,
 }) {
   let host = null;
@@ -232,7 +330,9 @@ export function createAutofillOverlay({
     dropdown.className = 'hirz-dropdown';
     dropdown.hidden = true;
     dropdown.addEventListener('mousedown', event => {
-      event.preventDefault();
+      if (!(event.target instanceof HTMLInputElement)) {
+        event.preventDefault();
+      }
       event.stopPropagation();
     });
 
@@ -383,6 +483,156 @@ export function createAutofillOverlay({
     closeDropdown();
   }
 
+  function renderMatchesList(res, strings) {
+    if (!Array.isArray(res.matches) || res.matches.length === 0) {
+      const msg = document.createElement('div');
+      msg.className = 'hirz-dd-empty';
+      msg.textContent = strings.noMatches || 'No saved logins for this site.';
+      dropdown.appendChild(msg);
+      return;
+    }
+    const list = document.createElement('div');
+    list.className = 'hirz-dd-list';
+    for (const item of res.matches) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hirz-dd-item';
+
+      const meta = document.createElement('div');
+      meta.className = 'hirz-dd-meta';
+
+      const title = document.createElement('span');
+      title.className = 'hirz-dd-title';
+      title.textContent = item.title || '';
+
+      const user = document.createElement('span');
+      user.className = 'hirz-dd-user';
+      user.textContent = item.username || '';
+
+      meta.append(title, user);
+      btn.appendChild(meta);
+
+      if (item.hasTotp) {
+        const tag = document.createElement('span');
+        tag.className = 'hirz-dd-tag';
+        tag.textContent = '2FA';
+        btn.appendChild(tag);
+      }
+
+      btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        void fillMatch(item);
+      });
+      list.appendChild(btn);
+    }
+    dropdown.appendChild(list);
+  }
+
+  async function handlePostUnlock(strings) {
+    const postRes = await fetchMatches();
+    if (!postRes?.ok || !postRes.unlocked) return false;
+    if (Array.isArray(postRes.matches) && postRes.matches.length === 1) {
+      await fillMatch(postRes.matches[0]);
+      return true;
+    }
+    const header = dropdown.querySelector('.hirz-dd-header');
+    dropdown.replaceChildren();
+    if (header) dropdown.appendChild(header);
+    renderMatchesList(postRes, strings);
+    positionElements();
+    return true;
+  }
+
+  function renderLockedUnlockUi(res, strings) {
+    const wrap = document.createElement('div');
+    wrap.className = 'hirz-dd-unlock';
+
+    const errorEl = document.createElement('div');
+    errorEl.className = 'hirz-dd-error';
+    errorEl.hidden = true;
+
+    let bioBtn = null;
+    if (res?.biometricEnabled && unlockBiometricInline) {
+      bioBtn = document.createElement('button');
+      bioBtn.type = 'button';
+      bioBtn.className = 'hirz-dd-bio-btn';
+      bioBtn.textContent = strings.unlockBiometric || 'Unlock with Biometrics';
+      wrap.appendChild(bioBtn);
+    }
+
+    const form = document.createElement('form');
+    form.className = 'hirz-dd-form';
+
+    const passInput = document.createElement('input');
+    passInput.type = 'password';
+    passInput.className = 'hirz-dd-input';
+    passInput.placeholder = strings.masterPlaceholder || 'Master password';
+    passInput.autocomplete = 'current-password';
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'hirz-dd-submit';
+    submitBtn.textContent = strings.unlockBtn || 'Unlock';
+
+    form.append(passInput, submitBtn);
+    wrap.append(form, errorEl);
+    dropdown.appendChild(wrap);
+
+    const setBusy = busy => {
+      if (bioBtn) bioBtn.disabled = busy;
+      submitBtn.disabled = busy;
+      passInput.disabled = busy;
+      submitBtn.textContent = busy ? (strings.unlocking || 'Unlocking…') : (strings.unlockBtn || 'Unlock');
+    };
+
+    if (bioBtn) {
+      bioBtn.addEventListener('click', async event => {
+        event.preventDefault();
+        event.stopPropagation();
+        errorEl.hidden = true;
+        setBusy(true);
+        try {
+          const bioRes = await unlockBiometricInline();
+          if (bioRes?.ok) {
+            await handlePostUnlock(strings);
+            return;
+          }
+          errorEl.textContent = strings.wrongMaster || 'Unlock failed.';
+          errorEl.hidden = false;
+        } finally {
+          setBusy(false);
+        }
+      });
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const masterPassword = passInput.value;
+      passInput.value = '';
+      if (!masterPassword || !unlockInline) return;
+      errorEl.hidden = true;
+      setBusy(true);
+      try {
+        const unlockRes = await unlockInline(masterPassword);
+        if (unlockRes?.ok) {
+          await handlePostUnlock(strings);
+          return;
+        }
+        errorEl.textContent = strings.wrongMaster || 'Incorrect master password.';
+        errorEl.hidden = false;
+        passInput.focus();
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    if (!res?.biometricEnabled) {
+      setTimeout(() => passInput.focus(), 0);
+    }
+  }
+
   async function openDropdown(targetInput) {
     if (targetInput) activeInput = targetInput;
     if (!activeInput) return;
@@ -390,13 +640,6 @@ export function createAutofillOverlay({
     createBadgeForInput(activeInput);
 
     const [cfg, res] = await Promise.all([getConfig(), fetchMatches()]);
-    if (!res?.ok || !res.unlocked) {
-      const unlockRes = await requestUnlockAndFill?.();
-      if (unlockRes?.openedPopup) {
-        closeDropdown();
-        return;
-      }
-    }
     const strings = cfg?.strings || {};
     const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
     if (strings.autofillLabel) {
@@ -419,52 +662,9 @@ export function createAutofillOverlay({
     dropdown.appendChild(header);
 
     if (!res?.ok || !res.unlocked) {
-      const msg = document.createElement('div');
-      msg.className = 'hirz-dd-empty';
-      msg.textContent = strings.lockedPrompt || 'Vault is locked. Open HirzPass to unlock.';
-      dropdown.appendChild(msg);
-    } else if (!Array.isArray(res.matches) || res.matches.length === 0) {
-      const msg = document.createElement('div');
-      msg.className = 'hirz-dd-empty';
-      msg.textContent = strings.noMatches || 'No saved logins for this site.';
-      dropdown.appendChild(msg);
+      renderLockedUnlockUi(res, strings);
     } else {
-      const list = document.createElement('div');
-      list.className = 'hirz-dd-list';
-      for (const item of res.matches) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'hirz-dd-item';
-
-        const meta = document.createElement('div');
-        meta.className = 'hirz-dd-meta';
-
-        const title = document.createElement('span');
-        title.className = 'hirz-dd-title';
-        title.textContent = item.title || '';
-
-        const user = document.createElement('span');
-        user.className = 'hirz-dd-user';
-        user.textContent = item.username || '';
-
-        meta.append(title, user);
-        btn.appendChild(meta);
-
-        if (item.hasTotp) {
-          const tag = document.createElement('span');
-          tag.className = 'hirz-dd-tag';
-          tag.textContent = '2FA';
-          btn.appendChild(tag);
-        }
-
-        btn.addEventListener('click', event => {
-          event.preventDefault();
-          event.stopPropagation();
-          void fillMatch(item);
-        });
-        list.appendChild(btn);
-      }
-      dropdown.appendChild(list);
+      renderMatchesList(res, strings);
     }
 
     dropdownOpen = true;
@@ -516,7 +716,8 @@ export function createAutofillOverlay({
   function onDocumentPointerDown(event) {
     if (!host) return;
     const target = event.composedPath?.()[0] ?? event.target;
-    if (event.target === host || target === host) return;
+    if (target === host || event.target === host) return;
+    if (dropdownOpen && dropdown?.contains?.(target)) return;
     if (target instanceof HTMLInputElement && target === activeInput) return;
     closeDropdown();
   }
@@ -547,13 +748,6 @@ export function createAutofillOverlay({
       if (!validTarget) return false;
       attachToInput(validTarget);
       const res = await fetchMatches();
-      if (!res?.ok || !res.unlocked) {
-        const unlockRes = await requestUnlockAndFill?.();
-        if (unlockRes?.openedPopup) {
-          closeDropdown();
-          return true;
-        }
-      }
       if (res?.ok && res.unlocked && res.matches?.length === 1) {
         await fillMatch(res.matches[0]);
         return true;

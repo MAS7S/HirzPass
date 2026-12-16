@@ -72,6 +72,7 @@ try {
       background: 'extension/src/background/index.js',
       popup: 'extension/src/popup/index.js',
       offscreen: 'extension/src/offscreen/index.js',
+      'unlock-bridge': 'extension/src/bridge/index.js',
     },
     bundle: true,
     minify: true,
@@ -98,6 +99,7 @@ try {
   await cp('extension/popup.html', join(staging, 'popup.html'));
   await cp('extension/popup.css', join(staging, 'popup.css'));
   await cp('extension/offscreen.html', join(staging, 'offscreen.html'));
+  await cp('extension/unlock-bridge.html', join(staging, 'unlock-bridge.html'));
   await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));
 
   await mkdir(join(staging, 'icons'), { recursive: true });

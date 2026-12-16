@@ -43,6 +43,8 @@ const CONTENT_ALLOWED_ACTIONS = new Set([
   'hirz:getContentConfig',
   'hirz:getMatchesForTab',
   'hirz:getFillCredentials',
+  'hirz:unlockInline',
+  'hirz:unlockBiometricInline',
   'hirz:requestUnlockAndFill',
   'hirz:reportCapturedCredentials',
   'hirz:getPendingSave',
@@ -194,6 +196,11 @@ function buildContentStrings(lang) {
   return {
     autofillLabel: translate(lang, 'content.autofillLabel'),
     lockedPrompt: translate(lang, 'content.lockedPrompt'),
+    unlockBiometric: translate(lang, 'content.unlockBiometric'),
+    masterPlaceholder: translate(lang, 'content.masterPlaceholder'),
+    unlockBtn: translate(lang, 'content.unlockBtn'),
+    unlocking: translate(lang, 'content.unlocking'),
+    wrongMaster: translate(lang, 'content.wrongMaster'),
     noMatches: translate(lang, 'content.noMatches'),
     saveTitle: translate(lang, 'content.saveTitle'),
     updateTitle: translate(lang, 'content.updateTitle'),
@@ -239,6 +246,7 @@ export function createBackgroundController({
     lockSession,
   },
   launchGoogleAuth = () => launchGoogleOAuthIdToken(),
+  launchBiometricBridge = null,
   alarms = defaultAlarmsApi(),
   tabs = defaultTabsApi(),
   clearClipboard = defaultClearClipboardOffscreen,
@@ -249,6 +257,7 @@ export function createBackgroundController({
   let clipboardDirty = false;
   const pendingSavesByTab = new Map();
   const pendingFillByTab = new Map();
+  const pendingBiometricBridges = new Map();
 
   function clearPendingSave(tabId) {
     if (tabId === undefined) {
@@ -1132,17 +1141,109 @@ function getSenderPageUrl(sender) {
       return { ok: true, hasPending: true, etld1: entry.etld1 };
     },
 
+    async 'hirz:unlockInline'(payload) {
+      const res = await handlers['hirz:unlockVault']({
+        masterPassword: typeof payload?.masterPassword === 'string' ? payload.masterPassword : '',
+      });
+      return res.ok ? { ok: true } : { ok: false, errorKey: res.errorKey || 'error.wrongMaster' };
+    },
+
+    async 'hirz:unlockBiometricInline'() {
+      if (sessionManager.isUnlocked()) {
+        return { ok: true };
+      }
+      const cache = await storage.loadVaultCache();
+      if (!cache?.header || !cache?.biometric || cache.biometric.vaultId !== cache.header.vaultId) {
+        return { ok: false, errorKey: 'passkey.failed' };
+      }
+
+      if (typeof launchBiometricBridge === 'function') {
+        const res = await launchBiometricBridge();
+        if (res?.prfSecret) {
+          const unlockRes = await handlers['hirz:unlockWithBiometric']({ prfSecret: res.prfSecret });
+          return unlockRes.ok ? { ok: true } : { ok: false, errorKey: unlockRes.errorKey || 'passkey.failed' };
+        }
+        return { ok: false, errorKey: res?.errorKey || 'passkey.failed' };
+      }
+
+      const windowsApi = globalThis.chrome?.windows;
+      const runtimeApi = globalThis.chrome?.runtime;
+      if (!windowsApi?.create || !runtimeApi?.getURL) {
+        return { ok: false, errorKey: 'passkey.unsupported' };
+      }
+
+      const req = randomOAuthToken();
+      return new Promise(resolve => {
+        const finish = result => {
+          const entry = pendingBiometricBridges.get(req);
+          if (!entry) return;
+          pendingBiometricBridges.delete(req);
+          clearTimeout(entry.timer);
+          if (entry.windowId !== undefined) {
+            windowsApi.remove?.(entry.windowId).catch(() => {});
+          }
+          resolve(result);
+        };
+
+        const timer = setTimeout(() => {
+          finish({ ok: false, errorKey: 'passkey.canceled' });
+        }, 65_000);
+
+        pendingBiometricBridges.set(req, { resolve: finish, timer, windowId: undefined });
+
+        const bridgeUrl = `${runtimeApi.getURL('unlock-bridge.html')}?req=${encodeURIComponent(req)}`;
+        windowsApi.create({
+          url: bridgeUrl,
+          type: 'popup',
+          width: 160,
+          height: 80,
+          left: 0,
+          top: 0,
+          focused: true,
+        }).then(win => {
+          const entry = pendingBiometricBridges.get(req);
+          if (entry && win?.id !== undefined) {
+            entry.windowId = win.id;
+          }
+        }).catch(() => {
+          finish({ ok: false, errorKey: 'passkey.failed' });
+        });
+      });
+    },
+
+    async 'hirz:completeBiometricBridge'(payload) {
+      const req = typeof payload?.req === 'string' ? payload.req : '';
+      const entry = pendingBiometricBridges.get(req);
+      if (!entry) {
+        return { ok: false, errorKey: 'passkey.failed' };
+      }
+      if (payload?.errorKey) {
+        entry.resolve({ ok: false, errorKey: payload.errorKey });
+        return { ok: true };
+      }
+      const unlockRes = await handlers['hirz:unlockWithBiometric']({ prfSecret: payload?.prfSecret });
+      entry.resolve(
+        unlockRes.ok
+          ? { ok: true }
+          : { ok: false, errorKey: unlockRes.errorKey || 'passkey.failed' },
+      );
+      return { ok: unlockRes.ok };
+    },
+
     async 'hirz:getMatchesForTab'(_payload, sender) {
       const pageUrl = getSenderPageUrl(sender);
+      const cache = await storage.loadVaultCache();
+      const biometricEnabled = Boolean(
+        cache?.biometric && cache?.header && cache.biometric.vaultId === cache.header.vaultId,
+      );
       if (!parseMatchUrl(pageUrl)) {
-        return { ok: true, unlocked: sessionManager.isUnlocked(), matches: [] };
+        return { ok: true, unlocked: sessionManager.isUnlocked(), biometricEnabled, matches: [] };
       }
       if (!sessionManager.isUnlocked()) {
-        return { ok: true, unlocked: false, matches: [] };
+        return { ok: true, unlocked: false, biometricEnabled, matches: [] };
       }
       try {
         const session = sessionManager.getSession();
-        const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
         const matches = findMatchingItems(pageUrl, items).map(({ item, match }) => ({
           id: item.id,
@@ -1152,7 +1253,7 @@ function getSenderPageUrl(sender) {
           matchType: match.matchType,
         }));
         await sessionManager.touchActivity();
-        return { ok: true, unlocked: true, matches };
+        return { ok: true, unlocked: true, biometricEnabled, matches };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
       }
@@ -1554,27 +1655,9 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     void (async () => {
       try {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (activeTab?.id === undefined) return;
-        if (!controller.isUnlocked()) {
-          controller.setPendingFillForTab(activeTab.id, activeTab.url || '');
-          if (typeof chrome.action?.openPopup === 'function') {
-            const quickUrl = `popup.html?mode=quickfill&tabId=${encodeURIComponent(String(activeTab.id))}`;
-            try {
-              if (typeof chrome.action?.setPopup === 'function') {
-                await chrome.action.setPopup({ popup: quickUrl });
-              }
-              await chrome.action.openPopup();
-              return;
-            } catch {
-              // Fall back to showing the locked dropdown in the active tab.
-            } finally {
-              if (typeof chrome.action?.setPopup === 'function') {
-                await chrome.action.setPopup({ popup: 'popup.html' }).catch(() => {});
-              }
-            }
-          }
+        if (activeTab?.id !== undefined) {
+          await chrome.tabs.sendMessage(activeTab.id, { action: 'hirz:quickFill' }, { frameId: 0 });
         }
-        await chrome.tabs.sendMessage(activeTab.id, { action: 'hirz:quickFill' }, { frameId: 0 });
       } catch {
         // Ignore pages where content scripts cannot run (e.g. chrome://).
       }
