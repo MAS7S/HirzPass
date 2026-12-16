@@ -192,35 +192,213 @@
         </div>
       </section>
 
+      <!-- State 2a: Quick-Fill Silent Status View -->
+      <section id="view-quickfill-status" class="view view-padded quickfill-status-view" hidden>
+        <div class="quickfill-center">
+          <div class="quickfill-logo-wrap">
+            <img class="hero-logo" src="icons/vault-192.png" alt="" width="52" height="52">
+            <span class="quickfill-spinner" aria-hidden="true"></span>
+          </div>
+          <h1 id="quickfill-status-title" class="view-title">Verifying biometrics…</h1>
+          <p id="quickfill-status-desc" class="view-desc">Unlocking HirzPass for instant autofill.</p>
+          <button type="button" id="btn-quickfill-master" class="btn btn-secondary btn-sm" hidden>Use master password</button>
+        </div>
+      </section>
+
+      <!-- State 2b: Quick-Pick View (Multi-match Quick Fill) -->
+      <section id="view-quickpick" class="view view-padded" hidden>
+        <div class="section-heading-row">
+          <h1 id="quickpick-title" class="view-title">Choose an account</h1>
+          <span id="quickpick-host" class="matching-host-pill"></span>
+        </div>
+        <ul id="quickpick-list" class="account-list"></ul>
+        <div class="unlock-footer">
+          <button type="button" id="btn-quickpick-open-vault" class="btn-link accent-link">Open full vault</button>
+        </div>
+      </section>
+
       <!-- State 3: Unlocked Vault View -->
       <section id="view-vault" class="view view-vault" hidden>
-        <div class="search-bar-wrap">
-          <div class="search-input-box">
-            <svg class="svg-icon search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"></circle>
-              <path d="m21 21-4.3-4.3"></path>
-            </svg>
-            <input id="vault-search" type="search" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="search-meta-row">
-            <span id="vault-results-meta" class="results-meta"></span>
-          </div>
-        </div>
+        <nav class="tab-bar" role="tablist">
+          <button type="button" id="tab-vault" class="tab-btn is-active" role="tab" aria-selected="true">Vault</button>
+          <button type="button" id="tab-generator" class="tab-btn" role="tab" aria-selected="false">Generator</button>
+        </nav>
 
         <div id="vault-banner" class="banner banner-error banner-inline" role="alert" hidden></div>
 
-        <div class="vault-list-wrap">
-          <ul id="vault-list" class="account-list"></ul>
-
-          <div id="vault-empty" class="empty-state" hidden>
-            <div class="empty-icon" aria-hidden="true">
-              <svg class="svg-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
+        <!-- Panel A: Vault List -->
+        <div id="panel-vault" class="tab-panel">
+          <div class="search-bar-wrap">
+            <div class="search-toolbar">
+              <div class="search-input-box">
+                <svg class="svg-icon search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <path d="m21 21-4.3-4.3"></path>
+                </svg>
+                <input id="vault-search" type="search" autocomplete="off" spellcheck="false">
+              </div>
+              <button type="button" id="btn-add-account" class="btn btn-primary btn-sm add-btn">
+                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                <span id="label-add-account">Add</span>
+              </button>
             </div>
-            <h2 id="empty-title" class="empty-title"></h2>
-            <p id="empty-desc" class="empty-desc"></p>
+            <div class="search-meta-row">
+              <span id="vault-results-meta" class="results-meta"></span>
+            </div>
+          </div>
+
+          <div class="vault-list-wrap">
+            <section id="matching-section" class="matching-section" hidden>
+              <div class="section-heading-row">
+                <span id="matching-title" class="section-heading">Matching for this site</span>
+                <span id="matching-host" class="matching-host-pill"></span>
+              </div>
+              <ul id="matching-list" class="account-list"></ul>
+              <div id="all-accounts-heading" class="section-heading-row section-heading-spaced" hidden>
+                <span id="label-all-accounts" class="section-heading">All accounts</span>
+              </div>
+            </section>
+
+            <ul id="vault-list" class="account-list"></ul>
+
+            <div id="vault-empty" class="empty-state" hidden>
+              <div class="empty-icon" aria-hidden="true">
+                <svg class="svg-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+              </div>
+              <h2 id="empty-title" class="empty-title"></h2>
+              <p id="empty-desc" class="empty-desc"></p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel B: Add / Edit Account Editor -->
+        <div id="panel-editor" class="tab-panel editor-panel" hidden>
+          <div class="editor-header">
+            <h2 id="editor-heading" class="editor-title">Add account</h2>
+            <button type="button" id="btn-editor-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+          </div>
+          <form id="editor-form" class="stack-form editor-form" novalidate>
+            <div class="field">
+              <label id="label-editor-title" for="editor-title-input">Title</label>
+              <input id="editor-title-input" type="text" maxlength="120" required>
+            </div>
+
+            <div class="field">
+              <label id="label-editor-username" for="editor-username-input">Username or email</label>
+              <input id="editor-username-input" type="text" maxlength="320" autocomplete="off">
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <label id="label-editor-password" for="editor-password-input">Password</label>
+                <button type="button" id="btn-editor-generate" class="btn-link accent-link">Generate</button>
+              </div>
+              <div class="input-with-action">
+                <input id="editor-password-input" type="password" autocomplete="new-password">
+                <button type="button" id="toggle-editor-password" class="reveal-btn" aria-pressed="false">
+                  <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                    <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                    <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                    <line x1="2" y1="2" x2="22" y2="22"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label id="label-editor-url" for="editor-url-input">Website URL</label>
+              <input id="editor-url-input" type="url" autocomplete="off">
+            </div>
+
+            <div class="field">
+              <label id="label-editor-websites" for="editor-websites-input">Additional websites (one per line)</label>
+              <textarea id="editor-websites-input" rows="2" class="compact-textarea"></textarea>
+            </div>
+
+            <div class="field">
+              <label id="label-editor-totp" for="editor-totp-input">TOTP key or otpauth:// URI</label>
+              <div class="input-with-action">
+                <input id="editor-totp-input" type="password" autocomplete="off" spellcheck="false">
+                <button type="button" id="toggle-editor-totp" class="reveal-btn" aria-pressed="false">
+                  <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                    <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                    <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                    <line x1="2" y1="2" x2="22" y2="22"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label id="label-editor-notes" for="editor-notes-input">Notes</label>
+              <textarea id="editor-notes-input" rows="2" class="compact-textarea"></textarea>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="editor-favorite-input" type="checkbox">
+              <span id="label-editor-favorite">Mark as favorite</span>
+            </label>
+
+            <button type="submit" id="btn-editor-save" class="btn btn-primary">Save account</button>
+          </form>
+        </div>
+
+        <!-- Panel C: Password Generator -->
+        <div id="panel-generator" class="tab-panel generator-panel" hidden>
+          <div class="generator-preview-card">
+            <div id="generator-output" class="generator-output" dir="ltr"></div>
+            <div class="generator-preview-meta">
+              <span id="generator-strength" class="strength-pill"></span>
+              <button type="button" id="btn-generator-regen" class="btn btn-secondary btn-sm">Regenerate</button>
+            </div>
+          </div>
+
+          <div class="generator-options">
+            <div class="slider-row">
+              <label id="label-gen-length" for="gen-length">Length</label>
+              <span id="gen-length-val" class="length-val">20</span>
+            </div>
+            <input id="gen-length" type="range" min="8" max="64" value="20" class="length-slider">
+
+            <div class="toggle-grid">
+              <label class="checkbox-row">
+                <input id="gen-upper" type="checkbox" checked>
+                <span id="label-gen-upper">Uppercase (A–Z)</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="gen-lower" type="checkbox" checked>
+                <span id="label-gen-lower">Lowercase (a–z)</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="gen-digits" type="checkbox" checked>
+                <span id="label-gen-digits">Numbers (0–9)</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="gen-symbols" type="checkbox" checked>
+                <span id="label-gen-symbols">Symbols (!@#$)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="generator-actions">
+            <button type="button" id="btn-generator-copy" class="btn btn-secondary">Copy</button>
+            <button type="button" id="btn-generator-insert" class="btn btn-primary">Insert on page</button>
           </div>
         </div>
 
@@ -260,40 +438,68 @@
 
   <template id="account-row-template">
     <li class="account-card">
-      <div class="account-avatar" aria-hidden="true">
-        <span class="account-initial"></span>
-        <span class="account-fav" hidden>★</span>
-      </div>
-      <div class="account-meta">
-        <div class="account-title-row">
-          <span class="account-title"></span>
+      <div class="account-card-main">
+        <div class="account-avatar" aria-hidden="true">
+          <span class="account-initial"></span>
+          <span class="account-fav" hidden>★</span>
         </div>
-        <div class="account-sub">
-          <span class="account-host"></span>
-          <span class="account-sep" aria-hidden="true" hidden>·</span>
-          <span class="account-user"></span>
+        <div class="account-meta">
+          <div class="account-title-row">
+            <span class="account-title"></span>
+          </div>
+          <div class="account-sub">
+            <span class="account-host"></span>
+            <span class="account-sep" aria-hidden="true" hidden>·</span>
+            <span class="account-user"></span>
+          </div>
+        </div>
+        <div class="account-actions">
+          <button type="button" class="btn btn-primary btn-xs fill-btn" hidden></button>
+          <button type="button" class="copy-btn copy-user-btn">
+            <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="copy-btn copy-pass-btn">
+            <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7.5" cy="15.5" r="5.5"></circle>
+              <path d="m21 2-9.6 9.6"></path>
+              <path d="m15.5 7.5 3 3L22 7l-3-3"></path>
+            </svg>
+            <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="copy-btn edit-btn">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+            </svg>
+          </button>
         </div>
       </div>
-      <div class="account-actions">
-        <button type="button" class="copy-btn copy-user-btn">
-          <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
-            <circle cx="12" cy="7" r="4"></circle>
-          </svg>
-          <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-        </button>
-        <button type="button" class="copy-btn copy-pass-btn">
-          <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="7.5" cy="15.5" r="5.5"></circle>
-            <path d="m21 2-9.6 9.6"></path>
-            <path d="m15.5 7.5 3 3L22 7l-3-3"></path>
-          </svg>
-          <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-        </button>
+
+      <div class="account-totp-row" hidden>
+        <div class="totp-code-group">
+          <span class="totp-badge">2FA</span>
+          <span class="totp-code" dir="ltr">••••••</span>
+          <span class="totp-timer">30s</span>
+        </div>
+        <div class="totp-actions">
+          <button type="button" class="btn btn-secondary btn-xs fill-totp-btn" hidden></button>
+          <button type="button" class="copy-btn copy-totp-btn">
+            <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+        </div>
       </div>
     </li>
   </template>

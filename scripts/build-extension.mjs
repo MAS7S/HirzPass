@@ -25,7 +25,15 @@ const options = emulator
     }
   : process.env.FIREBASE_WEB_CONFIG
     ? JSON.parse(process.env.FIREBASE_WEB_CONFIG)
-    : JSON.parse(await readFile('web/firebase.production.json', 'utf8'));
+    : JSON.parse(await readFile('extension/firebase.production.json', 'utf8'));
+
+const rawExtensionApiKey = (process.env.HIRZ_EXTENSION_FIREBASE_API_KEY ?? process.env.FIREBASE_EXTENSION_API_KEY ?? '').trim();
+if (rawExtensionApiKey && !emulator) {
+  if (!/^AIza[0-9A-Za-z_-]{20,}$/.test(rawExtensionApiKey)) {
+    throw new Error('HIRZ_EXTENSION_FIREBASE_API_KEY must be a valid Firebase Web API key.');
+  }
+  options.apiKey = rawExtensionApiKey;
+}
 
 if (process.env.FIREBASE_PROJECT_ID && !emulator && options?.projectId !== process.env.FIREBASE_PROJECT_ID) {
   throw new Error('The Firebase Web SDK project does not match the deployment target.');
@@ -63,6 +71,8 @@ try {
     entryPoints: {
       background: 'extension/src/background/index.js',
       popup: 'extension/src/popup/index.js',
+      offscreen: 'extension/src/offscreen/index.js',
+      'unlock-bridge': 'extension/src/bridge/index.js',
     },
     bundle: true,
     minify: true,
@@ -73,9 +83,23 @@ try {
     plugins: [firebaseConfigPlugin],
   });
 
+  await build({
+    entryPoints: {
+      content: 'extension/src/content/index.js',
+    },
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    outdir: staging,
+    target: ['es2022'],
+    legalComments: 'linked',
+  });
+
   await cp('extension/manifest.json', join(staging, 'manifest.json'));
   await cp('extension/popup.html', join(staging, 'popup.html'));
   await cp('extension/popup.css', join(staging, 'popup.css'));
+  await cp('extension/offscreen.html', join(staging, 'offscreen.html'));
+  await cp('extension/unlock-bridge.html', join(staging, 'unlock-bridge.html'));
   await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));
 
   await mkdir(join(staging, 'icons'), { recursive: true });
