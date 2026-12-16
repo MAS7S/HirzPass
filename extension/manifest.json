@@ -26,7 +26,8 @@
     "identity",
     "activeTab",
     "offscreen",
-    "clipboardWrite"
+    "clipboardWrite",
+    "nativeMessaging"
   ],
   "content_scripts": [
     {

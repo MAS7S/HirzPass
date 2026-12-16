@@ -37,6 +37,7 @@ import {
 } from '../core/storage.js';
 
 export const CLIPBOARD_CLEAR_ALARM = 'hirz-clipboard-clear';
+export const NATIVE_HOST_NAME = 'app.hirz.vault';
 const PENDING_SAVE_TTL_MS = 120_000;
 
 const CONTENT_ALLOWED_ACTIONS = new Set([
@@ -249,6 +250,7 @@ export function createBackgroundController({
   },
   launchGoogleAuth = () => launchGoogleOAuthIdToken(),
   launchBiometricBridge = null,
+  sendNative = null,
   alarms = defaultAlarmsApi(),
   tabs = defaultTabsApi(),
   clearClipboard = defaultClearClipboardOffscreen,
@@ -260,6 +262,32 @@ export function createBackgroundController({
   const pendingSavesByTab = new Map();
   const pendingFillByTab = new Map();
   const pendingBiometricBridges = new Map();
+
+  async function callNativeHost(payload) {
+    if (typeof sendNative === 'function') {
+      return sendNative(payload);
+    }
+    const sendNativeMessage = globalThis.chrome?.runtime?.sendNativeMessage;
+    if (typeof sendNativeMessage !== 'function') {
+      return null;
+    }
+    try {
+      return await sendNativeMessage(NATIVE_HOST_NAME, payload);
+    } catch {
+      return null;
+    }
+  }
+
+  function randomBase64Url(byteLength = 32) {
+    const bytes = new Uint8Array(byteLength);
+    crypto.getRandomValues(bytes);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    bytes.fill(0);
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  }
 
   function clearPendingSave(tabId) {
     if (tabId === undefined) {
@@ -690,6 +718,14 @@ function getSenderPageUrl(sender) {
     async 'hirz:signOut'() {
       clearPendingSave();
       await clearClipboardIfDirty();
+      try {
+        const cache = await storage.loadVaultCache();
+        if (cache?.biometric?.provider === 'native' && cache?.header?.vaultId) {
+          await callNativeHost({ action: 'remove', vaultId: cache.header.vaultId });
+        }
+      } catch {
+        // Ignore native cleanup errors on sign-out.
+      }
       await sessionManager.lock('signout');
       try {
         const fb = getFirebase();
@@ -829,6 +865,10 @@ function getSenderPageUrl(sender) {
         return { ok: false, errorKey: 'error.locked' };
       }
       try {
+        const cache = await storage.loadVaultCache();
+        if (cache?.biometric?.provider === 'native' && cache?.header?.vaultId) {
+          await callNativeHost({ action: 'remove', vaultId: cache.header.vaultId });
+        }
         if (typeof storage.clearBiometricEnrollment === 'function') {
           await storage.clearBiometricEnrollment();
         } else {
@@ -844,6 +884,59 @@ function getSenderPageUrl(sender) {
       }
     },
 
+    async 'hirz:probeNativeBiometric'() {
+      const res = await callNativeHost({ action: 'ping' });
+      return { ok: true, available: Boolean(res?.ok && res?.available) };
+    },
+
+    async 'hirz:enrollNativeBiometric'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const masterPassword = typeof payload?.masterPassword === 'string' ? payload.masterPassword : '';
+      if (!masterPassword) {
+        return { ok: false, errorKey: 'error.wrongMaster' };
+      }
+      let nativeSecret = '';
+      try {
+        const cache = await storage.loadVaultCache();
+        if (!cache?.header) {
+          return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        const prefs = await ensurePrefsLoaded();
+        nativeSecret = randomBase64Url(32);
+        const nativeRes = await callNativeHost({
+          action: 'enroll',
+          vaultId: cache.header.vaultId,
+          secret: nativeSecret,
+          arabic: prefs.language === 'ar',
+        });
+        if (!nativeRes?.ok) {
+          nativeSecret = '';
+          return { ok: false, errorKey: nativeRes?.errorKey || 'passkey.failed' };
+        }
+        const envelope = await cryptoOps.wrapPasskey(nativeSecret, masterPassword, cache.header);
+        nativeSecret = '';
+        const enrollment = {
+          vaultId: cache.header.vaultId,
+          credentialId: randomBase64Url(24),
+          salt: randomBase64Url(32),
+          provider: 'native',
+          envelope,
+        };
+        if (typeof storage.saveBiometricEnrollment === 'function') {
+          await storage.saveBiometricEnrollment(enrollment);
+        } else {
+          await storage.saveVaultCache({ ...cache, biometric: enrollment });
+        }
+        await sessionManager.touchActivity();
+        return { ok: true, state: await buildState() };
+      } catch (error) {
+        nativeSecret = '';
+        return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
+      }
+    },
+
     async 'hirz:getBiometricParams'() {
       try {
         const cache = await storage.loadVaultCache();
@@ -854,6 +947,7 @@ function getSenderPageUrl(sender) {
           ok: true,
           credentialId: cache.biometric.credentialId,
           salt: cache.biometric.salt,
+          provider: cache.biometric.provider || 'webauthn',
         };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
@@ -1157,6 +1251,20 @@ function getSenderPageUrl(sender) {
       const cache = await storage.loadVaultCache();
       if (!cache?.header || !cache?.biometric || cache.biometric.vaultId !== cache.header.vaultId) {
         return { ok: false, errorKey: 'passkey.failed' };
+      }
+
+      if (cache.biometric.provider === 'native') {
+        const prefs = await ensurePrefsLoaded();
+        const nativeRes = await callNativeHost({
+          action: 'unlock',
+          vaultId: cache.header.vaultId,
+          arabic: prefs.language === 'ar',
+        });
+        if (nativeRes?.ok && typeof nativeRes.secret === 'string') {
+          const unlockRes = await handlers['hirz:unlockWithBiometric']({ prfSecret: nativeRes.secret });
+          return unlockRes.ok ? { ok: true } : { ok: false, errorKey: unlockRes.errorKey || 'passkey.failed' };
+        }
+        return { ok: false, errorKey: nativeRes?.errorKey || 'passkey.failed' };
       }
 
       if (typeof launchBiometricBridge === 'function') {

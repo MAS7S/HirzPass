@@ -100,6 +100,7 @@ test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and str
     'activeTab',
     'offscreen',
     'clipboardWrite',
+    'nativeMessaging',
   ]);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.web_accessible_resources, undefined);
@@ -1371,3 +1372,88 @@ test('WebAuthn PRF biometric wrapping and unlocking works end-to-end with real W
   assert.equal(signOutRes.state.biometricEnabled, false);
   assert.equal(await loadVaultCache(storageBackend), null);
 });
+
+test('Native Messaging biometric enrollment and inline unlock work with real WASM and clean up on disable', async () => {
+  const wasmBytes = await readFile(new URL('web/wasm/vault_bg.wasm', ROOT));
+  await initWasm(wasmBytes);
+
+  const masterPassword = 'correct horse battery staple native messaging test';
+  const session = VaultSession.create(encoder.encode(masterPassword));
+  const header = JSON.parse(session.headerJson());
+  session.lock();
+  session.free();
+
+  const backend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(backend),
+    saveVaultCache: cache => saveVaultCache(cache, backend),
+    clearVaultCache: () => clearVaultCache(backend),
+    saveBiometricEnrollment: bio => saveBiometricEnrollment(bio, backend),
+    clearBiometricEnrollment: () => clearBiometricEnrollment(backend),
+    loadPrefs: () => loadPrefs(backend),
+    savePrefs: prefs => savePrefs(prefs, backend),
+  };
+  await saveVaultCache({
+    account: { uid: 'uid-nm', email: 'nm@example.com', cloud: 'hirz-bd58e:uid-nm', lastSyncAt: Date.now() },
+    header,
+    nameEnvelope: null,
+    cursor: null,
+    records: [],
+  }, storageBackendForTest(backend));
+
+  const nativeStore = new Map();
+  const alarms = { async create() {}, async clear() {} };
+  const controller = createBackgroundController({
+    storage,
+    alarms,
+    sessionManager: createSessionManager({ alarms }),
+    sendNative: async payload => {
+      if (payload.action === 'ping') return { ok: true, available: true };
+      if (payload.action === 'enroll') {
+        nativeStore.set(payload.vaultId, payload.secret);
+        return { ok: true };
+      }
+      if (payload.action === 'unlock') {
+        const secret = nativeStore.get(payload.vaultId);
+        return secret ? { ok: true, secret } : { ok: false, errorKey: 'passkey.failed' };
+      }
+      if (payload.action === 'remove') {
+        nativeStore.delete(payload.vaultId);
+        return { ok: true };
+      }
+      return { ok: false };
+    },
+  });
+
+  const probe = await controller.handleMessage({ action: 'hirz:probeNativeBiometric' });
+  assert.deepEqual(probe, { ok: true, available: true });
+
+  await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
+
+  // Content script cannot call hirz:enrollNativeBiometric
+  const blocked = await controller.handleMessage(
+    { action: 'hirz:enrollNativeBiometric', masterPassword },
+    { id: 'ext', tab: { id: 1 }, url: 'https://github.com' },
+  );
+  assert.deepEqual(blocked, { ok: false, errorKey: 'error.unsupportedAction' });
+
+  const enrollRes = await controller.handleMessage({ action: 'hirz:enrollNativeBiometric', masterPassword });
+  assert.equal(enrollRes.ok, true);
+  assert.equal(enrollRes.state.biometricEnabled, true);
+  assert.equal(nativeStore.has(header.vaultId), true);
+
+  await controller.handleMessage({ action: 'hirz:lockVault' });
+  const unlockRes = await controller.handleMessage(
+    { action: 'hirz:unlockBiometricInline' },
+    { id: 'ext', tab: { id: 1 }, url: 'https://github.com' },
+  );
+  assert.deepEqual(unlockRes, { ok: true });
+  assert.equal(controller.isUnlocked(), true);
+
+  await controller.handleMessage({ action: 'hirz:disableBiometric' });
+  assert.equal(nativeStore.has(header.vaultId), false);
+});
+
+function storageBackendForTest(backend) {
+  return backend;
+}
