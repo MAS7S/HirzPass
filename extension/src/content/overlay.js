@@ -207,6 +207,7 @@ export function createAutofillOverlay({
   getConfig,
   fetchMatches,
   fetchCredentials,
+  requestUnlockAndFill,
   onAutofilled,
 }) {
   let host = null;
@@ -389,6 +390,13 @@ export function createAutofillOverlay({
     createBadgeForInput(activeInput);
 
     const [cfg, res] = await Promise.all([getConfig(), fetchMatches()]);
+    if (!res?.ok || !res.unlocked) {
+      const unlockRes = await requestUnlockAndFill?.();
+      if (unlockRes?.openedPopup) {
+        closeDropdown();
+        return;
+      }
+    }
     const strings = cfg?.strings || {};
     const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
     if (strings.autofillLabel) {
@@ -539,6 +547,13 @@ export function createAutofillOverlay({
       if (!validTarget) return false;
       attachToInput(validTarget);
       const res = await fetchMatches();
+      if (!res?.ok || !res.unlocked) {
+        const unlockRes = await requestUnlockAndFill?.();
+        if (unlockRes?.openedPopup) {
+          closeDropdown();
+          return true;
+        }
+      }
       if (res?.ok && res.unlocked && res.matches?.length === 1) {
         await fillMatch(res.matches[0]);
         return true;

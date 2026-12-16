@@ -681,10 +681,20 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword: masterPhrase });
 
   // Content script cannot invoke privileged actions
-  for (const privileged of ['hirz:listItems', 'hirz:getItemField', 'hirz:saveItem', 'hirz:fillTab', 'hirz:lockVault']) {
+  for (const privileged of ['hirz:listItems', 'hirz:getItemField', 'hirz:saveItem', 'hirz:fillTab', 'hirz:lockVault', 'hirz:consumePendingFill']) {
     const blocked = await controller.handleMessage({ action: privileged, id: githubId, field: 'password' }, contentSender);
     assert.deepEqual(blocked, { ok: false, errorKey: 'error.unsupportedAction' });
   }
+
+  // Requesting unlock & fill stores pending fill for tabId and consumes once unlocked
+  const reqUnlock = await controller.handleMessage({ action: 'hirz:requestUnlockAndFill' }, contentSender);
+  assert.equal(reqUnlock.ok, true);
+  const consumed = await controller.handleMessage({ action: 'hirz:consumePendingFill', tabId: 7 });
+  assert.equal(consumed.ok, true);
+  assert.equal(consumed.hasPending, true);
+  assert.equal(consumed.etld1, 'github.com');
+  const consumedAgain = await controller.handleMessage({ action: 'hirz:consumePendingFill', tabId: 7 });
+  assert.deepEqual(consumedAgain, { ok: true, hasPending: false });
 
   // Matches use sender.url (ignoring any spoofed url in payload) and never include passwords
   const matchesRes = await controller.handleMessage({ action: 'hirz:getMatchesForTab', url: 'https://bank.example' }, contentSender);

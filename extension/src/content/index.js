@@ -67,6 +67,7 @@ function initContentScript() {
     getConfig,
     fetchMatches: () => sendRuntimeMessage('hirz:getMatchesForTab'),
     fetchCredentials: (id, includeTotp) => sendRuntimeMessage('hirz:getFillCredentials', { id, includeTotp }),
+    requestUnlockAndFill: () => sendRuntimeMessage('hirz:requestUnlockAndFill'),
     onAutofilled: (username, password) => {
       saveDetector.markAutofilled(username, password);
     },

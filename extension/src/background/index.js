@@ -43,6 +43,7 @@ const CONTENT_ALLOWED_ACTIONS = new Set([
   'hirz:getContentConfig',
   'hirz:getMatchesForTab',
   'hirz:getFillCredentials',
+  'hirz:requestUnlockAndFill',
   'hirz:reportCapturedCredentials',
   'hirz:getPendingSave',
   'hirz:confirmPendingSave',
@@ -247,13 +248,16 @@ export function createBackgroundController({
   let syncInFlight = null;
   let clipboardDirty = false;
   const pendingSavesByTab = new Map();
+  const pendingFillByTab = new Map();
 
   function clearPendingSave(tabId) {
     if (tabId === undefined) {
       pendingSavesByTab.clear();
+      pendingFillByTab.clear();
       return;
     }
     pendingSavesByTab.delete(tabId);
+    pendingFillByTab.delete(tabId);
   }
 
   function pruneExpiredPendingSaves() {
@@ -263,6 +267,24 @@ export function createBackgroundController({
         pendingSavesByTab.delete(tabId);
       }
     }
+    for (const [tabId, entry] of pendingFillByTab.entries()) {
+      if (!entry || entry.expiresAt <= currentNow) {
+        pendingFillByTab.delete(tabId);
+      }
+    }
+  }
+
+  function setPendingFill(tabId, rawUrl) {
+    const parsedPage = parseMatchUrl(rawUrl);
+    if (tabId === undefined || tabId === null || !parsedPage) return false;
+    pruneExpiredPendingSaves();
+    pendingFillByTab.set(tabId, {
+      tabId,
+      origin: parsedPage.origin,
+      etld1: parsedPage.etld1,
+      expiresAt: now() + PENDING_SAVE_TTL_MS,
+    });
+    return true;
   }
 
   async function clearClipboardIfDirty() {
@@ -1069,6 +1091,39 @@ function getSenderPageUrl(sender) {
       }
     },
 
+    async 'hirz:requestUnlockAndFill'(_payload, sender) {
+      const tabId = sender?.tab?.id;
+      const pageUrl = getSenderPageUrl(sender);
+      const saved = setPendingFill(tabId, pageUrl);
+      let openedPopup = false;
+      if (saved && typeof chrome !== 'undefined' && typeof chrome?.action?.openPopup === 'function') {
+        try {
+          await chrome.action.openPopup();
+          openedPopup = true;
+        } catch {
+          openedPopup = false;
+        }
+      }
+      return { ok: true, openedPopup };
+    },
+
+    async 'hirz:consumePendingFill'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      pruneExpiredPendingSaves();
+      const tabId = Number(payload?.tabId);
+      if (!Number.isInteger(tabId) || tabId < 0) {
+        return { ok: true, hasPending: false };
+      }
+      const entry = pendingFillByTab.get(tabId);
+      if (!entry) {
+        return { ok: true, hasPending: false };
+      }
+      pendingFillByTab.delete(tabId);
+      return { ok: true, hasPending: true, etld1: entry.etld1 };
+    },
+
     async 'hirz:getMatchesForTab'(_payload, sender) {
       const pageUrl = getSenderPageUrl(sender);
       if (!parseMatchUrl(pageUrl)) {
@@ -1460,6 +1515,8 @@ function getSenderPageUrl(sender) {
     handleAlarm,
     handleTabRemoved: tabId => clearPendingSave(tabId),
     ensurePrefsLoaded,
+    isUnlocked: () => sessionManager.isUnlocked(),
+    setPendingFillForTab: setPendingFill,
     isClipboardDirty: () => clipboardDirty,
     getPendingSaveCount: () => pendingSavesByTab.size,
   };
@@ -1489,9 +1546,19 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     void (async () => {
       try {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (activeTab?.id !== undefined) {
-          await chrome.tabs.sendMessage(activeTab.id, { action: 'hirz:quickFill' }, { frameId: 0 });
+        if (activeTab?.id === undefined) return;
+        if (!controller.isUnlocked()) {
+          controller.setPendingFillForTab(activeTab.id, activeTab.url || '');
+          if (typeof chrome.action?.openPopup === 'function') {
+            try {
+              await chrome.action.openPopup();
+              return;
+            } catch {
+              // Fall back to showing the locked dropdown in the active tab.
+            }
+          }
         }
+        await chrome.tabs.sendMessage(activeTab.id, { action: 'hirz:quickFill' }, { frameId: 0 });
       } catch {
         // Ignore pages where content scripts cannot run (e.g. chrome://).
       }

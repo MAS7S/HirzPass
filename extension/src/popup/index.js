@@ -1146,6 +1146,24 @@ async function handleGoogleSignIn() {
   }
 }
 
+async function maybeFulfillPendingAutofill() {
+  if (state.activeTabId === null || !state.activeTabUrl) return;
+  const pendingRes = await sendBackgroundMessage('hirz:consumePendingFill', { tabId: state.activeTabId });
+  if (!pendingRes.ok || !pendingRes.hasPending) return;
+
+  const matches = findMatchingItems(state.activeTabUrl, state.items);
+  if (matches.length === 0) return;
+
+  const fillRes = await sendBackgroundMessage('hirz:fillTab', {
+    tabId: state.activeTabId,
+    id: matches[0].item.id,
+    kind: 'login',
+  });
+  if (fillRes.ok) {
+    showToast(t('vault.filled'));
+  }
+}
+
 async function handleUnlockSubmit(event) {
   event.preventDefault();
   if (state.busy) return;
@@ -1172,6 +1190,7 @@ async function handleUnlockSubmit(event) {
     state.lastActivityPingAt = Date.now();
     renderState(res.state);
     await loadItems();
+    await maybeFulfillPendingAutofill();
     els.vaultSearch.focus();
   } finally {
     setBusy(false);
@@ -1202,6 +1221,7 @@ async function handleBiometricUnlock() {
     state.lastActivityPingAt = Date.now();
     renderState(unlockRes.state);
     await loadItems();
+    await maybeFulfillPendingAutofill();
     els.vaultSearch.focus();
   } catch (error) {
     prfSecret = '';
