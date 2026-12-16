@@ -865,6 +865,13 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
   const contentBundle = await readFile(new URL('dist-extension/content.js', ROOT), 'utf8');
   assert.doesNotMatch(contentBundle, /\bfetch\s*\(/, 'content.js must not call fetch()');
   assert.doesNotMatch(contentBundle, /^\s*(import|export)\s/m, 'content.js must be an IIFE without ESM imports/exports');
+
+  const extConfig = JSON.parse(await readFile(new URL('extension/firebase.production.json', ROOT), 'utf8'));
+  const webConfig = JSON.parse(await readFile(new URL('web/firebase.production.json', ROOT), 'utf8'));
+  assert.notEqual(extConfig.apiKey, webConfig.apiKey, 'extension must use its dedicated restricted API key');
+  const bgBundle = await readFile(new URL('dist-extension/background.js', ROOT), 'utf8');
+  assert.ok(bgBundle.includes(extConfig.apiKey), 'dist-extension/background.js must embed extension API key');
+  assert.equal(bgBundle.includes(webConfig.apiKey), false, 'dist-extension/background.js must not embed main web API key');
 });
 
 test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard, and error keys in English and Arabic', () => {
