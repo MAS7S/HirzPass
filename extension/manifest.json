@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "HirzPass",
+  "version": "0.1.0",
+  "description": "Zero-knowledge, offline-first password and passkey vault.",
+  "icons": {
+    "48": "icons/vault-192.png",
+    "128": "icons/vault-192.png",
+    "192": "icons/vault-192.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "HirzPass",
+    "default_icon": {
+      "48": "icons/vault-192.png",
+      "128": "icons/vault-192.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "alarms"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com;"
+  }
+}
