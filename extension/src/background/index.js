@@ -7,6 +7,7 @@ import {
   openRecordField,
   openRecordSummary,
 } from '../core/crypto.js';
+import { googleClientId } from '../core/config.js';
 import { createExtensionFirebase } from '../core/firebase-sync.js';
 import { createSessionManager } from '../core/session-manager.js';
 import {
@@ -47,11 +48,77 @@ function createDefaultFirebaseGetter() {
   };
 }
 
+function randomOAuthToken() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+export async function launchGoogleOAuthIdToken({
+  clientId = googleClientId,
+  identity = globalThis.chrome?.identity,
+} = {}) {
+  if (!clientId) {
+    throw new VaultUiError('access.googleMissingConfig');
+  }
+  if (!identity?.launchWebAuthFlow || !identity?.getRedirectURL) {
+    throw new VaultUiError('access.googleFailed');
+  }
+
+  const redirectUri = identity.getRedirectURL('oauth2');
+  const state = randomOAuthToken();
+  const nonce = randomOAuthToken();
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', clientId);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('response_type', 'id_token');
+  authUrl.searchParams.set('scope', 'openid email profile');
+  authUrl.searchParams.set('nonce', nonce);
+  authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('prompt', 'select_account');
+
+  let responseUrl;
+  try {
+    responseUrl = await identity.launchWebAuthFlow({
+      url: authUrl.toString(),
+      interactive: true,
+    });
+  } catch (error) {
+    const message = String(error?.message ?? '').toLowerCase();
+    if (message.includes('cancel') || message.includes('closed') || message.includes('did not approve')) {
+      throw new VaultUiError('access.googleCanceled');
+    }
+    throw new VaultUiError('access.googleFailed');
+  }
+
+  if (!responseUrl) {
+    throw new VaultUiError('access.googleCanceled');
+  }
+
+  const hash = new URL(responseUrl).hash.replace(/^#/, '');
+  const params = new URLSearchParams(hash);
+  if (params.get('error') === 'access_denied') {
+    throw new VaultUiError('access.googleCanceled');
+  }
+  if (params.get('error') || params.get('state') !== state) {
+    throw new VaultUiError('access.googleFailed');
+  }
+
+  const idToken = params.get('id_token') ?? '';
+  if (!JWT_RE.test(idToken)) {
+    throw new VaultUiError('access.googleFailed');
+  }
+  return idToken;
+}
+
 export function createBackgroundController({
   getFirebase = createDefaultFirebaseGetter(),
   storage = { loadVaultCache, saveVaultCache, clearVaultCache, loadPrefs, savePrefs },
   sessionManager = createSessionManager(),
   cryptoOps = { openRecordSummary, openRecordField },
+  launchGoogleAuth = () => launchGoogleOAuthIdToken(),
 } = {}) {
   let prefsReadyPromise = null;
   let syncInFlight = null;
@@ -221,6 +288,29 @@ export function createBackgroundController({
         return { ok: true, state: await buildState(user) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'access.emailFailed') };
+      }
+    },
+
+    async 'hirz:signInWithGoogle'() {
+      await ensurePrefsLoaded();
+      try {
+        const idToken = await launchGoogleAuth();
+        const fb = getFirebase();
+        const { user } = await fb.signInWithGoogleToken(idToken);
+        if (!user.emailVerified) {
+          await fb.verifyEmail(user).catch(() => {});
+          await fb.signOut(user).catch(() => {});
+          return { ok: false, errorKey: 'access.verificationSent' };
+        }
+        const accessResult = await fb.access(user);
+        if (!accessResult?.approved) {
+          await fb.signOut(user).catch(() => {});
+          return { ok: false, errorKey: 'access.pending' };
+        }
+        await syncVaultForUser(user);
+        return { ok: true, state: await buildState(user) };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'access.googleFailed') };
       }
     },
 

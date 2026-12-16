@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { VaultSession, newRecordId } from '../web/wasm/vault.js';
-import { createBackgroundController } from '../extension/src/background/index.js';
+import { createBackgroundController, launchGoogleOAuthIdToken } from '../extension/src/background/index.js';
 import { initWasm, lockSession, openName, unlockSession } from '../extension/src/core/crypto.js';
 import { AUTO_LOCK_ALARM, createSessionManager } from '../extension/src/core/session-manager.js';
 import {
@@ -77,7 +77,7 @@ test('manifest.json enforces MV3, minimal permissions, and strict CSP', async ()
   const manifest = JSON.parse(await readFile(new URL('extension/manifest.json', ROOT), 'utf8'));
 
   assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.permissions, ['storage', 'alarms']);
+  assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'identity']);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.content_scripts, undefined);
   assert.equal(manifest.externally_connectable, undefined);
@@ -470,6 +470,9 @@ test('i18n covers all background and core error keys in English and Arabic', () 
     'access.required',
     'access.emailFailed',
     'access.verificationSent',
+    'access.googleCanceled',
+    'access.googleMissingConfig',
+    'access.googleFailed',
   ];
 
   for (const key of errorKeys) {
@@ -537,4 +540,88 @@ test('createBackgroundController initializes with default parameters in MV3 Serv
   } finally {
     globalThis.chrome = originalChrome;
   }
+});
+
+test('launchGoogleOAuthIdToken and hirz:signInWithGoogle exchange id_token via signInWithCredential without apis.google.com', async () => {
+  await assert.rejects(
+    launchGoogleOAuthIdToken({ clientId: null, identity: {} }),
+    error => error.key === 'access.googleMissingConfig',
+  );
+
+  const mockJwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl';
+  let capturedAuthUrl = '';
+  const idToken = await launchGoogleOAuthIdToken({
+    clientId: '857411635674-testclient.apps.googleusercontent.com',
+    identity: {
+      getRedirectURL: path => `https://test-ext.chromiumapp.org/${path}`,
+      launchWebAuthFlow: async ({ url, interactive }) => {
+        assert.equal(interactive, true);
+        capturedAuthUrl = url;
+        const parsed = new URL(url);
+        assert.equal(parsed.origin, 'https://accounts.google.com');
+        assert.equal(parsed.searchParams.get('response_type'), 'id_token');
+        const state = parsed.searchParams.get('state');
+        return `https://test-ext.chromiumapp.org/oauth2#state=${state}&id_token=${mockJwt}`;
+      },
+    },
+  });
+  assert.equal(idToken, mockJwt);
+  assert.match(capturedAuthUrl, /scope=openid\+email\+profile/);
+
+  await assert.rejects(
+    launchGoogleOAuthIdToken({
+      clientId: '857411635674-testclient.apps.googleusercontent.com',
+      identity: {
+        getRedirectURL: () => 'https://test-ext.chromiumapp.org/oauth2',
+        launchWebAuthFlow: async () => {
+          throw new Error('The user did not approve access.');
+        },
+      },
+    }),
+    error => error.key === 'access.googleCanceled',
+  );
+
+  const fixture = makeFakeCipherFixture();
+  const storageBackend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(storageBackend),
+    saveVaultCache: cache => saveVaultCache(cache, storageBackend),
+    clearVaultCache: () => clearVaultCache(storageBackend),
+    loadPrefs: () => loadPrefs(storageBackend),
+    savePrefs: prefs => savePrefs(prefs, storageBackend),
+  };
+
+  let currentUser = null;
+  let receivedToken = null;
+  const controller = createBackgroundController({
+    storage,
+    launchGoogleAuth: async () => mockJwt,
+    getFirebase: () => ({
+      identity: user => `hirz-bd58e:${user.uid}`,
+      currentUser: () => currentUser,
+      waitForAuthReady: async () => currentUser,
+      signInWithGoogleToken: async token => {
+        receivedToken = token;
+        currentUser = { uid: 'google-uid-1', email: 'user@example.com', emailVerified: true };
+        return { user: currentUser };
+      },
+      access: async () => ({ approved: true, admin: false }),
+      getVault: async () => ({ header: fixture.header, nameEnvelope: fixture.nameEnvelope }),
+      async *pull() {
+        yield fixture.records;
+      },
+      signOut: async () => {
+        currentUser = null;
+      },
+      verifyEmail: async () => {},
+    }),
+  });
+
+  const signInRes = await controller.handleMessage({ action: 'hirz:signInWithGoogle' });
+  assert.equal(signInRes.ok, true);
+  assert.equal(receivedToken, mockJwt);
+  assert.equal(signInRes.state.signedIn, true);
+  assert.equal(signInRes.state.email, 'user@example.com');
+  assert.equal(signInRes.state.hasCachedVault, true);
+  assert.equal(signInRes.state.recordCount, 1);
 });

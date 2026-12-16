@@ -22,7 +22,8 @@
   },
   "permissions": [
     "storage",
-    "alarms"
+    "alarms",
+    "identity"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com;"
