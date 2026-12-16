@@ -6,7 +6,7 @@ const SKIP_INPUT_TYPES = new Set([
 
 const CARD_OR_IGNORED_RE = /\b(cc[-_ ]?(number|num|name|exp|csc|cvc|cvv)|card[-_ ]?(number|num|holder|code|pin)|cvv|cvc|iban|routing|postal|zip|ssn|search|query|filter|captcha)\b/i;
 const OTP_RE = /(one[-_ ]?time|totp|otp|2fa|mfa|passcode|pin[-_ ]?code|auth[-_ ]?code|verif(ication)?[-_ ]?(code|token)|security[-_ ]?code|رمز.*التحقق|رمز التحقق)/i;
-const USERNAME_RE = /(user(name)?|e-?mail|login|account|identifier|handle|member|phone|mobile|اسم المستخدم|البريد)/i;
+const USERNAME_RE = /(user[-_ ]?(name|id)?|userid|e-?mail|login([-_ ]?id)?|logon|sign[-_ ]?in([-_ ]?id)?|account|identifier|handle|member([-_ ]?id)?|customer[-_ ]?id|employee[-_ ]?id|phone|mobile|اسم المستخدم|البريد|معر[ّ]?ف)/i;
 
 function getInputHints(input) {
   const labelText = input.labels
@@ -20,6 +20,45 @@ function getInputHints(input) {
     input.getAttribute('aria-label') || '',
     labelText,
   ].join(' ');
+}
+
+export function getDeepActiveElement(root = document) {
+  let active = root?.activeElement || null;
+  while (active && active.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
+
+export function collectInputsDeep(root = document, seenRoots = new Set()) {
+  if (!root || seenRoots.has(root)) return [];
+  seenRoots.add(root);
+
+  const inputs = [];
+  if (typeof root.querySelectorAll === 'function') {
+    for (const el of root.querySelectorAll('input')) {
+      inputs.push(el);
+    }
+    for (const host of root.querySelectorAll('*')) {
+      if (host.hasAttribute?.('data-hirz-host')) continue;
+      if (host.shadowRoot) {
+        inputs.push(...collectInputsDeep(host.shadowRoot, seenRoots));
+      }
+    }
+  }
+  return inputs;
+}
+
+function collectOpenShadowRoots(root = document, out = new Set()) {
+  if (!root || typeof root.querySelectorAll !== 'function') return out;
+  for (const host of root.querySelectorAll('*')) {
+    if (host.hasAttribute?.('data-hirz-host')) continue;
+    if (host.shadowRoot && !out.has(host.shadowRoot)) {
+      out.add(host.shadowRoot);
+      collectOpenShadowRoots(host.shadowRoot, out);
+    }
+  }
+  return out;
 }
 
 export function isVisibleInput(input) {
@@ -84,7 +123,7 @@ function isGenericUsernameCandidate(input) {
 }
 
 export function scanLoginInputs(root = document) {
-  const inputs = Array.from(root.querySelectorAll('input'));
+  const inputs = collectInputsDeep(root);
   const results = [];
   const classified = new Map();
 
@@ -119,7 +158,11 @@ export function scanLoginInputs(root = document) {
 }
 
 export function findRelatedFields(anchorInput) {
-  const scope = anchorInput?.form || anchorInput?.closest?.('[role="form"], main, section, body') || document;
+  const rootNode = anchorInput?.getRootNode?.();
+  const scope = anchorInput?.form
+    || (rootNode instanceof ShadowRoot ? rootNode : null)
+    || anchorInput?.closest?.('[role="form"], main, section, body')
+    || document;
   const scanned = scanLoginInputs(scope);
   const all = scanned.length ? scanned : scanLoginInputs(document);
 
@@ -177,14 +220,34 @@ export function setNativeInputValue(input, value) {
 
 export function observeLoginFields(onChange) {
   let timer = null;
+  const observedRoots = new WeakSet();
+  const observerConfig = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['type', 'autocomplete', 'hidden', 'style', 'class', 'disabled', 'readonly'],
+  };
+
+  let observer = null;
+  const attachShadowObservers = () => {
+    if (!observer) return;
+    for (const shadowRoot of collectOpenShadowRoots(document)) {
+      if (!observedRoots.has(shadowRoot)) {
+        observedRoots.add(shadowRoot);
+        observer.observe(shadowRoot, observerConfig);
+      }
+    }
+  };
+
   const schedule = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
+      attachShadowObservers();
       onChange(scanLoginInputs(document));
     }, 120);
   };
 
-  const observer = new MutationObserver(mutations => {
+  observer = new MutationObserver(mutations => {
     for (const mutation of mutations) {
       if (mutation.target instanceof Element && mutation.target.hasAttribute('data-hirz-host')) {
         continue;
@@ -195,12 +258,8 @@ export function observeLoginFields(onChange) {
   });
 
   if (document.documentElement) {
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['type', 'autocomplete', 'hidden', 'style', 'class', 'disabled', 'readonly'],
-    });
+    observedRoots.add(document.documentElement);
+    observer.observe(document.documentElement, observerConfig);
   }
 
   schedule();

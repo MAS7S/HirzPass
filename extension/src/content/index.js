@@ -1,4 +1,4 @@
-import { classifyInput, findRelatedFields, observeLoginFields, scanLoginInputs, setNativeInputValue } from './detector.js';
+import { classifyInput, findRelatedFields, getDeepActiveElement, observeLoginFields, scanLoginInputs, setNativeInputValue } from './detector.js';
 import { createAutofillOverlay } from './overlay.js';
 import { createSaveBanner } from './save-banner.js';
 import { createSaveDetector } from './save-detector.js';
@@ -74,7 +74,7 @@ function initContentScript() {
 
   observeLoginFields(entries => {
     overlay.syncInputs(entries);
-    const active = document.activeElement;
+    const active = getDeepActiveElement(document);
     if (active instanceof HTMLInputElement && entries.some(e => e.input === active)) {
       lastPreferredInput = active;
       overlay.attachToInput(active);
@@ -84,8 +84,9 @@ function initContentScript() {
   });
 
   document.addEventListener('focusin', event => {
-    if (event.target instanceof HTMLInputElement && classifyInput(event.target)) {
-      lastPreferredInput = event.target;
+    const target = event.composedPath?.()[0] ?? event.target;
+    if (target instanceof HTMLInputElement && classifyInput(target)) {
+      lastPreferredInput = target;
     }
   }, true);
 

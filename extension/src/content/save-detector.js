@@ -38,7 +38,7 @@ export function createSaveDetector({ onCapture }) {
   }
 
   function handleInput(event) {
-    const target = event.target;
+    const target = event.composedPath?.()[0] ?? event.target;
     if (!(target instanceof HTMLInputElement)) return;
     const kind = classifyInput(target);
     if (kind === 'username') {
