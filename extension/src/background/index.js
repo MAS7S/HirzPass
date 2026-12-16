@@ -573,6 +573,12 @@ export function createBackgroundController({
     };
   }
 
+function getSenderPageUrl(sender) {
+  if (typeof sender?.url === 'string' && sender.url) return sender.url;
+  if (sender?.frameId === 0 && typeof sender?.tab?.url === 'string') return sender.tab.url;
+  return '';
+}
+
   const handlers = {
     async 'hirz:getState'() {
       return { ok: true, state: await buildState() };
@@ -1064,7 +1070,7 @@ export function createBackgroundController({
     },
 
     async 'hirz:getMatchesForTab'(_payload, sender) {
-      const pageUrl = sender?.url || '';
+      const pageUrl = getSenderPageUrl(sender);
       if (!parseMatchUrl(pageUrl)) {
         return { ok: true, unlocked: sessionManager.isUnlocked(), matches: [] };
       }
@@ -1093,7 +1099,7 @@ export function createBackgroundController({
       if (!sessionManager.isUnlocked()) {
         return { ok: false, errorKey: 'error.locked' };
       }
-      const pageUrl = sender?.url || '';
+      const pageUrl = getSenderPageUrl(sender);
       const id = typeof payload?.id === 'string' ? payload.id : '';
       if (!id || !parseMatchUrl(pageUrl)) {
         return { ok: false, errorKey: 'autofill.tabMismatch' };
@@ -1131,7 +1137,8 @@ export function createBackgroundController({
       if (!sessionManager.isUnlocked()) {
         return { ok: true, mode: 'locked' };
       }
-      const parsedPage = parseMatchUrl(sender?.url || '');
+      const pageUrl = getSenderPageUrl(sender);
+      const parsedPage = parseMatchUrl(pageUrl);
       const tabId = sender?.tab?.id;
       if (!parsedPage || tabId === undefined || tabId === null) {
         return { ok: true, mode: 'none' };
@@ -1147,7 +1154,7 @@ export function createBackgroundController({
         const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
-        const matches = findMatchingItems(sender.url, items);
+        const matches = findMatchingItems(pageUrl, items);
 
         const rowMap = new Map((cache?.records ?? []).map(r => [r.id, r]));
         let updateCandidate = null;
@@ -1202,7 +1209,7 @@ export function createBackgroundController({
       }
       pruneExpiredPendingSaves();
       const tabId = sender?.tab?.id;
-      const parsedPage = parseMatchUrl(sender?.url || '');
+      const parsedPage = parseMatchUrl(getSenderPageUrl(sender));
       if (tabId === undefined || tabId === null || !parsedPage) {
         return { ok: true, pending: null };
       }
@@ -1229,7 +1236,7 @@ export function createBackgroundController({
       }
       pruneExpiredPendingSaves();
       const tabId = sender?.tab?.id;
-      const parsedPage = parseMatchUrl(sender?.url || '');
+      const parsedPage = parseMatchUrl(getSenderPageUrl(sender));
       const entry = tabId !== undefined && tabId !== null ? pendingSavesByTab.get(tabId) : null;
       if (!entry || !parsedPage || entry.etld1 !== parsedPage.etld1) {
         return { ok: false, errorKey: 'error.missingLocal' };

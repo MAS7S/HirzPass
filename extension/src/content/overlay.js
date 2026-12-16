@@ -1,4 +1,4 @@
-import { classifyInput, findRelatedFields, setNativeInputValue } from './detector.js';
+import { classifyInput, findRelatedFields, isVisibleInput, setNativeInputValue } from './detector.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -201,7 +201,7 @@ const OVERLAY_CSS = `
 `;
 
 /**
- * Isolated closed Shadow DOM inline autofill icon and account picker overlay.
+ * Isolated closed Shadow DOM inline autofill icons and account picker overlay.
  */
 export function createAutofillOverlay({
   getConfig,
@@ -211,11 +211,12 @@ export function createAutofillOverlay({
 }) {
   let host = null;
   let shadow = null;
-  let badge = null;
   let dropdown = null;
   let activeInput = null;
   let dropdownOpen = false;
   let repositionRaf = 0;
+  let badgeLabel = 'HirzPass';
+  const badges = new Map(); // HTMLInputElement -> HTMLButtonElement
 
   function ensureMounted() {
     if (host && host.isConnected) return;
@@ -226,21 +227,6 @@ export function createAutofillOverlay({
     const style = document.createElement('style');
     style.textContent = OVERLAY_CSS;
 
-    badge = document.createElement('button');
-    badge.type = 'button';
-    badge.className = 'hirz-badge';
-    badge.hidden = true;
-    badge.appendChild(createLockSvg(14));
-    badge.addEventListener('mousedown', event => {
-      event.preventDefault();
-      event.stopPropagation();
-    });
-    badge.addEventListener('click', event => {
-      event.preventDefault();
-      event.stopPropagation();
-      void toggleDropdown();
-    });
-
     dropdown = document.createElement('div');
     dropdown.className = 'hirz-dropdown';
     dropdown.hidden = true;
@@ -249,34 +235,84 @@ export function createAutofillOverlay({
       event.stopPropagation();
     });
 
-    shadow.append(style, badge, dropdown);
+    shadow.append(style, dropdown);
     (document.documentElement || document.body).appendChild(host);
   }
 
-  function positionElements() {
-    if (!activeInput || !activeInput.isConnected || !badge) {
-      hideAll();
+  function createBadgeForInput(input) {
+    ensureMounted();
+    if (badges.has(input)) return badges.get(input);
+
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'hirz-badge';
+    badge.setAttribute('aria-label', badgeLabel);
+    badge.title = badgeLabel;
+    badge.appendChild(createLockSvg(14));
+    badge.addEventListener('mousedown', event => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    badge.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (dropdownOpen && activeInput === input) {
+        closeDropdown();
+      } else {
+        void openDropdown(input);
+      }
+    });
+    badges.set(input, badge);
+    shadow.appendChild(badge);
+    return badge;
+  }
+
+  function positionBadge(input, badge) {
+    if (!input.isConnected || !isVisibleInput(input)) {
+      badge.hidden = true;
       return;
     }
-    const rect = activeInput.getBoundingClientRect();
-    if (rect.width < 20 || rect.height < 14 || rect.bottom < 0 || rect.top > window.innerHeight) {
+    const rect = input.getBoundingClientRect();
+    if (
+      rect.width < 36 ||
+      rect.height < 16 ||
+      rect.bottom < 0 ||
+      rect.top > window.innerHeight ||
+      rect.right < 0 ||
+      rect.left > window.innerWidth
+    ) {
       badge.hidden = true;
-      dropdown.hidden = true;
-      dropdownOpen = false;
       return;
     }
 
-    const inputDir = globalThis.getComputedStyle?.(activeInput)?.direction || 'ltr';
+    const inputDir = globalThis.getComputedStyle?.(input)?.direction || 'ltr';
     const badgeLeft = inputDir === 'rtl'
       ? Math.max(4, rect.left + 6)
-      : Math.min(window.innerWidth - 28, rect.right - 30);
+      : Math.min(window.innerWidth - 28, rect.right - 28);
     const badgeTop = rect.top + (rect.height - 24) / 2;
 
     badge.style.left = `${Math.round(badgeLeft)}px`;
     badge.style.top = `${Math.round(badgeTop)}px`;
     badge.hidden = false;
+  }
+
+  function positionElements() {
+    for (const [input, badge] of badges.entries()) {
+      if (!input.isConnected) {
+        badge.remove();
+        badges.delete(input);
+        continue;
+      }
+      positionBadge(input, badge);
+    }
 
     if (dropdownOpen && dropdown) {
+      if (!activeInput || !activeInput.isConnected) {
+        closeDropdown();
+        return;
+      }
+      const rect = activeInput.getBoundingClientRect();
+      const inputDir = globalThis.getComputedStyle?.(activeInput)?.direction || 'ltr';
       const ddWidth = 286;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top = spaceBelow >= 170
@@ -309,18 +345,20 @@ export function createAutofillOverlay({
 
   function hideAll() {
     closeDropdown();
-    if (badge) badge.hidden = true;
+    for (const badge of badges.values()) {
+      badge.hidden = true;
+    }
     activeInput = null;
   }
 
   async function fillMatch(match) {
     if (!activeInput) return;
     const fields = findRelatedFields(activeInput);
-    const includeTotp = Boolean(fields.totpInput || classifyInput(activeInput) === 'totp');
+    const anchorKind = classifyInput(activeInput);
+    const includeTotp = Boolean(fields.totpInput || anchorKind === 'totp');
     const creds = await fetchCredentials(match.id, includeTotp);
     if (!creds?.ok) return;
 
-    const anchorKind = classifyInput(activeInput);
     let filledUser = '';
     let filledPass = '';
 
@@ -348,13 +386,18 @@ export function createAutofillOverlay({
     if (targetInput) activeInput = targetInput;
     if (!activeInput) return;
     ensureMounted();
+    createBadgeForInput(activeInput);
 
     const [cfg, res] = await Promise.all([getConfig(), fetchMatches()]);
     const strings = cfg?.strings || {};
     const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
-
-    badge.setAttribute('aria-label', strings.autofillLabel || 'HirzPass');
-    badge.title = strings.autofillLabel || 'HirzPass';
+    if (strings.autofillLabel) {
+      badgeLabel = strings.autofillLabel;
+      for (const badge of badges.values()) {
+        badge.setAttribute('aria-label', badgeLabel);
+        badge.title = badgeLabel;
+      }
+    }
 
     dropdown.replaceChildren();
     dropdown.dir = dir;
@@ -420,33 +463,44 @@ export function createAutofillOverlay({
     positionElements();
   }
 
-  async function toggleDropdown() {
-    if (dropdownOpen) {
-      closeDropdown();
-    } else {
-      await openDropdown(activeInput);
+  function syncInputs(entries) {
+    const activeSet = new Set(entries.map(entry => entry.input));
+    for (const [input, badge] of badges.entries()) {
+      if (!activeSet.has(input)) {
+        badge.remove();
+        badges.delete(input);
+      }
     }
+    for (const entry of entries) {
+      createBadgeForInput(entry.input);
+    }
+    if (entries.length > 0) {
+      const cfg = getConfig();
+      if (cfg && typeof cfg.then === 'function') {
+        void cfg.then(resolved => {
+          if (resolved?.strings?.autofillLabel) {
+            badgeLabel = resolved.strings.autofillLabel;
+            for (const badge of badges.values()) {
+              badge.setAttribute('aria-label', badgeLabel);
+              badge.title = badgeLabel;
+            }
+          }
+        });
+      }
+    }
+    positionElements();
   }
 
   function attachToInput(input) {
     if (!input) return;
-    ensureMounted();
     activeInput = input;
-    const cfg = getConfig();
-    if (cfg && typeof cfg.then === 'function') {
-      void cfg.then(resolved => {
-        if (badge && resolved?.strings?.autofillLabel) {
-          badge.setAttribute('aria-label', resolved.strings.autofillLabel);
-          badge.title = resolved.strings.autofillLabel;
-        }
-      });
-    }
+    createBadgeForInput(input);
     positionElements();
   }
 
   function onDocumentFocusIn(event) {
     const target = event.target;
-    if (target instanceof HTMLInputElement && classifyInput(target)) {
+    if (target instanceof HTMLInputElement && (badges.has(target) || classifyInput(target))) {
       attachToInput(target);
     }
   }
@@ -471,13 +525,16 @@ export function createAutofillOverlay({
   window.addEventListener('resize', schedulePosition, { passive: true });
 
   return {
+    syncInputs,
     attachToInput,
     openDropdown,
     closeDropdown,
     hideAll,
     async quickFill(preferredInput) {
       const target = preferredInput || activeInput || document.activeElement;
-      const validTarget = target instanceof HTMLInputElement && classifyInput(target) ? target : null;
+      const validTarget = target instanceof HTMLInputElement && (badges.has(target) || classifyInput(target))
+        ? target
+        : null;
       if (!validTarget) return false;
       attachToInput(validTarget);
       const res = await fetchMatches();
@@ -494,6 +551,7 @@ export function createAutofillOverlay({
       document.removeEventListener('keydown', onDocumentKeyDown, true);
       window.removeEventListener('scroll', schedulePosition, true);
       window.removeEventListener('resize', schedulePosition);
+      badges.clear();
       host?.remove();
       host = null;
     },
