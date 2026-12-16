@@ -3,18 +3,23 @@ import { VaultUiError } from '../../../web/src/errors.js';
 import { sameHeader } from '../../../web/src/storage/vault-store.js';
 import {
   ALLOWED_SECRET_FIELDS,
+  lockSession,
   mapCryptoErrorKey,
   openRecordField,
   openRecordSummary,
+  unlockSession,
+  wrapPasskey,
 } from '../core/crypto.js';
 import { googleClientId } from '../core/config.js';
 import { createExtensionFirebase } from '../core/firebase-sync.js';
 import { createSessionManager } from '../core/session-manager.js';
 import {
   ALLOWED_AUTO_LOCK_MINUTES,
+  clearBiometricEnrollment,
   clearVaultCache,
   loadPrefs,
   loadVaultCache,
+  saveBiometricEnrollment,
   savePrefs,
   saveVaultCache,
 } from '../core/storage.js';
@@ -115,9 +120,17 @@ export async function launchGoogleOAuthIdToken({
 
 export function createBackgroundController({
   getFirebase = createDefaultFirebaseGetter(),
-  storage = { loadVaultCache, saveVaultCache, clearVaultCache, loadPrefs, savePrefs },
+  storage = {
+    loadVaultCache,
+    saveVaultCache,
+    clearVaultCache,
+    saveBiometricEnrollment,
+    clearBiometricEnrollment,
+    loadPrefs,
+    savePrefs,
+  },
   sessionManager = createSessionManager(),
-  cryptoOps = { openRecordSummary, openRecordField },
+  cryptoOps = { openRecordSummary, openRecordField, wrapPasskey, unlockSession, lockSession },
   launchGoogleAuth = () => launchGoogleOAuthIdToken(),
 } = {}) {
   let prefsReadyPromise = null;
@@ -157,7 +170,10 @@ export function createBackgroundController({
       hasCachedVault: Boolean(cache?.header),
       vaultId: cache?.header?.vaultId ?? null,
       vaultName: sessionStatus.vaultName,
-      recordCount: cache?.records?.length ?? 0,
+      recordCount: sessionStatus.unlocked ? (cache?.records?.length ?? 0) : null,
+      biometricEnabled: Boolean(
+        cache?.biometric && cache?.header && cache.biometric.vaultId === cache.header.vaultId,
+      ),
       lastSyncAt: cache?.account?.lastSyncAt ?? 0,
       unlocked: sessionStatus.unlocked,
       lockReason: sessionStatus.lockReason,
@@ -188,6 +204,7 @@ export function createBackgroundController({
           nameEnvelope: null,
           cursor: null,
           records: [],
+          biometric: null,
         });
         return { header: null };
       }
@@ -228,6 +245,7 @@ export function createBackgroundController({
         nameEnvelope: nameEnvelope ?? null,
         cursor,
         records: [...recordsMap.values()],
+        biometric: isSameVault ? (cache.biometric ?? null) : null,
       });
 
       return { header };
@@ -385,6 +403,125 @@ export function createBackgroundController({
     async 'hirz:lockVault'() {
       await sessionManager.lock('manual');
       return { ok: true, state: await buildState() };
+    },
+
+    async 'hirz:verifyMasterPassword'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const masterPassword = typeof payload?.masterPassword === 'string' ? payload.masterPassword : '';
+      if (!masterPassword) {
+        return { ok: false, errorKey: 'error.wrongMaster' };
+      }
+      try {
+        const cache = await storage.loadVaultCache();
+        if (!cache?.header) {
+          return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        const tempSession = await cryptoOps.unlockSession(masterPassword, cache.header);
+        cryptoOps.lockSession(tempSession);
+        await sessionManager.touchActivity();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.wrongMaster') };
+      }
+    },
+
+    async 'hirz:enrollBiometric'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const masterPassword = typeof payload?.masterPassword === 'string' ? payload.masterPassword : '';
+      const credentialId = typeof payload?.credentialId === 'string' ? payload.credentialId : '';
+      const salt = typeof payload?.salt === 'string' ? payload.salt : '';
+      const prfSecret = payload?.prfSecret;
+      if (!masterPassword) {
+        return { ok: false, errorKey: 'error.wrongMaster' };
+      }
+      if (!credentialId || !salt || !prfSecret) {
+        return { ok: false, errorKey: 'passkey.failed' };
+      }
+      try {
+        const cache = await storage.loadVaultCache();
+        if (!cache?.header) {
+          return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        const envelope = await cryptoOps.wrapPasskey(prfSecret, masterPassword, cache.header);
+        const enrollment = {
+          vaultId: cache.header.vaultId,
+          credentialId,
+          salt,
+          envelope,
+        };
+        if (typeof storage.saveBiometricEnrollment === 'function') {
+          await storage.saveBiometricEnrollment(enrollment);
+        } else {
+          await storage.saveVaultCache({ ...cache, biometric: enrollment });
+        }
+        await sessionManager.touchActivity();
+        return { ok: true, state: await buildState() };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
+      }
+    },
+
+    async 'hirz:disableBiometric'() {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      try {
+        if (typeof storage.clearBiometricEnrollment === 'function') {
+          await storage.clearBiometricEnrollment();
+        } else {
+          const cache = await storage.loadVaultCache();
+          if (cache) {
+            await storage.saveVaultCache({ ...cache, biometric: null });
+          }
+        }
+        await sessionManager.touchActivity();
+        return { ok: true, state: await buildState() };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:getBiometricParams'() {
+      try {
+        const cache = await storage.loadVaultCache();
+        if (!cache?.header || !cache?.biometric || cache.biometric.vaultId !== cache.header.vaultId) {
+          return { ok: false, errorKey: 'passkey.failed' };
+        }
+        return {
+          ok: true,
+          credentialId: cache.biometric.credentialId,
+          salt: cache.biometric.salt,
+        };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
+      }
+    },
+
+    async 'hirz:unlockWithBiometric'(payload) {
+      await ensurePrefsLoaded();
+      const prfSecret = payload?.prfSecret;
+      if (!prfSecret) {
+        return { ok: false, errorKey: 'passkey.failed' };
+      }
+      try {
+        const cache = await storage.loadVaultCache();
+        if (!cache?.header || !cache?.biometric || cache.biometric.vaultId !== cache.header.vaultId) {
+          return { ok: false, errorKey: 'passkey.failed' };
+        }
+        await sessionManager.unlockWithPasskey(
+          prfSecret,
+          cache.header,
+          cache.biometric.envelope,
+          cache.nameEnvelope,
+        );
+        return { ok: true, state: await buildState() };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
+      }
     },
 
     async 'hirz:listItems'() {

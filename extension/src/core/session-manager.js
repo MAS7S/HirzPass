@@ -1,6 +1,6 @@
 import { VaultUiError } from '../../../web/src/errors.js';
 import { sameHeader } from '../../../web/src/storage/vault-store.js';
-import { initWasm, lockSession, openName, unlockSession } from './crypto.js';
+import { initWasm, lockSession, openName, unlockSession, unlockSessionWithPasskey } from './crypto.js';
 import { ALLOWED_AUTO_LOCK_MINUTES, DEFAULT_AUTO_LOCK_MINUTES } from './storage.js';
 
 export const AUTO_LOCK_ALARM = 'hirz-autolock';
@@ -27,7 +27,7 @@ function defaultAlarms() {
 export function createSessionManager({
   alarms = defaultAlarms(),
   now = () => Date.now(),
-  crypto = { initWasm, unlockSession, lockSession, openName },
+  crypto = { initWasm, unlockSession, unlockSessionWithPasskey, lockSession, openName },
   initialAutoLockMinutes = DEFAULT_AUTO_LOCK_MINUTES,
 } = {}) {
   let session = null;
@@ -83,10 +83,7 @@ export function createSessionManager({
     return getStatus();
   }
 
-  async function unlock(masterPassword, header, nameEnvelope) {
-    await lock('reunlock');
-    await crypto.initWasm();
-    const nextSession = await crypto.unlockSession(masterPassword, header);
+  async function activateSession(nextSession, header, nameEnvelope) {
     let resolvedName = '';
     if (nameEnvelope) {
       try {
@@ -102,6 +99,20 @@ export function createSessionManager({
     lockReason = null;
     await scheduleAutoLock();
     return getStatus();
+  }
+
+  async function unlock(masterPassword, header, nameEnvelope) {
+    await lock('reunlock');
+    await crypto.initWasm();
+    const nextSession = await crypto.unlockSession(masterPassword, header);
+    return activateSession(nextSession, header, nameEnvelope);
+  }
+
+  async function unlockWithPasskey(prfSecret, header, envelope, nameEnvelope) {
+    await lock('reunlock');
+    await crypto.initWasm();
+    const nextSession = await crypto.unlockSessionWithPasskey(prfSecret, header, envelope);
+    return activateSession(nextSession, header, nameEnvelope);
   }
 
   async function touchActivity() {
@@ -146,6 +157,7 @@ export function createSessionManager({
     getSession,
     getUnlockedHeader,
     unlock,
+    unlockWithPasskey,
     lock,
     touchActivity,
     setAutoLockMinutes,

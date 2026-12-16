@@ -1,3 +1,9 @@
+import {
+  detectBiometricPrfSupport,
+  enrollWebAuthnPrf,
+  mapWebAuthnErrorKey,
+  unlockWithWebAuthnPrf,
+} from './biometric.js';
 import { formatAccountCount, formatSyncTime, normalizeLanguage, translate } from './i18n.js';
 import { loadPopupPrefs, savePopupPrefs, sendBackgroundMessage } from './rpc.js';
 
@@ -10,6 +16,7 @@ const state = {
   items: [],
   lang: 'en',
   theme: 'system',
+  biometricSupported: false,
   busy: false,
   lastActivityPingAt: 0,
   toastTimer: null,
@@ -60,6 +67,10 @@ function collectElements() {
   els.unlockError = $('unlock-error');
   els.unlockSyncStatus = $('unlock-sync-status');
   els.btnUnlockSync = $('btn-unlock-sync');
+  els.biometricUnlockWrap = $('biometric-unlock-wrap');
+  els.btnBiometricUnlock = $('btn-biometric-unlock');
+  els.labelBiometricUnlock = $('label-biometric-unlock');
+  els.labelUnlockOr = $('label-unlock-or');
   els.unlockForm = $('unlock-form');
   els.labelMasterPassword = $('label-master-password');
   els.unlockMaster = $('unlock-master');
@@ -77,6 +88,16 @@ function collectElements() {
   els.vaultEmpty = $('vault-empty');
   els.emptyTitle = $('empty-title');
   els.emptyDesc = $('empty-desc');
+  els.biometricBar = $('biometric-bar');
+  els.btnBiometricEnable = $('btn-biometric-enable');
+  els.biometricActiveRow = $('biometric-active-row');
+  els.labelBiometricActive = $('label-biometric-active');
+  els.btnBiometricDisable = $('btn-biometric-disable');
+  els.biometricEnrollForm = $('biometric-enroll-form');
+  els.labelBiometricMaster = $('label-biometric-master');
+  els.biometricEnrollMaster = $('biometric-enroll-master');
+  els.btnBiometricConfirm = $('btn-biometric-confirm');
+  els.btnBiometricCancel = $('btn-biometric-cancel');
   els.labelVaultAutolock = $('label-vault-autolock');
   els.vaultAutolock = $('vault-autolock');
   els.btnVaultSignout = $('btn-vault-signout');
@@ -105,6 +126,12 @@ function clearSensitiveUiState() {
   if (els.unlockMaster) {
     els.unlockMaster.value = '';
     setPasswordVisibility(els.unlockMaster, els.toggleMasterPassword, false);
+  }
+  if (els.biometricEnrollMaster) {
+    els.biometricEnrollMaster.value = '';
+  }
+  if (els.biometricEnrollForm) {
+    els.biometricEnrollForm.hidden = true;
   }
 }
 
@@ -201,6 +228,8 @@ function applyLanguage(lang) {
 
   els.unlockTitle.textContent = t('unlock.title');
   els.unlockDesc.textContent = t('unlock.description');
+  els.labelBiometricUnlock.textContent = t('unlock.biometricBtn');
+  els.labelUnlockOr.textContent = t('auth.or');
   els.labelMasterPassword.textContent = t('unlock.master');
   els.btnUnlockSubmit.textContent = t('unlock.submit');
   els.btnUnlockSync.textContent = t('unlock.syncNow');
@@ -209,6 +238,12 @@ function applyLanguage(lang) {
 
   els.vaultSearch.placeholder = t('vault.searchPlaceholder');
   els.vaultSearch.setAttribute('aria-label', t('vault.searchLabel'));
+  els.btnBiometricEnable.textContent = t('unlock.biometricEnable');
+  els.labelBiometricActive.textContent = t('unlock.biometricEnabled');
+  els.btnBiometricDisable.textContent = t('unlock.biometricDisable');
+  els.labelBiometricMaster.textContent = t('unlock.biometricConfirmLabel');
+  els.btnBiometricConfirm.textContent = t('unlock.biometricConfirmBtn');
+  els.btnBiometricCancel.textContent = t('unlock.biometricCancelBtn');
   els.labelVaultAutolock.textContent = t('settings.autolock');
   els.btnVaultSignout.textContent = t('unlock.signOut');
 
@@ -244,9 +279,15 @@ function setBusy(busy, mode = '') {
     els.toggleMasterPassword,
     els.btnUnlockSubmit,
     els.btnUnlockSync,
+    els.btnBiometricUnlock,
     els.unlockAutolock,
     els.btnUnlockSignout,
     els.vaultSearch,
+    els.btnBiometricEnable,
+    els.btnBiometricDisable,
+    els.biometricEnrollMaster,
+    els.btnBiometricConfirm,
+    els.btnBiometricCancel,
     els.vaultAutolock,
     els.btnVaultSignout,
   ];
@@ -257,6 +298,10 @@ function setBusy(busy, mode = '') {
   els.btnHeaderSync.classList.toggle('is-spinning', busy && mode === 'sync');
   els.labelGoogleSignin.textContent = busy && mode === 'google' ? t('auth.googleBusy') : t('auth.google');
   els.btnSigninSubmit.textContent = busy && mode === 'signin' ? t('auth.signingIn') : t('auth.submit');
+  els.labelBiometricUnlock.textContent = busy && mode === 'biometric' ? t('unlock.biometricBusy') : t('unlock.biometricBtn');
+  els.btnBiometricConfirm.textContent = busy && mode === 'biometric-enroll'
+    ? t('unlock.biometricEnabling')
+    : t('unlock.biometricConfirmBtn');
   els.btnUnlockSubmit.textContent = busy && mode === 'unlock' ? t('unlock.unlocking') : t('unlock.submit');
   els.btnUnlockSync.textContent = busy && mode === 'sync' ? t('unlock.syncing') : t('unlock.syncNow');
 }
@@ -444,11 +489,23 @@ function renderState(nextState) {
     els.headerTitle.textContent = state.appState.vaultName || t('app.name');
     const minutes = String(state.appState.autoLockMinutes || 5);
     els.vaultAutolock.value = ALLOWED_AUTO_LOCK_SET.has(Number(minutes)) ? minutes : '5';
+
+    const canBiometrics = state.biometricSupported;
+    const bioEnabled = Boolean(state.appState.biometricEnabled);
+    els.biometricBar.hidden = !canBiometrics;
+    els.btnBiometricEnable.hidden = !canBiometrics || bioEnabled;
+    els.biometricActiveRow.hidden = !canBiometrics || !bioEnabled;
+    if (!canBiometrics || bioEnabled) {
+      els.biometricEnrollForm.hidden = true;
+      els.biometricEnrollMaster.value = '';
+    }
+
     renderVaultList();
   } else if (signedIn) {
     clearVaultMemory();
     els.headerTitle.textContent = t('app.name');
     els.unlockEmail.textContent = state.appState.email || '';
+    els.biometricBar.hidden = true;
 
     const minutes = String(state.appState.autoLockMinutes || 5);
     els.unlockAutolock.value = ALLOWED_AUTO_LOCK_SET.has(Number(minutes)) ? minutes : '5';
@@ -457,14 +514,17 @@ function renderState(nextState) {
       els.unlockSyncStatus.textContent = t('unlock.syncNeeded');
     } else if (state.appState.lastSyncAt > 0) {
       els.unlockSyncStatus.textContent = t('unlock.cachedStatus', {
-        count: state.appState.recordCount ?? 0,
         time: formatSyncTime(state.lang, state.appState.lastSyncAt),
       });
     } else {
-      els.unlockSyncStatus.textContent = t('unlock.cachedNoTime', {
-        count: state.appState.recordCount ?? 0,
-      });
+      els.unlockSyncStatus.textContent = t('unlock.cachedNoTime');
     }
+
+    els.biometricUnlockWrap.hidden = !(
+      state.biometricSupported &&
+      state.appState.biometricEnabled &&
+      state.appState.hasCachedVault
+    );
 
     const reason = state.appState.lockReason;
     if (reason === 'autolock' || reason === 'timeout') {
@@ -477,6 +537,8 @@ function renderState(nextState) {
   } else {
     clearVaultMemory();
     els.headerTitle.textContent = t('app.name');
+    els.biometricUnlockWrap.hidden = true;
+    els.biometricBar.hidden = true;
     setBanner(els.unlockNotice, '', 'info');
     setBanner(els.unlockError, '', 'error');
     setBanner(els.vaultBanner, '', 'error');
@@ -613,6 +675,117 @@ async function handleUnlockSubmit(event) {
   }
 }
 
+async function handleBiometricUnlock() {
+  if (state.busy || !state.biometricSupported) return;
+  setBanner(els.unlockError, '', 'error');
+  setBusy(true, 'biometric');
+  let prfSecret = '';
+  try {
+    const paramsRes = await sendBackgroundMessage('hirz:getBiometricParams');
+    if (!paramsRes.ok) {
+      setBanner(els.unlockError, t(paramsRes.errorKey || 'passkey.failed'), 'error');
+      return;
+    }
+    prfSecret = await unlockWithWebAuthnPrf({
+      credentialId: paramsRes.credentialId,
+      salt: paramsRes.salt,
+    });
+    const unlockRes = await sendBackgroundMessage('hirz:unlockWithBiometric', { prfSecret });
+    prfSecret = '';
+    if (!unlockRes.ok) {
+      setBanner(els.unlockError, t(unlockRes.errorKey || 'passkey.failed'), 'error');
+      return;
+    }
+    state.lastActivityPingAt = Date.now();
+    renderState(unlockRes.state);
+    await loadItems();
+    els.vaultSearch.focus();
+  } catch (error) {
+    prfSecret = '';
+    const key = mapWebAuthnErrorKey(error);
+    if (key === 'passkey.unsupported') {
+      state.biometricSupported = false;
+      renderState(state.appState);
+    }
+    setBanner(els.unlockError, t(key), 'error');
+  } finally {
+    prfSecret = '';
+    setBusy(false);
+  }
+}
+
+async function handleBiometricEnrollSubmit(event) {
+  event.preventDefault();
+  if (state.busy || !state.biometricSupported) return;
+
+  const masterPassword = els.biometricEnrollMaster.value;
+  els.biometricEnrollMaster.value = '';
+  setBanner(els.vaultBanner, '', 'error');
+
+  if (!masterPassword) {
+    setBanner(els.vaultBanner, t('error.wrongMaster'), 'error');
+    els.biometricEnrollMaster.focus();
+    return;
+  }
+
+  setBusy(true, 'biometric-enroll');
+  let prfSecret = '';
+  try {
+    const verifyRes = await sendBackgroundMessage('hirz:verifyMasterPassword', { masterPassword });
+    if (!verifyRes.ok) {
+      setBanner(els.vaultBanner, t(verifyRes.errorKey || 'error.wrongMaster'), 'error');
+      els.biometricEnrollMaster.focus();
+      return;
+    }
+
+    const enrollment = await enrollWebAuthnPrf({ email: state.appState?.email || '' });
+    prfSecret = enrollment.prfSecret;
+    const enrollRes = await sendBackgroundMessage('hirz:enrollBiometric', {
+      masterPassword,
+      credentialId: enrollment.credentialId,
+      salt: enrollment.salt,
+      prfSecret,
+    });
+    prfSecret = '';
+    if (!enrollRes.ok) {
+      setBanner(els.vaultBanner, t(enrollRes.errorKey || 'passkey.failed'), 'error');
+      return;
+    }
+    els.biometricEnrollForm.hidden = true;
+    renderState(enrollRes.state);
+    showToast(t('unlock.biometricEnabledToast'));
+  } catch (error) {
+    prfSecret = '';
+    const key = mapWebAuthnErrorKey(error);
+    if (key === 'passkey.unsupported') {
+      state.biometricSupported = false;
+      els.biometricEnrollForm.hidden = true;
+      renderState(state.appState);
+    }
+    setBanner(els.vaultBanner, t(key), 'error');
+  } finally {
+    prfSecret = '';
+    setBusy(false);
+  }
+}
+
+async function handleBiometricDisable() {
+  if (state.busy) return;
+  setBanner(els.vaultBanner, '', 'error');
+  setBusy(true, 'biometric-disable');
+  try {
+    const res = await sendBackgroundMessage('hirz:disableBiometric');
+    if (!res.ok) {
+      setBanner(els.vaultBanner, t(res.errorKey || 'error.generic'), 'error');
+      return;
+    }
+    renderState(res.state);
+    showToast(t('unlock.biometricDisabledToast'));
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function handleSync() {
   if (state.busy) return;
   setBanner(els.unlockError, '', 'error');
@@ -698,6 +871,31 @@ function bindEvents() {
     void handleUnlockSubmit(event);
   });
 
+  els.btnBiometricUnlock.addEventListener('click', () => {
+    void handleBiometricUnlock();
+  });
+
+  els.btnBiometricEnable.addEventListener('click', () => {
+    setBanner(els.vaultBanner, '', 'error');
+    els.biometricEnrollForm.hidden = false;
+    els.biometricEnrollMaster.value = '';
+    els.biometricEnrollMaster.focus();
+  });
+
+  els.btnBiometricCancel.addEventListener('click', () => {
+    els.biometricEnrollMaster.value = '';
+    els.biometricEnrollForm.hidden = true;
+    setBanner(els.vaultBanner, '', 'error');
+  });
+
+  els.biometricEnrollForm.addEventListener('submit', event => {
+    void handleBiometricEnrollSubmit(event);
+  });
+
+  els.btnBiometricDisable.addEventListener('click', () => {
+    void handleBiometricDisable();
+  });
+
   els.toggleSigninPassword.addEventListener('click', () => {
     const show = els.signinPassword.type === 'password';
     setPasswordVisibility(els.signinPassword, els.toggleSigninPassword, show);
@@ -774,11 +972,13 @@ async function init() {
   collectElements();
   bindEvents();
 
-  const [savedPrefs, stateRes] = await Promise.all([
+  const [savedPrefs, stateRes, bioSupported] = await Promise.all([
     loadPopupPrefs(),
     sendBackgroundMessage('hirz:getState'),
+    detectBiometricPrfSupport(),
   ]);
 
+  state.biometricSupported = bioSupported;
   const bgState = stateRes.ok ? stateRes.state : null;
   const fallbackLang = navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en';
   const initialLang = savedPrefs?.language ?? bgState?.language ?? fallbackLang;

@@ -6,9 +6,11 @@ import { createBackgroundController, launchGoogleOAuthIdToken } from '../extensi
 import { initWasm, lockSession, openName, unlockSession } from '../extension/src/core/crypto.js';
 import { AUTO_LOCK_ALARM, createSessionManager } from '../extension/src/core/session-manager.js';
 import {
+  clearBiometricEnrollment,
   clearVaultCache,
   loadPrefs,
   loadVaultCache,
+  saveBiometricEnrollment,
   savePrefs,
   saveVaultCache,
 } from '../extension/src/core/storage.js';
@@ -109,6 +111,7 @@ test('extension source files contain no XSS sinks, inline scripts, or console lo
     'extension/src/core/firebase-sync.js',
     'extension/src/core/session-manager.js',
     'extension/src/core/storage.js',
+    'extension/src/popup/biometric.js',
     'extension/src/popup/i18n.js',
     'extension/src/popup/index.js',
     'extension/src/popup/rpc.js',
@@ -473,6 +476,13 @@ test('i18n covers all background and core error keys in English and Arabic', () 
     'access.googleCanceled',
     'access.googleMissingConfig',
     'access.googleFailed',
+    'passkey.unsupported',
+    'passkey.canceled',
+    'passkey.failed',
+    'unlock.biometricBtn',
+    'unlock.biometricEnable',
+    'unlock.biometricEnabled',
+    'unlock.biometricDisable',
   ];
 
   for (const key of errorKeys) {
@@ -623,5 +633,168 @@ test('launchGoogleOAuthIdToken and hirz:signInWithGoogle exchange id_token via s
   assert.equal(signInRes.state.signedIn, true);
   assert.equal(signInRes.state.email, 'user@example.com');
   assert.equal(signInRes.state.hasCachedVault, true);
-  assert.equal(signInRes.state.recordCount, 1);
+  assert.equal(signInRes.state.recordCount, null);
+});
+
+test('Unlock view hides exact encrypted record count metadata in English and Arabic', () => {
+  for (const lang of ['en', 'ar']) {
+    const statusWithTime = translate(lang, 'unlock.cachedStatus', { count: 167, time: 'just now' });
+    const statusNoTime = translate(lang, 'unlock.cachedNoTime', { count: 167 });
+    assert.doesNotMatch(statusWithTime, /\b167\b/, `${lang} unlock.cachedStatus must not reveal record count`);
+    assert.doesNotMatch(statusNoTime, /\b167\b/, `${lang} unlock.cachedNoTime must not reveal record count`);
+  }
+});
+
+test('WebAuthn PRF biometric wrapping and unlocking works end-to-end with real WASM and clears on disable/signOut', async () => {
+  const wasmBytes = await readFile(new URL('web/wasm/vault_bg.wasm', ROOT));
+  await initWasm(wasmBytes);
+
+  const masterPassword = 'correct horse battery staple biometric test';
+  const session = VaultSession.create(encoder.encode(masterPassword));
+  const header = JSON.parse(session.headerJson());
+  const recordId = newRecordId();
+  const envelope = JSON.parse(
+    session.sealRecord(
+      recordId,
+      1,
+      encoder.encode(JSON.stringify({
+        type: 'password',
+        title: 'Biometric Test Entry',
+        username: 'bio@example.com',
+        password: 'super-secret-bio-password',
+      })),
+    ),
+  );
+  session.lock();
+  session.free();
+
+  const storageBackend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(storageBackend),
+    saveVaultCache: cache => saveVaultCache(cache, storageBackend),
+    clearVaultCache: () => clearVaultCache(storageBackend),
+    saveBiometricEnrollment: bio => saveBiometricEnrollment(bio, storageBackend),
+    clearBiometricEnrollment: () => clearBiometricEnrollment(storageBackend),
+    loadPrefs: () => loadPrefs(storageBackend),
+    savePrefs: prefs => savePrefs(prefs, storageBackend),
+  };
+
+  await saveVaultCache({
+    account: { uid: 'uid-bio', email: 'bio@example.com', cloud: 'hirz-bd58e:uid-bio', lastSyncAt: Date.now() },
+    header,
+    nameEnvelope: null,
+    cursor: null,
+    records: [{ id: recordId, envelope, updatedAt: { seconds: 10, nanoseconds: 0 } }],
+  }, storageBackend);
+
+  const alarms = { created: [], cleared: [], async create(n, i) { this.created.push({ n, i }); }, async clear(n) { this.cleared.push(n); } };
+  const sessionManager = createSessionManager({ alarms });
+  let currentUser = { uid: 'uid-bio', email: 'bio@example.com', emailVerified: true };
+  const controller = createBackgroundController({
+    storage,
+    sessionManager,
+    getFirebase: () => ({
+      identity: u => `hirz-bd58e:${u.uid}`,
+      currentUser: () => currentUser,
+      waitForAuthReady: async () => currentUser,
+      signOut: async () => { currentUser = null; },
+    }),
+  });
+
+  // Unlock with master password first
+  const unlockRes = await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
+  assert.equal(unlockRes.ok, true);
+  assert.equal(unlockRes.state.biometricEnabled, false);
+  assert.equal(unlockRes.state.recordCount, 1);
+
+  // Wrong master password rejected before/during biometric verification
+  const badVerify = await controller.handleMessage({ action: 'hirz:verifyMasterPassword', masterPassword: 'wrong-master-password' });
+  assert.equal(badVerify.ok, false);
+  const okVerify = await controller.handleMessage({ action: 'hirz:verifyMasterPassword', masterPassword });
+  assert.equal(okVerify.ok, true);
+
+  // Enroll biometric wrapping with a 32-byte PRF output
+  const toB64Url = bytes => Buffer.from(bytes).toString('base64url');
+  const prfSecretBytes = new Uint8Array(32).fill(42);
+  const prfSecretB64 = toB64Url(prfSecretBytes);
+  const credentialIdB64 = toB64Url(new Uint8Array(24).fill(9));
+  const saltB64 = toB64Url(new Uint8Array(32).fill(5));
+
+  const enrollRes = await controller.handleMessage({
+    action: 'hirz:enrollBiometric',
+    masterPassword,
+    credentialId: credentialIdB64,
+    salt: saltB64,
+    prfSecret: prfSecretB64,
+  });
+  assert.equal(enrollRes.ok, true);
+  assert.equal(enrollRes.state.biometricEnabled, true);
+
+  // Verify storage contains ONLY wrapped envelope, never plaintext PRF secret or master password
+  const dumpedStorage = JSON.stringify(await storageBackend.get('hirz:vaultCache'));
+  assert.doesNotMatch(dumpedStorage, new RegExp(prfSecretB64));
+  assert.doesNotMatch(dumpedStorage, /correct horse battery staple/);
+  assert.doesNotMatch(dumpedStorage, /super-secret-bio-password/);
+
+  // Lock vault -> metadata count hidden while locked, biometricEnabled remains true
+  const lockRes = await controller.handleMessage({ action: 'hirz:lockVault' });
+  assert.equal(lockRes.ok, true);
+  assert.equal(lockRes.state.unlocked, false);
+  assert.equal(lockRes.state.recordCount, null);
+  assert.equal(lockRes.state.biometricEnabled, true);
+
+  // Retrieve WebAuthn params for assertion
+  const paramsRes = await controller.handleMessage({ action: 'hirz:getBiometricParams' });
+  assert.equal(paramsRes.ok, true);
+  assert.equal(paramsRes.credentialId, credentialIdB64);
+  assert.equal(paramsRes.salt, saltB64);
+
+  // Wrong PRF secret fails to unwrap
+  const wrongBioRes = await controller.handleMessage({
+    action: 'hirz:unlockWithBiometric',
+    prfSecret: toB64Url(new Uint8Array(32).fill(99)),
+  });
+  assert.equal(wrongBioRes.ok, false);
+
+  // Valid PRF secret unlocks immediately and decrypts vault entries
+  const bioUnlockRes = await controller.handleMessage({
+    action: 'hirz:unlockWithBiometric',
+    prfSecret: prfSecretB64,
+  });
+  assert.equal(bioUnlockRes.ok, true);
+  assert.equal(bioUnlockRes.state.unlocked, true);
+
+  const listRes = await controller.handleMessage({ action: 'hirz:listItems' });
+  assert.equal(listRes.ok, true);
+  assert.equal(listRes.items[0].title, 'Biometric Test Entry');
+
+  const passRes = await controller.handleMessage({ action: 'hirz:getItemField', id: recordId, field: 'password' });
+  assert.equal(passRes.ok, true);
+  assert.equal(passRes.value, 'super-secret-bio-password');
+
+  // Disabling biometric removes enrollment cleanly
+  const disableRes = await controller.handleMessage({ action: 'hirz:disableBiometric' });
+  assert.equal(disableRes.ok, true);
+  assert.equal(disableRes.state.biometricEnabled, false);
+
+  await controller.handleMessage({ action: 'hirz:lockVault' });
+  const afterDisableRes = await controller.handleMessage({
+    action: 'hirz:unlockWithBiometric',
+    prfSecret: prfSecretB64,
+  });
+  assert.equal(afterDisableRes.ok, false);
+
+  // Re-enroll and verify signOut wipes biometric enrollment cleanly
+  await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
+  await controller.handleMessage({
+    action: 'hirz:enrollBiometric',
+    masterPassword,
+    credentialId: credentialIdB64,
+    salt: saltB64,
+    prfSecret: prfSecretB64,
+  });
+  const signOutRes = await controller.handleMessage({ action: 'hirz:signOut' });
+  assert.equal(signOutRes.ok, true);
+  assert.equal(signOutRes.state.biometricEnabled, false);
+  assert.equal(await loadVaultCache(storageBackend), null);
 });
