@@ -1,35 +1,14 @@
 package app.hirz.vault
 
 import com.google.common.net.InternetDomainName
-import java.io.IOException
 import java.net.InetAddress
-import java.net.Proxy
-import java.net.ProxySelector
-import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
-import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONException
 
-private const val MAX_DOCUMENT_BYTES = 256L * 1024
-private const val MAX_DOCUMENTS = 4
-
-private val statementClient = OkHttpClient.Builder()
-    .proxy(Proxy.NO_PROXY)
-    .dns(Dns { hostname ->
-        Dns.SYSTEM.lookup(hostname).filter(::isPublicStatementAddress).ifEmpty {
-            throw UnknownHostException("No public address for DAL host")
-        }
-    })
-    .followRedirects(false)
-    .followSslRedirects(false)
-    .retryOnConnectionFailure(false)
-    .callTimeout(5, TimeUnit.SECONDS)
-    .build()
+// Google DAL permits ten include statements across the complete tree.
+private const val MAX_INCLUDES = 10
 
 internal fun isPublicStatementAddress(address: InetAddress): Boolean {
     if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
@@ -52,70 +31,25 @@ internal fun isPublicStatementAddress(address: InetAddress): Boolean {
     }
 }
 
-private fun isStatementUrl(url: HttpUrl): Boolean =
+internal fun isStatementUrl(url: HttpUrl): Boolean =
     url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
         url.fragment == null && InternetDomainName.isValid(url.host) &&
         InternetDomainName.from(url.host).isUnderPublicSuffix
-
-internal fun statementRedirect(current: HttpUrl, location: String?): HttpUrl? {
-    val next = location?.let(current::resolve) ?: return null
-    return next.takeIf { isStatementUrl(it) && it.host == current.host && it.port == current.port }
-}
-
-private fun readStatementDocument(url: HttpUrl, deadline: Long): JSONArray? {
-    var current = url
-    repeat(4) {
-        if (System.nanoTime() >= deadline) return null
-        // A proxy resolves hosts itself, so proxy-only networks continue through the Google API.
-        if (ProxySelector.getDefault()?.select(current.toUri())?.none { it == Proxy.NO_PROXY } == true) return null
-        val request = Request.Builder().url(current)
-            .header("Accept", "application/json")
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android) HirzPass/0.2")
-            .build()
-        val call = statementClient.newCall(request)
-        call.timeout().deadlineNanoTime(deadline)
-        try {
-            call.execute().use { response ->
-                if (response.code in listOf(301, 302, 303, 307, 308)) {
-                    current = statementRedirect(current, response.header("Location")) ?: return null
-                    return@use
-                }
-                val body = response.body
-                val contentType = body.contentType()
-                if (response.code != 200 || contentType?.type != "application" || contentType.subtype != "json") return null
-                val source = body.source()
-                if (source.request(MAX_DOCUMENT_BYTES + 1)) return null
-                return JSONArray(source.readUtf8())
-            }
-        } catch (_: IOException) {
-            return null
-        } catch (_: JSONException) {
-            return null
-        }
-    }
-    return null
-}
-
-internal fun checkPasskeyStatementList(rp: String, packageName: String, fingerprint: String): AppLinkStatus {
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    return checkPasskeyStatementList(rp, packageName, fingerprint) { readStatementDocument(it, deadline) }
-}
 
 internal fun checkPasskeyStatementList(
     rp: String,
     packageName: String,
     fingerprint: String,
+    diagnostics: DalDiagnostics = DalDiagnostics(),
     read: (HttpUrl) -> JSONArray?,
 ): AppLinkStatus {
     val root = HttpUrl.Builder().scheme("https").host(rp).encodedPath("/.well-known/assetlinks.json").build()
     val pending = ArrayDeque(listOf(root))
-    val visited = mutableSetOf<HttpUrl>()
+    val seen = mutableSetOf(root)
+    var includes = 0
     var incomplete = false
     while (pending.isNotEmpty()) {
         val url = pending.removeFirst()
-        if (url in visited) continue
-        if (visited.size == MAX_DOCUMENTS) return AppLinkStatus.UNAVAILABLE
-        visited.add(url)
         val entries = if (isStatementUrl(url)) read(url) else null
         if (entries == null) {
             incomplete = true
@@ -123,9 +57,16 @@ internal fun checkPasskeyStatementList(
         }
         for (entry in entries.objects()) {
             if (entry.has("include")) {
+                if (++includes > MAX_INCLUDES) {
+                    if (includes == MAX_INCLUDES + 1) diagnostics.report(DalIssue(DalSource.INCLUDE, DalProblem.LIMIT))
+                    incomplete = true
+                    continue
+                }
                 val included = entry.optString("include").toHttpUrlOrNull()
-                if (included == null || !isStatementUrl(included)) incomplete = true
-                else pending.addLast(included)
+                if (included == null || !isStatementUrl(included)) {
+                    diagnostics.report(DalIssue(DalSource.INCLUDE, DalProblem.BAD_URL))
+                    incomplete = true
+                } else if (seen.add(included)) pending.addLast(included)
                 continue
             }
             val target = entry.optJSONObject("target") ?: continue
@@ -143,4 +84,19 @@ internal fun checkPasskeyStatementList(
         }
     }
     return if (incomplete) AppLinkStatus.UNAVAILABLE else AppLinkStatus.NOT_LINKED
+}
+
+internal fun DalHttp.statements(rp: String, packageName: String, fingerprint: String): AppLinkStatus {
+    var root = true
+    return checkPasskeyStatementList(rp, packageName, fingerprint, diagnostics) { url ->
+        val source = if (root) DalSource.ROOT else DalSource.INCLUDE
+        root = false
+        val text = read(url, source) ?: return@checkPasskeyStatementList null
+        try {
+            JSONArray(text)
+        } catch (_: JSONException) {
+            diagnostics.report(DalIssue(source, DalProblem.JSON))
+            null
+        }
+    }
 }

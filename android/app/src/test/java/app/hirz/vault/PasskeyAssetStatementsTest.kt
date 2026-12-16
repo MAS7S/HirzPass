@@ -1,7 +1,6 @@
 package app.hirz.vault
 
 import java.net.InetAddress
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
@@ -30,15 +29,6 @@ class PasskeyAssetStatementsTest {
             requirePasskeyAppLink({ AppLinkStatus.NOT_LINKED }) { error("Must not override a direct denial") }
         }
         assertEquals(PasskeyFailureDetail.APP_LINK_MISSING, denial.detail)
-    }
-
-    @Test fun followsOnlyHttpsRedirectsOnTheSameOrigin() {
-        val current = "https://example.org/.well-known/assetlinks.json".toHttpUrl()
-        assertEquals("https://example.org/links.json", statementRedirect(current, "/links.json").toString())
-        for (location in listOf("https://other.example.org/links.json", "http://example.org/links.json",
-            "https://example.org:8443/links.json", "https://user@example.org/links.json")) {
-            assertNull(location, statementRedirect(current, location))
-        }
     }
 
     @Test fun clientDataKeepsTheNativeApkOriginAfterVerification() {

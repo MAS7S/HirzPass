@@ -204,8 +204,13 @@ class SiteCredentialAuth : Activity() {
         else PendingIntentHandler.setGetCredentialException(it, reason.getException())
     }
 
-    internal fun fail(reason: PasskeyFailure, detail: PasskeyFailureDetail? = null) {
-        val code = if (detail == null) reason.name else "${reason.name} (${detail.name})"
+    internal fun fail(reason: PasskeyFailure, detail: PasskeyFailureDetail? = null, diagnostics: DalDiagnostics? = null) {
+        val diagnosis = diagnostics?.summary().orEmpty()
+        val code = when {
+            diagnosis.isNotEmpty() -> "${detail?.name ?: reason.name} ($diagnosis)"
+            detail != null -> "${reason.name} (${detail.name})"
+            else -> reason.name
+        }
         passkeyTrace("FAIL", code)
         if (create && !isFinishing && !isDestroyed) {
             Toast.makeText(this, "Passkey creation failed: $code", Toast.LENGTH_SHORT).show()
@@ -222,11 +227,7 @@ class SiteCredentialAuth : Activity() {
 
     private fun verifyAppLink(caller: CallingAppInfo, rp: String, hash: ByteArray) {
         val fingerprint = hash.joinToString(":") { "%02X".format(it) }
-        requirePasskeyAppLink(
-            directCheck = { checkPasskeyStatementList(rp, caller.packageName, fingerprint) },
-        ) { relation ->
-            checkPasskeyAppLink(passkeyAppLinkEndpoint(rp, caller.packageName, fingerprint, relation))
-        }
+        verifyPasskeyAppLink(rp, caller.packageName, fingerprint)
     }
 
     private fun openPicker() {
@@ -325,7 +326,8 @@ class SiteCredentialAuth : Activity() {
                     is android.security.keystore.UserNotAuthenticatedException -> PasskeyFailure.UNLOCK_FAILED
                     else -> PasskeyFailure.UNKNOWN
                 }
-                runOnUiThread { fail(reason, (e as? CredentialFailure)?.detail) }
+                val failure = e as? CredentialFailure
+                runOnUiThread { fail(reason, failure?.detail, failure?.diagnostics) }
             }
         }.start()
     }
