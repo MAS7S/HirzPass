@@ -98,6 +98,10 @@ function collectElements() {
   els.btnUnlockSignout = $('btn-unlock-signout');
 
   els.viewVault = $('view-vault');
+  els.viewQuickFillStatus = $('view-quickfill-status');
+  els.quickFillStatusTitle = $('quickfill-status-title');
+  els.quickFillStatusDesc = $('quickfill-status-desc');
+  els.btnQuickFillMaster = $('btn-quickfill-master');
   els.viewQuickPick = $('view-quickpick');
   els.quickPickTitle = $('quickpick-title');
   els.quickPickHost = $('quickpick-host');
@@ -351,6 +355,7 @@ function applyLanguage(lang) {
   els.labelAllAccounts.textContent = t('vault.allAccountsTitle');
   els.quickPickTitle.textContent = t('quickpick.title');
   els.btnQuickPickOpenVault.textContent = t('quickpick.openFullVault');
+  if (els.btnQuickFillMaster) els.btnQuickFillMaster.textContent = t('quickfill.useMaster');
 
   els.editorHeading.textContent = state.editingId ? t('editor.editTitle') : t('editor.addTitle');
   els.btnEditorCancel.textContent = t('editor.cancel');
@@ -849,14 +854,20 @@ function renderState(nextState) {
   };
 
   const { signedIn, unlocked } = state.appState;
+  const silentQuickFill = state.quickFillActive && signedIn;
+  document.body?.classList?.toggle('is-quickfill', silentQuickFill);
+
   els.viewSignIn.hidden = signedIn;
-  els.viewUnlock.hidden = !signedIn || unlocked;
+  els.viewUnlock.hidden = !signedIn || unlocked || silentQuickFill;
+  if (els.viewQuickFillStatus) {
+    els.viewQuickFillStatus.hidden = !silentQuickFill;
+  }
   if (els.viewQuickPick) els.viewQuickPick.hidden = true;
   els.viewVault.hidden = !signedIn || !unlocked || state.quickFillActive;
 
-  els.btnHeaderSync.hidden = !signedIn;
-  els.btnHeaderLock.hidden = !signedIn || !unlocked;
-  els.headerCount.hidden = !signedIn || !unlocked;
+  els.btnHeaderSync.hidden = !signedIn || silentQuickFill;
+  els.btnHeaderLock.hidden = !signedIn || !unlocked || silentQuickFill;
+  els.headerCount.hidden = !signedIn || !unlocked || silentQuickFill;
 
   if (signedIn && unlocked) {
     els.headerTitle.textContent = state.appState.vaultName || t('app.name');
@@ -873,8 +884,10 @@ function renderState(nextState) {
       els.biometricEnrollMaster.value = '';
     }
 
-    setActivePanel(state.activeTabPanel === 'generator' ? 'generator' : 'vault');
-    renderVaultList();
+    if (!state.quickFillActive) {
+      setActivePanel(state.activeTabPanel === 'generator' ? 'generator' : 'vault');
+      renderVaultList();
+    }
   } else if (signedIn) {
     clearVaultMemory();
     state.activeTabPanel = 'vault';
@@ -953,7 +966,7 @@ async function handleBackgroundLocked() {
   }
 }
 
-async function loadItems() {
+async function loadItems({ render = true } = {}) {
   setBanner(els.vaultBanner, '', 'error');
   const res = await sendBackgroundMessage('hirz:listItems');
   if (!res.ok) {
@@ -965,7 +978,9 @@ async function loadItems() {
     return false;
   }
   state.items = Array.isArray(res.items) ? res.items : [];
-  renderVaultList();
+  if (render && !state.quickFillActive) {
+    renderVaultList();
+  }
   return true;
 }
 
@@ -1166,8 +1181,30 @@ async function handleGoogleSignIn() {
   }
 }
 
+function setQuickFillStatus(mode) {
+  if (!els.viewQuickFillStatus) return;
+  if (mode === 'filling') {
+    els.quickFillStatusTitle.textContent = t('quickfill.filling');
+    els.quickFillStatusDesc.textContent = t('quickfill.fillingDesc');
+    els.btnQuickFillMaster.hidden = true;
+  } else {
+    els.quickFillStatusTitle.textContent = t('quickfill.verifying');
+    els.quickFillStatusDesc.textContent = t('quickfill.verifyingDesc');
+    els.btnQuickFillMaster.hidden = false;
+  }
+}
+
+function exitQuickFillToUnlock() {
+  state.quickFillActive = false;
+  document.body?.classList?.remove('is-quickfill');
+  if (els.viewQuickFillStatus) els.viewQuickFillStatus.hidden = true;
+  renderState(state.appState);
+  els.unlockMaster.focus();
+}
+
 function showQuickPickMatches(matches) {
   if (!els.viewQuickPick || !els.quickPickList) return;
+  if (els.viewQuickFillStatus) els.viewQuickFillStatus.hidden = true;
   els.viewVault.hidden = true;
   els.viewQuickPick.hidden = false;
   els.quickPickHost.textContent = state.activeTabDomain || '';
@@ -1234,9 +1271,11 @@ function showQuickPickMatches(matches) {
 async function maybeFulfillPendingAutofill() {
   const revealFullVault = () => {
     state.quickFillActive = false;
+    document.body?.classList?.remove('is-quickfill');
+    if (els.viewQuickFillStatus) els.viewQuickFillStatus.hidden = true;
     if (els.viewQuickPick) els.viewQuickPick.hidden = true;
     if (state.appState?.signedIn && state.appState?.unlocked) {
-      els.viewVault.hidden = false;
+      renderState(state.appState);
     }
   };
 
@@ -1299,10 +1338,11 @@ async function handleUnlockSubmit(event) {
       return;
     }
     state.lastActivityPingAt = Date.now();
+    if (state.quickFillActive) setQuickFillStatus('filling');
     renderState(res.state);
-    await loadItems();
+    await loadItems({ render: !state.quickFillActive });
     await maybeFulfillPendingAutofill();
-    els.vaultSearch.focus();
+    if (!els.viewVault.hidden) els.vaultSearch.focus();
   } finally {
     setBusy(false);
   }
@@ -1330,15 +1370,20 @@ async function handleBiometricUnlock() {
       return;
     }
     state.lastActivityPingAt = Date.now();
+    if (state.quickFillActive) setQuickFillStatus('filling');
     renderState(unlockRes.state);
-    await loadItems();
+    await loadItems({ render: !state.quickFillActive });
     await maybeFulfillPendingAutofill();
-    els.vaultSearch.focus();
+    if (!els.viewVault.hidden) els.vaultSearch.focus();
   } catch (error) {
     prfSecret = '';
     const key = mapWebAuthnErrorKey(error);
     if (key === 'passkey.unsupported') {
       state.biometricSupported = false;
+    }
+    if (state.quickFillActive) {
+      exitQuickFillToUnlock();
+    } else if (key === 'passkey.unsupported') {
       renderState(state.appState);
     }
     setBanner(els.unlockError, t(key), 'error');
@@ -1626,10 +1671,16 @@ function bindEvents() {
     showToast(t('generator.inserted'));
   });
 
+  els.btnQuickFillMaster?.addEventListener('click', () => {
+    exitQuickFillToUnlock();
+  });
+
   els.btnQuickPickOpenVault?.addEventListener('click', () => {
     state.quickFillActive = false;
+    document.body?.classList?.remove('is-quickfill');
+    if (els.viewQuickFillStatus) els.viewQuickFillStatus.hidden = true;
     if (els.viewQuickPick) els.viewQuickPick.hidden = true;
-    els.viewVault.hidden = false;
+    renderState(state.appState);
     els.vaultSearch.focus();
   });
 
@@ -1722,7 +1773,8 @@ async function init() {
   renderState(bgState);
 
   if (bgState?.signedIn && bgState?.unlocked) {
-    await loadItems();
+    if (state.quickFillActive) setQuickFillStatus('filling');
+    await loadItems({ render: !state.quickFillActive });
     if (state.quickFillActive) {
       await maybeFulfillPendingAutofill();
     }
@@ -1736,11 +1788,21 @@ async function init() {
       bgState.biometricEnabled &&
       bgState.hasCachedVault
     ) {
+      setQuickFillStatus('verifying');
       void handleBiometricUnlock();
     } else {
-      els.unlockMaster.focus();
+      if (state.quickFillActive) {
+        exitQuickFillToUnlock();
+      } else {
+        els.unlockMaster.focus();
+      }
     }
   } else {
+    if (state.quickFillActive) {
+      state.quickFillActive = false;
+      document.body?.classList?.remove('is-quickfill');
+      renderState(bgState);
+    }
     els.signinEmail.focus();
   }
 }
