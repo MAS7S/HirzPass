@@ -60,7 +60,7 @@ function assertExactKeys(obj, allowedKeys) {
 const HEADER_KEYS = new Set(['version', 'vaultId', 'salt', 'nonce', 'ciphertext']);
 const ENVELOPE_KEYS = new Set(['version', 'revision', 'nonce', 'ciphertext']);
 const BIOMETRIC_ENVELOPE_KEYS = new Set(['version', 'nonce', 'ciphertext']);
-const BIOMETRIC_KEYS = new Set(['vaultId', 'credentialId', 'salt', 'envelope']);
+const BIOMETRIC_KEYS = new Set(['vaultId', 'credentialId', 'salt', 'envelope', 'provider']);
 const CURSOR_KEYS = new Set(['seconds', 'nanoseconds']);
 const RECORD_KEYS = new Set(['id', 'envelope', 'updatedAt']);
 const OUTBOX_KEYS = new Set(['id', 'revision', 'envelope', 'parent']);
@@ -125,10 +125,14 @@ export function validateBiometric(biometric) {
   if (envelope.version !== 1) {
     throw new VaultUiError('error.localSyncFormat');
   }
+  if (biometric.provider !== undefined && biometric.provider !== 'webauthn' && biometric.provider !== 'native') {
+    throw new VaultUiError('error.localSyncFormat');
+  }
   return {
     vaultId: biometric.vaultId,
     credentialId: assertBase64Url(biometric.credentialId, 16),
     salt: assertBase64Url(biometric.salt, 40),
+    ...(biometric.provider ? { provider: biometric.provider } : {}),
     envelope: {
       version: 1,
       nonce: assertBase64Url(envelope.nonce, 30),

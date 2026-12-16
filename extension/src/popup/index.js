@@ -1359,6 +1359,22 @@ async function handleBiometricUnlock() {
       setBanner(els.unlockError, t(paramsRes.errorKey || 'passkey.failed'), 'error');
       return;
     }
+    if (paramsRes.provider === 'native') {
+      const nativeUnlockRes = await sendBackgroundMessage('hirz:unlockBiometricInline');
+      if (!nativeUnlockRes.ok) {
+        setBanner(els.unlockError, t(nativeUnlockRes.errorKey || 'passkey.failed'), 'error');
+        return;
+      }
+      const stateRes = await sendBackgroundMessage('hirz:getState');
+      state.lastActivityPingAt = Date.now();
+      if (state.quickFillActive) setQuickFillStatus('filling');
+      renderState(stateRes.ok ? stateRes.state : { ...state.appState, unlocked: true });
+      await loadItems({ render: !state.quickFillActive });
+      await maybeFulfillPendingAutofill();
+      if (!els.viewVault.hidden) els.vaultSearch.focus();
+      return;
+    }
+
     prfSecret = await unlockWithWebAuthnPrf({
       credentialId: paramsRes.credentialId,
       salt: paramsRes.salt,
@@ -1414,6 +1430,19 @@ async function handleBiometricEnrollSubmit(event) {
     if (!verifyRes.ok) {
       setBanner(els.vaultBanner, t(verifyRes.errorKey || 'error.wrongMaster'), 'error');
       els.biometricEnrollMaster.focus();
+      return;
+    }
+
+    const nativeProbe = await sendBackgroundMessage('hirz:probeNativeBiometric');
+    if (nativeProbe.ok && nativeProbe.available) {
+      const nativeEnrollRes = await sendBackgroundMessage('hirz:enrollNativeBiometric', { masterPassword });
+      if (!nativeEnrollRes.ok) {
+        setBanner(els.vaultBanner, t(nativeEnrollRes.errorKey || 'passkey.failed'), 'error');
+        return;
+      }
+      els.biometricEnrollForm.hidden = true;
+      renderState(nativeEnrollRes.state);
+      showToast(t('unlock.biometricEnabledToast'));
       return;
     }
 
@@ -1755,14 +1784,15 @@ async function init() {
   collectElements();
   bindEvents();
 
-  const [savedPrefs, stateRes, bioSupported] = await Promise.all([
+  const [savedPrefs, stateRes, webauthnSupported, nativeProbe] = await Promise.all([
     loadPopupPrefs(),
     sendBackgroundMessage('hirz:getState'),
     detectBiometricPrfSupport(),
+    sendBackgroundMessage('hirz:probeNativeBiometric'),
     detectActiveTab(),
   ]);
 
-  state.biometricSupported = bioSupported;
+  state.biometricSupported = Boolean(webauthnSupported || (nativeProbe?.ok && nativeProbe.available));
   const bgState = stateRes.ok ? stateRes.state : null;
   const fallbackLang = navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en';
   const initialLang = savedPrefs?.language ?? bgState?.language ?? fallbackLang;
