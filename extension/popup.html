@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HirzPass</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-shell">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <img class="brand-logo" src="icons/vault-192.png" alt="" width="24" height="24">
+        <div class="brand-text">
+          <span id="header-title" class="brand-name">HirzPass</span>
+          <span id="header-count" class="brand-badge" hidden></span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <button type="button" id="btn-header-sync" class="icon-btn" hidden>
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+            <path d="M16 16h5v5"></path>
+          </svg>
+        </button>
+
+        <button type="button" id="btn-header-lock" class="lock-btn" hidden>
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span id="label-header-lock">Lock</span>
+        </button>
+
+        <button type="button" id="btn-lang" class="lang-btn">AR</button>
+
+        <button type="button" id="btn-theme" class="icon-btn">
+          <svg id="icon-theme-system" class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+            <line x1="8" y1="21" x2="16" y2="21"></line>
+            <line x1="12" y1="17" x2="12" y2="21"></line>
+          </svg>
+          <svg id="icon-theme-light" class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path>
+            <path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path>
+            <path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path>
+            <path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path>
+            <path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <svg id="icon-theme-dark" class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="popup-main">
+      <!-- State 1: Sign-In View -->
+      <section id="view-signin" class="view view-padded" hidden>
+        <div class="hero">
+          <img class="hero-logo" src="icons/vault-192.png" alt="" width="52" height="52">
+          <h1 id="signin-title" class="view-title">Sign in to HirzPass</h1>
+          <p id="signin-desc" class="view-desc">Sign in to your sync account to access your encrypted vault.</p>
+        </div>
+
+        <div id="signin-banner" class="banner banner-error" role="alert" hidden></div>
+
+        <button type="button" id="btn-google-signin" class="btn btn-google">
+          <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3.02h3.88c2.27-2.09 3.54-5.17 3.54-8.89Z"></path>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3.02c-1.08.72-2.46 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.27v3.12A12 12 0 0 0 12 24Z"></path>
+            <path fill="#FBBC05" d="M5.28 14.26A7.2 7.2 0 0 1 4.9 12c0-.78.14-1.54.38-2.26V6.62H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.38l4.01-3.12Z"></path>
+            <path fill="#EA4335" d="M12 4.78c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.62l4.01 3.12C6.23 6.89 8.88 4.78 12 4.78Z"></path>
+          </svg>
+          <span id="label-google-signin">Continue with Google</span>
+        </button>
+
+        <div class="auth-divider">
+          <span id="label-signin-or">or</span>
+        </div>
+
+        <form id="signin-form" class="stack-form" novalidate>
+          <div class="field">
+            <label id="label-signin-email" for="signin-email">Email address</label>
+            <input id="signin-email" type="email" autocomplete="email" inputmode="email" required>
+          </div>
+
+          <div class="field">
+            <label id="label-signin-password" for="signin-password">Sync account password</label>
+            <div class="input-with-action">
+              <input id="signin-password" type="password" autocomplete="current-password" required>
+              <button type="button" id="toggle-signin-password" class="reveal-btn" aria-pressed="false">
+                <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                  <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                  <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                  <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                  <line x1="2" y1="2" x2="22" y2="22"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" id="btn-signin-submit" class="btn btn-primary">Sign in</button>
+        </form>
+      </section>
+
+      <!-- State 2: Unlock View -->
+      <section id="view-unlock" class="view view-padded" hidden>
+        <div class="account-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="unlock-email" class="account-pill-email"></span>
+        </div>
+
+        <div class="unlock-heading">
+          <h1 id="unlock-title" class="view-title">Unlock your vault</h1>
+          <p id="unlock-desc" class="view-desc">Enter your master password to decrypt your saved logins.</p>
+        </div>
+
+        <div id="unlock-notice" class="banner banner-info" role="status" hidden></div>
+        <div id="unlock-error" class="banner banner-error" role="alert" hidden></div>
+
+        <div id="unlock-sync-card" class="sync-status-card">
+          <p id="unlock-sync-status" class="sync-status-text"></p>
+          <button type="button" id="btn-unlock-sync" class="btn btn-secondary btn-sm">Sync now</button>
+        </div>
+
+        <div id="biometric-unlock-wrap" class="biometric-unlock-wrap" hidden>
+          <button type="button" id="btn-biometric-unlock" class="btn btn-biometric">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path>
+              <path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path>
+              <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"></path>
+              <path d="M2 12a10 10 0 0 1 18-6"></path>
+              <path d="M2 16h.01"></path>
+              <path d="M21.8 16c.2-2 .131-5.354 0-6"></path>
+              <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"></path>
+              <path d="M8.65 22c.21-.66.45-1.32.57-2"></path>
+              <path d="M9 6.8a6 6 0 0 1 9 5.2v2"></path>
+            </svg>
+            <span id="label-biometric-unlock">Unlock with Biometrics</span>
+          </button>
+          <div class="auth-divider">
+            <span id="label-unlock-or">or</span>
+          </div>
+        </div>
+
+        <form id="unlock-form" class="stack-form" novalidate>
+          <div class="field">
+            <label id="label-master-password" for="unlock-master">Master password</label>
+            <div class="input-with-action">
+              <input id="unlock-master" type="password" autocomplete="current-password" required>
+              <button type="button" id="toggle-master-password" class="reveal-btn" aria-pressed="false">
+                <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                  <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                  <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                  <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                  <line x1="2" y1="2" x2="22" y2="22"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" id="btn-unlock-submit" class="btn btn-primary">Unlock vault</button>
+        </form>
+
+        <div class="unlock-footer">
+          <div class="autolock-group">
+            <label id="label-unlock-autolock" for="unlock-autolock">Auto-lock</label>
+            <select id="unlock-autolock" class="compact-select">
+              <option value="1">1 min</option>
+              <option value="5">5 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+            </select>
+          </div>
+          <button type="button" id="btn-unlock-signout" class="btn-link danger-link">Sign out</button>
+        </div>
+      </section>
+
+      <!-- State 3: Unlocked Vault View -->
+      <section id="view-vault" class="view view-vault" hidden>
+        <div class="search-bar-wrap">
+          <div class="search-input-box">
+            <svg class="svg-icon search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+            <input id="vault-search" type="search" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="search-meta-row">
+            <span id="vault-results-meta" class="results-meta"></span>
+          </div>
+        </div>
+
+        <div id="vault-banner" class="banner banner-error banner-inline" role="alert" hidden></div>
+
+        <div class="vault-list-wrap">
+          <ul id="vault-list" class="account-list"></ul>
+
+          <div id="vault-empty" class="empty-state" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg class="svg-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </div>
+            <h2 id="empty-title" class="empty-title"></h2>
+            <p id="empty-desc" class="empty-desc"></p>
+          </div>
+        </div>
+
+        <div id="biometric-bar" class="biometric-bar" hidden>
+          <button type="button" id="btn-biometric-enable" class="btn-link biometric-link" hidden>Enable biometric unlock</button>
+          <div id="biometric-active-row" class="biometric-active-row" hidden>
+            <span id="label-biometric-active" class="biometric-status-label">Biometric unlock enabled</span>
+            <button type="button" id="btn-biometric-disable" class="btn-link danger-link">Disable</button>
+          </div>
+          <form id="biometric-enroll-form" class="biometric-enroll-form" novalidate hidden>
+            <label id="label-biometric-master" for="biometric-enroll-master">Confirm master password</label>
+            <div class="biometric-enroll-row">
+              <input id="biometric-enroll-master" type="password" autocomplete="current-password" required>
+              <button type="submit" id="btn-biometric-confirm" class="btn btn-primary btn-sm">Enable</button>
+              <button type="button" id="btn-biometric-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+            </div>
+          </form>
+        </div>
+
+        <footer class="vault-footer">
+          <div class="autolock-group">
+            <label id="label-vault-autolock" for="vault-autolock">Auto-lock</label>
+            <select id="vault-autolock" class="compact-select">
+              <option value="1">1 min</option>
+              <option value="5">5 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+            </select>
+          </div>
+          <button type="button" id="btn-vault-signout" class="btn-link danger-link">Sign out</button>
+        </footer>
+      </section>
+    </main>
+
+    <div id="toast-region" class="toast-region" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <template id="account-row-template">
+    <li class="account-card">
+      <div class="account-avatar" aria-hidden="true">
+        <span class="account-initial"></span>
+        <span class="account-fav" hidden>★</span>
+      </div>
+      <div class="account-meta">
+        <div class="account-title-row">
+          <span class="account-title"></span>
+        </div>
+        <div class="account-sub">
+          <span class="account-host"></span>
+          <span class="account-sep" aria-hidden="true" hidden>·</span>
+          <span class="account-user"></span>
+        </div>
+      </div>
+      <div class="account-actions">
+        <button type="button" class="copy-btn copy-user-btn">
+          <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </button>
+        <button type="button" class="copy-btn copy-pass-btn">
+          <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="7.5" cy="15.5" r="5.5"></circle>
+            <path d="m21 2-9.6 9.6"></path>
+            <path d="m15.5 7.5 3 3L22 7l-3-3"></path>
+          </svg>
+          <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </button>
+      </div>
+    </li>
+  </template>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

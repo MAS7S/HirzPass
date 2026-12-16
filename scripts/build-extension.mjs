@@ -1,0 +1,90 @@
+import { cp, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+
+const emulator = process.argv.includes('--emulators');
+const allowedFields = [
+  'apiKey',
+  'authDomain',
+  'projectId',
+  'appId',
+  'storageBucket',
+  'messagingSenderId',
+  'measurementId',
+];
+
+const options = emulator
+  ? {
+      apiKey: 'demo-api-key',
+      authDomain: 'demo-password-vault.firebaseapp.com',
+      projectId: 'demo-password-vault',
+      appId: '1:123456789:web:abc123',
+    }
+  : process.env.FIREBASE_WEB_CONFIG
+    ? JSON.parse(process.env.FIREBASE_WEB_CONFIG)
+    : JSON.parse(await readFile('web/firebase.production.json', 'utf8'));
+
+if (process.env.FIREBASE_PROJECT_ID && !emulator && options?.projectId !== process.env.FIREBASE_PROJECT_ID) {
+  throw new Error('The Firebase Web SDK project does not match the deployment target.');
+}
+
+if (options) {
+  const keys = Object.keys(options);
+  if (
+    keys.some(key => !allowedFields.includes(key) || typeof options[key] !== 'string') ||
+    ['apiKey', 'projectId', 'appId'].some(key => !options[key])
+  ) {
+    throw new Error('FIREBASE_WEB_CONFIG must contain only Firebase Web SDK options.');
+  }
+}
+
+const rawGoogleClientId = (process.env.GOOGLE_OAUTH_CLIENT_ID ?? process.env.HIRZ_EXTENSION_GOOGLE_CLIENT_ID ?? '').trim();
+if (rawGoogleClientId && !/^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(rawGoogleClientId)) {
+  throw new Error('GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth client ID.');
+}
+const googleClientId = rawGoogleClientId || null;
+
+const firebaseConfigPlugin = {
+  name: 'firebase-web-config',
+  setup(plugin) {
+    plugin.onLoad({ filter: /extension[\\/]src[\\/]core[\\/]config\.js$/ }, () => ({
+      contents: `export const firebaseOptions = ${JSON.stringify(options)};\nexport const useEmulators = ${emulator};\nexport const googleClientId = ${JSON.stringify(googleClientId)};\n`,
+      loader: 'js',
+    }));
+  },
+};
+
+const staging = await mkdtemp(resolve('.extension-build-'));
+try {
+  await build({
+    entryPoints: {
+      background: 'extension/src/background/index.js',
+      popup: 'extension/src/popup/index.js',
+    },
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    outdir: staging,
+    target: ['es2022'],
+    legalComments: 'linked',
+    plugins: [firebaseConfigPlugin],
+  });
+
+  await cp('extension/manifest.json', join(staging, 'manifest.json'));
+  await cp('extension/popup.html', join(staging, 'popup.html'));
+  await cp('extension/popup.css', join(staging, 'popup.css'));
+  await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));
+
+  await mkdir(join(staging, 'icons'), { recursive: true });
+  await cp('web/icons/vault-192.png', join(staging, 'icons', 'vault-192.png'));
+
+  const output = emulator ? 'dist-extension-emulator' : 'dist-extension';
+  await rm(output, { recursive: true, force: true });
+  await rename(staging, output);
+  console.log(`Built ${output}/`);
+} finally {
+  await rm(staging, { recursive: true, force: true });
+}
