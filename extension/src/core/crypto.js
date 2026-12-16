@@ -1,5 +1,7 @@
-import init, { VaultSession } from '../../../web/wasm/vault.js';
+import init, { VaultSession, generatePassword, newRecordId } from '../../../web/wasm/vault.js';
+import { trimRecordToSizeLimit } from '../../../web/src/crypto/password-history.js';
 import { VaultUiError } from '../../../web/src/errors.js';
+import { parseTotp, verificationCode } from '../../../web/src/totp.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -206,6 +208,7 @@ export function openRecordSummary(session, id, envelope) {
       username: '',
       url: '',
       websites: [],
+      hasTotp: false,
       favorite: false,
       trashed: false,
       modifiedAt: 0,
@@ -220,6 +223,7 @@ export function openRecordSummary(session, id, envelope) {
       username: '',
       url: '',
       websites: [],
+      hasTotp: false,
       favorite: false,
       trashed: false,
       modifiedAt: 0,
@@ -236,6 +240,7 @@ export function openRecordSummary(session, id, envelope) {
     websites: Array.isArray(value.websites)
       ? value.websites.filter(link => typeof link === 'string').slice(0, 6)
       : [],
+    hasTotp: Boolean(typeof value.totp === 'string' && value.totp.trim()),
     favorite: value.favorite === true,
     trashed: value.trashed === true,
     modifiedAt: Number.isSafeInteger(value.modifiedAt) ? value.modifiedAt : 0,
@@ -255,4 +260,116 @@ export function openRecordField(session, id, envelope, field) {
   }
   const value = item[field];
   return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Open full decrypted fields for an active password item when updating/editing in background or popup editor.
+ */
+export function openRecordFull(session, id, envelope) {
+  const item = readDecryptedRecord(session, id, envelope);
+  if (!item || item.trashed === true || (item.type && item.type !== 'password')) {
+    throw new VaultUiError('error.passwordUnavailable');
+  }
+  return item;
+}
+
+/**
+ * Return sanitized editable fields for the popup Add/Edit form.
+ */
+export function openRecordForEdit(session, id, envelope) {
+  const item = openRecordFull(session, id, envelope);
+  return {
+    id,
+    title: item.title,
+    username: typeof item.username === 'string' ? item.username : '',
+    password: typeof item.password === 'string' ? item.password : '',
+    url: typeof item.url === 'string' ? item.url : '',
+    websites: Array.isArray(item.websites)
+      ? item.websites.filter(link => typeof link === 'string').slice(0, 6)
+      : [],
+    totp: typeof item.totp === 'string' ? item.totp : '',
+    notes: typeof item.notes === 'string' ? item.notes : '',
+    favorite: item.favorite === true,
+  };
+}
+
+/**
+ * Generate a live TOTP verification code + remaining countdown seconds without exposing the raw secret.
+ */
+export async function openRecordTotpCode(session, id, envelope, now = Date.now()) {
+  const item = readDecryptedRecord(session, id, envelope);
+  if (!item || item.trashed === true || item.type === 'avatar' || item.type === 'attachmentChunk') {
+    throw new VaultUiError('totp.invalid');
+  }
+  const rawTotp = typeof item.totp === 'string' ? item.totp.trim() : '';
+  if (!rawTotp) {
+    throw new VaultUiError('totp.invalid');
+  }
+
+  let parsed;
+  try {
+    parsed = parseTotp(rawTotp);
+  } catch {
+    throw new VaultUiError('totp.invalid');
+  }
+
+  const code = await verificationCode(parsed, now);
+  const periodMs = parsed.period * 1000;
+  const remainingSeconds = Math.max(1, Math.ceil((periodMs - (now % periodMs)) / 1000));
+  return {
+    code,
+    period: parsed.period,
+    remainingSeconds,
+  };
+}
+
+/**
+ * Seal a password record into an authenticated envelope while respecting the 30 KiB plaintext budget.
+ */
+export function sealPasswordRecord(session, id, revision, accountData) {
+  if (!session || !session.isUnlocked()) {
+    throw new VaultUiError('error.locked');
+  }
+  const { account: fitted } = trimRecordToSizeLimit(accountData);
+  const bytes = encoder.encode(JSON.stringify(fitted));
+  try {
+    return JSON.parse(session.sealRecord(id, revision, bytes));
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+export async function generateNewRecordId() {
+  await initWasm();
+  return newRecordId();
+}
+
+/**
+ * Generate a cryptographically random password using the Rust WASM generator.
+ */
+export async function generatePasswordValue({
+  length = 20,
+  uppercase = true,
+  lowercase = true,
+  digits = true,
+  symbols = true,
+} = {}) {
+  const len = Number(length);
+  if (!Number.isInteger(len) || len < 8 || len > 64) {
+    throw new VaultUiError('error.inputLength');
+  }
+  const useUpper = Boolean(uppercase);
+  const useLower = Boolean(lowercase);
+  const useDigits = Boolean(digits);
+  const useSymbols = Boolean(symbols);
+  if (!useUpper && !useLower && !useDigits && !useSymbols) {
+    throw new VaultUiError('error.inputLength');
+  }
+  await initWasm();
+  const bytes = generatePassword(len, useUpper, useLower, useDigits, useSymbols);
+  try {
+    return decoder.decode(bytes);
+  } finally {
+    bytes.fill(0);
+  }
 }

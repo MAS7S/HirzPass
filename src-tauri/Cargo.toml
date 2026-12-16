@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "hirz-native-host"
+path = "src/bin/hirz_native_host.rs"
+
 [target.'cfg(windows)'.dependencies]
 tauri = { version = "2" }
 base64 = "0.22"
