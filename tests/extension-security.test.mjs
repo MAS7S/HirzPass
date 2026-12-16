@@ -142,8 +142,13 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
   assert.doesNotMatch(offscreenHtml, /<script(?![^>]*\bsrc="offscreen\.js")[^>]*>/i);
   assert.doesNotMatch(offscreenHtml, /\son[a-z]+\s*=/i);
 
+  const bridgeHtml = await readFile(new URL('extension/unlock-bridge.html', ROOT), 'utf8');
+  assert.doesNotMatch(bridgeHtml, /<script(?![^>]*\bsrc="unlock-bridge\.js")[^>]*>/i);
+  assert.doesNotMatch(bridgeHtml, /\son[a-z]+\s*=/i);
+
   const jsPaths = [
     'extension/src/background/index.js',
+    'extension/src/bridge/index.js',
     'extension/src/core/config.js',
     'extension/src/core/crypto.js',
     'extension/src/core/domain-match.js',
@@ -681,10 +686,17 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword: masterPhrase });
 
   // Content script cannot invoke privileged actions
-  for (const privileged of ['hirz:listItems', 'hirz:getItemField', 'hirz:saveItem', 'hirz:fillTab', 'hirz:lockVault', 'hirz:consumePendingFill']) {
+  for (const privileged of ['hirz:listItems', 'hirz:getItemField', 'hirz:saveItem', 'hirz:fillTab', 'hirz:lockVault', 'hirz:consumePendingFill', 'hirz:completeBiometricBridge']) {
     const blocked = await controller.handleMessage({ action: privileged, id: githubId, field: 'password' }, contentSender);
     assert.deepEqual(blocked, { ok: false, errorKey: 'error.unsupportedAction' });
   }
+
+  // Inline master password unlock from content script works cleanly
+  await controller.handleMessage({ action: 'hirz:lockVault' });
+  const badInlineUnlock = await controller.handleMessage({ action: 'hirz:unlockInline', masterPassword: 'wrong' }, contentSender);
+  assert.equal(badInlineUnlock.ok, false);
+  const okInlineUnlock = await controller.handleMessage({ action: 'hirz:unlockInline', masterPassword: masterPhrase }, contentSender);
+  assert.deepEqual(okInlineUnlock, { ok: true });
 
   // Requesting unlock & fill stores pending fill for tabId and consumes once unlocked
   const reqUnlock = await controller.handleMessage({ action: 'hirz:requestUnlockAndFill' }, contentSender);
@@ -914,6 +926,8 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
     'dist-extension/popup.js',
     'dist-extension/offscreen.js',
     'dist-extension/offscreen.html',
+    'dist-extension/unlock-bridge.js',
+    'dist-extension/unlock-bridge.html',
     'dist-extension/content.js',
     'dist-extension/popup.html',
     'dist-extension/popup.css',
@@ -925,7 +939,7 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
     await access(new URL(rel, ROOT));
   }
 
-  for (const bundleRel of ['dist-extension/background.js', 'dist-extension/popup.js', 'dist-extension/offscreen.js', 'dist-extension/content.js']) {
+  for (const bundleRel of ['dist-extension/background.js', 'dist-extension/popup.js', 'dist-extension/offscreen.js', 'dist-extension/unlock-bridge.js', 'dist-extension/content.js']) {
     const bundle = await readFile(new URL(bundleRel, ROOT), 'utf8');
     assert.doesNotMatch(bundle, /apis\.google\.com/, `${bundleRel} references apis.google.com`);
     assert.doesNotMatch(bundle, /\bXMLHttpRequest\b/, `${bundleRel} uses XMLHttpRequest`);
@@ -994,6 +1008,11 @@ test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard,
     'generator.strong',
     'content.autofillLabel',
     'content.lockedPrompt',
+    'content.unlockBiometric',
+    'content.masterPlaceholder',
+    'content.unlockBtn',
+    'content.unlocking',
+    'content.wrongMaster',
     'content.noMatches',
     'content.saveTitle',
     'content.updateTitle',
