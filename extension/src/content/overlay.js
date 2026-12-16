@@ -499,7 +499,7 @@ export function createAutofillOverlay({
   }
 
   function onDocumentFocusIn(event) {
-    const target = event.target;
+    const target = event.composedPath?.()[0] ?? event.target;
     if (target instanceof HTMLInputElement && (badges.has(target) || classifyInput(target))) {
       attachToInput(target);
     }
@@ -507,8 +507,9 @@ export function createAutofillOverlay({
 
   function onDocumentPointerDown(event) {
     if (!host) return;
-    if (event.target === host) return;
-    if (event.target instanceof HTMLInputElement && event.target === activeInput) return;
+    const target = event.composedPath?.()[0] ?? event.target;
+    if (event.target === host || target === host) return;
+    if (target instanceof HTMLInputElement && target === activeInput) return;
     closeDropdown();
   }
 

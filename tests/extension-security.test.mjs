@@ -27,6 +27,7 @@ import {
   saveVaultCache,
 } from '../extension/src/core/storage.js';
 import { clearSystemClipboard } from '../extension/src/offscreen/index.js';
+import { scanLoginInputs } from '../extension/src/content/detector.js';
 import { translate } from '../extension/src/popup/i18n.js';
 
 const ROOT = new URL('../', import.meta.url);
@@ -835,6 +836,65 @@ test('offscreen clearSystemClipboard writes empty string or uses execCommand fal
   assert.equal(copiedViaExec, true);
   assert.equal(removed, true);
   assert.equal(fakeArea.value, '');
+});
+
+test('detector.js detects standalone 2-step User ID / Email inputs and traverses open Shadow DOM', () => {
+  const originalInput = globalThis.HTMLInputElement;
+  const originalStyle = globalThis.getComputedStyle;
+  class MockInput {
+    constructor(attrs = {}) {
+      this.type = attrs.type || 'text';
+      this.name = attrs.name || '';
+      this.id = attrs.id || '';
+      this.placeholder = attrs.placeholder || '';
+      this.disabled = Boolean(attrs.disabled);
+      this.readOnly = Boolean(attrs.readOnly);
+      this.maxLength = attrs.maxLength ?? -1;
+      this.inputMode = attrs.inputMode || '';
+      this.labels = attrs.labels || [];
+      this.form = attrs.form || null;
+      this._attrs = attrs;
+    }
+    getAttribute(key) {
+      return this._attrs[key] ?? null;
+    }
+    getBoundingClientRect() {
+      return { width: 220, height: 38 };
+    }
+  }
+  globalThis.HTMLInputElement = MockInput;
+  globalThis.getComputedStyle = () => ({ display: 'block', visibility: 'visible', opacity: '1' });
+
+  try {
+    const adpUserId = new MockInput({ type: 'text', id: 'login-form_user_id', placeholder: 'User ID' });
+    const amazonEmail = new MockInput({ type: 'email', id: 'ap_email', name: 'email' });
+    const searchBox = new MockInput({ type: 'search', name: 'q', placeholder: 'Search' });
+    const shadowUser = new MockInput({ type: 'text', name: 'userid', autocomplete: 'username' });
+
+    const fakeShadowRoot = {
+      querySelectorAll: sel => (sel === 'input' ? [shadowUser] : []),
+    };
+    const fakeHost = {
+      hasAttribute: () => false,
+      shadowRoot: fakeShadowRoot,
+    };
+    const fakeDoc = {
+      querySelectorAll: sel => (sel === 'input' ? [adpUserId, amazonEmail, searchBox] : [fakeHost]),
+    };
+
+    const detected = scanLoginInputs(fakeDoc);
+    assert.deepEqual(
+      detected.map(d => [d.input, d.kind]),
+      [
+        [adpUserId, 'username'],
+        [amazonEmail, 'username'],
+        [shadowUser, 'username'],
+      ],
+    );
+  } finally {
+    globalThis.HTMLInputElement = originalInput;
+    globalThis.getComputedStyle = originalStyle;
+  }
 });
 
 test('dist-extension bundle contains all MV3 Phase 2 artifacts without external scripts, ESM in content.js, or eval', async () => {
