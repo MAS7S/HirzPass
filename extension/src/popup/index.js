@@ -13,9 +13,15 @@ const CLIPBOARD_CLEAR_MS = 30_000;
 const ALLOWED_AUTO_LOCK_SET = new Set([1, 5, 15, 30]);
 const THEME_CYCLE = ['system', 'light', 'dark'];
 
+const urlParams = new URLSearchParams(globalThis.location?.search || '');
+const QUICK_FILL_MODE = urlParams.get('mode') === 'quickfill';
+const rawQuickTabId = urlParams.get('tabId');
+const QUICK_FILL_TAB_ID = rawQuickTabId !== null && /^\d+$/.test(rawQuickTabId) ? Number(rawQuickTabId) : null;
+
 const state = {
   appState: null,
   items: [],
+  quickFillActive: QUICK_FILL_MODE,
   activeTabId: null,
   activeTabUrl: '',
   activeTabDomain: '',
@@ -92,6 +98,11 @@ function collectElements() {
   els.btnUnlockSignout = $('btn-unlock-signout');
 
   els.viewVault = $('view-vault');
+  els.viewQuickPick = $('view-quickpick');
+  els.quickPickTitle = $('quickpick-title');
+  els.quickPickHost = $('quickpick-host');
+  els.quickPickList = $('quickpick-list');
+  els.btnQuickPickOpenVault = $('btn-quickpick-open-vault');
   els.tabVault = $('tab-vault');
   els.tabGenerator = $('tab-generator');
   els.panelVault = $('panel-vault');
@@ -338,6 +349,8 @@ function applyLanguage(lang) {
   els.labelAddAccount.textContent = t('vault.addAccount');
   els.matchingTitle.textContent = t('vault.matchingTitle');
   els.labelAllAccounts.textContent = t('vault.allAccountsTitle');
+  els.quickPickTitle.textContent = t('quickpick.title');
+  els.btnQuickPickOpenVault.textContent = t('quickpick.openFullVault');
 
   els.editorHeading.textContent = state.editingId ? t('editor.editTitle') : t('editor.addTitle');
   els.btnEditorCancel.textContent = t('editor.cancel');
@@ -838,7 +851,8 @@ function renderState(nextState) {
   const { signedIn, unlocked } = state.appState;
   els.viewSignIn.hidden = signedIn;
   els.viewUnlock.hidden = !signedIn || unlocked;
-  els.viewVault.hidden = !signedIn || !unlocked;
+  if (els.viewQuickPick) els.viewQuickPick.hidden = true;
+  els.viewVault.hidden = !signedIn || !unlocked || state.quickFillActive;
 
   els.btnHeaderSync.hidden = !signedIn;
   els.btnHeaderLock.hidden = !signedIn || !unlocked;
@@ -908,16 +922,22 @@ function renderState(nextState) {
 }
 
 async function detectActiveTab() {
-  if (typeof chrome === 'undefined' || !chrome?.tabs?.query) return;
+  if (typeof chrome === 'undefined' || !chrome?.tabs) return;
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    state.activeTabId = typeof tab?.id === 'number' ? tab.id : null;
+    let tab = null;
+    if (QUICK_FILL_TAB_ID !== null && typeof chrome.tabs.get === 'function') {
+      tab = await chrome.tabs.get(QUICK_FILL_TAB_ID).catch(() => null);
+    }
+    if (!tab && typeof chrome.tabs.query === 'function') {
+      [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    }
+    state.activeTabId = typeof tab?.id === 'number' ? tab.id : QUICK_FILL_TAB_ID;
     const rawUrl = typeof tab?.url === 'string' ? tab.url : '';
     const parsed = parseMatchUrl(rawUrl);
     state.activeTabUrl = parsed ? rawUrl : '';
     state.activeTabDomain = parsed ? parsed.hostname.replace(/^www\./, '') : '';
   } catch {
-    state.activeTabId = null;
+    state.activeTabId = QUICK_FILL_TAB_ID;
     state.activeTabUrl = '';
     state.activeTabDomain = '';
   }
@@ -1146,13 +1166,97 @@ async function handleGoogleSignIn() {
   }
 }
 
+function showQuickPickMatches(matches) {
+  if (!els.viewQuickPick || !els.quickPickList) return;
+  els.viewVault.hidden = true;
+  els.viewQuickPick.hidden = false;
+  els.quickPickHost.textContent = state.activeTabDomain || '';
+  els.quickPickHost.hidden = !state.activeTabDomain;
+  els.quickPickList.replaceChildren();
+
+  for (const { item } of matches) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'account-card is-matching';
+    btn.style.width = '100%';
+    btn.style.textAlign = 'start';
+
+    const main = document.createElement('div');
+    main.className = 'account-card-main';
+    main.style.width = '100%';
+
+    const avatar = document.createElement('div');
+    avatar.className = 'account-avatar';
+    const initial = document.createElement('span');
+    initial.className = 'account-initial';
+    initial.textContent = getInitial(item.title, extractHost(item));
+    avatar.appendChild(initial);
+
+    const meta = document.createElement('div');
+    meta.className = 'account-meta';
+    const title = document.createElement('span');
+    title.className = 'account-title';
+    title.textContent = item.title || '';
+    const user = document.createElement('span');
+    user.className = 'account-user';
+    user.textContent = item.username || '';
+    meta.append(title, user);
+
+    main.append(avatar, meta);
+    if (item.hasTotp) {
+      const badge = document.createElement('span');
+      badge.className = 'totp-badge';
+      badge.textContent = '2FA';
+      main.appendChild(badge);
+    }
+
+    btn.appendChild(main);
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const fillRes = await sendBackgroundMessage('hirz:fillTab', {
+        tabId: state.activeTabId,
+        id: item.id,
+        kind: 'login',
+      });
+      if (fillRes.ok) {
+        globalThis.close?.();
+      } else {
+        btn.disabled = false;
+        showToast(t(fillRes.errorKey || 'autofill.noFields'), true);
+      }
+    });
+    li.appendChild(btn);
+    els.quickPickList.appendChild(li);
+  }
+}
+
 async function maybeFulfillPendingAutofill() {
-  if (state.activeTabId === null || !state.activeTabUrl) return;
+  const revealFullVault = () => {
+    state.quickFillActive = false;
+    if (els.viewQuickPick) els.viewQuickPick.hidden = true;
+    if (state.appState?.signedIn && state.appState?.unlocked) {
+      els.viewVault.hidden = false;
+    }
+  };
+
+  if (state.activeTabId === null || !state.activeTabUrl) {
+    if (state.quickFillActive) revealFullVault();
+    return;
+  }
   const pendingRes = await sendBackgroundMessage('hirz:consumePendingFill', { tabId: state.activeTabId });
-  if (!pendingRes.ok || !pendingRes.hasPending) return;
+  if (!state.quickFillActive && (!pendingRes.ok || !pendingRes.hasPending)) return;
 
   const matches = findMatchingItems(state.activeTabUrl, state.items);
-  if (matches.length === 0) return;
+  if (matches.length === 0) {
+    if (state.quickFillActive) revealFullVault();
+    return;
+  }
+
+  if (state.quickFillActive && matches.length > 1) {
+    showQuickPickMatches(matches);
+    return;
+  }
 
   const fillRes = await sendBackgroundMessage('hirz:fillTab', {
     tabId: state.activeTabId,
@@ -1160,7 +1264,14 @@ async function maybeFulfillPendingAutofill() {
     kind: 'login',
   });
   if (fillRes.ok) {
+    if (state.quickFillActive) {
+      globalThis.close?.();
+      return;
+    }
     showToast(t('vault.filled'));
+  } else if (state.quickFillActive) {
+    revealFullVault();
+    showToast(t(fillRes.errorKey || 'autofill.noFields'), true);
   }
 }
 
@@ -1515,6 +1626,13 @@ function bindEvents() {
     showToast(t('generator.inserted'));
   });
 
+  els.btnQuickPickOpenVault?.addEventListener('click', () => {
+    state.quickFillActive = false;
+    if (els.viewQuickPick) els.viewQuickPick.hidden = true;
+    els.viewVault.hidden = false;
+    els.vaultSearch.focus();
+  });
+
   els.btnHeaderSync.addEventListener('click', () => {
     void handleSync();
   });
@@ -1605,9 +1723,23 @@ async function init() {
 
   if (bgState?.signedIn && bgState?.unlocked) {
     await loadItems();
-    els.vaultSearch.focus();
+    if (state.quickFillActive) {
+      await maybeFulfillPendingAutofill();
+    }
+    if (!els.viewVault.hidden) {
+      els.vaultSearch.focus();
+    }
   } else if (bgState?.signedIn) {
-    els.unlockMaster.focus();
+    if (
+      state.quickFillActive &&
+      state.biometricSupported &&
+      bgState.biometricEnabled &&
+      bgState.hasCachedVault
+    ) {
+      void handleBiometricUnlock();
+    } else {
+      els.unlockMaster.focus();
+    }
   } else {
     els.signinEmail.focus();
   }
