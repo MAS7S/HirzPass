@@ -480,3 +480,61 @@ test('i18n covers all background and core error keys in English and Arabic', () 
     assert.notEqual(en, ar, `Arabic translation for ${key} should be localized`);
   }
 });
+
+test('createBackgroundController initializes with default parameters in MV3 Service Worker context', async () => {
+  const originalChrome = globalThis.chrome;
+  const previousStorage = new Map();
+  let registeredMessageListener = null;
+
+  globalThis.chrome = {
+    runtime: {
+      id: 'hirz-test-extension',
+      onInstalled: { addListener() {} },
+      onStartup: { addListener() {} },
+      onMessage: {
+        addListener(fn) {
+          registeredMessageListener = fn;
+        },
+      },
+      getURL: rel => new URL(rel, new URL('dist-extension/', ROOT)).href,
+    },
+    alarms: {
+      create() {},
+      clear() {},
+      onAlarm: { addListener() {} },
+    },
+    storage: {
+      local: {
+        async get(key) {
+          return previousStorage.has(key) ? { [key]: previousStorage.get(key) } : {};
+        },
+        async set(values) {
+          for (const [k, v] of Object.entries(values)) previousStorage.set(k, v);
+        },
+        async remove(key) {
+          previousStorage.delete(key);
+        },
+      },
+    },
+  };
+
+  try {
+    const controller = createBackgroundController();
+    assert.equal(typeof controller.handleMessage, 'function');
+    const stateResult = await controller.handleMessage({ action: 'hirz:getState' });
+    assert.equal(stateResult.ok, true);
+    assert.equal(stateResult.state.unlocked, false);
+
+    // Also verify bundled dist-extension/background.js registers cleanly when chrome.runtime.onMessage exists.
+    const bundledUrl = new URL('dist-extension/background.js', ROOT).href + `?t=${Date.now()}`;
+    await import(bundledUrl);
+    assert.equal(typeof registeredMessageListener, 'function');
+    const rpcResult = await new Promise(resolve =>
+      registeredMessageListener({ action: 'hirz:getState' }, { id: 'hirz-test-extension' }, resolve),
+    );
+    assert.equal(rpcResult.ok, true);
+    assert.equal(rpcResult.state.signedIn, false);
+  } finally {
+    globalThis.chrome = originalChrome;
+  }
+});
