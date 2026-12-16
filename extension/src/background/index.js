@@ -201,6 +201,8 @@ function buildContentStrings(lang) {
     unlockBtn: translate(lang, 'content.unlockBtn'),
     unlocking: translate(lang, 'content.unlocking'),
     wrongMaster: translate(lang, 'content.wrongMaster'),
+    biometricFailed: translate(lang, 'passkey.failed'),
+    biometricCanceled: translate(lang, 'passkey.canceled'),
     noMatches: translate(lang, 'content.noMatches'),
     saveTitle: translate(lang, 'content.saveTitle'),
     updateTitle: translate(lang, 'content.updateTitle'),
@@ -1187,7 +1189,7 @@ function getSenderPageUrl(sender) {
 
         const timer = setTimeout(() => {
           finish({ ok: false, errorKey: 'passkey.canceled' });
-        }, 65_000);
+        }, 30_000);
 
         pendingBiometricBridges.set(req, { resolve: finish, timer, windowId: undefined });
 
@@ -1195,10 +1197,8 @@ function getSenderPageUrl(sender) {
         windowsApi.create({
           url: bridgeUrl,
           type: 'popup',
-          width: 160,
-          height: 80,
-          left: 0,
-          top: 0,
+          width: 320,
+          height: 180,
           focused: true,
         }).then(win => {
           const entry = pendingBiometricBridges.get(req);
@@ -1623,6 +1623,14 @@ function getSenderPageUrl(sender) {
     handleMessage,
     handleAlarm,
     handleTabRemoved: tabId => clearPendingSave(tabId),
+    handleWindowRemoved: windowId => {
+      for (const [req, entry] of pendingBiometricBridges.entries()) {
+        if (entry.windowId === windowId) {
+          entry.windowId = undefined;
+          entry.resolve({ ok: false, errorKey: 'passkey.canceled' });
+        }
+      }
+    },
     ensurePrefsLoaded,
     isUnlocked: () => sessionManager.isUnlocked(),
     setPendingFillForTab: setPendingFill,
@@ -1648,6 +1656,10 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
 
   chrome.tabs?.onRemoved?.addListener(tabId => {
     controller.handleTabRemoved(tabId);
+  });
+
+  chrome.windows?.onRemoved?.addListener(windowId => {
+    controller.handleWindowRemoved(windowId);
   });
 
   chrome.commands?.onCommand?.addListener(command => {

@@ -1,5 +1,6 @@
 import { mapWebAuthnErrorKey, unlockWithWebAuthnPrf } from '../popup/biometric.js';
-import { sendBackgroundMessage } from '../popup/rpc.js';
+import { normalizeLanguage, translate } from '../popup/i18n.js';
+import { loadPopupPrefs, sendBackgroundMessage } from '../popup/rpc.js';
 
 async function runBridge() {
   const params = new URLSearchParams(globalThis.location?.search || '');
@@ -9,14 +10,37 @@ async function runBridge() {
     return;
   }
 
+  const prefs = await loadPopupPrefs().catch(() => null);
+  const lang = normalizeLanguage(prefs?.language || (navigator.language?.startsWith('ar') ? 'ar' : 'en'));
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  const theme = prefs?.theme || 'system';
+  const dark = theme === 'dark' || (theme === 'system' && globalThis.matchMedia?.('(prefers-color-scheme: dark)')?.matches);
+  if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+  const titleEl = document.getElementById('bridge-title');
+  if (titleEl) titleEl.textContent = translate(lang, 'quickfill.verifying');
+
+  let completed = false;
+  const sendCompletion = async payload => {
+    if (completed) return;
+    completed = true;
+    await sendBackgroundMessage('hirz:completeBiometricBridge', { req, ...payload }).catch(() => {});
+  };
+
+  window.addEventListener('pagehide', () => {
+    if (!completed) {
+      void sendCompletion({ errorKey: 'passkey.canceled' });
+    }
+  });
+
   let prfSecret = '';
   try {
+    globalThis.focus?.();
+    await new Promise(resolve => setTimeout(resolve, 60));
+
     const paramsRes = await sendBackgroundMessage('hirz:getBiometricParams');
     if (!paramsRes.ok) {
-      await sendBackgroundMessage('hirz:completeBiometricBridge', {
-        req,
-        errorKey: paramsRes.errorKey || 'passkey.failed',
-      });
+      await sendCompletion({ errorKey: paramsRes.errorKey || 'passkey.failed' });
       return;
     }
 
@@ -24,17 +48,11 @@ async function runBridge() {
       credentialId: paramsRes.credentialId,
       salt: paramsRes.salt,
     });
-    await sendBackgroundMessage('hirz:completeBiometricBridge', {
-      req,
-      prfSecret,
-    });
+    await sendCompletion({ prfSecret });
     prfSecret = '';
   } catch (error) {
     prfSecret = '';
-    await sendBackgroundMessage('hirz:completeBiometricBridge', {
-      req,
-      errorKey: mapWebAuthnErrorKey(error),
-    });
+    await sendCompletion({ errorKey: mapWebAuthnErrorKey(error) });
   } finally {
     prfSecret = '';
     globalThis.close?.();

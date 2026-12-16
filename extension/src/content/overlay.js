@@ -580,7 +580,12 @@ export function createAutofillOverlay({
     dropdown.appendChild(wrap);
 
     const setBusy = busy => {
-      if (bioBtn) bioBtn.disabled = busy;
+      if (bioBtn) {
+        bioBtn.disabled = busy;
+        bioBtn.textContent = busy
+          ? (strings.unlocking || 'Unlocking…')
+          : (strings.unlockBiometric || 'Unlock with Biometrics');
+      }
       submitBtn.disabled = busy;
       passInput.disabled = busy;
       submitBtn.textContent = busy ? (strings.unlocking || 'Unlocking…') : (strings.unlockBtn || 'Unlock');
@@ -593,12 +598,17 @@ export function createAutofillOverlay({
         errorEl.hidden = true;
         setBusy(true);
         try {
-          const bioRes = await unlockBiometricInline();
+          const bioRes = await Promise.race([
+            unlockBiometricInline(),
+            new Promise(resolve => setTimeout(() => resolve({ ok: false, errorKey: 'passkey.canceled' }), 35_000)),
+          ]);
           if (bioRes?.ok) {
             await handlePostUnlock(strings);
             return;
           }
-          errorEl.textContent = strings.wrongMaster || 'Unlock failed.';
+          errorEl.textContent = bioRes?.errorKey === 'passkey.canceled'
+            ? (strings.biometricCanceled || 'Biometric verification was canceled.')
+            : (strings.biometricFailed || 'Biometric verification failed.');
           errorEl.hidden = false;
         } finally {
           setBusy(false);
