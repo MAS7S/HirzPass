@@ -15,6 +15,10 @@ use zeroize::Zeroizing;
 pub(crate) const ES256: i32 = -7;
 pub(crate) const EDDSA: i32 = -8;
 pub(crate) const RS256: i32 = -257;
+// NativePasskeys.kt uses 8f92fe5b-d775-4f7b-856c-e3c4187bb608 in network byte order.
+pub(crate) const HIRZPASS_AAGUID: [u8; 16] = [
+    0x8f, 0x92, 0xfe, 0x5b, 0xd7, 0x75, 0x4f, 0x7b, 0x85, 0x6c, 0xe3, 0xc4, 0x18, 0x7b, 0xb6, 0x08,
+];
 const VERIFIED: u8 = 0x05; // UP | UV
 const BACKUP_ELIGIBLE: u8 = 0x08; // Syncable; no proof of a completed backup.
 const ATTESTED: u8 = 0x40;
@@ -218,7 +222,7 @@ impl Vault {
         secret.extend(alg.to_be_bytes());
         secret.extend_from_slice(&private);
         let sealed_key = self.seal_record(record_id, 1, &secret)?;
-        data.extend([0; 16]); // No identifying AAGUID.
+        data.extend(HIRZPASS_AAGUID);
         data.extend([0, 32]);
         data.extend(id);
         data.extend(cose);
@@ -274,6 +278,19 @@ impl Vault {
 mod tests {
     use super::*;
     use p256::ecdsa::{VerifyingKey, signature::Verifier};
+
+    #[test]
+    fn registration_matches_android_aaguid() {
+        let vault = Vault::create(b"a long test-only passphrase").unwrap();
+        let record = Vault::new_record_id().unwrap();
+        let registration = vault.create_site_passkey(&record, "example.org").unwrap();
+        let data = B64.decode(registration.authenticator_data).unwrap();
+        assert_eq!(&data[33..37], &[0; 4]);
+        assert_eq!(
+            hex::encode(&data[37..53]),
+            "8f92fe5bd7754f7b856ce3c4187bb608"
+        );
+    }
 
     #[test]
     fn registration_signature_and_scope() {
