@@ -1,10 +1,21 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HirzPass</title>
+  <link rel="stylesheet" href="popup.css">
 </head>
 <body>
+  <main class="quickfill-status-view" style="display:flex;width:100%;height:100vh;min-height:0;padding:16px;">
+    <div class="quickfill-center" style="padding:0;">
+      <div class="quickfill-logo-wrap">
+        <img class="hero-logo" src="icons/vault-192.png" alt="" width="52" height="52">
+        <span class="quickfill-spinner" aria-hidden="true"></span>
+      </div>
+      <h1 id="bridge-title" class="view-title">Verifying biometrics…</h1>
+    </div>
+  </main>
   <script type="module" src="unlock-bridge.js"></script>
 </body>
 </html>
