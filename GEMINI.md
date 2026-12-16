@@ -19,6 +19,7 @@ HirzPass is a zero-knowledge, offline-first password and passkey vault built fro
 - **Hard Lock & Immutability Rules:**
   - Codex models are strictly forbidden from modifying `firestore.rules`, `firebase.json`, `.github/workflows/firebase.yml`, or cryptographic primitives / vault format code (`crates/`, Argon2id / XChaCha20-Poly1305) unless explicitly requested by the repository owner with `[APPROVED-SECURITY]` on a separate feature branch with security review under Tier 4 (`Antigravity / Gemini`).
   - Keep all plaintext secrets strictly inside client memory / Web Worker boundaries; never log or persist unencrypted secrets to storage or cloud sync.
+- **Antigravity Auto-Delegation:** When executing tasks via Antigravity, the coordinator automatically assesses task scope: simple, bounded tasks are executed directly to save tokens, while multi-layered tasks or those touching architecture, code, UI, security, or deployment are automatically delegated to the five saved agents only (`architect`, `core-engineer`, `ui-builder`, `security-auditor`, `release-manager`) by specialty—without creating temporary named subagents or waiting for manual splitting by the user.
 
 ## 3. Tiered Model Routing Matrix (Quota Optimization)
 Every session must respect its assigned tier to optimize subscription usage across model generations:
