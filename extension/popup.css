@@ -936,7 +936,7 @@ select:disabled {
 [dir="rtl"] #settings-email { text-align: right; }
 #native-status.available { color: var(--success); }
 .settings-card .biometric-bar { padding: 0; border: none; background: transparent; }
-#passkeys-enabled {
+:is(#passkeys-enabled, #auto-copy-totp) {
   appearance: none;
   width: 38px;
   height: 22px;
@@ -946,7 +946,7 @@ select:disabled {
   padding: 3px;
   margin: 0;
 }
-#passkeys-enabled::before {
+:is(#passkeys-enabled, #auto-copy-totp)::before {
   content: "";
   display: block;
   width: 16px;
@@ -954,8 +954,8 @@ select:disabled {
   border-radius: 50%;
   background: white;
 }
-#passkeys-enabled:checked { background: var(--accent); }
-#passkeys-enabled:checked::before { margin-inline-start: auto; }
+:is(#passkeys-enabled, #auto-copy-totp):checked { background: var(--accent); }
+:is(#passkeys-enabled, #auto-copy-totp):checked::before { margin-inline-start: auto; }
 
 /* Toast */
 .toast-region {

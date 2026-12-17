@@ -1,10 +1,15 @@
-export async function clearSystemClipboard({
+export function clearSystemClipboard(options) {
+  return writeSystemClipboard({ ...options, code: '' });
+}
+
+export async function writeSystemClipboard({
+  code = '',
   nav = globalThis.navigator,
   doc = globalThis.document,
 } = {}) {
   try {
     if (nav?.clipboard?.writeText) {
-      await nav.clipboard.writeText('');
+      await nav.clipboard.writeText(code);
       return true;
     }
   } catch {
@@ -13,7 +18,7 @@ export async function clearSystemClipboard({
 
   if (!doc?.createElement || !doc?.body) return false;
   const area = doc.createElement('textarea');
-  area.value = ' ';
+  area.value = code || ' ';
   area.setAttribute('readonly', '');
   area.style.position = 'fixed';
   area.style.opacity = '0';
@@ -36,11 +41,13 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     if (!sender || sender.id !== chrome.runtime.id) {
       return false;
     }
-    if (message?.action !== 'hirz:clearClipboardOffscreen') {
+    if (message?.action !== 'hirz:writeClipboardOffscreen') {
       return false;
     }
-    clearSystemClipboard()
-      .then(cleared => sendResponse({ ok: true, cleared }))
+    const code = message.code ?? '';
+    if (sender.tab || (code !== '' && !/^\d{6,8}$/.test(code))) return false;
+    writeSystemClipboard({ code })
+      .then(written => sendResponse({ ok: true, written }))
       .catch(() => sendResponse({ ok: false }));
     return true;
   });

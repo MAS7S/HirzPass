@@ -1,9 +1,9 @@
 # HirzPass handoff
 
-- Active goal — inline signup and password-change generator on codex/inline-password-generator from merged PR #57.
-- Changed files — extension background index, content index, detector, overlay, generator, save-detector, popup i18n, extension security tests and this handoff.
-- The closed shadow dropdown calls the popup WASM generator. Content generation does not extend the vault session.
-- Explicit use fills same-form new and confirmation fields with native events. Capture prioritizes the new password. Locked submissions retain the existing discard policy.
-- Web and production extension builds passed. All 88 local tests passed including 29 extension tests. All 18 bundle files matched the main checkout.
-- DOM and biometric tests use mocks. Live site behavior and physical Windows Hello were not tested.
-- Next tier — Tier 4 independent review and CI. Ask the owner before merge, then sync main and rebuild the extension.
+- Active goal — extension productivity on codex/extension-productivity from merged PR #58.
+- Changed files — extension manifest, popup HTML/CSS, popup index and i18n, core storage, background commands/index, offscreen index, content detector/index/overlay and extension security tests.
+- Default-on TOTP copy uses the offscreen clipboard and existing clear alarm. Targeted OTP fills filter matching accounts. Numeric-only guesses require direct targeting.
+- Editable menus add contextMenus only. The shortcut and menu reuse existing unlock and picker flows. Review frame routing, field selection and clipboard lifecycle.
+- Web and production extension builds passed. Local suites passed (extension 31, features 26, TOTP 3, WASM/auth 20, full WASM 50 including overlapping tests).
+- All 18 files matched the main checkout bundle. DOM, clipboard and biometrics used mocks. Live Chrome and physical Windows Hello remain unverified.
+- Next tier — Tier 4 independent review and CI. Obtain owner confirmation before merge, then sync main, rebuild the extension and monitor deployment.
