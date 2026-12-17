@@ -5,7 +5,7 @@
   "identifier": "app.hirz.vault",
   "build": {
     "frontendDist": "../dist",
-    "beforeBuildCommand": "cargo build --release --bin hirz-native-host"
+    "beforeBuildCommand": "cargo build --release -p hirz-native-host"
   },
   "app": {
     "windows": [
