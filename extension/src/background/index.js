@@ -96,7 +96,7 @@ function defaultTabsApi() {
   return globalThis.chrome?.tabs;
 }
 
-async function writeClipboardOffscreen(code = '') {
+async function writeClipboardOffscreen(code = '', valid = () => true) {
   const runtime = globalThis.chrome?.runtime;
   const offscreen = globalThis.chrome?.offscreen;
   if (!offscreen?.createDocument || !runtime?.sendMessage) {
@@ -127,6 +127,7 @@ async function writeClipboardOffscreen(code = '') {
   }
 
   try {
+    if (!valid()) return false;
     const result = await runtime.sendMessage({ action: 'hirz:writeClipboardOffscreen', code });
     return result?.ok && result.written;
   } finally {
@@ -282,6 +283,11 @@ export function createBackgroundController({
 
   let nativePrompt = null;
   let lockEpoch = 0;
+
+  function guardSession(session) {
+    const epoch = lockEpoch;
+    return () => epoch === lockEpoch && sessionManager.isUnlocked() && sessionManager.getSession() === session;
+  }
 
   // A short-lived port lets us close the native connection on timeout or dismissal.
   async function boundedNative(payload, timeout, signal) {
@@ -1153,13 +1159,16 @@ function getSenderPageUrl(sender) {
 
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
         }
         const value = cryptoOps.openRecordField(session, row.id, row.envelope, field);
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, value };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
@@ -1176,13 +1185,16 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
         }
         const item = cryptoOps.openRecordForEdit(session, row.id, row.envelope);
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, item };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
@@ -1311,13 +1323,16 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
         }
         const totpResult = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, ...totpResult };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'totp.invalid') };
@@ -1537,6 +1552,7 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const items = listActivePasswordItems(session, cache);
         const matches = findMatchingItems(pageUrl, items.filter(item => !item.passkeyOnly)).map(({ item, match }) => ({
           id: item.id,
@@ -1546,6 +1562,7 @@ function getSenderPageUrl(sender) {
           matchType: match.matchType,
         }));
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return {
           ok: true,
           unlocked: true,
@@ -1570,7 +1587,9 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
@@ -1588,16 +1607,22 @@ function getSenderPageUrl(sender) {
             return { ok: false, skipped: true };
           }
           const { code } = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
-          if (!sessionManager.isUnlocked() || sessionManager.getSession() !== session) return { ok: false };
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
           if (kind !== 'autoCopy') await sessionManager.touchActivity();
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
           if (kind === 'totp') return { ok: true, totpCode: code };
-          if (!await copyCode(code)) return { ok: false };
+          if (!await copyCode(code, valid)) return { ok: false };
+          if (!valid()) {
+            await clearClipboard().catch(() => false);
+            return { ok: false, errorKey: 'error.locked' };
+          }
           await handlers['hirz:scheduleClipboardClear']();
           return { ok: true, copied: true };
         }
         if (kind === 'username' || kind === 'password') {
           const value = cryptoOps.openRecordField(session, row.id, row.envelope, kind);
           await sessionManager.touchActivity();
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
           return { ok: true, [kind]: value };
         }
         const username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
@@ -1612,6 +1637,7 @@ function getSenderPageUrl(sender) {
           }
         }
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, username, password, ...(totpCode ? { totpCode } : {}) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
@@ -1817,15 +1843,21 @@ function getSenderPageUrl(sender) {
         return { ok: false, errorKey: 'error.generic' };
       }
 
+      if (!sessionManager.isUnlocked()) return { ok: false, errorKey: 'error.locked' };
+      const session = sessionManager.getSession();
+      const valid = guardSession(session);
       if (kind === 'generated') {
         const value = typeof payload?.value === 'string' ? payload.value : '';
         if (!value) return { ok: false, errorKey: 'error.inputLength' };
         try {
+          const tab = await tabs.get(tabId);
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
           const response = await tabs.sendMessage(
             tabId,
             {
               action: 'hirz:fillFromPopup',
               kind: 'generated',
+              origin: new URL(tab.url).origin,
               value,
             },
             { frameId: 0 },
@@ -1836,10 +1868,6 @@ function getSenderPageUrl(sender) {
         }
       }
 
-      if (!sessionManager.isUnlocked()) {
-        return { ok: false, errorKey: 'error.locked' };
-      }
-
       const id = typeof payload?.id === 'string' ? payload.id : '';
       if (!id) {
         return { ok: false, errorKey: 'error.missingLocal' };
@@ -1848,8 +1876,8 @@ function getSenderPageUrl(sender) {
       try {
         const tab = await tabs.get(tabId);
         const tabUrl = tab?.url || '';
-        const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) return { ok: false, errorKey: 'error.missingLocal' };
 
@@ -1858,7 +1886,7 @@ function getSenderPageUrl(sender) {
           return { ok: false, errorKey: 'autofill.tabMismatch' };
         }
 
-        const msg = { action: 'hirz:fillFromPopup', kind };
+        const msg = { action: 'hirz:fillFromPopup', kind, origin: new URL(tabUrl).origin };
         if (kind === 'login') {
           if (summary.hasTotp) msg.autoCopyId = id;
           msg.username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
@@ -1875,6 +1903,7 @@ function getSenderPageUrl(sender) {
           return { ok: false, errorKey: 'totp.invalid' };
         }
 
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const response = await tabs.sendMessage(tabId, msg, { frameId: 0 });
         await sessionManager.touchActivity();
         return response?.ok ? { ok: true } : { ok: false, errorKey: response?.errorKey || 'autofill.noFields' };

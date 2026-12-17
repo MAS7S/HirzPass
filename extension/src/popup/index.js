@@ -545,6 +545,11 @@ async function copySecretWithAutoClear(secret, fieldLabel, button) {
     return false;
   }
   try {
+    const session = await sendBackgroundMessage('hirz:touchActivity');
+    if (!session.ok || !session.unlocked) {
+      await handleBackgroundLocked();
+      return false;
+    }
     await navigator.clipboard.writeText(secret);
     markButtonCopied(button);
     clearTimeout(state.clipboardFallbackTimer);

@@ -708,6 +708,17 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   }
   assert.notEqual((await controller.handleMessage({ action: 'hirz:generatePassword' }, contentSender)).password, inline.password);
 
+  for (const kind of ['login', 'username', 'password', 'totp', 'copy', 'autoCopy']) {
+    const result = await controller.handleMessage({ action: 'hirz:getFillCredentials', id: githubId, kind }, contentSender);
+    assert.deepEqual(result, { ok: false, errorKey: 'error.locked' });
+  }
+  for (const kind of ['login', 'totp', 'generated']) {
+    const result = await controller.handleMessage({ action: 'hirz:fillTab', tabId: 7, id: githubId, kind, value: inline.password });
+    assert.deepEqual(result, { ok: false, errorKey: 'error.locked' });
+  }
+  assert.deepEqual(copies, []);
+  assert.deepEqual(sentTabMessages, []);
+
   // When locked, reportCapturedCredentials must immediately discard plaintext
   const lockedCapture = await controller.handleMessage(
     { action: 'hirz:reportCapturedCredentials', username: 'u', password: 'secret' },
@@ -789,6 +800,7 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   assert.deepEqual(sentTabMessages[0].opts, { frameId: 0 });
   assert.equal(sentTabMessages[0].msg.password, 'old-gh-password');
   assert.equal(sentTabMessages[0].msg.autoCopyId, githubId);
+  assert.equal(sentTabMessages[0].msg.origin, 'https://github.com');
 
   // Submitting unchanged credentials does not prompt
   const unchangedCap = await controller.handleMessage(
@@ -1881,6 +1893,41 @@ async function withOverlayDom(run) {
   }
 }
 
+test('A session change during an asynchronous fill blocks secret delivery and clipboard writes', async () => {
+  const sender = { tab: { id: 7 }, url: 'https://github.com/login' };
+  for (const kind of ['login', 'username', 'password', 'copy', 'autoCopy', 'totp', 'popup']) {
+    let session = {};
+    const outputs = [];
+    const controller = createBackgroundController({
+      sessionManager: {
+        isUnlocked: () => Boolean(session),
+        getSession: () => session,
+        setAutoLockMinutes: async () => {},
+        touchActivity: async () => { session = null; },
+      },
+      storage: {
+        loadPrefs: async () => ({ autoCopyTotp: true }),
+        loadVaultCache: async () => ({ records: [{ id: 'one' }] }),
+      },
+      cryptoOps: {
+        openRecordSummary: () => ({ type: 'password', websites: ['https://github.com'], hasTotp: true }),
+        openRecordField: () => 'fixture',
+        openRecordTotpCode: async () => {
+          if (kind === 'autoCopy' || kind === 'popup') session = {};
+          return { code: '123456' };
+        },
+      },
+      tabs: { get: async () => ({ url: sender.url }), sendMessage: async () => outputs.push('message') },
+      copyCode: async () => outputs.push('clipboard'),
+    });
+    const result = kind === 'popup'
+      ? await controller.handleMessage({ action: 'hirz:fillTab', id: 'one', tabId: 7, kind: 'login' })
+      : await controller.handleMessage({ action: 'hirz:getFillCredentials', id: 'one', kind }, sender);
+    assert.deepEqual(result, { ok: false, errorKey: 'error.locked' }, kind);
+    assert.deepEqual(outputs, []);
+  }
+});
+
 test('Editable menus dispatch only known actions to the clicked frame', async () => {
   const items = [];
   await installMenus({ removeAll: async () => {}, create: item => items.push(item) }, 'ar');
@@ -2216,10 +2263,11 @@ test('Inline generation requires explicit use, scopes confirmation and captures 
     form.querySelector = () => current;
     rootElement.append(form, unrelated.form);
     let resolveFirst;
+    let generatorUnlocked = true;
     const requests = [];
     const overlay = createAutofillOverlay({
       getConfig: async () => ({ lang: 'ar', dir: 'rtl', theme: 'dark' }),
-      fetchMatches: async () => ({ ok: true, unlocked: true, matches: [{ title: 'Saved' }] }),
+      fetchMatches: async () => ({ ok: true, unlocked: generatorUnlocked, matches: [{ title: 'Saved' }] }),
       generatePassword: async settings => {
         requests.push(settings);
         if (requests.length === 1) return new Promise(resolve => { resolveFirst = resolve; });
@@ -2267,6 +2315,13 @@ test('Inline generation requires explicit use, scopes confirmation and captures 
     form.querySelector = () => user;
     handlers.get('submit')({ target: form });
     assert.deepEqual(captures[1], { username: user.value, password: target.value });
+    generatorUnlocked = false;
+    await overlay.openDropdown(target);
+    await dropdown.querySelector('.hirz-generate').dispatchAsync('click');
+    await new Promise(resolve => setImmediate(resolve));
+    await dropdown.querySelector('.hirz-dd-submit').dispatchAsync('click');
+    assert.equal(target.value, 'fixture-3');
+    assert.ok(dropdown.querySelector('.hirz-dd-unlock'));
     detector.destroy();
     overlay.destroy();
   });

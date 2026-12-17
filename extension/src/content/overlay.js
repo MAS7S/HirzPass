@@ -592,6 +592,24 @@ export function createAutofillOverlay({
     if ((filledUser || filledPass) && match.hasTotp) await copyTotp(match.id);
   }
 
+  async function generateAndFill(target) {
+    if (classifyInput(target) !== 'password') return false;
+    const owner = target.form;
+    const result = await generatePassword({});
+    const status = await fetchMatches();
+    if (!status?.ok || !status.unlocked) return false;
+    if (!result?.ok || !result.password || activeInput !== target || !target.isConnected ||
+        owner !== target.form || classifyInput(target) !== 'password') return false;
+    const related = generationFields(target);
+    for (const field of related.length ? related : [target]) {
+      if (field.isConnected && field.form === owner && classifyInput(field) === 'password') {
+        setNativeInputValue(field, result.password);
+      }
+    }
+    closeDropdown();
+    return true;
+  }
+
   function renderGeneratorAction(anchor, cfg) {
     if (!generatePassword || !generationFields(anchor).length) return;
     const lang = cfg?.lang || 'en';
@@ -605,6 +623,14 @@ export function createAutofillOverlay({
       dropdown.setAttribute('data-theme', cfg?.theme || 'system');
       const card = createGenerator({
         anchor, lang, generatePassword, close: closeDropdown, position: positionElements,
+        canUse: async () => {
+          const status = await fetchMatches();
+          if (status?.ok && status.unlocked) return true;
+          if (dropdown.contains(card) && activeInput === anchor && dropdownOpen) {
+            await openDropdown(anchor, { prefetchedRes: status });
+          }
+          return false;
+        },
         isCurrent: node => dropdownOpen && anchor === activeInput && anchor.isConnected && dropdown.contains(node),
       });
       dropdown.replaceChildren(header, card);
@@ -666,6 +692,7 @@ export function createAutofillOverlay({
     if (postRes?.invalidated) return showInvalidContext(await getConfig());
     if (!postRes?.ok || !postRes.unlocked) return false;
     if (dropdown.querySelector('.hirz-generator')) return false;
+    if (kind === 'generate') return generateAndFill(anchor);
     const action = dropdown.querySelector('.hirz-generate');
     if (!action && Array.isArray(postRes.matches) && postRes.matches.length === 1) {
       await fillMatch(postRes.matches[0], kind);
@@ -912,6 +939,7 @@ export function createAutofillOverlay({
         if (!current()) return;
         if (postRes?.invalidated) return showInvalidContext(cfg);
         if (postRes?.ok && postRes.unlocked) {
+          if (kind === 'generate') return await generateAndFill(input);
           if (postRes.matches?.length === 1 && (kind !== 'login' || !generationFields(input).length)) {
             return await fillMatch(postRes.matches[0], kind);
           }
@@ -1014,23 +1042,10 @@ export function createAutofillOverlay({
       if (!validTarget || biometricUnlockInFlight) return false;
       const kind = requestedKind || (classifyInput(target) === 'totp' ? 'totp' : 'login');
       attachToInput(validTarget);
-      if (kind === 'generate') {
-        if (classifyInput(target) !== 'password') return false;
-        const owner = target.form;
-        const result = await generatePassword({});
-        if (!result?.ok || !result.password || activeInput !== target || !target.isConnected ||
-            owner !== target.form || classifyInput(target) !== 'password') return false;
-        const related = generationFields(target);
-        for (const field of related.length ? related : [target]) {
-          if (field.isConnected && field.form === owner && classifyInput(field) === 'password') {
-            setNativeInputValue(field, result.password);
-          }
-        }
-        closeDropdown();
-        return true;
-      }
+      if (kind === 'generate' && classifyInput(target) !== 'password') return false;
       const res = eligible(await fetchMatches(true), kind);
       if (validTarget !== activeInput || !validTarget.isConnected) return false;
+      if (res?.ok && res.unlocked && kind === 'generate') return generateAndFill(target);
       if (res?.ok && res.unlocked && res.matches?.length === 1) {
         await fillMatch(res.matches[0], kind);
         return true;
