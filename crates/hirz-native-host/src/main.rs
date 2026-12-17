@@ -1,6 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+#[allow(dead_code)]
+mod registration;
+
+#[cfg(windows)]
 #[path = "../../../src-tauri/src/windows_consent.rs"]
 mod windows_consent;
 
@@ -287,8 +291,55 @@ mod host {
 }
 
 #[cfg(windows)]
-fn main() {
+fn run_register_cli() -> Option<std::process::ExitCode> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if !args.iter().any(|arg| arg == "--register") {
+        return None;
+    }
+
+    let Ok(current_exe) = std::env::current_exe() else {
+        eprintln!("hirz-native-host: could not locate current executable");
+        return Some(std::process::ExitCode::FAILURE);
+    };
+
+    let mut legacy_manifests = Vec::new();
+    let mut extension_ids = Vec::new();
+    let mut idx = 1;
+    while idx < args.len() {
+        if args[idx] == "--legacy-manifest" {
+            if let Some(val) = args.get(idx + 1) {
+                legacy_manifests.push(std::path::PathBuf::from(val));
+                idx += 2;
+                continue;
+            }
+        } else if args[idx] == "--extension-id" {
+            if let Some(val) = args.get(idx + 1) {
+                extension_ids.push(val.to_string_lossy().into_owned());
+                idx += 2;
+                continue;
+            }
+        }
+        idx += 1;
+    }
+
+    let legacy_refs: Vec<&std::path::Path> =
+        legacy_manifests.iter().map(std::path::PathBuf::as_path).collect();
+    let id_refs: Vec<&str> = extension_ids.iter().map(String::as_str).collect();
+    if let Err(err) = registration::register_host(&current_exe, &legacy_refs, &id_refs) {
+        eprintln!("hirz-native-host: failed to register native messaging host: {err}");
+        return Some(std::process::ExitCode::FAILURE);
+    }
+
+    Some(std::process::ExitCode::SUCCESS)
+}
+
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    if let Some(code) = run_register_cli() {
+        return code;
+    }
     host::main();
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(not(windows))]

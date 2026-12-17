@@ -28,6 +28,7 @@ import {
 } from '../extension/src/core/storage.js';
 import { clearSystemClipboard } from '../extension/src/offscreen/index.js';
 import { scanLoginInputs } from '../extension/src/content/detector.js';
+import { createAutofillOverlay } from '../extension/src/content/overlay.js';
 import { translate } from '../extension/src/popup/i18n.js';
 
 const ROOT = new URL('../', import.meta.url);
@@ -1458,3 +1459,449 @@ test('Native Messaging biometric enrollment and inline unlock work with real WAS
 function storageBackendForTest(backend) {
   return backend;
 }
+
+test('Native Messaging biometric readiness caching, concurrent unlock deduplication, and zero popup fallback', async () => {
+  const wasmBytes = await readFile(new URL('web/wasm/vault_bg.wasm', ROOT));
+  await initWasm(wasmBytes);
+
+  const masterPassword = 'correct horse battery staple single click test';
+  const session = VaultSession.create(encoder.encode(masterPassword));
+  const header = JSON.parse(session.headerJson());
+  const recordId = newRecordId();
+  const envelope = JSON.parse(session.sealRecord(recordId, 1, encoder.encode(JSON.stringify({
+    type: 'password',
+    title: 'Example Account',
+    username: 'user@example.com',
+    password: 'example-secret-password',
+    url: 'https://example.com/login',
+    websites: [],
+    modifiedAt: 1000,
+  }))));
+  session.lock();
+  session.free();
+
+  const backend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(backend),
+    saveVaultCache: cache => saveVaultCache(cache, backend),
+    clearVaultCache: () => clearVaultCache(backend),
+    saveBiometricEnrollment: bio => saveBiometricEnrollment(bio, backend),
+    clearBiometricEnrollment: () => clearBiometricEnrollment(backend),
+    loadPrefs: () => loadPrefs(backend),
+    savePrefs: prefs => savePrefs(prefs, backend),
+  };
+  await saveVaultCache({
+    account: { uid: 'uid-nm2', email: 'user@example.com', cloud: 'hirz-bd58e:uid-nm2', lastSyncAt: 1000 },
+    header,
+    nameEnvelope: null,
+    cursor: null,
+    records: [{ id: recordId, envelope, updatedAt: { seconds: 1, nanoseconds: 0 } }],
+  }, backend);
+
+  let pingCount = 0;
+  let unlockCalls = 0;
+  let bridgeLaunches = 0;
+  let hostMode = 'ok';
+  let releasePendingUnlock = null;
+  const nativeStore = new Map();
+  const alarms = { async create() {}, async clear() {} };
+  let clock = 10_000;
+
+  const controller = createBackgroundController({
+    storage,
+    alarms,
+    sessionManager: createSessionManager({ alarms }),
+    now: () => clock,
+    launchBiometricBridge: async () => {
+      bridgeLaunches += 1;
+      return { errorKey: 'passkey.failed' };
+    },
+    sendNative: async payload => {
+      if (payload.action === 'ping') {
+        pingCount += 1;
+        return hostMode === 'missing' ? null : { ok: true, available: true };
+      }
+      if (payload.action === 'enroll') {
+        nativeStore.set(payload.vaultId, payload.secret);
+        return { ok: true };
+      }
+      if (payload.action === 'unlock') {
+        unlockCalls += 1;
+        if (hostMode === 'missing') return null;
+        if (hostMode === 'cancel') return { ok: false, errorKey: 'passkey.canceled' };
+        if (hostMode === 'deferred') {
+          await new Promise(resolve => { releasePendingUnlock = resolve; });
+        }
+        const secret = nativeStore.get(payload.vaultId);
+        return secret ? { ok: true, secret } : { ok: false, errorKey: 'passkey.failed' };
+      }
+      return { ok: true };
+    },
+  });
+
+  await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
+  await controller.handleMessage({ action: 'hirz:enrollNativeBiometric', masterPassword });
+  await controller.handleMessage({ action: 'hirz:lockVault' });
+
+  const contentSender = { id: 'ext', tab: { id: 42 }, url: 'https://example.com/login' };
+
+  // enrollNativeBiometric warmed availability cache: first getMatchesForTab avoids redundant ping
+  const m1 = await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, contentSender);
+  const m2 = await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, contentSender);
+  assert.equal(m1.biometricEnabled, true);
+  assert.equal(m1.biometricProvider, 'native');
+  assert.equal(m1.nativeBiometricReady, true);
+  assert.equal(m2.nativeBiometricReady, true);
+  assert.equal(pingCount, 0);
+
+  // Explicit probe refreshes availability cache
+  const probed = await controller.handleMessage({ action: 'hirz:probeNativeBiometric' });
+  assert.deepEqual(probed, { ok: true, available: true });
+  assert.equal(pingCount, 1);
+
+  // Repeated getMatchesForTab within TTL still uses cached readiness
+  await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, contentSender);
+  assert.equal(pingCount, 1);
+
+  // Concurrent inline biometric unlock requests deduplicate into one native prompt
+  hostMode = 'deferred';
+  const reqA = controller.handleMessage({ action: 'hirz:unlockBiometricInline' }, contentSender);
+  const reqB = controller.handleMessage({ action: 'hirz:unlockBiometricInline' }, contentSender);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(unlockCalls, 1);
+  releasePendingUnlock();
+  const [resA, resB] = await Promise.all([reqA, reqB]);
+  assert.deepEqual(resA, { ok: true });
+  assert.deepEqual(resB, { ok: true });
+  assert.equal(controller.isUnlocked(), true);
+  assert.equal(bridgeLaunches, 0);
+
+  // When native biometric is canceled, never fall back to popup bridge window
+  await controller.handleMessage({ action: 'hirz:lockVault' });
+  hostMode = 'cancel';
+  const cancelRes = await controller.handleMessage({ action: 'hirz:unlockBiometricInline' }, contentSender);
+  assert.deepEqual(cancelRes, { ok: false, errorKey: 'passkey.canceled' });
+  assert.equal(bridgeLaunches, 0);
+
+  // When native host is unavailable (disconnected), mark unavailable and skip popup bridge
+  hostMode = 'missing';
+  const missingRes = await controller.handleMessage({ action: 'hirz:unlockBiometricInline' }, contentSender);
+  assert.deepEqual(missingRes, { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true });
+  assert.equal(bridgeLaunches, 0);
+
+  const afterMissing = await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, contentSender);
+  assert.equal(afterMissing.nativeBiometricReady, false);
+  assert.equal(pingCount, 1);
+
+  // After TTL expires, probe recovers once host returns
+  clock += 6 * 60_000;
+  hostMode = 'ok';
+  const recovered = await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, contentSender);
+  assert.equal(recovered.nativeBiometricReady, true);
+  assert.equal(pingCount, 2);
+});
+
+test('Inline overlay lock icon performs single-click native biometric unlock and clean fallback', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevHtmlInput = globalThis.HTMLInputElement;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevRaf = globalThis.requestAnimationFrame;
+
+  class MockNode {
+    constructor(tagName = '') {
+      this.tagName = tagName;
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = new Map();
+      this.attributes = new Map();
+      this.style = {};
+      this.hidden = false;
+      this.disabled = false;
+      this.className = '';
+      this.type = '';
+      this.value = '';
+      this.dir = 'ltr';
+      this.isConnected = true;
+      this._textContent = '';
+      const self = this;
+      this.classList = {
+        add(cls) {
+          const set = new Set(self.className.split(/\s+/).filter(Boolean));
+          set.add(cls);
+          self.className = [...set].join(' ');
+        },
+        remove(cls) {
+          self.className = self.className.split(/\s+/).filter(c => c && c !== cls).join(' ');
+        },
+        contains(cls) {
+          return self.className.split(/\s+/).includes(cls);
+        },
+      };
+    }
+    set textContent(v) {
+      this._textContent = String(v ?? '');
+    }
+    get textContent() {
+      if (this._textContent) return this._textContent;
+      return this.children.map(c => c.textContent ?? '').join('');
+    }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    getAttribute(k) { return this.attributes.get(k) ?? null; }
+    removeAttribute(k) { this.attributes.delete(k); }
+    appendChild(child) {
+      if (child) {
+        child.parentNode = this;
+        this.children.push(child);
+      }
+      return child;
+    }
+    append(...nodes) {
+      for (const n of nodes) this.appendChild(n);
+    }
+    replaceChildren(...nodes) {
+      this.children = [];
+      this.append(...nodes);
+    }
+    remove() {
+      this.isConnected = false;
+    }
+    attachShadow() {
+      const shadowRoot = new MockNode('#shadow');
+      this.shadowRoot = shadowRoot;
+      return shadowRoot;
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) ?? [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    }
+    async dispatchAsync(type, event = {}) {
+      const evt = {
+        preventDefault() {},
+        stopPropagation() {},
+        composedPath() { return [this]; },
+        ...event,
+      };
+      for (const fn of this.listeners.get(type) ?? []) {
+        await fn(evt);
+      }
+    }
+    querySelector(selector) {
+      const cls = selector.startsWith('.') ? selector.slice(1) : null;
+      const visit = node => {
+        for (const child of node.children || []) {
+          if (cls && child.classList?.contains(cls)) return child;
+          const nested = visit(child);
+          if (nested) return nested;
+        }
+        return null;
+      };
+      return visit(this);
+    }
+    querySelectorAll(selector) {
+      const results = [];
+      const cls = selector.startsWith('.') ? selector.slice(1) : null;
+      const visit = node => {
+        for (const child of node.children || []) {
+          if (cls && child.classList?.contains(cls)) results.push(child);
+          visit(child);
+        }
+      };
+      visit(this);
+      return results;
+    }
+    focus() {}
+    contains(target) {
+      if (this === target) return true;
+      return this.children.some(child => child.contains?.(target));
+    }
+    getBoundingClientRect() {
+      return { left: 40, top: 60, right: 280, bottom: 96, width: 240, height: 36 };
+    }
+  }
+
+  class MockHTMLInputElement extends MockNode {
+    constructor() {
+      super('input');
+    }
+  }
+
+  const rootElement = new MockNode('html');
+  globalThis.HTMLInputElement = MockHTMLInputElement;
+  globalThis.getComputedStyle = () => ({ direction: 'ltr', display: 'block', visibility: 'visible' });
+  globalThis.requestAnimationFrame = cb => { cb(); return 1; };
+  globalThis.document = {
+    documentElement: rootElement,
+    activeElement: null,
+    createElement: tag => (tag === 'input' ? new MockHTMLInputElement() : new MockNode(tag)),
+    createElementNS: (_ns, tag) => new MockNode(tag),
+    createTextNode: text => {
+      const node = new MockNode('#text');
+      node.textContent = text;
+      return node;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.window = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    let unlocked = false;
+    let bioClicks = 0;
+    let releaseBio = null;
+    let nextBioResult = { ok: true };
+
+    const passwordInput = new MockHTMLInputElement();
+    passwordInput.type = 'password';
+
+    const overlay = createAutofillOverlay({
+      getConfig: async () => ({
+        dir: 'ltr',
+        strings: {
+          autofillLabel: 'Fill with HirzPass',
+          unlockBiometric: 'Unlock with Biometrics',
+          masterPlaceholder: 'Master password',
+          unlockBtn: 'Unlock',
+          unlocking: 'Unlocking…',
+          biometricCanceledFallback: translate('en', 'content.biometricCanceledFallback'),
+          biometricFailedFallback: translate('en', 'content.biometricFailedFallback'),
+          nativeUnavailableFallback: translate('en', 'content.nativeUnavailableFallback'),
+        },
+      }),
+      fetchMatches: async () => ({
+        ok: true,
+        unlocked,
+        biometricEnabled: true,
+        biometricProvider: 'native',
+        nativeBiometricReady: true,
+        matches: unlocked ? [{ id: 'rec1', title: 'GitHub', username: 'octo@example.com', hasTotp: false }] : [],
+      }),
+      fetchCredentials: async () => ({ ok: true, username: 'octo@example.com', password: 'pw' }),
+      unlockInline: async () => ({ ok: false }),
+      unlockBiometricInline: async () => {
+        bioClicks += 1;
+        if (releaseBio === 'defer') {
+          await new Promise(resolve => { releaseBio = resolve; });
+        }
+        if (nextBioResult.ok) unlocked = true;
+        return nextBioResult;
+      },
+      onAutofilled() {},
+    });
+
+    overlay.syncInputs([{ input: passwordInput, kind: 'password' }]);
+    const host = rootElement.children[0];
+    const badge = host.shadowRoot.querySelector('.hirz-badge');
+    const dropdown = host.shadowRoot.querySelector('.hirz-dropdown');
+    assert.ok(badge);
+    assert.equal(dropdown.hidden, true);
+
+    const flush = () => new Promise(resolve => setTimeout(resolve, 15));
+
+    // Scenario 1: Single click triggers native unlock directly without showing intermediate dropdown,
+    // shows loading state, blocks duplicate clicks, and opens matching credentials list on success.
+    releaseBio = 'defer';
+    await badge.dispatchAsync('click');
+    await flush();
+    assert.equal(bioClicks, 1);
+    assert.equal(badge.classList.contains('is-loading'), true);
+    assert.equal(badge.disabled, true);
+    assert.equal(dropdown.hidden, true);
+
+    await badge.dispatchAsync('click');
+    assert.equal(bioClicks, 1);
+
+    releaseBio();
+    await flush();
+
+    assert.equal(badge.classList.contains('is-loading'), false);
+    assert.equal(badge.disabled, false);
+    assert.equal(dropdown.hidden, false);
+    assert.equal(dropdown.querySelectorAll('.hirz-dd-item').length, 1);
+    assert.equal(dropdown.querySelector('.hirz-dd-unlock'), null);
+
+    // Scenario 2: Cancel falls back to Master Password dropdown with clear fallback status message
+    overlay.closeDropdown();
+    unlocked = false;
+    nextBioResult = { ok: false, errorKey: 'passkey.canceled' };
+    await badge.dispatchAsync('click');
+    await flush();
+    assert.equal(dropdown.hidden, false);
+    assert.ok(dropdown.querySelector('.hirz-dd-unlock'));
+    assert.equal(dropdown.querySelector('.hirz-dd-error').hidden, false);
+    assert.equal(
+      dropdown.querySelector('.hirz-dd-error').textContent,
+      translate('en', 'content.biometricCanceledFallback'),
+    );
+    assert.ok(dropdown.querySelector('.hirz-dd-bio-btn'));
+
+    // Scenario 3: Native host unavailable falls back cleanly and hides unavailable biometric button
+    overlay.closeDropdown();
+    nextBioResult = { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true };
+    await badge.dispatchAsync('click');
+    await flush();
+    assert.equal(dropdown.querySelector('.hirz-dd-error').hidden, false);
+    assert.equal(
+      dropdown.querySelector('.hirz-dd-error').textContent,
+      translate('en', 'content.nativeUnavailableFallback'),
+    );
+    assert.equal(dropdown.querySelector('.hirz-dd-bio-btn'), null);
+
+    overlay.destroy();
+    await flush();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.HTMLInputElement = prevHtmlInput;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test('Windows Native Messaging registration and PowerShell script use one canonical manifest path', async () => {
+  for (const key of [
+    'content.biometricCanceledFallback',
+    'content.biometricFailedFallback',
+    'content.nativeUnavailableFallback',
+  ]) {
+    assert.ok(translate('en', key).length > 10, `missing en i18n key ${key}`);
+    assert.ok(translate('ar', key).length > 10, `missing ar i18n key ${key}`);
+  }
+
+  const [regRs, hostMainRs, nsisHooks, psScript, windowsRs] = await Promise.all([
+    readFile(new URL('crates/hirz-native-host/src/registration.rs', ROOT), 'utf8'),
+    readFile(new URL('crates/hirz-native-host/src/main.rs', ROOT), 'utf8'),
+    readFile(new URL('src-tauri/nsis/installer-hooks.nsh', ROOT), 'utf8'),
+    readFile(new URL('scripts/register-native-host.ps1', ROOT), 'utf8'),
+    readFile(new URL('src-tauri/src/windows.rs', ROOT), 'utf8'),
+  ]);
+
+  // All components standardize on app.hirz.vault\native-host\hirz-native-host.json and Chrome+Edge registry keys
+  assert.match(regRs, /NATIVE_HOST_NAME.*app\.hirz\.vault/);
+  assert.match(regRs, /Software\\Google\\Chrome\\NativeMessagingHosts\\app\.hirz\.vault/);
+  assert.match(regRs, /Software\\Microsoft\\Edge\\NativeMessagingHosts\\app\.hirz\.vault/);
+  assert.match(regRs, /\.join\("native-host"\)\s*\.join\("hirz-native-host\.json"\)/);
+
+  assert.match(hostMainRs, /--register/);
+  assert.match(windowsRs, /ensure_registered_for_current_app/);
+
+  // NSIS hooks invoke hirz-native-host.exe --register instead of writing legacy $INSTDIR manifest registry paths
+  assert.match(nsisHooks, /hirz-native-host\.exe"\s+--register/);
+  assert.doesNotMatch(nsisHooks, /WriteRegStr[^\n]*\$INSTDIR\\hirz-native-host\.json/);
+
+  // PowerShell script uses canonical path, preserves existing allowed_origins, and checks common installed locations
+  assert.match(psScript, /app\.hirz\.vault\\native-host/);
+  assert.match(psScript, /HirzPass\\hirz-native-host\.exe/);
+  assert.match(psScript, /Programs\\HirzPass\\hirz-native-host\.exe/);
+  assert.match(psScript, /allowed_origins/);
+});
