@@ -157,6 +157,32 @@ export function scanLoginInputs(root = document) {
   return results;
 }
 
+function passwordRole(input) {
+  const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+  if (autocomplete.includes('current-password')) return 'current';
+  const hints = getInputHints(input);
+  if (!autocomplete.includes('new-password') && /(?:old|current)[-_ ]*(?:pass|pwd)|الحالية|القديمة/i.test(hints)) return 'current';
+  if (/confirm|repeat|re[-_ ]?(?:type|enter)|تأكيد|إعادة إدخال/i.test(hints)) return 'confirm';
+  if (autocomplete.includes('new-password') || /(?:new|create|signup)[-_ ]*(?:pass|pwd)|كلمة (?:ال)?مرور (?:ال)?جديدة/i.test(hints)) return 'new';
+  if (/sign[-_ ]?up|register|registration/i.test([input.form?.id, input.form?.name].join(' '))) return 'new';
+  return 'unknown';
+}
+
+export function generationFields(anchor) {
+  if (classifyInput(anchor) !== 'password' || passwordRole(anchor) === 'current') return [];
+  const scope = anchor.form || anchor.closest?.('[role="form"]');
+  const section = input => input.getAttribute('autocomplete')?.match(/section-\S+/i)?.[0];
+  const candidates = scope ? Array.from(scope.elements || scope.querySelectorAll('input')).filter(input =>
+    input.form === anchor.form && classifyInput(input) === 'password' && passwordRole(input) !== 'current' &&
+    section(input) === section(anchor)
+  ) : [anchor];
+  const marked = candidates.filter(input => passwordRole(input) !== 'unknown');
+  const pair = candidates.length === 2 && passwordRole(candidates[1]) === 'confirm'
+    ? candidates : marked;
+  if (!pair.includes(anchor)) return [];
+  return pair.length === 2 ? pair : [anchor];
+}
+
 export function findRelatedFields(anchorInput) {
   const rootNode = anchorInput?.getRootNode?.();
   const scope = anchorInput?.form
@@ -169,12 +195,16 @@ export function findRelatedFields(anchorInput) {
   let usernameInput = null;
   let passwordInput = null;
   let newPasswordInput = null;
+  let capturePasswordInput = null;
   let totpInput = null;
 
   for (const entry of all) {
     if (entry.kind === 'username' && !usernameInput) {
       usernameInput = entry.input;
     } else if (entry.kind === 'password') {
+      if (entry.input.form === anchorInput?.form && passwordRole(entry.input) === 'new') {
+        capturePasswordInput ||= entry.input;
+      }
       const ac = (entry.input.getAttribute('autocomplete') || '').toLowerCase();
       if (ac.includes('new-password')) {
         newPasswordInput = entry.input;
@@ -196,6 +226,7 @@ export function findRelatedFields(anchorInput) {
   return {
     usernameInput,
     passwordInput: passwordInput || newPasswordInput,
+    capturePasswordInput,
     totpInput,
   };
 }
