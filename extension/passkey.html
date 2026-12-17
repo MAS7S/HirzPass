@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <title>HirzPass</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="passkey.css">
+</head>
+<body hidden>
+  <header>
+    <img src="icons/vault-192.png" width="28" height="28" alt="">
+    <strong>HirzPass</strong>
+    <button class="icon-btn" id="cancel" type="button">×</button>
+  </header>
+  <main>
+    <h1 id="title"></h1>
+    <strong id="origin" dir="ltr"></strong>
+    <bdi id="account"></bdi>
+    <div id="choices"></div>
+    <form hidden>
+      <label for="master" id="label"></label>
+      <input type="password" id="master" autocomplete="off" required>
+      <button class="btn btn-primary" id="verify" type="submit"></button>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+  <footer><button class="btn btn-secondary" id="browser" type="button"></button></footer>
+  <script type="module" src="passkey.js"></script>
+</body>
+</html>

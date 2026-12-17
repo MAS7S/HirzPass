@@ -192,6 +192,13 @@ function readDecryptedRecord(session, id, envelope) {
   }
 }
 
+// Worker-only. Tombstones and trashed accounts cannot participate in WebAuthn.
+export function openSiteAccount(session, id, envelope) {
+  const item = readDecryptedRecord(session, id, envelope);
+  return item && !item.trashed && (!item.type || item.type === 'password') &&
+    item.siteKey?.id && item.siteKey?.rp ? item : null;
+}
+
 /**
  * Open a record and return ONLY sanitized summary fields.
  * Never returns passwords, TOTP secrets, card numbers/codes/PINs, or notes.
@@ -235,6 +242,7 @@ export function openRecordSummary(session, id, envelope) {
     id,
     type,
     title: value.title,
+    ...(value.siteKey?.id && value.siteKey?.rp && { hasSiteKey: true, passkeyOnly: !value.password }),
     username: typeof value.username === 'string' ? value.username : '',
     url: typeof value.url === 'string' ? value.url : '',
     websites: Array.isArray(value.websites)
