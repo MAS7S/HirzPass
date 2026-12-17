@@ -71,6 +71,7 @@ function initContentScript() {
 
   const overlay = createAutofillOverlay({
     getConfig,
+    generatePassword: options => sendRuntimeMessage('hirz:generatePassword', options),
     fetchMatches: (explicit = false) => sendRuntimeMessage('hirz:getMatchesForTab', { explicit }),
     fetchCredentials: (id, includeTotp) => sendRuntimeMessage('hirz:getFillCredentials', { id, includeTotp }),
     unlockInline: masterPassword => sendRuntimeMessage('hirz:unlockInline', { masterPassword }),

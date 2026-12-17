@@ -1,5 +1,6 @@
 import { translate } from '../popup/i18n.js';
-import { classifyInput, findRelatedFields, isVisibleInput, setNativeInputValue } from './detector.js';
+import { classifyInput, findRelatedFields, generationFields, isVisibleInput, setNativeInputValue } from './detector.js';
+import { createGenerator } from './generator.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -255,6 +256,41 @@ const OVERLAY_CSS = `
     color: #d93848;
     padding: 0 2px;
   }
+  .hirz-generate { width: 100%; margin-block: 4px; }
+  .hirz-generator {
+    display: grid;
+    gap: 9px;
+    padding: 5px;
+    font-size: 12px;
+    accent-color: #2378d4;
+  }
+  .hirz-generator output {
+    padding: 10px;
+    font: 600 15px/1.4 ui-monospace, monospace;
+    background: #287ad51a;
+    border-radius: 8px;
+    text-align: center;
+    overflow-wrap: anywhere;
+    user-select: none;
+  }
+  .hirz-generator label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .hirz-generator input[type=range] { flex: 1; min-width: 0; }
+  .hirz-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .hirz-options button {
+    font: inherit;
+    font-weight: 600;
+    padding: 7px;
+    border: 1px solid #819bb85c;
+    border-radius: 8px;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+  }
+  .hirz-options button:hover { background: #287ad51a; }
+  .hirz-dropdown:has(.hirz-generator) { max-height: calc(100vh - 16px); }
+  .hirz-dropdown[data-theme=dark] { background: #161618; color: #f4f4f6; color-scheme: dark; }
+  .hirz-dropdown[data-theme=dark] .hirz-dd-header { color: #65adff; border-color: #32323a; }
+  .hirz-dropdown[data-theme=light] { background: white; color: #1b2a37; color-scheme: light; }
   @media (prefers-color-scheme: dark) {
     .hirz-badge {
       background: #161618;
@@ -321,6 +357,7 @@ const OVERLAY_CSS = `
  */
 export function createAutofillOverlay({
   getConfig,
+  generatePassword,
   fetchMatches,
   fetchCredentials,
   unlockInline,
@@ -442,9 +479,12 @@ export function createAutofillOverlay({
       const inputDir = globalThis.getComputedStyle?.(activeInput)?.direction || 'ltr';
       const ddWidth = 286;
       const spaceBelow = window.innerHeight - rect.bottom;
-      const top = spaceBelow >= 170
-        ? rect.bottom + 6
-        : Math.max(8, rect.top - 220);
+      let top = spaceBelow >= 170 ? rect.bottom + 6 : Math.max(8, rect.top - 220);
+      if (dropdown.querySelector('.hirz-generator')) {
+        const height = dropdown.offsetHeight;
+        const preferred = spaceBelow >= height + 6 ? rect.bottom + 6 : rect.top - height - 6;
+        top = Math.max(8, Math.min(window.innerHeight - height - 8, preferred));
+      }
       const left = inputDir === 'rtl'
         ? Math.max(8, Math.min(window.innerWidth - ddWidth - 8, rect.right - ddWidth))
         : Math.max(8, Math.min(window.innerWidth - ddWidth - 8, rect.left));
@@ -512,8 +552,30 @@ export function createAutofillOverlay({
     closeDropdown();
   }
 
+  function renderGeneratorAction(anchor, cfg) {
+    if (!generatePassword || !generationFields(anchor).length) return;
+    const lang = cfg?.lang || 'en';
+    const action = document.createElement('button');
+    action.className = 'hirz-dd-submit hirz-generate';
+    action.type = 'button';
+    action.textContent = translate(lang, 'generator.action');
+    action.addEventListener('click', () => {
+      if (!dropdownOpen || anchor !== activeInput || !dropdown.contains(action)) return;
+      const header = dropdown.querySelector('.hirz-dd-header');
+      dropdown.setAttribute('data-theme', cfg?.theme || 'system');
+      const card = createGenerator({
+        anchor, lang, generatePassword, close: closeDropdown, position: positionElements,
+        isCurrent: node => dropdownOpen && anchor === activeInput && anchor.isConnected && dropdown.contains(node),
+      });
+      dropdown.replaceChildren(header, card);
+      positionElements();
+    });
+    dropdown.appendChild(action);
+  }
+
   function renderMatchesList(res, strings) {
     if (!Array.isArray(res.matches) || res.matches.length === 0) {
+      if (dropdown.querySelector('.hirz-generate')) return;
       const msg = document.createElement('div');
       msg.className = 'hirz-dd-empty';
       msg.textContent = strings.noMatches || 'No saved logins for this site.';
@@ -563,13 +625,16 @@ export function createAutofillOverlay({
     if (!anchor?.isConnected || activeInput !== anchor || !dropdownOpen) return false;
     if (postRes?.invalidated) return showInvalidContext(await getConfig());
     if (!postRes?.ok || !postRes.unlocked) return false;
-    if (Array.isArray(postRes.matches) && postRes.matches.length === 1) {
+    if (dropdown.querySelector('.hirz-generator')) return false;
+    const action = dropdown.querySelector('.hirz-generate');
+    if (!action && Array.isArray(postRes.matches) && postRes.matches.length === 1) {
       await fillMatch(postRes.matches[0]);
       return true;
     }
     const header = dropdown.querySelector('.hirz-dd-header');
     dropdown.replaceChildren();
     if (header) dropdown.appendChild(header);
+    if (action) dropdown.appendChild(action);
     renderMatchesList(postRes, strings);
     positionElements();
     return true;
@@ -683,7 +748,7 @@ export function createAutofillOverlay({
     });
 
     if (options.initialError || !bioBtn) {
-      setTimeout(() => passInput.focus(), 0);
+      queueMicrotask(() => { if (passInput.isConnected) passInput.focus(); });
     }
   }
 
@@ -722,6 +787,7 @@ export function createAutofillOverlay({
     }
 
     dropdown.replaceChildren();
+    dropdown.removeAttribute('data-theme');
     dropdown.dir = dir;
 
     const header = document.createElement('div');
@@ -759,6 +825,7 @@ export function createAutofillOverlay({
     const strings = cfg?.strings || {};
     const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
     renderDropdownHeader(dir, strings);
+    renderGeneratorAction(activeInput, cfg);
 
     if (!res?.ok || !res.unlocked) {
       renderLockedUnlockUi(res, strings, options);
@@ -799,7 +866,7 @@ export function createAutofillOverlay({
         if (!current()) return;
         if (postRes?.invalidated) return showInvalidContext(cfg);
         if (postRes?.ok && postRes.unlocked) {
-          if (postRes.matches?.length === 1) return await fillMatch(postRes.matches[0]);
+          if (postRes.matches?.length === 1 && !generationFields(input).length) return await fillMatch(postRes.matches[0]);
           return await openDropdown(input, { ...prefetched, prefetchedRes: postRes });
         }
       }
@@ -850,6 +917,7 @@ export function createAutofillOverlay({
 
   function attachToInput(input) {
     if (!input) return;
+    if (input !== activeInput && dropdownOpen) closeDropdown();
     activeInput = input;
     createBadgeForInput(input);
     positionElements();
@@ -911,6 +979,8 @@ export function createAutofillOverlay({
       return true;
     },
     destroy() {
+      closeDropdown();
+      if (repositionRaf) window.cancelAnimationFrame?.(repositionRaf);
       document.removeEventListener('focusin', onDocumentFocusIn, true);
       document.removeEventListener('pointerdown', onDocumentPointerDown, true);
       document.removeEventListener('keydown', onDocumentKeyDown, true);

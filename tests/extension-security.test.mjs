@@ -34,6 +34,7 @@ import {
 import { clearSystemClipboard } from '../extension/src/offscreen/index.js';
 import { scanLoginInputs } from '../extension/src/content/detector.js';
 import { createAutofillOverlay } from '../extension/src/content/overlay.js';
+import { createSaveDetector } from '../extension/src/content/save-detector.js';
 import { translate } from '../extension/src/popup/i18n.js';
 import {
   handleBiometricUnlock as triggerPopupBiometricUnlock,
@@ -695,6 +696,13 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   const contentSender = { id: 'ext', tab: { id: 7 }, url: 'https://github.com/login' };
   const phishSender = { id: 'ext', tab: { id: 9 }, url: 'https://github.com.evil.com/login' };
 
+  const inline = await controller.handleMessage({ action: 'hirz:generatePassword' }, contentSender);
+  assert.equal(inline.password.length, 20);
+  for (const pattern of [/[A-Z]/, /[a-z]/, /[0-9]/, /[^a-zA-Z0-9]/]) {
+    assert.ok(pattern.test(inline.password));
+  }
+  assert.notEqual((await controller.handleMessage({ action: 'hirz:generatePassword' }, contentSender)).password, inline.password);
+
   // When locked, reportCapturedCredentials must immediately discard plaintext
   const lockedCapture = await controller.handleMessage(
     { action: 'hirz:reportCapturedCredentials', username: 'u', password: 'secret' },
@@ -771,9 +779,16 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   );
   assert.deepEqual(unchangedCap, { ok: true, mode: 'none' });
 
+  const signup = await controller.handleMessage(
+    { action: 'hirz:reportCapturedCredentials', username: 'signup@example.test', password: inline.password },
+    contentSender,
+  );
+  assert.equal(signup.mode, 'save');
+  await controller.handleMessage({ action: 'hirz:dismissPendingSave' }, contentSender);
+
   // Submitting changed password triggers update prompt; tampered candidateId is rejected
   const updateCap = await controller.handleMessage(
-    { action: 'hirz:reportCapturedCredentials', username: 'octocat@example.com', password: 'new-gh-password' },
+    { action: 'hirz:reportCapturedCredentials', username: 'octocat@example.com', password: inline.password },
     contentSender,
   );
   assert.equal(updateCap.ok, true);
@@ -1022,6 +1037,9 @@ test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard,
     'editor.savedOffline',
     'editor.invalidWebsite',
     'generator.length',
+    'generator.action',
+    'generator.use',
+    'generator.failed',
     'generator.uppercase',
     'generator.lowercase',
     'generator.digits',
@@ -1660,10 +1678,11 @@ test('Native Messaging biometric readiness caching, concurrent unlock deduplicat
   assert.ok((await unlock()).ok);
 });
 
-test('Inline overlay lock icon performs single-click native biometric unlock and clean fallback', async () => {
+async function withOverlayDom(run) {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevHtmlInput = globalThis.HTMLInputElement;
+  const prevForm = globalThis.HTMLFormElement;
   const prevShadowRoot = globalThis.ShadowRoot;
   const prevGetComputedStyle = globalThis.getComputedStyle;
   const prevRaf = globalThis.requestAnimationFrame;
@@ -1799,6 +1818,7 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
   }
 
   const rootElement = new MockNode('html');
+  globalThis.HTMLFormElement = class extends MockNode {};
   globalThis.HTMLInputElement = MockHTMLInputElement;
   globalThis.ShadowRoot = class MockShadowRoot {};
   globalThis.getComputedStyle = () => ({ direction: 'ltr', display: 'block', visibility: 'visible' });
@@ -1825,6 +1845,20 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
   };
 
   try {
+    await run({ rootElement, MockHTMLInputElement });
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.HTMLInputElement = prevHtmlInput;
+    globalThis.HTMLFormElement = prevForm;
+    globalThis.ShadowRoot = prevShadowRoot;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+}
+
+test('Inline overlay lock icon performs single-click native biometric unlock and clean fallback', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
     let unlocked = false;
     let bioClicks = 0;
     let reads = 0;
@@ -2009,14 +2043,103 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
     assert.equal(bioClicks, beforeReplacement);
     overlay.destroy();
     await flush();
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-    globalThis.HTMLInputElement = prevHtmlInput;
-    globalThis.ShadowRoot = prevShadowRoot;
-    globalThis.getComputedStyle = prevGetComputedStyle;
-    globalThis.requestAnimationFrame = prevRaf;
-  }
+  });
+});
+
+test('Inline generator uses the popup WASM entropy path without a weak fallback', async () => {
+  const source = path => readFile(new URL(path, ROOT), 'utf8');
+  assert.match(await source('web/wasm/vault.js'), /crypto\.getRandomValues/);
+  assert.match(await source('extension/src/content/index.js'), /sendRuntimeMessage\('hirz:generatePassword'/);
+  assert.doesNotMatch(await source('extension/src/content/generator.js'), /Math\.random|localStorage|console\./);
+});
+
+test('Inline generation requires explicit use, scopes confirmation and captures signup and change submissions', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const handlers = new Map();
+    document.addEventListener = (name, fn) => handlers.set(name, fn);
+    const captures = [];
+    const detector = createSaveDetector({ onCapture: candidate => captures.push(candidate) });
+    const events = [];
+    const form = new HTMLFormElement('form');
+    function field(autocomplete, owner = form) {
+      const input = new MockHTMLInputElement();
+      input.type = 'password';
+      input.form = owner;
+      input.setAttribute('autocomplete', autocomplete);
+      input.dispatchEvent = event => {
+        assert.ok(event.bubbles && event.composed);
+        events.push([input, event.type]);
+        handlers.get(event.type)?.({ target: input });
+      };
+      owner.append(input);
+      return input;
+    }
+    const user = field('username');
+    user.type = 'email';
+    user.value = 'user@example.test';
+    const current = field('current-password');
+    current.value = 'original';
+    const target = field('new-password');
+    const confirm = field('new-password');
+    const separateSection = field('section-other new-password');
+    const unrelated = field('new-password', new HTMLFormElement('form'));
+    form.querySelector = () => current;
+    rootElement.append(form, unrelated.form);
+    let resolveFirst;
+    const requests = [];
+    const overlay = createAutofillOverlay({
+      getConfig: async () => ({ lang: 'ar', dir: 'rtl', theme: 'dark' }),
+      fetchMatches: async () => ({ ok: true, unlocked: true, matches: [{ title: 'Saved' }] }),
+      generatePassword: async settings => {
+        requests.push(settings);
+        if (requests.length === 1) return new Promise(resolve => { resolveFirst = resolve; });
+        return { ok: true, password: 'fixture-' + requests.length };
+      },
+    });
+    await overlay.openDropdown(current);
+    const dropdown = rootElement.children.at(-1).shadowRoot.querySelector('.hirz-dropdown');
+    assert.equal(dropdown.querySelector('.hirz-generate'), null);
+    await overlay.openDropdown(target);
+    assert.ok(dropdown.querySelector('.hirz-dd-item'));
+    const action = dropdown.querySelector('.hirz-generate');
+    assert.equal(action.textContent, translate('ar', 'generator.action'));
+    await action.dispatchAsync('click');
+    assert.equal(dropdown.dir, 'rtl');
+    assert.equal(dropdown.getAttribute('data-theme'), 'dark');
+    assert.deepEqual(requests[0], { length: 20, uppercase: true, lowercase: true, digits: true, symbols: true });
+    const use = dropdown.querySelector('.hirz-dd-submit');
+    assert.ok(use.disabled);
+    const [slider, upper] = dropdown.querySelectorAll('input');
+    slider.value = '24';
+    await slider.dispatchAsync('input');
+    upper.checked = false;
+    await upper.dispatchAsync('change');
+    assert.equal(requests.at(-1).length, 24);
+    assert.equal(requests.at(-1).uppercase, false);
+    resolveFirst({ ok: true, password: 'stale' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dropdown.querySelectorAll('output')[0].textContent, 'fixture-3');
+    assert.equal(target.value + confirm.value, '');
+    assert.equal(events.length, 0);
+    detector.markAutofilled(user.value, current.value);
+    await use.dispatchAsync('click');
+    assert.equal(target.value, 'fixture-3');
+    assert.equal(confirm.value, target.value);
+    assert.equal(current.value, 'original');
+    assert.equal(separateSection.value, '');
+    assert.equal(unrelated.value, '');
+    assert.deepEqual(events, [[target, 'input'], [target, 'change'], [confirm, 'input'], [confirm, 'change']]);
+    assert.equal(captures.length, 0);
+    handlers.get('submit')({ target: form });
+    assert.deepEqual(captures, [{ username: user.value, password: target.value }]);
+    current.disabled = true;
+    user.value = 'signup@example.test';
+    form.querySelector = () => user;
+    handlers.get('submit')({ target: form });
+    assert.deepEqual(captures[1], { username: user.value, password: target.value });
+    detector.destroy();
+    overlay.destroy();
+  });
 });
 
 test('Windows Native Messaging registration and PowerShell script use one canonical manifest path', async () => {

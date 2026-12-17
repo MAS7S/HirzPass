@@ -1,10 +1,9 @@
 # HirzPass handoff
 
-- Active goal — reliable native badge unlock and one-shot passkey prompts on codex/native-unlock-reliability.
-- Changed files — extension background index, passkey ports and decisions, session manager, content index, overlay, passkey prompt, popup translations and extension security tests.
-- Native availability caches positive results for five minutes and failures for three seconds. Bounded native ports and session guards reject stale responses.
-- Badge remount, early click guard, read retry and localized invalid-context notice implemented. No automatic retries of native consent.
-- Locked passkey prompts auto-unlock once. Assertions select one, list many or delegate zero. Registration requires explicit Save.
-- Local web and production extension builds passed. All 92 local tests passed including 27 extension tests. CI WASM rerun passed 50/50.
-- All 18 extension bundle files matched the main checkout. Native transport and Windows Hello were simulated. Physical device validation remains.
-- Next tier — Tier 4 independent review and CI. Ask the owner before merging, then sync main and rebuild the extension.
+- Active goal — inline signup and password-change generator on codex/inline-password-generator from merged PR #57.
+- Changed files — extension background index, content index, detector, overlay, generator, save-detector, popup i18n, extension security tests and this handoff.
+- The closed shadow dropdown calls the popup WASM generator. Content generation does not extend the vault session.
+- Explicit use fills same-form new and confirmation fields with native events. Capture prioritizes the new password. Locked submissions retain the existing discard policy.
+- Web and production extension builds passed. All 88 local tests passed including 29 extension tests. All 18 bundle files matched the main checkout.
+- DOM and biometric tests use mocks. Live site behavior and physical Windows Hello were not tested.
+- Next tier — Tier 4 independent review and CI. Ask the owner before merge, then sync main and rebuild the extension.
