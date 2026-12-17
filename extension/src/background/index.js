@@ -409,6 +409,13 @@ export function createBackgroundController({
     }
     const cache = await storage.loadVaultCache();
     const sessionStatus = sessionManager.getStatus();
+    const biometricEnabled = Boolean(
+      cache?.biometric && cache?.header && cache.biometric.vaultId === cache.header.vaultId,
+    );
+    const biometricProvider = biometricEnabled ? (cache.biometric.provider || 'webauthn') : null;
+    const nativeBiometricReady = biometricEnabled && biometricProvider === 'native' && !sessionStatus.unlocked
+      ? await checkNativeAvailability()
+      : false;
     return {
       signedIn: Boolean(user),
       email: user?.email ?? cache?.account?.email ?? '',
@@ -417,9 +424,9 @@ export function createBackgroundController({
       vaultId: cache?.header?.vaultId ?? null,
       vaultName: sessionStatus.vaultName,
       recordCount: sessionStatus.unlocked ? (cache?.records?.length ?? 0) : null,
-      biometricEnabled: Boolean(
-        cache?.biometric && cache?.header && cache.biometric.vaultId === cache.header.vaultId,
-      ),
+      biometricEnabled,
+      biometricProvider,
+      nativeBiometricReady,
       lastSyncAt: cache?.account?.lastSyncAt ?? 0,
       unlocked: sessionStatus.unlocked,
       lockReason: sessionStatus.lockReason,
