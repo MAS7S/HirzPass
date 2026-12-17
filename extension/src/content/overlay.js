@@ -64,6 +64,23 @@ const OVERLAY_CSS = `
     border-color: #125799;
     transform: scale(1.04);
   }
+  .hirz-badge.is-loading {
+    cursor: wait;
+    background: #125799;
+    color: #ffffff;
+    border-color: #125799;
+    animation: hirz-pulse 1s ease-in-out infinite;
+  }
+  @keyframes hirz-pulse {
+    0%, 100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    50% {
+      transform: scale(0.92);
+      opacity: 0.72;
+    }
+  }
   .hirz-dropdown {
     position: fixed;
     pointer-events: auto;
@@ -313,6 +330,7 @@ export function createAutofillOverlay({
   let dropdown = null;
   let activeInput = null;
   let dropdownOpen = false;
+  let biometricUnlockInFlight = false;
   let repositionRaf = 0;
   let badgeLabel = 'HirzPass';
   const badges = new Map(); // HTMLInputElement -> HTMLButtonElement
@@ -357,10 +375,11 @@ export function createAutofillOverlay({
     badge.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
+      if (biometricUnlockInFlight) return;
       if (dropdownOpen && activeInput === input) {
         closeDropdown();
       } else {
-        void openDropdown(input);
+        void handleBadgeClick(input, badge);
       }
     });
     badges.set(input, badge);
@@ -544,16 +563,31 @@ export function createAutofillOverlay({
     return true;
   }
 
-  function renderLockedUnlockUi(res, strings) {
+  function runWithBiometricTimeout(promise, timeoutMs = 35_000) {
+    let timerId = 0;
+    const timeoutPromise = new Promise(resolve => {
+      timerId = setTimeout(() => resolve({ ok: false, errorKey: 'passkey.canceled' }), timeoutMs);
+    });
+    return Promise.race([Promise.resolve(promise), timeoutPromise]).finally(() => {
+      clearTimeout(timerId);
+    });
+  }
+
+  function renderLockedUnlockUi(res, strings, options = {}) {
     const wrap = document.createElement('div');
     wrap.className = 'hirz-dd-unlock';
 
     const errorEl = document.createElement('div');
     errorEl.className = 'hirz-dd-error';
-    errorEl.hidden = true;
+    if (options.initialError) {
+      errorEl.textContent = options.initialError;
+      errorEl.hidden = false;
+    } else {
+      errorEl.hidden = true;
+    }
 
     let bioBtn = null;
-    if (res?.biometricEnabled && unlockBiometricInline) {
+    if (res?.biometricEnabled && unlockBiometricInline && !options.hideBiometricButton) {
       bioBtn = document.createElement('button');
       bioBtn.type = 'button';
       bioBtn.className = 'hirz-dd-bio-btn';
@@ -598,17 +632,12 @@ export function createAutofillOverlay({
         errorEl.hidden = true;
         setBusy(true);
         try {
-          const bioRes = await Promise.race([
-            unlockBiometricInline(),
-            new Promise(resolve => setTimeout(() => resolve({ ok: false, errorKey: 'passkey.canceled' }), 35_000)),
-          ]);
+          const bioRes = await runWithBiometricTimeout(unlockBiometricInline());
           if (bioRes?.ok) {
             await handlePostUnlock(strings);
             return;
           }
-          errorEl.textContent = bioRes?.errorKey === 'passkey.canceled'
-            ? (strings.biometricCanceled || 'Biometric verification was canceled.')
-            : (strings.biometricFailed || 'Biometric verification failed.');
+          errorEl.textContent = resolveBiometricFallbackMessage(bioRes, strings);
           errorEl.hidden = false;
         } finally {
           setBusy(false);
@@ -638,20 +667,35 @@ export function createAutofillOverlay({
       }
     });
 
-    if (!res?.biometricEnabled) {
+    if (options.initialError || !bioBtn) {
       setTimeout(() => passInput.focus(), 0);
     }
   }
 
-  async function openDropdown(targetInput) {
-    if (targetInput) activeInput = targetInput;
-    if (!activeInput) return;
-    ensureMounted();
-    createBadgeForInput(activeInput);
+  function resolveBiometricFallbackMessage(bioRes, strings) {
+    if (bioRes?.nativeUnavailable) {
+      return (
+        strings.nativeUnavailableFallback ||
+        strings.biometricFailedFallback ||
+        strings.biometricFailed ||
+        'Windows Hello desktop helper is unavailable. Enter your master password to unlock.'
+      );
+    }
+    if (bioRes?.errorKey === 'passkey.canceled') {
+      return (
+        strings.biometricCanceledFallback ||
+        strings.biometricCanceled ||
+        'Windows Hello was canceled. Enter your master password to unlock.'
+      );
+    }
+    return (
+      strings.biometricFailedFallback ||
+      strings.biometricFailed ||
+      'Biometric unlock failed. Enter your master password to unlock.'
+    );
+  }
 
-    const [cfg, res] = await Promise.all([getConfig(), fetchMatches()]);
-    const strings = cfg?.strings || {};
-    const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
+  function renderDropdownHeader(dir, strings) {
     if (strings.autofillLabel) {
       badgeLabel = strings.autofillLabel;
       for (const badge of badges.values()) {
@@ -670,15 +714,81 @@ export function createAutofillOverlay({
     brand.append(createLockSvg(13), document.createTextNode('HirzPass'));
     header.appendChild(brand);
     dropdown.appendChild(header);
+  }
+
+  async function openDropdown(targetInput, options = {}) {
+    if (targetInput) activeInput = targetInput;
+    if (!activeInput) return;
+    ensureMounted();
+    createBadgeForInput(activeInput);
+
+    const [cfg, res] = await Promise.all([
+      options.prefetchedCfg ? Promise.resolve(options.prefetchedCfg) : getConfig(),
+      options.prefetchedRes ? Promise.resolve(options.prefetchedRes) : fetchMatches(),
+    ]);
+    const strings = cfg?.strings || {};
+    const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
+    renderDropdownHeader(dir, strings);
 
     if (!res?.ok || !res.unlocked) {
-      renderLockedUnlockUi(res, strings);
+      renderLockedUnlockUi(res, strings, options);
     } else {
       renderMatchesList(res, strings);
     }
 
     dropdownOpen = true;
     positionElements();
+  }
+
+  async function handleBadgeClick(input, badge, options = {}) {
+    if (biometricUnlockInFlight) return;
+    activeInput = input;
+    ensureMounted();
+
+    const [cfg, res] = await Promise.all([
+      options.prefetchedCfg ? Promise.resolve(options.prefetchedCfg) : getConfig(),
+      options.prefetchedRes ? Promise.resolve(options.prefetchedRes) : fetchMatches(),
+    ]);
+    const strings = cfg?.strings || {};
+
+    if (
+      res?.ok &&
+      !res.unlocked &&
+      res.biometricEnabled &&
+      res.biometricProvider === 'native' &&
+      res.nativeBiometricReady &&
+      unlockBiometricInline
+    ) {
+      biometricUnlockInFlight = true;
+      badge.classList.add('is-loading');
+      badge.disabled = true;
+      badge.setAttribute('aria-busy', 'true');
+      if (dropdownOpen) closeDropdown();
+      try {
+        const bioRes = await runWithBiometricTimeout(unlockBiometricInline());
+        if (bioRes?.ok) {
+          const postRes = await fetchMatches();
+          if (postRes?.ok && postRes.unlocked) {
+            await openDropdown(input, { prefetchedCfg: cfg, prefetchedRes: postRes });
+            return;
+          }
+        }
+        await openDropdown(input, {
+          prefetchedCfg: cfg,
+          prefetchedRes: { ...res, unlocked: false },
+          initialError: resolveBiometricFallbackMessage(bioRes, strings),
+          hideBiometricButton: Boolean(bioRes?.nativeUnavailable),
+        });
+        return;
+      } finally {
+        biometricUnlockInFlight = false;
+        badge.classList.remove('is-loading');
+        badge.disabled = false;
+        badge.removeAttribute('aria-busy');
+      }
+    }
+
+    await openDropdown(input, { prefetchedCfg: cfg, prefetchedRes: res });
   }
 
   function syncInputs(entries) {
@@ -762,7 +872,12 @@ export function createAutofillOverlay({
         await fillMatch(res.matches[0]);
         return true;
       }
-      await openDropdown(validTarget);
+      const badge = badges.get(validTarget);
+      if (res?.ok && !res.unlocked && badge) {
+        await handleBadgeClick(validTarget, badge, { prefetchedRes: res });
+        return true;
+      }
+      await openDropdown(validTarget, { prefetchedRes: res });
       return true;
     },
     destroy() {
