@@ -45,6 +45,10 @@ use zeroize::Zeroizing;
 
 use crate::windows_hello::HelloEnrollment;
 
+#[allow(dead_code)]
+#[path = "../../crates/hirz-native-host/src/registration.rs"]
+mod native_registration;
+
 struct AppDataDir(PathBuf);
 
 static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
@@ -862,6 +866,9 @@ pub fn run() {
                 window.set_icon(icon.clone())?;
             }
             install_session_lock(&window)?;
+            if let Err(err) = native_registration::ensure_registered_for_current_app() {
+                eprintln!("Hirz native messaging registration skipped: {err}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
