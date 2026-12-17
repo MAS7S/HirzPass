@@ -1,3 +1,4 @@
+import { passkeyPorts } from './passkey-ports.js';
 import { credentialFeedback, isRevokedSession } from '../../../web/src/auth-feedback.js';
 import { appendPasswordHistory } from '../../../web/src/crypto/password-history.js';
 import { VaultUiError } from '../../../web/src/errors.js';
@@ -20,6 +21,7 @@ import {
   openRecordTotpCode,
   sealPasswordRecord,
   unlockSession,
+  unlockSessionWithPasskey,
   wrapPasskey,
 } from '../core/crypto.js';
 import { findMatchingItems, matchPageUrl, parseMatchUrl } from '../core/domain-match.js';
@@ -381,6 +383,19 @@ export function createBackgroundController({
     return prefsReadyPromise;
   }
 
+  // Serialize read-modify-write across popup controls.
+  let preferenceWrite = Promise.resolve();
+  function updatePreferences(patch) {
+    const write = preferenceWrite.then(async () => {
+      const prefs = { ...await ensurePrefsLoaded(), ...patch };
+      await storage.savePrefs(prefs);
+      prefsReadyPromise = Promise.resolve(prefs);
+      if (patch.autoLockMinutes) await sessionManager.setAutoLockMinutes(patch.autoLockMinutes);
+    });
+    preferenceWrite = write.catch(() => {});
+    return write;
+  }
+
   async function buildState(userOverride) {
     const prefs = await ensurePrefsLoaded();
     let user = userOverride;
@@ -411,6 +426,7 @@ export function createBackgroundController({
       autoLockMinutes: prefs.autoLockMinutes,
       language: prefs.language,
       theme: prefs.theme,
+      passkeysEnabled: prefs.passkeysEnabled !== false,
     };
   }
 
@@ -689,10 +705,14 @@ function getSenderPageUrl(sender) {
     },
 
     async 'hirz:setLanguage'(payload) {
-      const prefs = await ensurePrefsLoaded();
-      const language = payload?.language === 'ar' ? 'ar' : 'en';
-      await storage.savePrefs({ ...prefs, language });
-      prefsReadyPromise = Promise.resolve({ ...prefs, language });
+      await updatePreferences({ language: payload?.language === 'ar' ? 'ar' : 'en' });
+      return { ok: true, state: await buildState() };
+    },
+
+    async 'hirz:setPreferences'({ language, theme, passkeysEnabled }) {
+      if (!['en', 'ar'].includes(language) || !['light', 'dark', 'system'].includes(theme) ||
+          typeof passkeysEnabled !== 'boolean') return { ok: false, errorKey: 'error.inputLength' };
+      await updatePreferences({ language, theme, passkeysEnabled });
       return { ok: true, state: await buildState() };
     },
 
@@ -1428,7 +1448,7 @@ function getSenderPageUrl(sender) {
       try {
         const session = sessionManager.getSession();
         const items = listActivePasswordItems(session, cache);
-        const matches = findMatchingItems(pageUrl, items).map(({ item, match }) => ({
+        const matches = findMatchingItems(pageUrl, items.filter(item => !item.passkeyOnly)).map(({ item, match }) => ({
           id: item.id,
           title: item.title,
           username: item.username,
@@ -1508,7 +1528,7 @@ function getSenderPageUrl(sender) {
         const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
-        const matches = findMatchingItems(pageUrl, items);
+        const matches = findMatchingItems(pageUrl, items.filter(item => !item.passkeyOnly));
 
         const rowMap = new Map((cache?.records ?? []).map(r => [r.id, r]));
         let updateCandidate = null;
@@ -1768,10 +1788,7 @@ function getSenderPageUrl(sender) {
         return { ok: false, errorKey: 'error.inputLength' };
       }
       try {
-        const prefs = await ensurePrefsLoaded();
-        await sessionManager.setAutoLockMinutes(minutes);
-        await storage.savePrefs({ ...prefs, autoLockMinutes: minutes });
-        prefsReadyPromise = Promise.resolve({ ...prefs, autoLockMinutes: minutes });
+        await updatePreferences({ autoLockMinutes: minutes });
         return { ok: true, autoLockMinutes: minutes, state: await buildState() };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
@@ -1784,6 +1801,55 @@ function getSenderPageUrl(sender) {
     },
   };
 
+  // Cache writes replace a snapshot. Keep sync, edits and new credentials ordered.
+  let writes = Promise.resolve();
+  function serialize(work) {
+    const result = writes.then(work);
+    writes = result.catch(() => {});
+    return result;
+  }
+  const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signOut', 'hirz:syncVault',
+    'hirz:saveItem', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
+    'hirz:disableBiometric']);
+
+  async function verifyPasskey(cache, password, active) {
+    const { header, biometric, nameEnvelope } = cache;
+    const previous = sessionManager.isUnlocked() ? sessionManager.getSession() : null;
+    const epoch = lockEpoch;
+    let secret;
+    try {
+      if (!password) {
+        if (biometric?.provider !== 'native') return false;
+        const prefs = await ensurePrefsLoaded();
+        const result = await callNativeHost({ action: 'unlock', vaultId: header.vaultId, arabic: prefs.language === 'ar' });
+        if (!result?.ok || typeof result.secret !== 'string') return false;
+        secret = result.secret;
+      }
+      const current = await storage.loadVaultCache();
+      if (!active() || epoch !== lockEpoch || !sameHeader(header, current?.header) ||
+          (secret && current.biometric?.credentialId !== biometric.credentialId) ||
+          (await ensurePrefsLoaded()).passkeysEnabled === false) return false;
+      if (previous) {
+        const temp = password ? await unlockSession(password, header)
+          : await unlockSessionWithPasskey(secret, header, biometric.envelope);
+        lockSession(temp);
+        return previous === sessionManager.getSession();
+      }
+      if (sessionManager.isUnlocked()) return false;
+      if (password) await sessionManager.unlock(password, header, nameEnvelope);
+      else await sessionManager.unlockWithPasskey(secret, header, biometric.envelope, nameEnvelope);
+      return true;
+    } catch { return false; }
+    finally { secret = undefined; }
+  }
+
+  let lockEpoch = 0;
+  const connectPasskey = passkeyPorts({
+    preferences: ensurePrefsLoaded, storage, sessions: sessionManager, available: checkNativeAvailability,
+    verify: verifyPasskey, serialize,
+    sync: () => { void serialize(() => handlers['hirz:syncVault']()); },
+  }, globalThis.chrome?.runtime);
+
   async function handleMessage(message, sender) {
     const action = message?.action;
     if (typeof action !== 'string' || !Object.hasOwn(handlers, action)) {
@@ -1793,6 +1859,8 @@ function getSenderPageUrl(sender) {
     if (isContentScript && !CONTENT_ALLOWED_ACTIONS.has(action)) {
       return { ok: false, errorKey: 'error.unsupportedAction' };
     }
+    if (action === 'hirz:lockVault' || action === 'hirz:signOut') lockEpoch++;
+    if (mutating.has(action)) return serialize(() => handlers[action](message, sender));
     return handlers[action](message, sender);
   }
 
@@ -1811,6 +1879,7 @@ function getSenderPageUrl(sender) {
 
   return {
     handleMessage,
+    connectPasskey,
     handleAlarm,
     handleTabRemoved: tabId => clearPendingSave(tabId),
     handleWindowRemoved: windowId => {
@@ -1831,6 +1900,8 @@ function getSenderPageUrl(sender) {
 
 if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
   const controller = createBackgroundController();
+
+  chrome.runtime.onConnect?.addListener(controller.connectPasskey);
 
   chrome.runtime.onInstalled?.addListener(() => {
     void controller.ensurePrefsLoaded().catch(() => {});

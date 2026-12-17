@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
+import { relyingParty } from '../extension/src/background/passkeys.js';
+import { publicCredential } from '../extension/src/content/passkey-main.js';
 import { VaultSession, newRecordId } from '../web/wasm/vault.js';
 import {
   CLIPBOARD_CLEAR_ALARM,
@@ -104,13 +108,16 @@ test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and str
     'nativeMessaging',
   ]);
   assert.equal(manifest.host_permissions, undefined);
-  assert.equal(manifest.web_accessible_resources, undefined);
+  const sites = ['https://*/*', 'http://localhost/*'];
+  assert.deepEqual(manifest.web_accessible_resources, [{ resources: ['passkey.html'], matches: sites }]);
   assert.equal(manifest.externally_connectable, undefined);
   assert.equal(manifest.background?.service_worker, 'background.js');
   assert.equal(manifest.background?.type, 'module');
   assert.equal(manifest.action?.default_popup, 'popup.html');
 
   assert.deepEqual(manifest.content_scripts, [
+    { matches: sites, js: ['passkey-main.js'], run_at: 'document_start', world: 'MAIN' },
+    { matches: sites, js: ['passkey-bridge.js'], run_at: 'document_start', world: 'ISOLATED' },
     {
       matches: ['https://*/*', 'http://*/*'],
       js: ['content.js'],
@@ -149,6 +156,11 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
   assert.doesNotMatch(bridgeHtml, /\son[a-z]+\s*=/i);
 
   const jsPaths = [
+    'extension/src/background/passkeys.js',
+    'extension/src/background/passkey-ports.js',
+    'extension/src/content/passkey-main.js',
+    'extension/src/content/passkey-bridge.js',
+    'extension/src/content/passkey-prompt.js',
     'extension/src/background/index.js',
     'extension/src/bridge/index.js',
     'extension/src/core/config.js',
@@ -208,7 +220,7 @@ test('storage.js rejects plaintext/forbidden secret keys in cache, outbox, and p
   assert.equal(withOutbox.outbox?.length, 1);
 
   const prefs = await savePrefs({ autoLockMinutes: 15, language: 'ar', theme: 'dark' }, backend);
-  assert.deepEqual(prefs, { autoLockMinutes: 15, language: 'ar', theme: 'dark' });
+  assert.deepEqual(prefs, { passkeysEnabled: true, autoLockMinutes: 15, language: 'ar', theme: 'dark' });
   assert.deepEqual(await loadPrefs(backend), prefs);
 
   const forbiddenKeys = [
@@ -923,6 +935,11 @@ test('detector.js detects standalone 2-step User ID / Email inputs and traverses
 
 test('dist-extension bundle contains all MV3 Phase 2 artifacts without external scripts, ESM in content.js, or eval', async () => {
   const requiredFiles = [
+    'dist-extension/passkey-main.js',
+    'dist-extension/passkey-bridge.js',
+    'dist-extension/passkey.js',
+    'dist-extension/passkey.html',
+    'dist-extension/passkey.css',
     'dist-extension/manifest.json',
     'dist-extension/background.js',
     'dist-extension/popup.js',
@@ -1904,4 +1921,389 @@ test('Windows Native Messaging registration and PowerShell script use one canoni
   assert.match(psScript, /HirzPass\\hirz-native-host\.exe/);
   assert.match(psScript, /Programs\\HirzPass\\hirz-native-host\.exe/);
   assert.match(psScript, /allowed_origins/);
+});
+
+const origin = 'https://login.example.org:8443';
+const sender = { id: 'fixture', frameId: 0, tab: { id: 9, url: origin }, url: origin + '/signin', origin };
+
+test('settings are bilingual, keep lock accessible and persist interception across worker restarts', async () => {
+  const html = await readFile(new URL('extension/popup.html', ROOT), 'utf8');
+  const panel = html.slice(html.indexOf('id="view-settings"'), html.indexOf('</main>'));
+  for (const id of ['btn-settings-back', 'passkeys-enabled', 'native-status', 'btn-native-check',
+    'biometric-bar', 'settings-language', 'settings-theme', 'vault-autolock', 'settings-email',
+    'settings-sync-status', 'btn-settings-sync', 'btn-vault-signout']) assert.ok(panel.includes('id="' + id + '"'));
+  assert.match(html, /id="btn-settings"[\s\S]+id="btn-header-lock"[\s\S]+<\/header>/);
+  assert.doesNotMatch(html, /vault-footer/);
+  for (const [, key] of panel.matchAll(/data-label="([^"]+)"/g)) {
+    assert.notEqual(translate('en', key), key);
+    assert.match(translate('ar', key), /\p{Script=Arabic}/u);
+  }
+  const backend = createMemoryStorageBackend();
+  const storage = { loadPrefs: () => loadPrefs(backend), savePrefs: prefs => savePrefs(prefs, backend),
+    loadVaultCache: async () => null };
+  const controller = () => createBackgroundController({ storage, getFirebase: () => null });
+  const bg = controller();
+  assert.equal((await bg.ensurePrefsLoaded()).passkeysEnabled, true);
+  const changes = { action: 'hirz:setPreferences', language: 'ar', theme: 'dark', passkeysEnabled: false };
+  assert.equal((await bg.handleMessage(changes, sender)).ok, false);
+  assert.equal((await bg.handleMessage({ ...changes, passkeysEnabled: 'false' })).ok, false);
+  await Promise.all([bg.handleMessage(changes), bg.handleMessage({ action: 'hirz:setAutoLockMinutes', minutes: 15 })]);
+  assert.deepEqual(await controller().ensurePrefsLoaded(),
+    { language: 'ar', theme: 'dark', autoLockMinutes: 15, passkeysEnabled: false });
+});
+
+test('WebAuthn scopes rely on Chrome metadata, full suffix rules, private tenants and secure contexts', () => {
+  assert.deepEqual(relyingParty(sender), { origin, rp: 'login.example.org' });
+  assert.deepEqual(relyingParty(sender, 'EXAMPLE.org'), { origin, rp: 'example.org' });
+  const check = (url, rp) => relyingParty({ tab: { id: 1, url }, frameId: 0 }, rp);
+  assert.equal(check('http://localhost:3000').rp, 'localhost');
+  assert.equal(check('https://a.b.co.uk', 'b.co.uk').rp, 'b.co.uk');
+  assert.equal(check('https://www.bücher.de', 'bücher.de').rp, 'xn--bcher-kva.de');
+  for (const rp of ['org', 'notexample.org', 'ample.org', 'example.org:8443', 'example.org/',
+    'example.org.', ' example.org', 'https://example.org', '@example.org', '', null]) {
+    assert.throws(() => relyingParty(sender, rp), { name: 'SecurityError' });
+  }
+  for (const [url, rp] of [['https://a.co.uk', 'co.uk'], ['https://a.github.io', 'github.io'],
+    ['https://a.pages.dev', 'pages.dev'], ['https://a.b.ck', 'b.ck'], ['http://example.org'],
+    ['https://127.0.0.1'], ['https://[::1]'], ['data:text/plain,x']]) {
+    assert.throws(() => check(url, rp), { name: 'SecurityError' });
+  }
+  for (const patch of [{ frameId: 1 }, { origin: 'null' }, { url: 'https://other.test' }, { tab: {} }]) {
+    assert.throws(() => relyingParty({ ...sender, ...patch }), { name: 'SecurityError' });
+  }
+});
+
+function fakePort(name, sender) {
+  const events = () => {
+    let listener;
+    return { addListener(fn) { listener = fn; }, emit: message => listener?.(message) };
+  };
+  return {
+    name, sender, onMessage: events(), onDisconnect: events(), messages: [],
+    postMessage(message) { this.messages.push(structuredClone(message)); },
+    disconnect() { this.closed = true; },
+    send(message) { return this.onMessage.emit(message); },
+  };
+}
+
+test('real extension registration, fresh native UV, encrypted outbox and cross-platform assertion', async t => {
+  await initWasm(await readFile(new URL('web/wasm/vault_bg.wasm', ROOT)));
+  const masterPassword = 'fixture only for independent WebAuthn verification';
+  const vault = VaultSession.create(encoder.encode(masterPassword));
+  const header = JSON.parse(vault.headerJson());
+  vault.free();
+  const backend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(backend), saveVaultCache: c => saveVaultCache(c, backend),
+    loadPrefs: () => loadPrefs(backend), savePrefs: p => savePrefs(p, backend),
+    saveBiometricEnrollment: bio => saveBiometricEnrollment(bio, backend),
+  };
+  await storage.saveVaultCache({ account: makeFakeCipherFixture().account, header, records: [] });
+  const runtime = { id: sender.id, getURL: path => 'chrome-extension://fixture/' + path };
+  const previous = globalThis.chrome;
+  globalThis.chrome = { runtime };
+  t.after(() => { globalThis.chrome = previous; });
+  let secret;
+  let canceled = false;
+  let prompts = 0;
+  let bridges = 0;
+  let syncs = 0;
+  let online = false;
+  const remote = [];
+  const { uid, email, cloud } = makeFakeCipherFixture().account;
+  let pings = 0;
+  const sessions = createSessionManager();
+  t.after(() => sessions.lock());
+  const bg = createBackgroundController({
+    storage, sessionManager: sessions,
+    getFirebase: () => ({
+      async waitForAuthReady() { syncs++; return online ? { uid, email } : null; },
+      async access() { return { approved: true }; },
+      async getVault() { return { header }; },
+      identity: () => cloud,
+      async write(userId, vaultHeader, op) {
+        assert.equal(userId, uid);
+        assert.deepEqual(vaultHeader, header);
+        assert.deepEqual(Object.keys(op).sort(), ['envelope', 'id', 'parent', 'revision']);
+        const frame = { id: op.id, envelope: op.envelope };
+        remote.push(structuredClone(frame));
+        return frame;
+      },
+      async *pull() { yield remote; },
+    }),
+    launchBiometricBridge() { bridges++; },
+    async sendNative({ action, ...payload }) {
+      if (action === 'ping') { pings++; return { ok: true, available: true }; }
+      if (action === 'enroll') { secret = payload.secret; return { ok: true }; }
+      assert.equal(action, 'unlock');
+      prompts++;
+      return canceled ? { ok: false } : { ok: true, secret };
+    },
+  });
+
+  async function start(method, options) {
+    const port = fakePort('hirz:passkey', sender);
+    bg.connectPasskey(port);
+    await port.send({ method, options, origin: 'https://evil.test', hash: 'untrusted' });
+    const result = port.messages.at(-1);
+    if (!result?.show) return { result };
+    const url = runtime.getURL('passkey.html');
+    const attach = patch => {
+      const frame = fakePort('hirz:prompt:' + result.show, { ...sender, url, frameId: 7, ...patch });
+      bg.connectPasskey(frame);
+      return frame;
+    };
+    assert.ok(attach({ url: origin }).closed);
+    assert.ok(attach({ tab: { id: 10 } }).closed);
+    const frame = attach({});
+    assert.ok(attach({}).closed);
+    t.after(() => port.onDisconnect.emit());
+    const confirm = async payload => {
+      await frame.send({ action: 'confirm', ...payload });
+      return port.closed ? port.messages.at(-1) : frame.messages.at(-1);
+    };
+    return { port, frame, confirm, prompt: frame.messages[0].prompt };
+  }
+
+  await bg.handleMessage({ action: 'hirz:unlockVault', masterPassword });
+  assert.ok((await bg.handleMessage({ action: 'hirz:enrollNativeBiometric', masterPassword })).ok);
+  await bg.handleMessage({ action: 'hirz:lockVault' });
+  const challenge = Buffer.alloc(32, 4).toString('base64url');
+  const rp = 'example.org';
+  const create = { challenge, rp: { id: rp, name: 'Fixture' },
+    user: { id: 'YQ', name: 'fixture@example.org', displayName: 'Fixture account' },
+    extensions: { credProps: true }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] };
+  const get = { challenge: Buffer.alloc(32, 5).toString('base64url'), rpId: rp, userVerification: 'required' };
+  const operation = await start('create', create);
+  assert.ok(operation.prompt.locked && operation.prompt.hello);
+  const before = syncs;
+  const { credential } = await operation.confirm();
+  assert.ok(bg.isUnlocked());
+  assert.equal(prompts, 1);
+  assert.equal(bridges, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(syncs > before);
+  assert.doesNotMatch(JSON.stringify(operation.port.messages), /sealedKey|keyId|scalar|seed|pkcs8|password|envelope/i);
+  const checks = { expectedOrigin: origin, expectedRPID: rp, requireUserVerification: true };
+  const registration = await verifyRegistrationResponse({ ...checks, response: credential, expectedChallenge: challenge });
+  assert.ok(registration.verified);
+  assert.equal(registration.registrationInfo.aaguid, '8f92fe5b-d775-4f7b-856c-e3c4187bb608');
+  const stored = await storage.loadVaultCache();
+  assert.equal(stored.records.length, 1);
+  const [row] = stored.records;
+  assert.deepEqual(stored.outbox[0].envelope, row.envelope);
+  assert.doesNotMatch(JSON.stringify(stored), /siteKey|fixture@example|Fixture account|sealedKey/);
+
+  online = true;
+  assert.equal((await bg.handleMessage({ action: 'hirz:syncVault' })).ok, true);
+  assert.deepEqual(remote, [row]);
+  assert.equal((await storage.loadVaultCache()).outbox, undefined);
+  online = false;
+
+  // Exercise the actual summary, detail and Android snapshot paths used by the unified web/Windows UI.
+  const previousSelf = globalThis.self;
+  let reply;
+  globalThis.self = { postMessage(message) { reply = message; } };
+  try {
+    await import('../web/src/crypto/worker.js');
+    const call = async (op, ...args) => {
+      await self.onmessage({ data: { id: 1, op, args } });
+      assert.equal(reply.error, undefined);
+      return reply.value;
+    };
+    await call('unlock', encoder.encode(masterPassword), header);
+    const summary = await call('summary', row.id, row.envelope);
+    assert.equal(summary.hasSiteKey, true);
+    assert.equal(summary.username, create.user.name);
+    const detail = await call('detail', row.id, row.envelope);
+    assert.equal(detail.siteKey.id, credential.id);
+    assert.equal(detail.siteKey.rp, rp);
+    assert.ok(detail.siteKey.createdAt);
+    assert.equal(detail.siteKey.sealedKey, undefined);
+    const snapshot = await call('nativeSiteKey', row.id, row.envelope);
+    assert.equal(snapshot.id, credential.id);
+    assert.equal(snapshot.alg, -7);
+    await call('lock');
+  } finally { globalThis.self = previousSelf; }
+
+  assert.deepEqual((await start('get', { ...get, allowCredentials: ['Yg'] })).result, { fallback: true });
+  assert.deepEqual((await start('get', { ...get, rpId: 'evil.test' })).result, { error: 'SecurityError' });
+  const excluded = { ...create, excludeCredentials: [credential.id] };
+  assert.deepEqual(await (await start('create', excluded)).confirm(), { error: 'InvalidStateError' });
+  const auth = await start('get', { ...get, allowCredentials: [credential.id] });
+  assert.equal(auth.prompt.accounts.length, 1);
+  const signed = await auth.confirm({ id: credential.id });
+  assert.ok((await verifyAuthenticationResponse({ ...checks, expectedChallenge: get.challenge,
+    response: signed.credential, credential: registration.registrationInfo.credential })).verified);
+  assert.equal(prompts, 3);
+  await auth.frame.send({ action: 'confirm', id: credential.id });
+  assert.equal(auth.port.messages.length, 2, 'a finished operation cannot be replayed');
+  assert.equal(pings, 0);
+  assert.equal(signed.credential.response.userHandle, 'YQ');
+  assert.deepEqual((await storage.loadVaultCache()).records, stored.records);
+
+  for (const [key, data] of Object.entries({ registration: credential, assertion: signed.credential })) {
+    const classes = ['PublicKeyCredential', 'AuthenticatorAttestationResponse', 'AuthenticatorAssertionResponse'];
+    const original = classes.map(name => globalThis[name]);
+    try {
+      for (const name of classes) globalThis[name] = class {};
+      const result = publicCredential(data);
+      assert.ok(result instanceof PublicKeyCredential);
+      assert.ok(result.rawId instanceof ArrayBuffer);
+      assert.equal(Buffer.from(result.rawId).toString('base64url'), credential.id);
+      assert.deepEqual(result.toJSON(), data);
+      assert.deepEqual(result.getClientExtensionResults(), data.clientExtensionResults);
+      const r = result.response;
+      assert.ok(r.clientDataJSON instanceof ArrayBuffer);
+      if (key === 'registration') {
+        assert.ok(r instanceof AuthenticatorAttestationResponse);
+        assert.ok(r.attestationObject instanceof ArrayBuffer);
+        assert.equal(r.getPublicKeyAlgorithm(), -7);
+        assert.ok(r.getPublicKey() instanceof ArrayBuffer);
+        assert.deepEqual(r.getTransports(), ['internal']);
+        assert.equal(Buffer.from(r.getAuthenticatorData()).readUInt32BE(33), 0);
+      } else {
+        assert.ok(r instanceof AuthenticatorAssertionResponse);
+        for (const value of [r.signature, r.authenticatorData, r.userHandle]) assert.ok(value instanceof ArrayBuffer);
+      }
+    } finally { classes.forEach((name, i) => { globalThis[name] = original[i]; }); }
+  }
+
+  for (const action of ['browser', 'cancel']) {
+    const { port, frame } = await start('get', get);
+    await frame.send({ action });
+    assert.ok(port.closed && frame.closed);
+    assert.deepEqual(port.messages.at(-1), action === 'browser' ? { fallback: true } : { error: 'NotAllowedError' });
+  }
+  await bg.handleMessage({ action: 'hirz:lockVault' });
+  const noMatch = await start('get', { ...get, allowCredentials: ['Yg'] });
+  assert.deepEqual(await noMatch.confirm(), { fallback: true });
+  await bg.handleMessage({ action: 'hirz:lockVault' });
+  canceled = true;
+  const locked = await start('get', get);
+  assert.equal((await locked.confirm()).passwordRequired, true);
+  assert.equal((await locked.confirm({ password: 'incorrect password fixture' })).wrongPassword, true);
+  assert.equal((await locked.confirm({ password: masterPassword })).credential.id, credential.id);
+  assert.equal(bridges, 0);
+
+  const bytes = sessions.getSession().openRecord(row.id, JSON.stringify(row.envelope));
+  const item = JSON.parse(new TextDecoder().decode(bytes));
+  bytes.fill(0);
+  item.trashed = true;
+  row.envelope = JSON.parse(sessions.getSession().sealRecord(row.id, 2, encoder.encode(JSON.stringify(item))));
+  await storage.saveVaultCache({ ...stored, outbox: [] });
+  assert.deepEqual((await start('get', get)).result, { fallback: true });
+  assert.ok((await (await start('create', excluded)).confirm({ password: masterPassword })).credential);
+  await bg.handleMessage({ action: 'hirz:setPreferences', language: 'en', theme: 'system', passkeysEnabled: false });
+  assert.deepEqual((await start('create', create)).result, { fallback: true });
+});
+
+
+test('bundled MAIN script accepts one private channel, preserves native calls, aborts and cleans up', async () => {
+  const source = await readFile(new URL('dist-extension/passkey-main.js', ROOT), 'utf8');
+  const listeners = new Map();
+  const calls = [];
+  const requests = [];
+  const credentials = Object.fromEntries(['create', 'get'].map(method => [method, options => {
+    calls.push({ method, options });
+    return Promise.resolve('native');
+  }]));
+  const window = {
+    isSecureContext: true, PublicKeyCredential: class {},
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: name => listeners.delete(name),
+  };
+  window.top = window;
+  const context = { window, navigator: { credentials }, location: { origin }, crypto, DOMException, AbortSignal,
+    ArrayBuffer, Uint8Array, btoa, setTimeout, clearTimeout };
+  const keys = Object.keys(context);
+  runInNewContext(source, context);
+  assert.deepEqual(Object.keys(context), keys);
+  const token = crypto.randomUUID();
+  const channel = { postMessage: data => requests.push(data) };
+  const event = { isTrusted: true, source: window, origin, ports: [channel],
+    data: { kind: 'hirz:channel', token }, stopImmediatePropagation() {} };
+  for (const patch of [{ source: {} }, { origin: 'https://evil.test' }, { isTrusted: false }, { ports: [] }]) {
+    listeners.get('message')({ ...event, ...patch });
+    assert.equal(channel.onmessage, undefined);
+  }
+  listeners.get('message')(event);
+  assert.ok(!listeners.has('message'));
+  const receive = data => channel.onmessage({ data: { token, ...data } });
+  const publicKey = { challenge: new Uint8Array([0, 1, 2, 3]).subarray(1, 3), rpId: 'example.org' };
+  receive({ enabled: false });
+  assert.equal(await credentials.get({ publicKey }), 'native');
+  receive({ enabled: true });
+  for (const args of [{ password: true }, { publicKey, mediation: 'conditional' },
+    { publicKey, mediation: 'silent' }, { publicKey: { ...publicKey, extensions: { prf: {} } } }]) {
+    assert.equal(await credentials.get(args), 'native');
+    assert.equal(calls.at(-1).options, args);
+  }
+  assert.equal(requests.length, 0);
+  for (const method of ['get', 'create']) {
+    const args = { publicKey: { ...publicKey, rp: { name: 'Example' }, pubKeyCredParams: [],
+      user: { id: new Uint8Array([1]), name: 'test', displayName: 'Test' } } };
+    const pending = credentials[method](args);
+    await Promise.resolve();
+    const req = requests.at(-1);
+    assert.equal(req.token, token);
+    assert.equal(req.options.challenge, 'AQI');
+    assert.equal(req.method, method);
+    receive({ token: 'forged', id: req.id, error: 'SecurityError' });
+    receive({ id: req.id, fallback: true });
+    assert.equal(await pending, 'native');
+    assert.equal(calls.at(-1).options, args);
+    assert.equal(calls.at(-1).method, method);
+  }
+  const abort = new AbortController();
+  const pending = credentials.get({ publicKey, signal: abort.signal });
+  await Promise.resolve();
+  abort.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(requests.at(-1).cancel, true);
+  const count = requests.length;
+  await assert.rejects(credentials.get({ publicKey, signal: abort.signal }), { name: 'AbortError' });
+  assert.equal(requests.length, count);
+  await assert.rejects(credentials.get({ publicKey: { ...publicKey, timeout: 5 } }), {
+    name: 'NotAllowedError', message: 'The operation either timed out or was not allowed.',
+  });
+  const last = requests.length;
+  listeners.get('pagehide')();
+  assert.equal(requests.length, last);
+});
+
+test('isolated bridge exposes only final results, uses a closed root and bounds runtime port lifetime', async () => {
+  const source = await readFile(new URL('dist-extension/passkey-bridge.js', ROOT), 'utf8');
+  let init;
+  let port;
+  let updates;
+  const replies = [];
+  const channel = { postMessage: message => replies.push(message) };
+  const window = { isSecureContext: true, addEventListener() {},
+    postMessage(message, target, ports) { init = { message, target, ports }; } };
+  window.top = window;
+  const chrome = { runtime: { connect: ({ name }) => (port = fakePort(name, sender)) },
+    storage: { local: { get: async () => ({}) }, onChanged: { addListener(fn) { updates = fn; } } } };
+  runInNewContext(source, { window, chrome, location: { origin }, document: { visibilityState: 'visible' },
+    MessageChannel: class { port1 = channel; port2 = {}; }, crypto, setTimeout, clearTimeout, clearInterval });
+  await new Promise(resolve => setImmediate(resolve));
+  const { token } = init.message;
+  assert.equal(init.target, origin);
+  assert.equal(init.ports.length, 1);
+  assert.equal(replies[0].enabled, true);
+  const invoke = patch => channel.onmessage({ data: { id: 'one', token, method: 'get', options: {}, ...patch } });
+  invoke({ token: 'invalid' });
+  assert.equal(port, undefined);
+  invoke({ action: 'confirm', password: 'untrusted' });
+  assert.equal(port.name, 'hirz:passkey');
+  assert.deepEqual(port.messages, [{ method: 'get', options: {} }]);
+  invoke({ cancel: true });
+  assert.ok(port.closed);
+  invoke({});
+  updates({ 'hirz:prefs': { newValue: { passkeysEnabled: false } } }, 'local');
+  assert.equal(replies.at(-1).fallback, true);
+  assert.ok(port.closed);
+  const bridge = await readFile(new URL('extension/src/content/passkey-bridge.js', ROOT), 'utf8');
+  assert.match(bridge, /attachShadow\(\{ mode: 'closed' \}\)/);
+  assert.doesNotMatch(bridge, /masterPassword|sealedKey|prfSecret|unlock-bridge/);
 });

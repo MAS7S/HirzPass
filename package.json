@@ -29,7 +29,8 @@
     "@capgo/capacitor-native-biometric": "^8.9.3",
     "@tauri-apps/api": "2.13.0",
     "firebase": "13.4.0",
-    "jsqr": "1.4.0"
+    "jsqr": "1.4.0",
+    "tldts": "7.6.9"
   },
   "overrides": {
     "@grpc/grpc-js": "^1.14.7"
