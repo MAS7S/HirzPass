@@ -34,6 +34,12 @@ import { clearSystemClipboard } from '../extension/src/offscreen/index.js';
 import { scanLoginInputs } from '../extension/src/content/detector.js';
 import { createAutofillOverlay } from '../extension/src/content/overlay.js';
 import { translate } from '../extension/src/popup/i18n.js';
+import {
+  handleBiometricUnlock as triggerPopupBiometricUnlock,
+  handleQuickLock as triggerPopupLock,
+  init as initPopup,
+  popupState,
+} from '../extension/src/popup/index.js';
 
 const ROOT = new URL('../', import.meta.url);
 const encoder = new TextEncoder();
@@ -2360,4 +2366,263 @@ test('isolated bridge exposes only final results, uses a closed root and bounds 
   const bridge = await readFile(new URL('extension/src/content/passkey-bridge.js', ROOT), 'utf8');
   assert.match(bridge, /attachShadow\(\{ mode: 'closed' \}\)/);
   assert.doesNotMatch(bridge, /masterPassword|sealedKey|prfSecret|unlock-bridge/);
+});
+
+test('Popup automatically triggers Native Messaging Windows Hello on open, suppresses after Lock, and falls back cleanly', async () => {
+  const wasmBytes = await readFile(new URL('web/wasm/vault_bg.wasm', ROOT));
+  await initWasm(wasmBytes);
+
+  const masterPassword = 'correct horse battery staple popup autoprompt';
+  const session = VaultSession.create(encoder.encode(masterPassword));
+  const header = JSON.parse(session.headerJson());
+  session.lock();
+  session.free();
+
+  const backend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(backend),
+    saveVaultCache: cache => saveVaultCache(cache, backend),
+    clearVaultCache: () => clearVaultCache(backend),
+    saveBiometricEnrollment: bio => saveBiometricEnrollment(bio, backend),
+    clearBiometricEnrollment: () => clearBiometricEnrollment(backend),
+    loadPrefs: () => loadPrefs(backend),
+    savePrefs: prefs => savePrefs(prefs, backend),
+  };
+  await saveVaultCache({
+    account: { uid: 'uid-popup', email: 'popup@example.com', cloud: 'hirz-bd58e:uid-popup', lastSyncAt: 1000 },
+    header,
+    nameEnvelope: null,
+    cursor: null,
+    records: [],
+  }, backend);
+
+  let pingCount = 0;
+  let unlockCalls = 0;
+  let bridgeLaunches = 0;
+  let hostMode = 'ok';
+  let releaseUnlock = null;
+  const nativeStore = new Map();
+  const alarms = { async create() {}, async clear() {} };
+  const sentActions = [];
+
+  const controller = createBackgroundController({
+    storage,
+    alarms,
+    sessionManager: createSessionManager({ alarms }),
+    getFirebase: () => ({
+      identity: u => `hirz-bd58e:${u.uid}`,
+      currentUser: () => ({ uid: 'uid-popup', email: 'popup@example.com', emailVerified: true }),
+      waitForAuthReady: async () => ({ uid: 'uid-popup', email: 'popup@example.com', emailVerified: true }),
+      signOut: async () => {},
+    }),
+    launchBiometricBridge: async () => {
+      bridgeLaunches += 1;
+      return { errorKey: 'passkey.failed' };
+    },
+    sendNative: async payload => {
+      if (payload.action === 'ping') {
+        pingCount += 1;
+        return hostMode === 'missing' ? null : { ok: true, available: true };
+      }
+      if (payload.action === 'enroll') {
+        nativeStore.set(payload.vaultId, payload.secret);
+        return { ok: true };
+      }
+      if (payload.action === 'unlock') {
+        unlockCalls += 1;
+        if (hostMode === 'missing') return null;
+        if (hostMode === 'cancel') return { ok: false, errorKey: 'passkey.canceled' };
+        if (hostMode === 'deferred') {
+          await new Promise(resolve => { releaseUnlock = resolve; });
+        }
+        const secret = nativeStore.get(payload.vaultId);
+        return secret ? { ok: true, secret } : { ok: false, errorKey: 'passkey.failed' };
+      }
+      return { ok: true };
+    },
+  });
+
+  await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
+  await controller.handleMessage({ action: 'hirz:enrollNativeBiometric', masterPassword });
+  await controller.handleMessage({ action: 'hirz:lockVault' });
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevChrome = globalThis.chrome;
+  const prevMatchMedia = globalThis.matchMedia;
+
+  const elementsById = new Map();
+  let focusedId = null;
+
+  class MockPopupEl {
+    constructor(id = '') {
+      this.id = id;
+      this.hidden = false;
+      this.disabled = false;
+      this.value = '';
+      this.textContent = '';
+      this.className = '';
+      this.type = 'password';
+      this.dataset = {};
+      this.style = {};
+      this.children = [];
+      this.options = [];
+      this.attributes = new Map();
+      this.listeners = new Map();
+      const self = this;
+      this.classList = {
+        add(c) {
+          const set = new Set(self.className.split(/\s+/).filter(Boolean));
+          set.add(c);
+          self.className = [...set].join(' ');
+        },
+        remove(c) {
+          self.className = self.className.split(/\s+/).filter(x => x && x !== c).join(' ');
+        },
+        toggle(c, force) {
+          if (force) this.add(c);
+          else this.remove(c);
+        },
+        contains(c) {
+          return self.className.split(/\s+/).includes(c);
+        },
+      };
+    }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    getAttribute(k) { return this.attributes.get(k) ?? null; }
+    removeAttribute(k) { this.attributes.delete(k); }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    appendChild(child) { this.children.push(child); return child; }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    focus() {
+      if (!this.disabled) {
+        focusedId = this.id;
+      }
+    }
+  }
+
+  const getEl = id => {
+    if (!elementsById.has(id)) {
+      elementsById.set(id, new MockPopupEl(id));
+    }
+    return elementsById.get(id);
+  };
+
+  globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = {
+    documentElement: new MockPopupEl('html'),
+    body: new MockPopupEl('body'),
+    getElementById: getEl,
+    createElement: tag => new MockPopupEl(tag),
+    querySelectorAll: () => [],
+    addEventListener() {},
+  };
+  globalThis.chrome = {
+    runtime: {
+      sendMessage: async msg => {
+        sentActions.push(msg.action);
+        return controller.handleMessage(msg);
+      },
+    },
+    storage: {
+      local: {
+        async get() { return {}; },
+        async set() {},
+      },
+    },
+    tabs: {
+      async query() { return [{ id: 1, url: 'https://example.com/login' }]; },
+    },
+  };
+
+  const flush = () => new Promise(resolve => setTimeout(resolve, 15));
+
+  try {
+    // 1. Opening locked popup with Native Messaging ready auto-prompts immediately,
+    // reuses cached availability (0 extra pings/probes), shows busy state, deduplicates concurrent triggers,
+    // and transitions cleanly to the unlocked vault view.
+    hostMode = 'deferred';
+    await initPopup();
+    await flush();
+
+    assert.equal(pingCount, 0);
+    assert.equal(sentActions.includes('hirz:probeNativeBiometric'), false);
+    assert.equal(sentActions.includes('hirz:getBiometricParams'), false);
+    assert.equal(unlockCalls, 1);
+    assert.equal(getEl('btn-biometric-unlock').disabled, true);
+    assert.equal(getEl('label-biometric-unlock').textContent, translate('en', 'unlock.biometricBusy'));
+
+    // Concurrent call while Windows Hello is in flight is deduplicated
+    const dupAttempt = triggerPopupBiometricUnlock();
+    assert.equal(unlockCalls, 1);
+
+    releaseUnlock();
+    await dupAttempt;
+    await flush();
+
+    assert.equal(controller.isUnlocked(), true);
+    assert.equal(getEl('view-vault').hidden, false);
+    assert.equal(getEl('view-unlock').hidden, true);
+    assert.equal(bridgeLaunches, 0);
+
+    // 2. Clicking Lock inside the same popup session transitions to locked screen
+    // WITHOUT auto-retriggering Windows Hello, and focuses unlock-master.
+    focusedId = null;
+    await triggerPopupLock();
+    await flush();
+
+    assert.equal(controller.isUnlocked(), false);
+    assert.equal(unlockCalls, 1);
+    assert.equal(getEl('view-unlock').hidden, false);
+    assert.equal(getEl('view-vault').hidden, true);
+    assert.equal(focusedId, 'unlock-master');
+    assert.equal(getEl('biometric-unlock-wrap').hidden, false);
+
+    // 3. Reopening popup when user cancels Windows Security falls back cleanly to locked screen
+    // with error banner, master password focused, and biometric retry button available (no unlock-bridge popup).
+    hostMode = 'cancel';
+    focusedId = null;
+    await initPopup();
+    await flush();
+
+    assert.equal(unlockCalls, 2);
+    assert.equal(bridgeLaunches, 0);
+    assert.equal(popupState.busy, false);
+    assert.equal(getEl('view-unlock').hidden, false);
+    assert.equal(getEl('unlock-error').hidden, false);
+    assert.equal(getEl('unlock-error').textContent, translate('en', 'passkey.canceled'));
+    assert.equal(getEl('unlock-master').disabled, false);
+    assert.equal(focusedId, 'unlock-master');
+    assert.equal(getEl('biometric-unlock-wrap').hidden, false);
+    assert.equal(getEl('btn-biometric-unlock').disabled, false);
+
+    // 4. Explicit retry while native host is unavailable also falls back cleanly without unlock-bridge
+    hostMode = 'missing';
+    focusedId = null;
+    await triggerPopupBiometricUnlock();
+    await flush();
+
+    assert.equal(unlockCalls, 3);
+    assert.equal(bridgeLaunches, 0);
+    assert.equal(getEl('view-unlock').hidden, false);
+    assert.equal(getEl('unlock-error').textContent, translate('en', 'passkey.failed'));
+    assert.equal(focusedId, 'unlock-master');
+    assert.equal(getEl('biometric-unlock-wrap').hidden, false);
+    assert.equal(getEl('btn-biometric-unlock').disabled, false);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.chrome = prevChrome;
+    globalThis.matchMedia = prevMatchMedia;
+  }
 });
