@@ -1,3 +1,4 @@
+import { translate } from '../popup/i18n.js';
 import { classifyInput, findRelatedFields, isVisibleInput, setNativeInputValue } from './detector.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -41,6 +42,7 @@ const OVERLAY_CSS = `
   * {
     box-sizing: border-box;
   }
+  [hidden] { display: none !important; }
   .hirz-badge {
     position: fixed;
     pointer-events: auto;
@@ -337,6 +339,9 @@ export function createAutofillOverlay({
 
   function ensureMounted() {
     if (host && host.isConnected) return;
+    for (const badge of badges.values()) badge.remove();
+    badges.clear();
+    dropdownOpen = false;
     host = document.createElement('div');
     host.setAttribute('data-hirz-host', 'overlay');
     shadow = host.attachShadow({ mode: 'closed' });
@@ -360,7 +365,9 @@ export function createAutofillOverlay({
 
   function createBadgeForInput(input) {
     ensureMounted();
-    if (badges.has(input)) return badges.get(input);
+    const existing = badges.get(input);
+    if (existing?.isConnected && existing.parentNode === shadow) return existing;
+    existing?.remove();
 
     const badge = document.createElement('button');
     badge.type = 'button';
@@ -472,11 +479,14 @@ export function createAutofillOverlay({
   }
 
   async function fillMatch(match) {
-    if (!activeInput) return;
+    const anchor = activeInput;
+    if (!anchor?.isConnected) return;
     const fields = findRelatedFields(activeInput);
     const anchorKind = classifyInput(activeInput);
     const includeTotp = Boolean(fields.totpInput || anchorKind === 'totp');
     const creds = await fetchCredentials(match.id, includeTotp);
+    if (anchor !== activeInput || !anchor.isConnected || !badges.has(anchor)) return;
+    if (creds?.invalidated) return showInvalidContext(await getConfig());
     if (!creds?.ok) return;
 
     let filledUser = '';
@@ -485,15 +495,15 @@ export function createAutofillOverlay({
     if (anchorKind === 'totp' && fields.totpInput && creds.totpCode) {
       setNativeInputValue(fields.totpInput, creds.totpCode);
     } else {
-      if (fields.usernameInput && creds.username) {
+      if (fields.usernameInput?.isConnected && creds.username) {
         setNativeInputValue(fields.usernameInput, creds.username);
         filledUser = creds.username;
       }
-      if (fields.passwordInput && creds.password) {
+      if (fields.passwordInput?.isConnected && creds.password) {
         setNativeInputValue(fields.passwordInput, creds.password);
         filledPass = creds.password;
       }
-      if (fields.totpInput && creds.totpCode) {
+      if (fields.totpInput?.isConnected && creds.totpCode) {
         setNativeInputValue(fields.totpInput, creds.totpCode);
       }
     }
@@ -548,8 +558,10 @@ export function createAutofillOverlay({
     dropdown.appendChild(list);
   }
 
-  async function handlePostUnlock(strings) {
+  async function handlePostUnlock(strings, anchor) {
     const postRes = await fetchMatches();
+    if (!anchor?.isConnected || activeInput !== anchor || !dropdownOpen) return false;
+    if (postRes?.invalidated) return showInvalidContext(await getConfig());
     if (!postRes?.ok || !postRes.unlocked) return false;
     if (Array.isArray(postRes.matches) && postRes.matches.length === 1) {
       await fillMatch(postRes.matches[0]);
@@ -574,6 +586,7 @@ export function createAutofillOverlay({
   }
 
   function renderLockedUnlockUi(res, strings, options = {}) {
+    const anchor = activeInput;
     const wrap = document.createElement('div');
     wrap.className = 'hirz-dd-unlock';
 
@@ -633,8 +646,9 @@ export function createAutofillOverlay({
         setBusy(true);
         try {
           const bioRes = await runWithBiometricTimeout(unlockBiometricInline());
+          if (bioRes?.invalidated) return showInvalidContext(await getConfig());
           if (bioRes?.ok) {
-            await handlePostUnlock(strings);
+            await handlePostUnlock(strings, anchor);
             return;
           }
           errorEl.textContent = resolveBiometricFallbackMessage(bioRes, strings);
@@ -655,8 +669,9 @@ export function createAutofillOverlay({
       setBusy(true);
       try {
         const unlockRes = await unlockInline(masterPassword);
+        if (unlockRes?.invalidated) return showInvalidContext(await getConfig());
         if (unlockRes?.ok) {
-          await handlePostUnlock(strings);
+          await handlePostUnlock(strings, anchor);
           return;
         }
         errorEl.textContent = strings.wrongMaster || 'Incorrect master password.';
@@ -673,6 +688,8 @@ export function createAutofillOverlay({
   }
 
   function resolveBiometricFallbackMessage(bioRes, strings) {
+    if (bioRes?.errorKey === 'passkey.windowsBusy') return strings.biometricBusy;
+    if (bioRes?.errorKey === 'passkey.timeout') return strings.biometricTimeout;
     if (bioRes?.nativeUnavailable) {
       return (
         strings.nativeUnavailableFallback ||
@@ -716,6 +733,17 @@ export function createAutofillOverlay({
     dropdown.appendChild(header);
   }
 
+  function showInvalidContext(cfg) {
+    const lang = cfg?.lang || (navigator.language?.startsWith('ar') ? 'ar' : 'en');
+    renderDropdownHeader(lang === 'ar' ? 'rtl' : 'ltr', cfg?.strings || {});
+    const notice = document.createElement('p');
+    notice.setAttribute('role', 'alert');
+    notice.textContent = translate(lang, 'content.contextInvalid');
+    dropdown.appendChild(notice);
+    dropdownOpen = true;
+    positionElements();
+  }
+
   async function openDropdown(targetInput, options = {}) {
     if (targetInput) activeInput = targetInput;
     if (!activeInput) return;
@@ -726,6 +754,8 @@ export function createAutofillOverlay({
       options.prefetchedCfg ? Promise.resolve(options.prefetchedCfg) : getConfig(),
       options.prefetchedRes ? Promise.resolve(options.prefetchedRes) : fetchMatches(),
     ]);
+    if (targetInput && (activeInput !== targetInput || !targetInput.isConnected)) return;
+    if (cfg?.invalidated || res?.invalidated) return showInvalidContext(cfg);
     const strings = cfg?.strings || {};
     const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
     renderDropdownHeader(dir, strings);
@@ -741,58 +771,49 @@ export function createAutofillOverlay({
   }
 
   async function handleBadgeClick(input, badge, options = {}) {
-    if (biometricUnlockInFlight) return;
+    if (biometricUnlockInFlight || !input.isConnected) return;
     activeInput = input;
     ensureMounted();
-
-    const [cfg, res] = await Promise.all([
-      options.prefetchedCfg ? Promise.resolve(options.prefetchedCfg) : getConfig(),
-      options.prefetchedRes ? Promise.resolve(options.prefetchedRes) : fetchMatches(),
-    ]);
-    const strings = cfg?.strings || {};
-
-    if (
-      res?.ok &&
-      !res.unlocked &&
-      res.biometricEnabled &&
-      res.biometricProvider === 'native' &&
-      res.nativeBiometricReady &&
-      unlockBiometricInline
-    ) {
-      biometricUnlockInFlight = true;
-      badge.classList.add('is-loading');
-      badge.disabled = true;
-      badge.setAttribute('aria-busy', 'true');
-      if (dropdownOpen) closeDropdown();
-      try {
-        const bioRes = await runWithBiometricTimeout(unlockBiometricInline());
-        if (bioRes?.ok) {
-          const postRes = await fetchMatches();
-          if (postRes?.ok && postRes.unlocked) {
-            if (Array.isArray(postRes.matches) && postRes.matches.length === 1) {
-              await fillMatch(postRes.matches[0]);
-              return;
-            }
-            await openDropdown(input, { prefetchedCfg: cfg, prefetchedRes: postRes });
-            return;
-          }
-        }
-        await openDropdown(input, {
-          prefetchedCfg: cfg,
-          prefetchedRes: { ...res, unlocked: false },
-          initialError: resolveBiometricFallbackMessage(bioRes, strings),
-          hideBiometricButton: Boolean(bioRes?.nativeUnavailable),
-        });
-        return;
-      } finally {
-        biometricUnlockInFlight = false;
-        badge.classList.remove('is-loading');
-        badge.disabled = false;
-        badge.removeAttribute('aria-busy');
+    const current = () => input === activeInput && input.isConnected && badge.isConnected &&
+      badges.get(input) === badge && badge.parentNode === shadow && host?.isConnected;
+    if (!current()) return;
+    biometricUnlockInFlight = true;
+    badge.classList.add('is-loading');
+    badge.disabled = true;
+    badge.setAttribute('aria-busy', 'true');
+    try {
+      const [cfg, res] = await Promise.all([getConfig(), options.prefetchedRes ?? fetchMatches(true)]);
+      if (!current()) return;
+      const prefetched = { prefetchedCfg: cfg, prefetchedRes: res };
+      if (cfg?.invalidated || res?.invalidated) return showInvalidContext(cfg);
+      if (!res?.ok || res.unlocked || !res.biometricEnabled || res.biometricProvider !== 'native' ||
+          !res.nativeBiometricReady || !unlockBiometricInline) {
+        return await openDropdown(input, prefetched);
       }
+      closeDropdown();
+      const bioRes = await runWithBiometricTimeout(unlockBiometricInline());
+      if (!current()) return;
+      if (bioRes?.invalidated) return showInvalidContext(cfg);
+      if (bioRes?.ok) {
+        const postRes = await fetchMatches();
+        if (!current()) return;
+        if (postRes?.invalidated) return showInvalidContext(cfg);
+        if (postRes?.ok && postRes.unlocked) {
+          if (postRes.matches?.length === 1) return await fillMatch(postRes.matches[0]);
+          return await openDropdown(input, { ...prefetched, prefetchedRes: postRes });
+        }
+      }
+      await openDropdown(input, {
+        ...prefetched,
+        initialError: resolveBiometricFallbackMessage(bioRes, cfg?.strings || {}),
+        hideBiometricButton: Boolean(bioRes?.nativeUnavailable),
+      });
+    } finally {
+      biometricUnlockInFlight = false;
+      badge.classList.remove('is-loading');
+      badge.disabled = false;
+      badge.removeAttribute('aria-busy');
     }
-
-    await openDropdown(input, { prefetchedCfg: cfg, prefetchedRes: res });
   }
 
   function syncInputs(entries) {
@@ -802,6 +823,10 @@ export function createAutofillOverlay({
         badge.remove();
         badges.delete(input);
       }
+    }
+    if (activeInput && !activeSet.has(activeInput)) {
+      activeInput = null;
+      closeDropdown();
     }
     for (const entry of entries) {
       createBadgeForInput(entry.input);
@@ -871,7 +896,8 @@ export function createAutofillOverlay({
         : null;
       if (!validTarget) return false;
       attachToInput(validTarget);
-      const res = await fetchMatches();
+      const res = await fetchMatches(true);
+      if (validTarget !== activeInput || !validTarget.isConnected) return false;
       if (res?.ok && res.unlocked && res.matches?.length === 1) {
         await fillMatch(res.matches[0]);
         return true;

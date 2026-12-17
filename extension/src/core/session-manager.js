@@ -83,7 +83,11 @@ export function createSessionManager({
     return getStatus();
   }
 
-  async function activateSession(nextSession, header, nameEnvelope) {
+  async function activateSession(nextSession, header, nameEnvelope, valid) {
+    if (valid && !valid()) {
+      crypto.lockSession(nextSession);
+      throw new VaultUiError('passkey.canceled');
+    }
     let resolvedName = '';
     if (nameEnvelope) {
       try {
@@ -101,18 +105,18 @@ export function createSessionManager({
     return getStatus();
   }
 
-  async function unlock(masterPassword, header, nameEnvelope) {
+  async function unlock(masterPassword, header, nameEnvelope, valid) {
     await lock('reunlock');
     await crypto.initWasm();
     const nextSession = await crypto.unlockSession(masterPassword, header);
-    return activateSession(nextSession, header, nameEnvelope);
+    return activateSession(nextSession, header, nameEnvelope, valid);
   }
 
-  async function unlockWithPasskey(prfSecret, header, envelope, nameEnvelope) {
+  async function unlockWithPasskey(prfSecret, header, envelope, nameEnvelope, valid) {
     await lock('reunlock');
     await crypto.initWasm();
     const nextSession = await crypto.unlockSessionWithPasskey(prfSecret, header, envelope);
-    return activateSession(nextSession, header, nameEnvelope);
+    return activateSession(nextSession, header, nameEnvelope, valid);
   }
 
   async function touchActivity() {

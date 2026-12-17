@@ -21,6 +21,7 @@ export function passkeyPorts(services, runtime) {
     if (port.name.startsWith('hirz:prompt:')) return attachPrompt(port);
     if (port.name !== 'hirz:passkey') return;
     const token = crypto.randomUUID();
+    const lifetime = new AbortController();
     let live = true;
     let started = false;
     let frame;
@@ -30,6 +31,7 @@ export function passkeyPorts(services, runtime) {
     function finish(result) {
       if (!live) return;
       live = false;
+      lifetime.abort();
       clearTimeout(timer);
       clearTimeout(loading);
       pending.delete(token);
@@ -49,7 +51,7 @@ export function passkeyPorts(services, runtime) {
       if (started || !live) return;
       started = true;
       try {
-        const operation = await beginPasskey(request, port.sender, { ...services, active: () => live });
+        const operation = await beginPasskey(request, port.sender, { ...services, active: () => live, signal: lifetime.signal });
         if (!live) return;
         if (operation.fallback) return finish(operation);
         pending.set(token, {
@@ -63,7 +65,7 @@ export function passkeyPorts(services, runtime) {
               if (!live) return;
               if (message.action === 'cancel') return finish({ error: 'NotAllowedError' });
               if (message.action === 'browser') return finish({ fallback: true });
-              if (message.action !== 'confirm' || busy) return;
+              if (!['confirm', 'unlock'].includes(message.action) || busy) return;
               busy = true;
               try {
                 const result = await operation.decide(message);

@@ -199,6 +199,9 @@ const MESSAGES = {
     'access.googleFailed': 'Google sign-in failed. Try again or use email and password.',
     'passkey.unsupported': 'This device or browser does not support WebAuthn PRF biometric unlock.',
     'passkey.canceled': 'Biometric verification was canceled.',
+    'content.contextInvalid': 'HirzPass was updated. Refresh this page to reconnect.',
+    'passkey.windowsBusy': 'Windows Hello is busy. Try again after closing the other prompt.',
+    'passkey.timeout': 'Windows Hello timed out. Try again or use your master password.',
     'passkey.failed': 'Biometric verification failed. Use your master password instead.',
   },
   ar: {
@@ -401,6 +404,9 @@ const MESSAGES = {
     'access.googleFailed': 'تعذّر تسجيل الدخول عبر Google. حاول مجددًا أو استخدم البريد وكلمة المرور.',
     'passkey.unsupported': 'هذا الجهاز أو المتصفح لا يدعم ملحق WebAuthn PRF للفتح بالبصمة.',
     'passkey.canceled': 'تم إلغاء التحقق بالبصمة.',
+    'content.contextInvalid': 'تم تحديث HirzPass. حدّث الصفحة لإعادة الاتصال.',
+    'passkey.windowsBusy': 'Windows Hello مشغول. أغلق نافذة التحقق الأخرى ثم أعد المحاولة.',
+    'passkey.timeout': 'انتهت مهلة Windows Hello. أعد المحاولة أو استخدم كلمة المرور الرئيسية.',
     'passkey.failed': 'تعذّر التحقق بالبصمة. استخدم كلمة المرور الرئيسية بدلاً من ذلك.',
   },
 };
