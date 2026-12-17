@@ -20,7 +20,7 @@ export function createSaveDetector({ onCapture }) {
   function readCandidateFromScope(anchor) {
     const fields = findRelatedFields(anchor);
     const username = (fields.usernameInput?.value ?? lastEditedUsername ?? '').trim();
-    const password = fields.passwordInput?.value || lastEditedPassword || '';
+    const password = fields.capturePasswordInput?.value || fields.passwordInput?.value || lastEditedPassword || '';
     return { username, password };
   }
 
