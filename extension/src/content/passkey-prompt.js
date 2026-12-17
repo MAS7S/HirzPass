@@ -6,15 +6,46 @@ const port = chrome.runtime.connect({ name: 'hirz:prompt:' + location.hash.slice
 const t = key => translate(document.documentElement.lang, key);
 let busy = false;
 
-function submit(payload) {
-  if (busy || !document.hasFocus()) return;
+let autoBiometricAttempted = false;
+let autoBiometricSuppressed = false;
+let currentView;
+let finished = false;
+let unlockOnly = false;
+
+function tryAutoUnlock() {
+  if (finished || busy || autoBiometricAttempted || autoBiometricSuppressed ||
+      !currentView?.locked || !currentView.hello || document.body.hidden ||
+      document.visibilityState !== 'visible' || !document.hasFocus()) return;
+  autoBiometricAttempted = true;
+  submit({}, 'unlock');
+}
+
+function finish(action) {
+  if (finished) return;
+  finished = true;
+  autoBiometricSuppressed = true;
+  el('master').value = '';
+  document.body.hidden = true;
+  window.removeEventListener('focus', tryAutoUnlock);
+  document.removeEventListener('visibilitychange', tryAutoUnlock);
+  if (action) port.postMessage({ action });
+}
+
+window.addEventListener('focus', tryAutoUnlock);
+document.addEventListener('visibilitychange', tryAutoUnlock);
+
+function submit(payload, action = 'confirm') {
+  if (finished || busy || !document.hasFocus()) return;
+  autoBiometricSuppressed = true;
+  unlockOnly = action === 'unlock';
   busy = true;
   el('status').textContent = t('site.working');
   el('verify').disabled = true;
-  port.postMessage({ action: 'confirm', ...payload });
+  port.postMessage({ action, ...payload });
 }
 
 function password(wrong = false) {
+  autoBiometricSuppressed = true;
   el('choices').replaceChildren();
   el('status').textContent = wrong ? t('error.wrongMaster') : '';
   form.hidden = false;
@@ -31,6 +62,7 @@ function choice(label, select, primary = true) {
 }
 
 function show(view) {
+  currentView = view;
   const { language, theme, create, accounts } = view;
   document.documentElement.lang = language;
   document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
@@ -61,28 +93,27 @@ function show(view) {
     }
   }
   el('choices').firstElementChild?.focus();
+  requestAnimationFrame(tryAutoUnlock);
 }
 
 port.onMessage.addListener(result => {
+  if (finished) return;
   busy = false;
   el('verify').disabled = false;
   if (result.prompt) show(result.prompt);
   else if (result.passwordRequired) password(result.wrongPassword);
 });
-port.onDisconnect.addListener(() => {
-  el('master').value = '';
-  document.body.hidden = true;
-});
+port.onDisconnect.addListener(() => finish());
 form.addEventListener('submit', event => {
   event.preventDefault();
-  if (event.isTrusted && el('master').value) submit({ password: el('master').value });
+  if (event.isTrusted && el('master').value) submit({ password: el('master').value }, unlockOnly ? 'unlock' : 'confirm');
   el('master').value = '';
 });
 for (const action of ['cancel', 'browser']) {
   el(action).addEventListener('click', event => {
-    if (event.isTrusted) port.postMessage({ action });
+    if (event.isTrusted) finish(action);
   });
 }
 document.addEventListener('keydown', event => {
-  if (event.isTrusted && event.key === 'Escape') port.postMessage({ action: 'cancel' });
+  if (event.isTrusted && event.key === 'Escape') finish('cancel');
 });

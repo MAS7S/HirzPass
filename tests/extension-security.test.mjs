@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { relyingParty } from '../extension/src/background/passkeys.js';
+import { sendRuntimeMessage } from '../extension/src/content/index.js';
 import { publicCredential } from '../extension/src/content/passkey-main.js';
 import { VaultSession, newRecordId } from '../web/wasm/vault.js';
 import {
@@ -1535,6 +1536,7 @@ test('Native Messaging biometric readiness caching, concurrent unlock deduplicat
     alarms,
     sessionManager: createSessionManager({ alarms }),
     now: () => clock,
+    pingTimeout: 50, unlockTimeout: 100,
     launchBiometricBridge: async () => {
       bridgeLaunches += 1;
       return { errorKey: 'passkey.failed' };
@@ -1542,6 +1544,7 @@ test('Native Messaging biometric readiness caching, concurrent unlock deduplicat
     sendNative: async payload => {
       if (payload.action === 'ping') {
         pingCount += 1;
+        if (hostMode === 'hang') return new Promise(() => {});
         return hostMode === 'missing' ? null : { ok: true, available: true };
       }
       if (payload.action === 'enroll') {
@@ -1551,6 +1554,7 @@ test('Native Messaging biometric readiness caching, concurrent unlock deduplicat
       if (payload.action === 'unlock') {
         unlockCalls += 1;
         if (hostMode === 'missing') return null;
+        if (hostMode.startsWith('passkey.')) return { ok: false, errorKey: hostMode };
         if (hostMode === 'cancel') return { ok: false, errorKey: 'passkey.canceled' };
         if (hostMode === 'deferred') {
           await new Promise(resolve => { releasePendingUnlock = resolve; });
@@ -1616,12 +1620,44 @@ test('Native Messaging biometric readiness caching, concurrent unlock deduplicat
   assert.equal(afterMissing.nativeBiometricReady, false);
   assert.equal(pingCount, 1);
 
-  // After TTL expires, probe recovers once host returns
-  clock += 6 * 60_000;
+  // Negative entries expire quickly. Explicit reads also bypass a fresh negative once.
+  clock += 3100;
   hostMode = 'ok';
   const recovered = await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, contentSender);
   assert.equal(recovered.nativeBiometricReady, true);
   assert.equal(pingCount, 2);
+  hostMode = 'hang';
+  assert.equal((await controller.handleMessage({ action: 'hirz:probeNativeBiometric' })).available, false);
+  hostMode = 'ok';
+  const explicit = () => controller.handleMessage({ action: 'hirz:getMatchesForTab', explicit: true }, contentSender);
+  assert.ok((await explicit()).nativeBiometricReady);
+  clock += 299_000;
+  await explicit();
+  assert.equal(pingCount, 4);
+  clock += 1100;
+  await explicit();
+  assert.equal(pingCount, 5);
+  const unlock = () => controller.handleMessage({ action: 'hirz:unlockBiometricInline' }, contentSender);
+  hostMode = 'passkey.windowsCanceled';
+  assert.equal((await unlock()).errorKey, 'passkey.canceled');
+  hostMode = 'passkey.windowsBusy';
+  assert.equal((await unlock()).errorKey, 'passkey.windowsBusy');
+  hostMode = 'passkey.windowsUnavailable';
+  assert.equal((await unlock()).nativeUnavailable, true);
+  for (const manual of [false, true]) {
+    hostMode = 'deferred';
+    releasePendingUnlock = null;
+    const pending = unlock();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof releasePendingUnlock, 'function');
+    if (manual) await controller.handleMessage({ action: 'hirz:lockVault' });
+    assert.equal((await pending).errorKey, manual ? 'passkey.canceled' : 'passkey.timeout');
+    releasePendingUnlock();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(controller.isUnlocked(), false);
+  }
+  hostMode = 'ok';
+  assert.ok((await unlock()).ok);
 });
 
 test('Inline overlay lock icon performs single-click native biometric unlock and clean fallback', async () => {
@@ -1791,6 +1827,9 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
   try {
     let unlocked = false;
     let bioClicks = 0;
+    let reads = 0;
+    let pauseRead;
+    let invalidated = false;
     let releaseBio = null;
     let nextBioResult = { ok: true };
     let currentMatches = [{ id: 'rec1', title: 'GitHub', username: 'octo@example.com', hasTotp: false }];
@@ -1817,14 +1856,19 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
           nativeUnavailableFallback: translate('en', 'content.nativeUnavailableFallback'),
         },
       }),
-      fetchMatches: async () => ({
-        ok: true,
-        unlocked,
-        biometricEnabled: true,
-        biometricProvider: 'native',
-        nativeBiometricReady: true,
-        matches: unlocked ? currentMatches : [],
-      }),
+      fetchMatches: async () => {
+        reads++;
+        if (pauseRead) await pauseRead;
+        if (invalidated) return { invalidated: true };
+        return {
+          ok: true,
+          unlocked,
+          biometricEnabled: true,
+          biometricProvider: 'native',
+          nativeBiometricReady: true,
+          matches: unlocked ? currentMatches : [],
+        };
+      },
       fetchCredentials: async id => ({
         ok: true,
         username: id === 'rec2' ? 'second@example.com' : 'octo@example.com',
@@ -1860,7 +1904,14 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
     // Scenario 1: Single click triggers native unlock directly without showing intermediate dropdown,
     // shows loading state, blocks duplicate clicks, and auto-fills immediately when 1 match exists.
     releaseBio = 'defer';
+    let resume;
+    pauseRead = new Promise(resolve => { resume = resolve; });
     await badge.dispatchAsync('click');
+    await badge.dispatchAsync('click');
+    assert.equal(reads, 1);
+    assert.equal(badge.disabled, true);
+    resume();
+    pauseRead = null;
     await flush();
     assert.equal(bioClicks, 1);
     assert.equal(badge.classList.contains('is-loading'), true);
@@ -1933,6 +1984,29 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
     );
     assert.equal(dropdown.querySelector('.hirz-dd-bio-btn'), null);
 
+    overlay.closeDropdown();
+    host.remove();
+    overlay.syncInputs([{ input: passwordInput }]);
+    const remounted = rootElement.children.at(-1);
+    assert.notEqual(remounted, host);
+    const fresh = remounted.shadowRoot.querySelector('.hirz-badge');
+    assert.ok(fresh.isConnected && fresh !== badge);
+    const beforeReplacement = bioClicks;
+    pauseRead = new Promise(resolve => { resume = resolve; });
+    await fresh.dispatchAsync('click');
+    passwordInput.isConnected = false;
+    overlay.syncInputs([{ input: usernameInput }]);
+    resume();
+    pauseRead = null;
+    await flush();
+    assert.equal(bioClicks, beforeReplacement);
+    assert.equal(fresh.disabled, false);
+    invalidated = true;
+    const replacement = remounted.shadowRoot.querySelectorAll('.hirz-badge').at(-1);
+    await replacement.dispatchAsync('click');
+    await flush();
+    assert.match(remounted.shadowRoot.querySelector('.hirz-dropdown').textContent, /Refresh this page/);
+    assert.equal(bioClicks, beforeReplacement);
     overlay.destroy();
     await flush();
   } finally {
@@ -2065,6 +2139,7 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
   t.after(() => { globalThis.chrome = previous; });
   let secret;
   let canceled = false;
+  let deferHello;
   let prompts = 0;
   let bridges = 0;
   let syncs = 0;
@@ -2097,6 +2172,7 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
       if (action === 'enroll') { secret = payload.secret; return { ok: true }; }
       assert.equal(action, 'unlock');
       prompts++;
+      if (deferHello) await deferHello;
       return canceled ? { ok: false } : { ok: true, secret };
     },
   });
@@ -2136,6 +2212,10 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
   const get = { challenge: Buffer.alloc(32, 5).toString('base64url'), rpId: rp, userVerification: 'required' };
   const operation = await start('create', create);
   assert.ok(operation.prompt.locked && operation.prompt.hello);
+  const unlockedCreate = await operation.confirm({ action: 'unlock' });
+  assert.equal(unlockedCreate.prompt.locked, false);
+  assert.equal((await storage.loadVaultCache()).records.length, 0);
+  assert.equal(prompts, 1);
   const before = syncs;
   const { credential } = await operation.confirm();
   assert.ok(bg.isUnlocked());
@@ -2237,7 +2317,37 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
   }
   await bg.handleMessage({ action: 'hirz:lockVault' });
   const noMatch = await start('get', { ...get, allowCredentials: ['Yg'] });
-  assert.deepEqual(await noMatch.confirm(), { fallback: true });
+  assert.deepEqual(await noMatch.confirm({ action: 'unlock' }), { fallback: true });
+  await bg.handleMessage({ action: 'hirz:lockVault' });
+  for (const action of ['browser', 'cancel', 'disconnect']) {
+    let release;
+    deferHello = new Promise(resolve => { release = resolve; });
+    const inFlight = await start('get', get);
+    const pending = inFlight.confirm({ action: 'unlock' });
+    await new Promise(resolve => setImmediate(resolve));
+    const count = prompts;
+    const other = await start('get', get);
+    assert.ok((await other.confirm({ action: 'unlock' })).passwordRequired);
+    assert.equal(prompts, count);
+    await other.frame.send({ action: 'cancel' });
+    if (action === 'disconnect') inFlight.port.onDisconnect.emit();
+    else await inFlight.frame.send({ action });
+    if (action === 'browser') assert.deepEqual(inFlight.port.messages.at(-1), { fallback: true });
+    release();
+    deferHello = null;
+    await pending;
+    assert.equal(bg.isUnlocked(), false);
+  }
+  const single = await start('get', get);
+  assert.equal((await single.confirm({ action: 'unlock' })).credential.id, credential.id);
+  const second = await (await start('create', create)).confirm();
+  await bg.handleMessage({ action: 'hirz:lockVault' });
+  const multiple = await start('get', get);
+  assert.equal((await multiple.confirm({ action: 'unlock' })).prompt.accounts.length, 2);
+  const count = prompts;
+  assert.equal((await multiple.confirm({ id: second.credential.id })).credential.id, second.credential.id);
+  assert.equal(prompts, count);
+  await storage.saveVaultCache(stored);
   await bg.handleMessage({ action: 'hirz:lockVault' });
   canceled = true;
   const locked = await start('get', get);
@@ -2625,4 +2735,136 @@ test('Popup automatically triggers Native Messaging Windows Hello on open, suppr
     globalThis.chrome = prevChrome;
     globalThis.matchMedia = prevMatchMedia;
   }
+});
+
+test('runtime state reads retry once, invalidated contexts and biometric actions never retry', async t => {
+  const previous = globalThis.chrome;
+  t.after(() => { globalThis.chrome = previous; });
+  let calls = 0;
+  globalThis.chrome = { runtime: { id: 'fixture', async sendMessage() {
+    calls++;
+    if (calls === 1) throw new Error('Receiving end does not exist');
+    return { ok: true };
+  } } };
+  assert.ok((await sendRuntimeMessage('hirz:getMatchesForTab')).ok);
+  assert.equal(calls, 2);
+  calls = 0;
+  assert.equal((await sendRuntimeMessage('hirz:unlockBiometricInline')).ok, false);
+  assert.equal(calls, 1);
+  chrome.runtime.sendMessage = async () => { calls++; throw new Error('Extension context invalidated.'); };
+  assert.ok((await sendRuntimeMessage('hirz:getContentConfig')).invalidated);
+  assert.equal(calls, 2);
+  assert.match(translate('ar', 'content.contextInvalid'), /\p{Script=Arabic}/u);
+});
+
+test('bundled passkey prompt waits for visible focus and auto-unlocks once per request', async () => {
+  const source = await readFile(new URL('dist-extension/passkey.js', ROOT), 'utf8');
+  function setup(create, hello = true) {
+    const port = fakePort('fixture', sender);
+    const callbacks = [];
+    const node = () => ({
+      children: [], listeners: {}, dataset: {}, focus() {}, setAttribute() {},
+      append(child) { this.children.push(child); },
+      replaceChildren() { this.children = []; },
+      get firstElementChild() { return this.children[0]; },
+      addEventListener(name, handler) { this.listeners[name] = handler; },
+      removeEventListener(name) { delete this.listeners[name]; },
+      click() { this.listeners.click({ isTrusted: true }); },
+    });
+    const elements = new Map();
+    const el = id => {
+      if (!elements.has(id)) elements.set(id, node());
+      return elements.get(id);
+    };
+    const window = node();
+    const document = { ...node(), documentElement: node(), body: node(), visibilityState: 'hidden',
+      hasFocus: () => document.focused, getElementById: el, querySelector: el, createElement: node };
+    runInNewContext(source, { window, document, chrome: { runtime: { connect: () => port } },
+      URL, location: { hash: '#fixture' }, requestAnimationFrame: callback => callbacks.push(callback) });
+    const render = () => port.onMessage.emit({ prompt: { create, hello, locked: true, language: 'en',
+      theme: 'light', origin, rp: 'example.org', accounts: [] } });
+    const flush = () => callbacks.splice(0).forEach(fn => fn());
+    const focus = () => {
+      document.focused = true;
+      window.listeners.focus?.();
+      flush();
+    };
+    render();
+    flush();
+    assert.equal(port.messages.length, 0);
+    document.visibilityState = 'visible';
+    document.listeners.visibilitychange?.();
+    flush();
+    assert.equal(port.messages.length, 0);
+    return { port, el, focus, render, flush };
+  }
+
+  for (const create of [false, true]) {
+    for (const result of ['cancel', 'browser', 'passwordRequired', 'disconnect']) {
+      const { port, el, focus, render } = setup(create);
+      focus();
+      focus();
+      assert.deepEqual(port.messages, [{ action: 'unlock' }]);
+      if (result === 'disconnect') port.onDisconnect.emit();
+      else if (result === 'passwordRequired') {
+        port.onMessage.emit({ passwordRequired: true });
+        assert.equal(el('form').hidden, false);
+        focus();
+        port.onMessage.emit({ passwordRequired: true, wrongPassword: true });
+      } else el(result).click();
+      render();
+      focus();
+      assert.deepEqual(port.messages.map(x => x.action), ['unlock', ...(['browser', 'cancel'].includes(result) ? [result] : [])]);
+    }
+    const unavailable = setup(create, false);
+    unavailable.focus();
+    assert.equal(unavailable.port.messages.length, 0);
+  }
+  const manual = setup(false);
+  manual.el('choices').children[1].click();
+  manual.focus();
+  assert.equal(manual.port.messages.length, 0);
+  const registration = setup(true);
+  registration.focus();
+  registration.port.onMessage.emit({ prompt: { create: true, hello: false, locked: false,
+    origin, rp: 'example.org', language: 'en', theme: 'light', accounts: [] } });
+  registration.focus();
+  assert.deepEqual(registration.port.messages, [{ action: 'unlock' }]);
+  registration.el('choices').firstElementChild.click();
+  assert.deepEqual(registration.port.messages.at(-1), { action: 'confirm' });
+});
+
+test('native ports close after ping, timeout or manual lock and ignore late messages', async t => {
+  const previous = globalThis.chrome;
+  t.after(() => { globalThis.chrome = previous; });
+  const ports = [];
+  globalThis.chrome = { runtime: { connectNative(name) {
+    const port = fakePort(name);
+    ports.push(port);
+    return port;
+  } } };
+  const { header } = makeFakeCipherFixture();
+  const storage = {
+    loadVaultCache: async () => ({ header, biometric: { provider: 'native', vaultId: header.vaultId } }),
+    loadPrefs: async () => ({ language: 'en', autoLockMinutes: 5 }),
+  };
+  const bg = createBackgroundController({ storage, getFirebase: () => null, pingTimeout: 50 });
+  const probe = bg.handleMessage({ action: 'hirz:probeNativeBiometric' });
+  const first = ports.at(-1);
+  assert.equal(first.name, 'app.hirz.vault');
+  assert.deepEqual(first.messages, [{ action: 'ping' }]);
+  first.onMessage.emit({ ok: true, available: true });
+  assert.ok((await probe).available);
+  assert.ok(first.closed);
+  assert.equal((await bg.handleMessage({ action: 'hirz:probeNativeBiometric' })).available, false);
+  assert.ok(ports.at(-1).closed);
+  const unlock = bg.handleMessage({ action: 'hirz:unlockBiometricInline' });
+  await new Promise(resolve => setImmediate(resolve));
+  const last = ports.at(-1);
+  assert.equal(last.messages[0].action, 'unlock');
+  await bg.handleMessage({ action: 'hirz:lockVault' });
+  assert.equal((await unlock).errorKey, 'passkey.canceled');
+  assert.ok(last.closed);
+  last.onMessage.emit({ ok: true, secret: 'ignored' });
+  assert.equal(bg.isUnlocked(), false);
 });
