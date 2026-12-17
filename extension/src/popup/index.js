@@ -33,6 +33,8 @@ const state = {
   lang: 'en',
   theme: 'system',
   biometricSupported: false,
+  webauthnSupported: false,
+  nativeAvailable: false,
   busy: false,
   lastActivityPingAt: 0,
   toastTimer: null,
@@ -293,6 +295,7 @@ function resolveEffectiveTheme(theme) {
 
 function applyTheme(theme) {
   state.theme = THEME_CYCLE.includes(theme) ? theme : 'system';
+  $('settings-theme').value = state.theme;
   const effective = resolveEffectiveTheme(state.theme);
   if (effective === 'dark') {
     document.documentElement.setAttribute('data-theme', 'dark');
@@ -317,6 +320,12 @@ function applyLanguage(lang) {
   document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
   document.title = t('app.name');
 
+  for (const el of document.querySelectorAll('[data-label]')) el.textContent = t(el.dataset.label);
+  for (const [id, key] of [['btn-settings', 'settings.title'], ['btn-settings-back', 'settings.back']]) {
+    $(id).title = t(key);
+    $(id).setAttribute('aria-label', t(key));
+  }
+  $('settings-language').value = state.lang;
   els.btnLang.textContent = state.lang === 'ar' ? 'EN' : 'AR';
   els.btnLang.setAttribute('aria-label', t('settings.languageToggle'));
   els.btnLang.title = t('settings.languageToggle');
@@ -414,6 +423,8 @@ function updateAutoLockOptionLabels(select) {
 function setBusy(busy, mode = '') {
   state.busy = busy;
   const controls = [
+    $('btn-settings'), $('btn-settings-back'), $('btn-settings-sync'), $('btn-native-check'),
+    $('passkeys-enabled'), $('settings-language'), $('settings-theme'),
     els.btnHeaderSync,
     els.btnHeaderLock,
     els.btnGoogleSignin,
@@ -452,12 +463,22 @@ function setBusy(busy, mode = '') {
     ? t('unlock.biometricEnabling')
     : t('unlock.biometricConfirmBtn');
   els.btnUnlockSubmit.textContent = busy && mode === 'unlock' ? t('unlock.unlocking') : t('unlock.submit');
+  $('btn-settings-sync').textContent = busy && mode === 'sync' ? t('unlock.syncing') : t('unlock.syncNow');
   els.btnUnlockSync.textContent = busy && mode === 'sync' ? t('unlock.syncing') : t('unlock.syncNow');
   els.btnEditorSave.textContent = busy && mode === 'save' ? t('editor.saving') : t('editor.save');
 }
 
 function setActivePanel(panel) {
   state.activeTabPanel = panel;
+  const settings = panel === 'settings';
+  $('view-settings').hidden = !settings;
+  document.querySelector('.tab-bar').hidden = settings;
+  $('btn-settings').hidden = settings || panel === 'editor' || els.viewVault.hidden;
+  els.headerCount.hidden = settings || els.viewVault.hidden;
+  if (!settings) {
+    els.biometricEnrollMaster.value = '';
+    els.biometricEnrollForm.hidden = true;
+  }
   els.panelVault.hidden = panel !== 'vault';
   els.panelEditor.hidden = panel !== 'editor';
   els.panelGenerator.hidden = panel !== 'generator';
@@ -726,7 +747,8 @@ function buildAccountCard(item, { isMatching = false } = {}) {
     card.classList.add('is-matching');
   }
 
-  titleEl.textContent = item.title;
+  titleEl.textContent = item.hasSiteKey ? t('settings.passkeys') + ' · ' + item.title : item.title;
+  copyPassBtn.hidden = Boolean(item.passkeyOnly);
   hostEl.textContent = host;
   hostEl.hidden = !host;
 
@@ -792,7 +814,7 @@ function renderVaultList() {
   const total = state.items.length;
 
   els.headerCount.textContent = String(total);
-  els.headerCount.hidden = false;
+  els.headerCount.hidden = state.activeTabPanel === 'settings';
 
   if (needle) {
     els.vaultResultsMeta.textContent = t('vault.filteredCount', { shown: filtered.length, total });
@@ -801,7 +823,7 @@ function renderVaultList() {
   }
 
   const matchingPairs = !needle && state.activeTabUrl
-    ? findMatchingItems(state.activeTabUrl, state.items)
+    ? findMatchingItems(state.activeTabUrl, state.items.filter(item => !item.passkeyOnly))
     : [];
   const matchingIds = new Set(matchingPairs.map(pair => pair.item.id));
 
@@ -865,10 +887,18 @@ function renderState(nextState) {
   if (els.viewQuickPick) els.viewQuickPick.hidden = true;
   els.viewVault.hidden = !signedIn || !unlocked || state.quickFillActive;
 
-  els.btnHeaderSync.hidden = !signedIn || silentQuickFill;
+  els.btnHeaderSync.hidden = !signedIn || silentQuickFill || unlocked;
+  $('btn-settings').hidden = els.viewVault.hidden;
+  els.btnLang.hidden = els.btnTheme.hidden = unlocked;
   els.btnHeaderLock.hidden = !signedIn || !unlocked || silentQuickFill;
   els.headerCount.hidden = !signedIn || !unlocked || silentQuickFill;
 
+  if (!unlocked) {
+    $('view-settings').hidden = true;
+    $('settings-email').textContent = '';
+    $('settings-sync-status').textContent = '';
+    els.biometricEnrollMaster.value = '';
+  }
   if (signedIn && unlocked) {
     els.headerTitle.textContent = state.appState.vaultName || t('app.name');
     const minutes = String(state.appState.autoLockMinutes || 5);
@@ -876,16 +906,20 @@ function renderState(nextState) {
 
     const canBiometrics = state.biometricSupported;
     const bioEnabled = Boolean(state.appState.biometricEnabled);
-    els.biometricBar.hidden = !canBiometrics;
+    $('passkeys-enabled').checked = state.appState.passkeysEnabled !== false;
+    $('settings-email').textContent = state.appState.email || '';
+    $('settings-sync-status').textContent = t('settings.lastSync', { time: formatSyncTime(state.lang, state.appState.lastSyncAt) });
+    renderNativeStatus();
+    els.biometricBar.hidden = !canBiometrics && !bioEnabled;
     els.btnBiometricEnable.hidden = !canBiometrics || bioEnabled;
-    els.biometricActiveRow.hidden = !canBiometrics || !bioEnabled;
+    els.biometricActiveRow.hidden = !bioEnabled;
     if (!canBiometrics || bioEnabled) {
       els.biometricEnrollForm.hidden = true;
       els.biometricEnrollMaster.value = '';
     }
 
     if (!state.quickFillActive) {
-      setActivePanel(state.activeTabPanel === 'generator' ? 'generator' : 'vault');
+      setActivePanel(state.activeTabPanel);
       renderVaultList();
     }
   } else if (signedIn) {
@@ -1286,7 +1320,7 @@ async function maybeFulfillPendingAutofill() {
   const pendingRes = await sendBackgroundMessage('hirz:consumePendingFill', { tabId: state.activeTabId });
   if (!state.quickFillActive && (!pendingRes.ok || !pendingRes.hasPending)) return;
 
-  const matches = findMatchingItems(state.activeTabUrl, state.items);
+  const matches = findMatchingItems(state.activeTabUrl, state.items.filter(item => !item.passkeyOnly));
   if (matches.length === 0) {
     if (state.quickFillActive) revealFullVault();
     return;
@@ -1566,7 +1600,53 @@ async function handleAutoLockChange(event) {
   }
 }
 
+function renderNativeStatus() {
+  $('native-status').textContent = t(state.nativeAvailable ? 'settings.connected' : 'settings.unavailable');
+  $('native-status').classList.toggle('available', state.nativeAvailable);
+}
+
+async function checkNative() {
+  $('native-status').textContent = t('settings.checking');
+  const result = await sendBackgroundMessage('hirz:probeNativeBiometric');
+  state.nativeAvailable = Boolean(result.ok && result.available);
+  state.biometricSupported = state.webauthnSupported || state.nativeAvailable;
+  if (state.activeTabPanel === 'settings') renderState(state.appState);
+}
+
+async function saveSettings(language, theme, passkeysEnabled = state.appState?.passkeysEnabled !== false) {
+  const result = await sendBackgroundMessage('hirz:setPreferences', { language, theme, passkeysEnabled });
+  if (result.ok) {
+    applyTheme(theme);
+    applyLanguage(language);
+    renderState(result.state);
+    await savePopupPrefs({ language, theme });
+  } else {
+    applyLanguage(state.lang);
+    renderState(state.appState);
+    showToast(t('error.generic'), true);
+  }
+}
+
 function bindEvents() {
+  $('btn-settings').addEventListener('click', () => {
+    setBanner(els.vaultBanner, '');
+    setActivePanel('settings');
+    $('view-settings').scrollTop = 0;
+    $('btn-settings-back').focus();
+    void checkNative();
+  });
+  $('btn-settings-back').addEventListener('click', () => {
+    setBanner(els.vaultBanner, '');
+    setActivePanel('vault');
+    $('btn-settings').focus();
+  });
+  $('btn-settings-sync').addEventListener('click', handleSync);
+  $('btn-native-check').addEventListener('click', checkNative);
+  for (const id of ['settings-language', 'settings-theme', 'passkeys-enabled']) {
+    $(id).addEventListener('change', () => {
+      void saveSettings($('settings-language').value, $('settings-theme').value, $('passkeys-enabled').checked);
+    });
+  }
   els.btnGoogleSignin.addEventListener('click', () => {
     void handleGoogleSignIn();
   });
@@ -1756,17 +1836,13 @@ function bindEvents() {
 
   els.btnLang.addEventListener('click', () => {
     const nextLang = state.lang === 'ar' ? 'en' : 'ar';
-    applyLanguage(nextLang);
-    renderState(state.appState);
-    void savePopupPrefs({ language: state.lang, theme: state.theme });
-    void sendBackgroundMessage('hirz:setLanguage', { language: state.lang });
+    void saveSettings(nextLang, state.theme);
   });
 
   els.btnTheme.addEventListener('click', () => {
     const idx = THEME_CYCLE.indexOf(state.theme);
     const nextTheme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
-    applyTheme(nextTheme);
-    void savePopupPrefs({ language: state.lang, theme: state.theme });
+    void saveSettings(state.lang, nextTheme);
   });
 
   const media = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
@@ -1792,6 +1868,8 @@ async function init() {
     detectActiveTab(),
   ]);
 
+  state.webauthnSupported = webauthnSupported;
+  state.nativeAvailable = Boolean(nativeProbe?.ok && nativeProbe.available);
   state.biometricSupported = Boolean(webauthnSupported || (nativeProbe?.ok && nativeProbe.available));
   const bgState = stateRes.ok ? stateRes.state : null;
   const fallbackLang = navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en';
@@ -1801,6 +1879,9 @@ async function init() {
   applyTheme(initialTheme);
   applyLanguage(initialLang);
   renderState(bgState);
+  if (savedPrefs && bgState && (bgState.theme !== initialTheme || bgState.language !== initialLang)) {
+    void saveSettings(initialLang, initialTheme);
+  }
 
   if (bgState?.signedIn && bgState?.unlocked) {
     if (state.quickFillActive) setQuickFillStatus('filling');

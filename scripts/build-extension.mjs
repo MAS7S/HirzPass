@@ -71,6 +71,7 @@ try {
     entryPoints: {
       background: 'extension/src/background/index.js',
       popup: 'extension/src/popup/index.js',
+      passkey: 'extension/src/content/passkey-prompt.js',
       offscreen: 'extension/src/offscreen/index.js',
       'unlock-bridge': 'extension/src/bridge/index.js',
     },
@@ -86,6 +87,8 @@ try {
   await build({
     entryPoints: {
       content: 'extension/src/content/index.js',
+      'passkey-main': 'extension/src/content/passkey-main.js',
+      'passkey-bridge': 'extension/src/content/passkey-bridge.js',
     },
     bundle: true,
     minify: true,
@@ -95,6 +98,8 @@ try {
     legalComments: 'linked',
   });
 
+  await cp('extension/passkey.html', join(staging, 'passkey.html'));
+  await cp('extension/passkey.css', join(staging, 'passkey.css'));
   await cp('extension/manifest.json', join(staging, 'manifest.json'));
   await cp('extension/popup.html', join(staging, 'popup.html'));
   await cp('extension/popup.css', join(staging, 'popup.css'));
