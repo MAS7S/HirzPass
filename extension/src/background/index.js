@@ -1,3 +1,4 @@
+import { dispatchCommand, installMenus } from './commands.js';
 import { passkeyPorts } from './passkey-ports.js';
 import { credentialFeedback, isRevokedSession } from '../../../web/src/auth-feedback.js';
 import { appendPasswordHistory } from '../../../web/src/crypto/password-history.js';
@@ -95,7 +96,7 @@ function defaultTabsApi() {
   return globalThis.chrome?.tabs;
 }
 
-async function defaultClearClipboardOffscreen() {
+async function writeClipboardOffscreen(code = '') {
   const runtime = globalThis.chrome?.runtime;
   const offscreen = globalThis.chrome?.offscreen;
   if (!offscreen?.createDocument || !runtime?.sendMessage) {
@@ -121,16 +122,16 @@ async function defaultClearClipboardOffscreen() {
     await offscreen.createDocument({
       url: 'offscreen.html',
       reasons: ['CLIPBOARD'],
-      justification: 'Clear copied HirzPass secret after timeout',
+      justification: 'Copy verification codes and clear copied secrets after timeout',
     });
   }
 
   try {
-    await runtime.sendMessage({ action: 'hirz:clearClipboardOffscreen' });
+    const result = await runtime.sendMessage({ action: 'hirz:writeClipboardOffscreen', code });
+    return result?.ok && result.written;
   } finally {
     await offscreen.closeDocument?.().catch(() => {});
   }
-  return true;
 }
 
 function randomOAuthToken() {
@@ -265,7 +266,8 @@ export function createBackgroundController({
   unlockTimeout = 30000,
   alarms = defaultAlarmsApi(),
   tabs = defaultTabsApi(),
-  clearClipboard = defaultClearClipboardOffscreen,
+  clearClipboard = writeClipboardOffscreen,
+  copyCode = writeClipboardOffscreen,
   now = () => Date.now(),
 } = {}) {
   let prefsReadyPromise = null;
@@ -461,8 +463,12 @@ export function createBackgroundController({
   let preferenceWrite = Promise.resolve();
   function updatePreferences(patch) {
     const write = preferenceWrite.then(async () => {
-      const prefs = { ...await ensurePrefsLoaded(), ...patch };
+      const previous = await ensurePrefsLoaded();
+      const prefs = { ...previous, ...patch };
       await storage.savePrefs(prefs);
+      if (patch.language && patch.language !== previous.language) {
+        await installMenus(globalThis.chrome?.contextMenus, patch.language).catch(() => {});
+      }
       prefsReadyPromise = Promise.resolve(prefs);
       if (patch.autoLockMinutes) await sessionManager.setAutoLockMinutes(patch.autoLockMinutes);
     });
@@ -507,6 +513,7 @@ export function createBackgroundController({
       autoLockMinutes: prefs.autoLockMinutes,
       language: prefs.language,
       theme: prefs.theme,
+      autoCopyTotp: prefs.autoCopyTotp !== false,
       passkeysEnabled: prefs.passkeysEnabled !== false,
     };
   }
@@ -791,10 +798,11 @@ function getSenderPageUrl(sender) {
       return { ok: true, state: await buildState() };
     },
 
-    async 'hirz:setPreferences'({ language, theme, passkeysEnabled }) {
+    async 'hirz:setPreferences'({ language, theme, passkeysEnabled, autoCopyTotp }) {
       if (!['en', 'ar'].includes(language) || !['light', 'dark', 'system'].includes(theme) ||
+          (autoCopyTotp !== undefined && typeof autoCopyTotp !== 'boolean') ||
           typeof passkeysEnabled !== 'boolean') return { ok: false, errorKey: 'error.inputLength' };
-      await updatePreferences({ language, theme, passkeysEnabled });
+      await updatePreferences({ language, theme, passkeysEnabled, ...(autoCopyTotp === undefined ? {} : { autoCopyTotp }) });
       return { ok: true, state: await buildState() };
     },
 
@@ -1571,6 +1579,27 @@ function getSenderPageUrl(sender) {
         if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(pageUrl, summary)) {
           return { ok: false, errorKey: 'autofill.tabMismatch' };
         }
+        const kind = payload.kind ?? 'login';
+        if (!['login', 'autoCopy', 'copy', 'totp', 'username', 'password'].includes(kind)) {
+          return { ok: false, errorKey: 'error.unsupportedField' };
+        }
+        if (kind === 'autoCopy' || kind === 'copy' || kind === 'totp') {
+          if (!summary.hasTotp || (kind === 'autoCopy' && (await ensurePrefsLoaded()).autoCopyTotp === false)) {
+            return { ok: false, skipped: true };
+          }
+          const { code } = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
+          if (!sessionManager.isUnlocked() || sessionManager.getSession() !== session) return { ok: false };
+          if (kind !== 'autoCopy') await sessionManager.touchActivity();
+          if (kind === 'totp') return { ok: true, totpCode: code };
+          if (!await copyCode(code)) return { ok: false };
+          await handlers['hirz:scheduleClipboardClear']();
+          return { ok: true, copied: true };
+        }
+        if (kind === 'username' || kind === 'password') {
+          const value = cryptoOps.openRecordField(session, row.id, row.envelope, kind);
+          await sessionManager.touchActivity();
+          return { ok: true, [kind]: value };
+        }
         const username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
         const password = cryptoOps.openRecordField(session, row.id, row.envelope, 'password');
         let totpCode = '';
@@ -1831,6 +1860,7 @@ function getSenderPageUrl(sender) {
 
         const msg = { action: 'hirz:fillFromPopup', kind };
         if (kind === 'login') {
+          if (summary.hasTotp) msg.autoCopyId = id;
           msg.username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
           msg.password = cryptoOps.openRecordField(session, row.id, row.envelope, 'password');
         }
@@ -1990,7 +2020,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
   chrome.runtime.onConnect?.addListener(controller.connectPasskey);
 
   chrome.runtime.onInstalled?.addListener(() => {
-    void controller.ensurePrefsLoaded().catch(() => {});
+    void controller.ensurePrefsLoaded().then(prefs => installMenus(chrome.contextMenus, prefs.language)).catch(() => {});
   });
 
   chrome.runtime.onStartup?.addListener(() => {
@@ -2010,17 +2040,11 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
   });
 
   chrome.commands?.onCommand?.addListener(command => {
-    if (command !== 'hirz-quick-fill') return;
-    void (async () => {
-      try {
-        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (activeTab?.id !== undefined) {
-          await chrome.tabs.sendMessage(activeTab.id, { action: 'hirz:quickFill' }, { frameId: 0 });
-        }
-      } catch {
-        // Ignore pages where content scripts cannot run (e.g. chrome://).
-      }
-    })();
+    void dispatchCommand(chrome.tabs, command).catch(() => {});
+  });
+
+  chrome.contextMenus?.onClicked.addListener((info, tab) => {
+    void dispatchCommand(chrome.tabs, info, tab).catch(() => {});
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

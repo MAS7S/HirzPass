@@ -1,4 +1,4 @@
-import { classifyInput, findRelatedFields, getDeepActiveElement, observeLoginFields, scanLoginInputs, setNativeInputValue } from './detector.js';
+import { classifyInput, findRelatedFields, getDeepActiveElement, isGenericUsernameCandidate, isVisibleInput, observeLoginFields, scanLoginInputs, setNativeInputValue } from './detector.js';
 import { createAutofillOverlay } from './overlay.js';
 import { createSaveBanner } from './save-banner.js';
 import { createSaveDetector } from './save-detector.js';
@@ -33,6 +33,12 @@ function initContentScript() {
   globalThis.__hirzContentInitialized = true;
 
   let lastPreferredInput = null;
+  let contextInput = null;
+  document.addEventListener('contextmenu', event => {
+    if (!event.isTrusted) return;
+    const input = event.composedPath()[0];
+    contextInput = input instanceof HTMLInputElement ? input : null;
+  }, true);
 
   let lastConfig;
   async function getConfig() {
@@ -73,7 +79,7 @@ function initContentScript() {
     getConfig,
     generatePassword: options => sendRuntimeMessage('hirz:generatePassword', options),
     fetchMatches: (explicit = false) => sendRuntimeMessage('hirz:getMatchesForTab', { explicit }),
-    fetchCredentials: (id, includeTotp) => sendRuntimeMessage('hirz:getFillCredentials', { id, includeTotp }),
+    fetchCredentials: (id, includeTotp, kind) => sendRuntimeMessage('hirz:getFillCredentials', { id, includeTotp, kind }),
     unlockInline: masterPassword => sendRuntimeMessage('hirz:unlockInline', { masterPassword }),
     unlockBiometricInline: () => sendRuntimeMessage('hirz:unlockBiometricInline'),
     onAutofilled: (username, password) => {
@@ -121,11 +127,22 @@ function initContentScript() {
         return false;
       }
 
-      if (message?.action === 'hirz:quickFill') {
+      if (message?.action === 'hirz:quickFill' || message?.action === 'hirz:contextFill') {
         const scanned = scanLoginInputs(document);
+        const context = message.action === 'hirz:contextFill';
+        const target = context ? contextInput : pickPreferredInput(scanned, lastPreferredInput);
+        contextInput = null;
+        if (context && target?.isConnected && !scanned.some(entry => entry.input === target) &&
+            ((message.kind === 'username' && isGenericUsernameCandidate(target)) ||
+             (message.kind === 'copy' && isVisibleInput(target)))) {
+          scanned.push({ input: target });
+        }
         overlay.syncInputs(scanned);
-        const target = pickPreferredInput(scanned, lastPreferredInput);
-        overlay.quickFill(target)
+        if (!target?.isConnected || !scanned.some(entry => entry.input === target)) {
+          sendResponse({ ok: false });
+          return false;
+        }
+        overlay.quickFill(target, context ? message.kind : undefined)
           .then(ok => sendResponse({ ok }))
           .catch(() => sendResponse({ ok: false }));
         return true;
@@ -170,7 +187,8 @@ function initContentScript() {
             setNativeInputValue(fields.totpInput, message.totpCode);
           }
           saveDetector.markAutofilled(filledUser, filledPass);
-          sendResponse({ ok: Boolean(filledUser || filledPass || message.totpCode) });
+          if ((filledUser || filledPass) && message.autoCopyId) void overlay.copyTotp(message.autoCopyId);
+          sendResponse({ ok: Boolean(filledUser || filledPass || (fields.totpInput && message.totpCode)) });
           return false;
         }
 
