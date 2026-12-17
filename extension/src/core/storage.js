@@ -261,7 +261,7 @@ function validatePrefs(prefs) {
     : DEFAULT_AUTO_LOCK_MINUTES;
   const language = ALLOWED_LANGUAGES.has(prefs.language) ? prefs.language : 'en';
   const theme = ALLOWED_THEMES.has(prefs.theme) ? prefs.theme : 'system';
-  return { autoLockMinutes, language, theme, passkeysEnabled: prefs.passkeysEnabled !== false };
+  return { autoLockMinutes, language, theme, autoCopyTotp: prefs.autoCopyTotp !== false, passkeysEnabled: prefs.passkeysEnabled !== false };
 }
 
 function defaultBackend() {
@@ -316,6 +316,7 @@ export async function loadPrefs(backend = defaultBackend()) {
       language: 'en',
       theme: 'system',
       passkeysEnabled: true,
+      autoCopyTotp: true,
     };
   }
   return validatePrefs(raw);

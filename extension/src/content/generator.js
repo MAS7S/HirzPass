@@ -1,7 +1,7 @@
 import { translate } from '../popup/i18n.js';
 import { generationFields, setNativeInputValue } from './detector.js';
 
-export function createGenerator({ anchor, lang, generatePassword, close, position, isCurrent }) {
+export function createGenerator({ anchor, lang, generatePassword, canUse, close, position, isCurrent }) {
   const t = key => translate(lang, 'generator.' + key);
   const owner = anchor.form;
   const card = document.createElement('div');
@@ -77,14 +77,17 @@ export function createGenerator({ anchor, lang, generatePassword, close, positio
     if (copy.disabled || !isCurrent(card)) return;
     const request = revision;
     try {
+      if (!await canUse() || !isCurrent(card) || revision !== request) return;
       await navigator.clipboard.writeText(output.textContent);
       if (revision === request) copy.textContent = translate(lang, 'vault.copied');
     } catch {
       if (revision === request) copy.textContent = translate(lang, 'error.copy');
     }
   });
-  use.addEventListener('click', () => {
-    if (use.disabled || !isCurrent(card) || owner !== anchor.form) return;
+  use.addEventListener('click', async () => {
+    const request = revision;
+    if (use.disabled || !isCurrent(card) || !await canUse() || !isCurrent(card) ||
+        revision !== request || owner !== anchor.form) return;
     const password = output.textContent;
     const fields = generationFields(anchor);
     close();

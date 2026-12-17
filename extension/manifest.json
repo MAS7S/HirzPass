@@ -27,7 +27,8 @@
     "activeTab",
     "offscreen",
     "clipboardWrite",
-    "nativeMessaging"
+    "nativeMessaging",
+    "contextMenus"
   ],
   "web_accessible_resources": [{
     "resources": ["passkey.html"],
