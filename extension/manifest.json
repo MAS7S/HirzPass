@@ -29,7 +29,23 @@
     "clipboardWrite",
     "nativeMessaging"
   ],
+  "web_accessible_resources": [{
+    "resources": ["passkey.html"],
+    "matches": ["https://*/*", "http://localhost/*"]
+  }],
   "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*"],
+      "js": ["passkey-main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://*/*", "http://localhost/*"],
+      "js": ["passkey-bridge.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    },
     {
       "matches": [
         "https://*/*",

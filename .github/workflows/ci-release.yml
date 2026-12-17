@@ -76,6 +76,10 @@ jobs:
           cargo test --release --locked -p vault-core -p vault-wasm
           ./scripts/build-wasm.sh
           npm run test:wasm
+      - name: Verify browser extension and cross-platform passkeys
+        run: |
+          npm run build:extension
+          node --test tests/extension-security.test.mjs
       - run: npm run test:firestore
       - name: Test offline reopen, backups, and two-device sync
         run: |

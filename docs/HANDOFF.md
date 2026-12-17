@@ -1,9 +1,10 @@
-# HirzPass — Handoff
+# HirzPass handoff
 
-- **Active Goal:** Single-click inline Windows Hello Native Messaging unlock + canonical Windows Native Messaging manifest registration (`feat/native-biometric-single-click`).
-- **Changed Files:**
-  - `extension/src/content/overlay.js`, `extension/src/background/index.js`, `extension/src/popup/i18n.js` (single-click badge trigger, 5m cached `nativeBiometricReady`, concurrent unlock dedupe, `.is-loading` badge state, immediate match dropdown on unlock, master password fallback without popup confirmation window).
-  - `crates/hirz-native-host/src/registration.rs`, `crates/hirz-native-host/src/main.rs`, `crates/hirz-native-host/Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/src/windows.rs`, `src-tauri/nsis/installer-hooks.nsh`, `scripts/register-native-host.ps1` (canonical `%LOCALAPPDATA%\app.hirz.vault\native-host\hirz-native-host.json`, Chrome/Edge HKCU sync across installer + app launch + PowerShell, `allowed_origins` preservation).
-  - `tests/extension-security.test.mjs` (18/18 tests pass).
-- **Build & Verification:** `npm run build`, `npm run build:extension` (OAuth + extension API key), `tests/extension-security.test.mjs` (18/18), `tests/totp.test.mjs` (3/3), `tests/android-csp.test.mjs` (6/6), and PowerShell parser check all pass locally. `cargo` is not installed locally, so `hirz-native-host` / `hirz-windows` Rust compilation and `--locked` CI checks run on GitHub Actions.
-- **Recommended Next Tier:** Review & merge Draft/PR on GitHub, then watch `verify` + `build_windows` workflows on `main`.
+- Active goal — browser passkeys and bilingual settings on codex/extension-passkeys-settings.
+- Changed files — extension manifest, popup, prompt, content scripts, background, core storage and crypto adapters, npm manifests, extension build, security tests and CI verify.
+- Design approved. Top-level operations bind to Chrome metadata, a private channel and a one-use extension frame. Only the worker accesses keys.
+- Shared WASM keeps the unified AAGUID and zero counter. Fresh verification uses native Windows Hello or the master password. No protected files changed.
+- Local production builds passed. All 88 tests passed including 23 extension tests. Chromium exercised localhost create/get, scope, cancel and mocked popup controls.
+- Host and remote transport were simulated. Web/Windows worker detail and Android snapshot were exercised. Native device checks remain outstanding.
+- All 18 production bundle files matched the main checkout. Draft PR requires CI and independent review before merge.
+- Next tier — Tier 4 security and CI review, Tier 3 for native device validation.

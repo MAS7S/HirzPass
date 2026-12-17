@@ -27,6 +27,13 @@
           </svg>
         </button>
 
+        <button type="button" id="btn-settings" class="icon-btn" hidden>
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 2h4l.7 2.6 1.6.9 2.6-.7 2 3.5-1.9 1.9v3.6l1.9 1.9-2 3.5-2.6-.7-1.6.9L14 22h-4l-.7-2.6-1.6-.9-2.6.7-2-3.5L5 13.8v-3.6L3.1 8.3l2-3.5 2.6.7 1.6-.9Z"/>
+            <circle cx="12" cy="12" r="3.4"/>
+          </svg>
+        </button>
+
         <button type="button" id="btn-header-lock" class="lock-btn" hidden>
           <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
@@ -402,34 +409,79 @@
           </div>
         </div>
 
-        <div id="biometric-bar" class="biometric-bar" hidden>
-          <button type="button" id="btn-biometric-enable" class="btn-link biometric-link" hidden>Enable biometric unlock</button>
-          <div id="biometric-active-row" class="biometric-active-row" hidden>
-            <span id="label-biometric-active" class="biometric-status-label">Biometric unlock enabled</span>
-            <button type="button" id="btn-biometric-disable" class="btn-link danger-link">Disable</button>
+        <section id="view-settings" class="view view-padded" aria-labelledby="settings-title" hidden>
+          <div class="settings-heading">
+            <button type="button" id="btn-settings-back" class="icon-btn">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 12H4m7-7-7 7 7 7"/>
+              </svg>
+            </button>
+            <h1 class="view-title" id="settings-title" data-label="settings.title"></h1>
           </div>
-          <form id="biometric-enroll-form" class="biometric-enroll-form" novalidate hidden>
-            <label id="label-biometric-master" for="biometric-enroll-master">Confirm master password</label>
-            <div class="biometric-enroll-row">
-              <input id="biometric-enroll-master" type="password" autocomplete="current-password" required>
-              <button type="submit" id="btn-biometric-confirm" class="btn btn-primary btn-sm">Enable</button>
-              <button type="button" id="btn-biometric-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+          <div class="settings-card">
+            <label class="settings-row">
+              <strong data-label="settings.passkeys"></strong>
+              <input type="checkbox" role="switch" id="passkeys-enabled" aria-describedby="passkeys-hint">
+            </label>
+            <p id="passkeys-hint" data-label="settings.passkeysHint"></p>
+          </div>
+          <div class="settings-card">
+            <div class="settings-row">
+              <strong data-label="settings.biometric"></strong>
+              <button type="button" class="btn-link accent-link" id="btn-native-check" data-label="settings.check"></button>
             </div>
-          </form>
-        </div>
+            <p id="native-status" role="status"></p>
+            <div id="biometric-bar" class="biometric-bar" hidden>
+              <button type="button" id="btn-biometric-enable" class="btn-link biometric-link" hidden>Enable biometric unlock</button>
+              <div id="biometric-active-row" class="biometric-active-row" hidden>
+                <span id="label-biometric-active" class="biometric-status-label">Biometric unlock enabled</span>
+                <button type="button" id="btn-biometric-disable" class="btn-link danger-link">Disable</button>
+              </div>
+              <form id="biometric-enroll-form" class="biometric-enroll-form" novalidate hidden>
+                <label id="label-biometric-master" for="biometric-enroll-master">Confirm master password</label>
+                <div class="biometric-enroll-row">
+                  <input id="biometric-enroll-master" type="password" autocomplete="current-password" required>
+                  <button type="submit" id="btn-biometric-confirm" class="btn btn-primary btn-sm">Enable</button>
+                  <button type="button" id="btn-biometric-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+                </div>
+              </form>
+            </div>
 
-        <footer class="vault-footer">
-          <div class="autolock-group">
-            <label id="label-vault-autolock" for="vault-autolock">Auto-lock</label>
-            <select id="vault-autolock" class="compact-select">
-              <option value="1">1 min</option>
-              <option value="5">5 min</option>
-              <option value="15">15 min</option>
-              <option value="30">30 min</option>
-            </select>
           </div>
-          <button type="button" id="btn-vault-signout" class="btn-link danger-link">Sign out</button>
-        </footer>
+          <div class="settings-card">
+            <div class="settings-row">
+              <label id="label-vault-autolock" for="vault-autolock">Auto-lock</label>
+              <select id="vault-autolock" class="compact-select">
+                <option value="1">1 min</option>
+                <option value="5">5 min</option>
+                <option value="15">15 min</option>
+                <option value="30">30 min</option>
+              </select>
+            </div>
+            <label class="settings-row"><span data-label="settings.language"></span>
+              <select class="compact-select" id="settings-language">
+                <option value="en" data-label="settings.en"></option>
+                <option value="ar" data-label="settings.ar"></option>
+              </select>
+            </label>
+            <label class="settings-row"><span data-label="settings.theme"></span>
+              <select class="compact-select" id="settings-theme">
+                <option value="system" data-label="settings.system"></option>
+                <option value="light" data-label="settings.light"></option>
+                <option value="dark" data-label="settings.dark"></option>
+              </select>
+            </label>
+          </div>
+          <div class="settings-card">
+            <strong data-label="settings.account"></strong>
+            <bdi id="settings-email"></bdi>
+            <p id="settings-sync-status"></p>
+            <div class="settings-row">
+              <button type="button" id="btn-settings-sync" class="btn btn-secondary btn-sm" data-label="unlock.syncNow"></button>
+              <button type="button" id="btn-vault-signout" class="btn-link danger-link">Sign out</button>
+            </div>
+          </div>
+        </section>
       </section>
     </main>
 
