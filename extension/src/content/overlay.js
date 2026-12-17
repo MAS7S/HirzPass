@@ -769,6 +769,10 @@ export function createAutofillOverlay({
         if (bioRes?.ok) {
           const postRes = await fetchMatches();
           if (postRes?.ok && postRes.unlocked) {
+            if (Array.isArray(postRes.matches) && postRes.matches.length === 1) {
+              await fillMatch(postRes.matches[0]);
+              return;
+            }
             await openDropdown(input, { prefetchedCfg: cfg, prefetchedRes: postRes });
             return;
           }

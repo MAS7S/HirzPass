@@ -1622,6 +1622,7 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevHtmlInput = globalThis.HTMLInputElement;
+  const prevShadowRoot = globalThis.ShadowRoot;
   const prevGetComputedStyle = globalThis.getComputedStyle;
   const prevRaf = globalThis.requestAnimationFrame;
 
@@ -1725,14 +1726,21 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
       const cls = selector.startsWith('.') ? selector.slice(1) : null;
       const visit = node => {
         for (const child of node.children || []) {
-          if (cls && child.classList?.contains(cls)) results.push(child);
+          if (
+            (cls && child.classList?.contains(cls)) ||
+            (!cls && (selector === '*' || child.tagName === selector))
+          ) {
+            results.push(child);
+          }
           visit(child);
         }
       };
       visit(this);
       return results;
     }
+    hasAttribute(k) { return this.attributes.has(k); }
     focus() {}
+    dispatchEvent() {}
     contains(target) {
       if (this === target) return true;
       return this.children.some(child => child.contains?.(target));
@@ -1750,6 +1758,7 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
 
   const rootElement = new MockNode('html');
   globalThis.HTMLInputElement = MockHTMLInputElement;
+  globalThis.ShadowRoot = class MockShadowRoot {};
   globalThis.getComputedStyle = () => ({ direction: 'ltr', display: 'block', visibility: 'visible' });
   globalThis.requestAnimationFrame = cb => { cb(); return 1; };
   globalThis.document = {
@@ -1762,6 +1771,7 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
       node.textContent = text;
       return node;
     },
+    querySelectorAll: selector => rootElement.querySelectorAll(selector),
     addEventListener() {},
     removeEventListener() {},
   };
@@ -1777,9 +1787,14 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
     let bioClicks = 0;
     let releaseBio = null;
     let nextBioResult = { ok: true };
+    let currentMatches = [{ id: 'rec1', title: 'GitHub', username: 'octo@example.com', hasTotp: false }];
+    const filledCalls = [];
 
+    const usernameInput = new MockHTMLInputElement();
+    usernameInput.type = 'email';
     const passwordInput = new MockHTMLInputElement();
     passwordInput.type = 'password';
+    rootElement.append(usernameInput, passwordInput);
 
     const overlay = createAutofillOverlay({
       getConfig: async () => ({
@@ -1790,6 +1805,7 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
           masterPlaceholder: 'Master password',
           unlockBtn: 'Unlock',
           unlocking: 'Unlocking…',
+          noMatches: translate('en', 'content.noMatches'),
           biometricCanceledFallback: translate('en', 'content.biometricCanceledFallback'),
           biometricFailedFallback: translate('en', 'content.biometricFailedFallback'),
           nativeUnavailableFallback: translate('en', 'content.nativeUnavailableFallback'),
@@ -1801,9 +1817,13 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
         biometricEnabled: true,
         biometricProvider: 'native',
         nativeBiometricReady: true,
-        matches: unlocked ? [{ id: 'rec1', title: 'GitHub', username: 'octo@example.com', hasTotp: false }] : [],
+        matches: unlocked ? currentMatches : [],
       }),
-      fetchCredentials: async () => ({ ok: true, username: 'octo@example.com', password: 'pw' }),
+      fetchCredentials: async id => ({
+        ok: true,
+        username: id === 'rec2' ? 'second@example.com' : 'octo@example.com',
+        password: id === 'rec2' ? 'pw2' : 'pw',
+      }),
       unlockInline: async () => ({ ok: false }),
       unlockBiometricInline: async () => {
         bioClicks += 1;
@@ -1813,12 +1833,18 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
         if (nextBioResult.ok) unlocked = true;
         return nextBioResult;
       },
-      onAutofilled() {},
+      onAutofilled(user, pass) {
+        filledCalls.push({ user, pass });
+      },
     });
 
-    overlay.syncInputs([{ input: passwordInput, kind: 'password' }]);
-    const host = rootElement.children[0];
-    const badge = host.shadowRoot.querySelector('.hirz-badge');
+    overlay.syncInputs([
+      { input: usernameInput, kind: 'username' },
+      { input: passwordInput, kind: 'password' },
+    ]);
+    const host = rootElement.children.find(node => node.getAttribute?.('data-hirz-host') === 'overlay');
+    const allBadges = host.shadowRoot.querySelectorAll('.hirz-badge');
+    const badge = allBadges[allBadges.length - 1];
     const dropdown = host.shadowRoot.querySelector('.hirz-dropdown');
     assert.ok(badge);
     assert.equal(dropdown.hidden, true);
@@ -1826,7 +1852,7 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
     const flush = () => new Promise(resolve => setTimeout(resolve, 15));
 
     // Scenario 1: Single click triggers native unlock directly without showing intermediate dropdown,
-    // shows loading state, blocks duplicate clicks, and opens matching credentials list on success.
+    // shows loading state, blocks duplicate clicks, and auto-fills immediately when 1 match exists.
     releaseBio = 'defer';
     await badge.dispatchAsync('click');
     await flush();
@@ -1843,9 +1869,36 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
 
     assert.equal(badge.classList.contains('is-loading'), false);
     assert.equal(badge.disabled, false);
-    assert.equal(dropdown.hidden, false);
-    assert.equal(dropdown.querySelectorAll('.hirz-dd-item').length, 1);
+    assert.equal(dropdown.hidden, true);
+    assert.equal(usernameInput.value, 'octo@example.com');
+    assert.equal(passwordInput.value, 'pw');
+    assert.deepEqual(filledCalls, [{ user: 'octo@example.com', pass: 'pw' }]);
     assert.equal(dropdown.querySelector('.hirz-dd-unlock'), null);
+
+    // Scenario 1b: When 2+ matches exist after single-click unlock, show picker dropdown
+    unlocked = false;
+    usernameInput.value = '';
+    passwordInput.value = '';
+    currentMatches = [
+      { id: 'rec1', title: 'GitHub', username: 'octo@example.com', hasTotp: false },
+      { id: 'rec2', title: 'GitHub Work', username: 'second@example.com', hasTotp: true },
+    ];
+    await badge.dispatchAsync('click');
+    await flush();
+    assert.equal(dropdown.hidden, false);
+    assert.equal(dropdown.querySelectorAll('.hirz-dd-item').length, 2);
+    assert.equal(usernameInput.value, '');
+    assert.equal(passwordInput.value, '');
+
+    // Scenario 1c: When 0 matches exist after single-click unlock, show empty no-matches state
+    overlay.closeDropdown();
+    unlocked = false;
+    currentMatches = [];
+    await badge.dispatchAsync('click');
+    await flush();
+    assert.equal(dropdown.hidden, false);
+    assert.equal(dropdown.querySelectorAll('.hirz-dd-item').length, 0);
+    assert.equal(dropdown.querySelector('.hirz-dd-empty').textContent, translate('en', 'content.noMatches'));
 
     // Scenario 2: Cancel falls back to Master Password dropdown with clear fallback status message
     overlay.closeDropdown();
@@ -1880,6 +1933,7 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.HTMLInputElement = prevHtmlInput;
+    globalThis.ShadowRoot = prevShadowRoot;
     globalThis.getComputedStyle = prevGetComputedStyle;
     globalThis.requestAnimationFrame = prevRaf;
   }
