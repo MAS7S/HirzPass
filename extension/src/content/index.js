@@ -3,14 +3,18 @@ import { createAutofillOverlay } from './overlay.js';
 import { createSaveBanner } from './save-banner.js';
 import { createSaveDetector } from './save-detector.js';
 
-function sendRuntimeMessage(action, payload = {}) {
-  if (typeof chrome === 'undefined' || !chrome?.runtime?.sendMessage) {
-    return Promise.resolve({ ok: false });
-  }
-  try {
-    return chrome.runtime.sendMessage({ action, ...payload }).catch(() => ({ ok: false }));
-  } catch {
-    return Promise.resolve({ ok: false });
+export async function sendRuntimeMessage(action, payload = {}) {
+  const read = ['hirz:getContentConfig', 'hirz:getMatchesForTab', 'hirz:getPendingSave'].includes(action);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (!globalThis.chrome?.runtime?.id) return { ok: false, invalidated: true };
+      const result = await chrome.runtime.sendMessage({ action, ...payload });
+      if (result != null) return result;
+    } catch (error) {
+      if (/context invalidated/i.test(error?.message)) return { ok: false, invalidated: true };
+    }
+    if (!read || attempt) return { ok: false };
+    await new Promise(resolve => setTimeout(resolve, 100));
   }
 }
 
@@ -30,12 +34,14 @@ function initContentScript() {
 
   let lastPreferredInput = null;
 
+  let lastConfig;
   async function getConfig() {
     const res = await sendRuntimeMessage('hirz:getContentConfig');
     if (res?.ok) {
+      lastConfig = res;
       return res;
     }
-    return { lang: 'en', dir: 'ltr', strings: {} };
+    return { ...lastConfig, invalidated: res.invalidated };
   }
 
   const saveBanner = createSaveBanner({
@@ -65,7 +71,7 @@ function initContentScript() {
 
   const overlay = createAutofillOverlay({
     getConfig,
-    fetchMatches: () => sendRuntimeMessage('hirz:getMatchesForTab'),
+    fetchMatches: (explicit = false) => sendRuntimeMessage('hirz:getMatchesForTab', { explicit }),
     fetchCredentials: (id, includeTotp) => sendRuntimeMessage('hirz:getFillCredentials', { id, includeTotp }),
     unlockInline: masterPassword => sendRuntimeMessage('hirz:unlockInline', { masterPassword }),
     unlockBiometricInline: () => sendRuntimeMessage('hirz:unlockBiometricInline'),
@@ -176,4 +182,4 @@ function initContentScript() {
   }
 }
 
-initContentScript();
+if (typeof document !== 'undefined') initContentScript();
