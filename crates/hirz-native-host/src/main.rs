@@ -1,7 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
-#[path = "../windows_consent.rs"]
+#[path = "../../../src-tauri/src/windows_consent.rs"]
 mod windows_consent;
 
 #[cfg(windows)]
