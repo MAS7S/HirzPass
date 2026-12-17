@@ -1,3 +1,4 @@
+import { dispatchCommand, installMenus } from './commands.js';
 import { passkeyPorts } from './passkey-ports.js';
 import { credentialFeedback, isRevokedSession } from '../../../web/src/auth-feedback.js';
 import { appendPasswordHistory } from '../../../web/src/crypto/password-history.js';
@@ -95,7 +96,7 @@ function defaultTabsApi() {
   return globalThis.chrome?.tabs;
 }
 
-async function defaultClearClipboardOffscreen() {
+async function writeClipboardOffscreen(code = '', valid = () => true) {
   const runtime = globalThis.chrome?.runtime;
   const offscreen = globalThis.chrome?.offscreen;
   if (!offscreen?.createDocument || !runtime?.sendMessage) {
@@ -121,16 +122,17 @@ async function defaultClearClipboardOffscreen() {
     await offscreen.createDocument({
       url: 'offscreen.html',
       reasons: ['CLIPBOARD'],
-      justification: 'Clear copied HirzPass secret after timeout',
+      justification: 'Copy verification codes and clear copied secrets after timeout',
     });
   }
 
   try {
-    await runtime.sendMessage({ action: 'hirz:clearClipboardOffscreen' });
+    if (!valid()) return false;
+    const result = await runtime.sendMessage({ action: 'hirz:writeClipboardOffscreen', code });
+    return result?.ok && result.written;
   } finally {
     await offscreen.closeDocument?.().catch(() => {});
   }
-  return true;
 }
 
 function randomOAuthToken() {
@@ -265,7 +267,8 @@ export function createBackgroundController({
   unlockTimeout = 30000,
   alarms = defaultAlarmsApi(),
   tabs = defaultTabsApi(),
-  clearClipboard = defaultClearClipboardOffscreen,
+  clearClipboard = writeClipboardOffscreen,
+  copyCode = writeClipboardOffscreen,
   now = () => Date.now(),
 } = {}) {
   let prefsReadyPromise = null;
@@ -280,6 +283,11 @@ export function createBackgroundController({
 
   let nativePrompt = null;
   let lockEpoch = 0;
+
+  function guardSession(session) {
+    const epoch = lockEpoch;
+    return () => epoch === lockEpoch && sessionManager.isUnlocked() && sessionManager.getSession() === session;
+  }
 
   // A short-lived port lets us close the native connection on timeout or dismissal.
   async function boundedNative(payload, timeout, signal) {
@@ -461,8 +469,12 @@ export function createBackgroundController({
   let preferenceWrite = Promise.resolve();
   function updatePreferences(patch) {
     const write = preferenceWrite.then(async () => {
-      const prefs = { ...await ensurePrefsLoaded(), ...patch };
+      const previous = await ensurePrefsLoaded();
+      const prefs = { ...previous, ...patch };
       await storage.savePrefs(prefs);
+      if (patch.language && patch.language !== previous.language) {
+        await installMenus(globalThis.chrome?.contextMenus, patch.language).catch(() => {});
+      }
       prefsReadyPromise = Promise.resolve(prefs);
       if (patch.autoLockMinutes) await sessionManager.setAutoLockMinutes(patch.autoLockMinutes);
     });
@@ -507,6 +519,7 @@ export function createBackgroundController({
       autoLockMinutes: prefs.autoLockMinutes,
       language: prefs.language,
       theme: prefs.theme,
+      autoCopyTotp: prefs.autoCopyTotp !== false,
       passkeysEnabled: prefs.passkeysEnabled !== false,
     };
   }
@@ -791,10 +804,11 @@ function getSenderPageUrl(sender) {
       return { ok: true, state: await buildState() };
     },
 
-    async 'hirz:setPreferences'({ language, theme, passkeysEnabled }) {
+    async 'hirz:setPreferences'({ language, theme, passkeysEnabled, autoCopyTotp }) {
       if (!['en', 'ar'].includes(language) || !['light', 'dark', 'system'].includes(theme) ||
+          (autoCopyTotp !== undefined && typeof autoCopyTotp !== 'boolean') ||
           typeof passkeysEnabled !== 'boolean') return { ok: false, errorKey: 'error.inputLength' };
-      await updatePreferences({ language, theme, passkeysEnabled });
+      await updatePreferences({ language, theme, passkeysEnabled, ...(autoCopyTotp === undefined ? {} : { autoCopyTotp }) });
       return { ok: true, state: await buildState() };
     },
 
@@ -1145,13 +1159,16 @@ function getSenderPageUrl(sender) {
 
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
         }
         const value = cryptoOps.openRecordField(session, row.id, row.envelope, field);
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, value };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
@@ -1168,13 +1185,16 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
         }
         const item = cryptoOps.openRecordForEdit(session, row.id, row.envelope);
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, item };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
@@ -1303,13 +1323,16 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
         }
         const totpResult = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, ...totpResult };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'totp.invalid') };
@@ -1529,6 +1552,7 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const items = listActivePasswordItems(session, cache);
         const matches = findMatchingItems(pageUrl, items.filter(item => !item.passkeyOnly)).map(({ item, match }) => ({
           id: item.id,
@@ -1538,6 +1562,7 @@ function getSenderPageUrl(sender) {
           matchType: match.matchType,
         }));
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return {
           ok: true,
           unlocked: true,
@@ -1562,7 +1587,9 @@ function getSenderPageUrl(sender) {
       }
       try {
         const session = sessionManager.getSession();
+        const valid = guardSession(session);
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) {
           return { ok: false, errorKey: 'error.missingLocal' };
@@ -1570,6 +1597,33 @@ function getSenderPageUrl(sender) {
         const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
         if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(pageUrl, summary)) {
           return { ok: false, errorKey: 'autofill.tabMismatch' };
+        }
+        const kind = payload.kind ?? 'login';
+        if (!['login', 'autoCopy', 'copy', 'totp', 'username', 'password'].includes(kind)) {
+          return { ok: false, errorKey: 'error.unsupportedField' };
+        }
+        if (kind === 'autoCopy' || kind === 'copy' || kind === 'totp') {
+          if (!summary.hasTotp || (kind === 'autoCopy' && (await ensurePrefsLoaded()).autoCopyTotp === false)) {
+            return { ok: false, skipped: true };
+          }
+          const { code } = await cryptoOps.openRecordTotpCode(session, row.id, row.envelope, now());
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
+          if (kind !== 'autoCopy') await sessionManager.touchActivity();
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
+          if (kind === 'totp') return { ok: true, totpCode: code };
+          if (!await copyCode(code, valid)) return { ok: false };
+          if (!valid()) {
+            await clearClipboard().catch(() => false);
+            return { ok: false, errorKey: 'error.locked' };
+          }
+          await handlers['hirz:scheduleClipboardClear']();
+          return { ok: true, copied: true };
+        }
+        if (kind === 'username' || kind === 'password') {
+          const value = cryptoOps.openRecordField(session, row.id, row.envelope, kind);
+          await sessionManager.touchActivity();
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
+          return { ok: true, [kind]: value };
         }
         const username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
         const password = cryptoOps.openRecordField(session, row.id, row.envelope, 'password');
@@ -1583,6 +1637,7 @@ function getSenderPageUrl(sender) {
           }
         }
         await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         return { ok: true, username, password, ...(totpCode ? { totpCode } : {}) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
@@ -1788,15 +1843,21 @@ function getSenderPageUrl(sender) {
         return { ok: false, errorKey: 'error.generic' };
       }
 
+      if (!sessionManager.isUnlocked()) return { ok: false, errorKey: 'error.locked' };
+      const session = sessionManager.getSession();
+      const valid = guardSession(session);
       if (kind === 'generated') {
         const value = typeof payload?.value === 'string' ? payload.value : '';
         if (!value) return { ok: false, errorKey: 'error.inputLength' };
         try {
+          const tab = await tabs.get(tabId);
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
           const response = await tabs.sendMessage(
             tabId,
             {
               action: 'hirz:fillFromPopup',
               kind: 'generated',
+              origin: new URL(tab.url).origin,
               value,
             },
             { frameId: 0 },
@@ -1807,10 +1868,6 @@ function getSenderPageUrl(sender) {
         }
       }
 
-      if (!sessionManager.isUnlocked()) {
-        return { ok: false, errorKey: 'error.locked' };
-      }
-
       const id = typeof payload?.id === 'string' ? payload.id : '';
       if (!id) {
         return { ok: false, errorKey: 'error.missingLocal' };
@@ -1819,8 +1876,8 @@ function getSenderPageUrl(sender) {
       try {
         const tab = await tabs.get(tabId);
         const tabUrl = tab?.url || '';
-        const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) return { ok: false, errorKey: 'error.missingLocal' };
 
@@ -1829,8 +1886,9 @@ function getSenderPageUrl(sender) {
           return { ok: false, errorKey: 'autofill.tabMismatch' };
         }
 
-        const msg = { action: 'hirz:fillFromPopup', kind };
+        const msg = { action: 'hirz:fillFromPopup', kind, origin: new URL(tabUrl).origin };
         if (kind === 'login') {
+          if (summary.hasTotp) msg.autoCopyId = id;
           msg.username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
           msg.password = cryptoOps.openRecordField(session, row.id, row.envelope, 'password');
         }
@@ -1845,6 +1903,7 @@ function getSenderPageUrl(sender) {
           return { ok: false, errorKey: 'totp.invalid' };
         }
 
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const response = await tabs.sendMessage(tabId, msg, { frameId: 0 });
         await sessionManager.touchActivity();
         return response?.ok ? { ok: true } : { ok: false, errorKey: response?.errorKey || 'autofill.noFields' };
@@ -1990,7 +2049,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
   chrome.runtime.onConnect?.addListener(controller.connectPasskey);
 
   chrome.runtime.onInstalled?.addListener(() => {
-    void controller.ensurePrefsLoaded().catch(() => {});
+    void controller.ensurePrefsLoaded().then(prefs => installMenus(chrome.contextMenus, prefs.language)).catch(() => {});
   });
 
   chrome.runtime.onStartup?.addListener(() => {
@@ -2010,17 +2069,11 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
   });
 
   chrome.commands?.onCommand?.addListener(command => {
-    if (command !== 'hirz-quick-fill') return;
-    void (async () => {
-      try {
-        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (activeTab?.id !== undefined) {
-          await chrome.tabs.sendMessage(activeTab.id, { action: 'hirz:quickFill' }, { frameId: 0 });
-        }
-      } catch {
-        // Ignore pages where content scripts cannot run (e.g. chrome://).
-      }
-    })();
+    void dispatchCommand(chrome.tabs, command).catch(() => {});
+  });
+
+  chrome.contextMenus?.onClicked.addListener((info, tab) => {
+    void dispatchCommand(chrome.tabs, info, tab).catch(() => {});
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

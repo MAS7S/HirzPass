@@ -1,5 +1,5 @@
 import { translate } from '../popup/i18n.js';
-import { classifyInput, findRelatedFields, generationFields, isVisibleInput, setNativeInputValue } from './detector.js';
+import { classifyInput, findRelatedFields, generationFields, isGenericUsernameCandidate, isVisibleInput, setNativeInputValue } from './detector.js';
 import { createGenerator } from './generator.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -44,6 +44,18 @@ const OVERLAY_CSS = `
     box-sizing: border-box;
   }
   [hidden] { display: none !important; }
+  .hirz-notice {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #153548;
+    color: white;
+    padding: 12px 18px;
+    border-radius: 12px;
+    font-size: 14px;
+    box-shadow: 0 4px 16px #0003;
+  }
   .hirz-badge {
     position: fixed;
     pointer-events: auto;
@@ -518,13 +530,34 @@ export function createAutofillOverlay({
     activeInput = null;
   }
 
-  async function fillMatch(match) {
+  async function copyTotp(id, kind = 'autoCopy') {
+    const result = await fetchCredentials(id, false, kind);
+    if (result?.skipped) return;
+    const cfg = await getConfig();
+    ensureMounted();
+    const notice = document.createElement('div');
+    notice.className = 'hirz-notice';
+    notice.dir = cfg?.dir || 'ltr';
+    notice.setAttribute('role', 'status');
+    notice.textContent = translate(cfg?.lang, result?.copied ? 'content.totpCopied' : 'error.copy');
+    shadow.appendChild(notice);
+    setTimeout(() => notice.remove(), 2200);
+  }
+
+  function eligible(result, kind) {
+    if (!['copy', 'totp'].includes(kind) || !result?.matches) return result;
+    return { ...result, matches: result.matches.filter(item => item.hasTotp) };
+  }
+
+  async function fillMatch(match, kind = 'login') {
     const anchor = activeInput;
     if (!anchor?.isConnected) return;
-    const fields = findRelatedFields(activeInput);
-    const anchorKind = classifyInput(activeInput);
-    const includeTotp = Boolean(fields.totpInput || anchorKind === 'totp');
-    const creds = await fetchCredentials(match.id, includeTotp);
+    if (kind === 'copy') {
+      closeDropdown();
+      return copyTotp(match.id, kind);
+    }
+    const fields = findRelatedFields(anchor);
+    const creds = await fetchCredentials(match.id, Boolean(fields.totpInput), kind);
     if (anchor !== activeInput || !anchor.isConnected || !badges.has(anchor)) return;
     if (creds?.invalidated) return showInvalidContext(await getConfig());
     if (!creds?.ok) return;
@@ -532,24 +565,49 @@ export function createAutofillOverlay({
     let filledUser = '';
     let filledPass = '';
 
-    if (anchorKind === 'totp' && fields.totpInput && creds.totpCode) {
+    if (kind === 'totp' || kind === 'username' || kind === 'password') {
+      const target = kind === 'username' && isGenericUsernameCandidate(anchor) ? anchor : fields[kind + 'Input'];
+      const value = kind === 'totp' ? creds.totpCode : creds[kind];
+      if (target?.isConnected && value && (classifyInput(target) === kind ||
+          (kind === 'username' && isGenericUsernameCandidate(target)))) {
+        setNativeInputValue(target, value);
+      }
+      closeDropdown();
+      return;
+    }
+    if (fields.usernameInput?.isConnected && creds.username) {
+      setNativeInputValue(fields.usernameInput, creds.username);
+      filledUser = creds.username;
+    }
+    if (fields.passwordInput?.isConnected && creds.password) {
+      setNativeInputValue(fields.passwordInput, creds.password);
+      filledPass = creds.password;
+    }
+    if (fields.totpInput?.isConnected && creds.totpCode) {
       setNativeInputValue(fields.totpInput, creds.totpCode);
-    } else {
-      if (fields.usernameInput?.isConnected && creds.username) {
-        setNativeInputValue(fields.usernameInput, creds.username);
-        filledUser = creds.username;
-      }
-      if (fields.passwordInput?.isConnected && creds.password) {
-        setNativeInputValue(fields.passwordInput, creds.password);
-        filledPass = creds.password;
-      }
-      if (fields.totpInput?.isConnected && creds.totpCode) {
-        setNativeInputValue(fields.totpInput, creds.totpCode);
-      }
     }
 
     onAutofilled?.(filledUser, filledPass);
     closeDropdown();
+    if ((filledUser || filledPass) && match.hasTotp) await copyTotp(match.id);
+  }
+
+  async function generateAndFill(target) {
+    if (classifyInput(target) !== 'password') return false;
+    const owner = target.form;
+    const result = await generatePassword({});
+    const status = await fetchMatches();
+    if (!status?.ok || !status.unlocked) return false;
+    if (!result?.ok || !result.password || activeInput !== target || !target.isConnected ||
+        owner !== target.form || classifyInput(target) !== 'password') return false;
+    const related = generationFields(target);
+    for (const field of related.length ? related : [target]) {
+      if (field.isConnected && field.form === owner && classifyInput(field) === 'password') {
+        setNativeInputValue(field, result.password);
+      }
+    }
+    closeDropdown();
+    return true;
   }
 
   function renderGeneratorAction(anchor, cfg) {
@@ -565,6 +623,14 @@ export function createAutofillOverlay({
       dropdown.setAttribute('data-theme', cfg?.theme || 'system');
       const card = createGenerator({
         anchor, lang, generatePassword, close: closeDropdown, position: positionElements,
+        canUse: async () => {
+          const status = await fetchMatches();
+          if (status?.ok && status.unlocked) return true;
+          if (dropdown.contains(card) && activeInput === anchor && dropdownOpen) {
+            await openDropdown(anchor, { prefetchedRes: status });
+          }
+          return false;
+        },
         isCurrent: node => dropdownOpen && anchor === activeInput && anchor.isConnected && dropdown.contains(node),
       });
       dropdown.replaceChildren(header, card);
@@ -573,7 +639,7 @@ export function createAutofillOverlay({
     dropdown.appendChild(action);
   }
 
-  function renderMatchesList(res, strings) {
+  function renderMatchesList(res, strings, kind) {
     if (!Array.isArray(res.matches) || res.matches.length === 0) {
       if (dropdown.querySelector('.hirz-generate')) return;
       const msg = document.createElement('div');
@@ -613,29 +679,30 @@ export function createAutofillOverlay({
       btn.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
-        void fillMatch(item);
+        void fillMatch(item, kind);
       });
       list.appendChild(btn);
     }
     dropdown.appendChild(list);
   }
 
-  async function handlePostUnlock(strings, anchor) {
-    const postRes = await fetchMatches();
+  async function handlePostUnlock(strings, anchor, kind) {
+    const postRes = eligible(await fetchMatches(), kind);
     if (!anchor?.isConnected || activeInput !== anchor || !dropdownOpen) return false;
     if (postRes?.invalidated) return showInvalidContext(await getConfig());
     if (!postRes?.ok || !postRes.unlocked) return false;
     if (dropdown.querySelector('.hirz-generator')) return false;
+    if (kind === 'generate') return generateAndFill(anchor);
     const action = dropdown.querySelector('.hirz-generate');
     if (!action && Array.isArray(postRes.matches) && postRes.matches.length === 1) {
-      await fillMatch(postRes.matches[0]);
+      await fillMatch(postRes.matches[0], kind);
       return true;
     }
     const header = dropdown.querySelector('.hirz-dd-header');
     dropdown.replaceChildren();
     if (header) dropdown.appendChild(header);
     if (action) dropdown.appendChild(action);
-    renderMatchesList(postRes, strings);
+    renderMatchesList(postRes, strings, kind);
     positionElements();
     return true;
   }
@@ -713,7 +780,7 @@ export function createAutofillOverlay({
           const bioRes = await runWithBiometricTimeout(unlockBiometricInline());
           if (bioRes?.invalidated) return showInvalidContext(await getConfig());
           if (bioRes?.ok) {
-            await handlePostUnlock(strings, anchor);
+            await handlePostUnlock(strings, anchor, options.kind);
             return;
           }
           errorEl.textContent = resolveBiometricFallbackMessage(bioRes, strings);
@@ -736,7 +803,7 @@ export function createAutofillOverlay({
         const unlockRes = await unlockInline(masterPassword);
         if (unlockRes?.invalidated) return showInvalidContext(await getConfig());
         if (unlockRes?.ok) {
-          await handlePostUnlock(strings, anchor);
+          await handlePostUnlock(strings, anchor, options.kind);
           return;
         }
         errorEl.textContent = strings.wrongMaster || 'Incorrect master password.';
@@ -825,12 +892,13 @@ export function createAutofillOverlay({
     const strings = cfg?.strings || {};
     const dir = cfg?.dir === 'rtl' ? 'rtl' : 'ltr';
     renderDropdownHeader(dir, strings);
-    renderGeneratorAction(activeInput, cfg);
+    const kind = options.kind || (classifyInput(activeInput) === 'totp' ? 'totp' : 'login');
+    if (kind === 'login') renderGeneratorAction(activeInput, cfg);
 
     if (!res?.ok || !res.unlocked) {
-      renderLockedUnlockUi(res, strings, options);
+      renderLockedUnlockUi(res, strings, { ...options, kind });
     } else {
-      renderMatchesList(res, strings);
+      renderMatchesList(eligible(res, kind), strings, kind);
     }
 
     dropdownOpen = true;
@@ -849,10 +917,15 @@ export function createAutofillOverlay({
     badge.disabled = true;
     badge.setAttribute('aria-busy', 'true');
     try {
-      const [cfg, res] = await Promise.all([getConfig(), options.prefetchedRes ?? fetchMatches(true)]);
+      const kind = options.kind || (classifyInput(input) === 'totp' ? 'totp' : 'login');
+      const [cfg, raw] = await Promise.all([getConfig(), options.prefetchedRes ?? fetchMatches(true)]);
+      const res = eligible(raw, kind);
       if (!current()) return;
-      const prefetched = { prefetchedCfg: cfg, prefetchedRes: res };
+      const prefetched = { kind, prefetchedCfg: cfg, prefetchedRes: res };
       if (cfg?.invalidated || res?.invalidated) return showInvalidContext(cfg);
+      if (res?.ok && res.unlocked && kind === 'totp' && res.matches?.length === 1) {
+        return await fillMatch(res.matches[0], kind);
+      }
       if (!res?.ok || res.unlocked || !res.biometricEnabled || res.biometricProvider !== 'native' ||
           !res.nativeBiometricReady || !unlockBiometricInline) {
         return await openDropdown(input, prefetched);
@@ -862,11 +935,14 @@ export function createAutofillOverlay({
       if (!current()) return;
       if (bioRes?.invalidated) return showInvalidContext(cfg);
       if (bioRes?.ok) {
-        const postRes = await fetchMatches();
+        const postRes = eligible(await fetchMatches(), kind);
         if (!current()) return;
         if (postRes?.invalidated) return showInvalidContext(cfg);
         if (postRes?.ok && postRes.unlocked) {
-          if (postRes.matches?.length === 1 && !generationFields(input).length) return await fillMatch(postRes.matches[0]);
+          if (kind === 'generate') return await generateAndFill(input);
+          if (postRes.matches?.length === 1 && (kind !== 'login' || !generationFields(input).length)) {
+            return await fillMatch(postRes.matches[0], kind);
+          }
           return await openDropdown(input, { ...prefetched, prefetchedRes: postRes });
         }
       }
@@ -957,25 +1033,29 @@ export function createAutofillOverlay({
     openDropdown,
     closeDropdown,
     hideAll,
-    async quickFill(preferredInput) {
+    copyTotp,
+    async quickFill(preferredInput, requestedKind) {
       const target = preferredInput || activeInput || document.activeElement;
       const validTarget = target instanceof HTMLInputElement && (badges.has(target) || classifyInput(target))
         ? target
         : null;
-      if (!validTarget) return false;
+      if (!validTarget || biometricUnlockInFlight) return false;
+      const kind = requestedKind || (classifyInput(target) === 'totp' ? 'totp' : 'login');
       attachToInput(validTarget);
-      const res = await fetchMatches(true);
+      if (kind === 'generate' && classifyInput(target) !== 'password') return false;
+      const res = eligible(await fetchMatches(true), kind);
       if (validTarget !== activeInput || !validTarget.isConnected) return false;
+      if (res?.ok && res.unlocked && kind === 'generate') return generateAndFill(target);
       if (res?.ok && res.unlocked && res.matches?.length === 1) {
-        await fillMatch(res.matches[0]);
+        await fillMatch(res.matches[0], kind);
         return true;
       }
       const badge = badges.get(validTarget);
       if (res?.ok && !res.unlocked && badge) {
-        await handleBadgeClick(validTarget, badge, { prefetchedRes: res });
+        await handleBadgeClick(validTarget, badge, { prefetchedRes: res, kind });
         return true;
       }
-      await openDropdown(validTarget, { prefetchedRes: res });
+      await openDropdown(validTarget, { prefetchedRes: res, kind });
       return true;
     },
     destroy() {

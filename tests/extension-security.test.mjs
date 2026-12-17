@@ -3,6 +3,7 @@ import { access, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
+import { dispatchCommand, installMenus } from '../extension/src/background/commands.js';
 import { relyingParty } from '../extension/src/background/passkeys.js';
 import { sendRuntimeMessage } from '../extension/src/content/index.js';
 import { publicCredential } from '../extension/src/content/passkey-main.js';
@@ -31,8 +32,8 @@ import {
   savePrefs,
   saveVaultCache,
 } from '../extension/src/core/storage.js';
-import { clearSystemClipboard } from '../extension/src/offscreen/index.js';
-import { scanLoginInputs } from '../extension/src/content/detector.js';
+import { clearSystemClipboard, writeSystemClipboard } from '../extension/src/offscreen/index.js';
+import { classifyInput, findRelatedFields, scanLoginInputs } from '../extension/src/content/detector.js';
 import { createAutofillOverlay } from '../extension/src/content/overlay.js';
 import { createSaveDetector } from '../extension/src/content/save-detector.js';
 import { translate } from '../extension/src/popup/i18n.js';
@@ -114,6 +115,7 @@ test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and str
     'offscreen',
     'clipboardWrite',
     'nativeMessaging',
+    'contextMenus',
   ]);
   assert.equal(manifest.host_permissions, undefined);
   const sites = ['https://*/*', 'http://localhost/*'];
@@ -164,6 +166,7 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
   assert.doesNotMatch(bridgeHtml, /\son[a-z]+\s*=/i);
 
   const jsPaths = [
+    'extension/src/background/commands.js',
     'extension/src/background/passkeys.js',
     'extension/src/background/passkey-ports.js',
     'extension/src/content/passkey-main.js',
@@ -228,7 +231,7 @@ test('storage.js rejects plaintext/forbidden secret keys in cache, outbox, and p
   assert.equal(withOutbox.outbox?.length, 1);
 
   const prefs = await savePrefs({ autoLockMinutes: 15, language: 'ar', theme: 'dark' }, backend);
-  assert.deepEqual(prefs, { passkeysEnabled: true, autoLockMinutes: 15, language: 'ar', theme: 'dark' });
+  assert.deepEqual(prefs, { autoCopyTotp: true, passkeysEnabled: true, autoLockMinutes: 15, language: 'ar', theme: 'dark' });
   assert.deepEqual(await loadPrefs(backend), prefs);
 
   const forbiddenKeys = [
@@ -658,11 +661,13 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   let online = true;
   const pushedWrites = [];
   const sentTabMessages = [];
+  const copies = [];
   const alarms = { async create() {}, async clear() {} };
 
   const controller = createBackgroundController({
     storage,
     alarms,
+    copyCode: async code => Boolean(copies.push(code)),
     sessionManager: createSessionManager({ alarms }),
     getFirebase: () => ({
       identity: u => `hirz-bd58e:${u.uid}`,
@@ -702,6 +707,17 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
     assert.ok(pattern.test(inline.password));
   }
   assert.notEqual((await controller.handleMessage({ action: 'hirz:generatePassword' }, contentSender)).password, inline.password);
+
+  for (const kind of ['login', 'username', 'password', 'totp', 'copy', 'autoCopy']) {
+    const result = await controller.handleMessage({ action: 'hirz:getFillCredentials', id: githubId, kind }, contentSender);
+    assert.deepEqual(result, { ok: false, errorKey: 'error.locked' });
+  }
+  for (const kind of ['login', 'totp', 'generated']) {
+    const result = await controller.handleMessage({ action: 'hirz:fillTab', tabId: 7, id: githubId, kind, value: inline.password });
+    assert.deepEqual(result, { ok: false, errorKey: 'error.locked' });
+  }
+  assert.deepEqual(copies, []);
+  assert.deepEqual(sentTabMessages, []);
 
   // When locked, reportCapturedCredentials must immediately discard plaintext
   const lockedCapture = await controller.handleMessage(
@@ -760,6 +776,18 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   assert.equal(okFill.username, 'octocat@example.com');
   assert.equal(okFill.password, 'old-gh-password');
   assert.equal(okFill.totpCode, '287082');
+  const request = kind => ({ action: 'hirz:getFillCredentials', id: githubId, kind });
+  assert.deepEqual(await controller.handleMessage(request('totp'), contentSender), { ok: true, totpCode: '287082' });
+  assert.equal((await controller.handleMessage(request('copy'), phishSender)).ok, false);
+  assert.equal((await controller.handleMessage(request('autoCopy'), contentSender)).copied, true);
+  assert.deepEqual(copies, ['287082']);
+  const settings = { action: 'hirz:setPreferences', language: 'en', theme: 'system', passkeysEnabled: true };
+  assert.equal((await controller.handleMessage({ ...settings, autoCopyTotp: false })).state.autoCopyTotp, false);
+  assert.equal((await controller.handleMessage(request('autoCopy'), contentSender)).skipped, true);
+  assert.deepEqual(copies, ['287082']);
+  assert.equal((await controller.handleMessage(request('copy'), contentSender)).copied, true);
+  assert.deepEqual(copies, ['287082', '287082']);
+  await controller.handleMessage({ ...settings, autoCopyTotp: true });
 
   // hirz:fillTab sends ONLY to top-level frameId: 0 and rejects mismatched tab URL
   const badTabFill = await controller.handleMessage({ action: 'hirz:fillTab', tabId: 99, id: githubId, kind: 'login' });
@@ -771,6 +799,8 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   assert.equal(sentTabMessages.length, 1);
   assert.deepEqual(sentTabMessages[0].opts, { frameId: 0 });
   assert.equal(sentTabMessages[0].msg.password, 'old-gh-password');
+  assert.equal(sentTabMessages[0].msg.autoCopyId, githubId);
+  assert.equal(sentTabMessages[0].msg.origin, 'https://github.com');
 
   // Submitting unchanged credentials does not prompt
   const unchangedCap = await controller.handleMessage(
@@ -860,6 +890,10 @@ test('offscreen clearSystemClipboard writes empty string or uses execCommand fal
   });
   assert.equal(okNative, true);
   assert.equal(written, '');
+  assert.equal(await writeSystemClipboard({
+    code: '012345', nav: { clipboard: { writeText: async value => { written = value; } } },
+  }), true);
+  assert.equal(written, '012345');
 
   let copiedViaExec = false;
   let removed = false;
@@ -1064,6 +1098,8 @@ test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard,
     'content.saveBtn',
     'content.updateBtn',
     'content.dismissBtn',
+    'settings.autoCopyTotp', 'content.totpCopied',
+    'menu.login', 'menu.username', 'menu.password', 'menu.copy', 'menu.generate',
     'clipboard.copiedClear',
     'field.totp',
     'totp.invalid',
@@ -1857,6 +1893,147 @@ async function withOverlayDom(run) {
   }
 }
 
+test('A session change during an asynchronous fill blocks secret delivery and clipboard writes', async () => {
+  const sender = { tab: { id: 7 }, url: 'https://github.com/login' };
+  for (const kind of ['login', 'username', 'password', 'copy', 'autoCopy', 'totp', 'popup']) {
+    let session = {};
+    const outputs = [];
+    const controller = createBackgroundController({
+      sessionManager: {
+        isUnlocked: () => Boolean(session),
+        getSession: () => session,
+        setAutoLockMinutes: async () => {},
+        touchActivity: async () => { session = null; },
+      },
+      storage: {
+        loadPrefs: async () => ({ autoCopyTotp: true }),
+        loadVaultCache: async () => ({ records: [{ id: 'one' }] }),
+      },
+      cryptoOps: {
+        openRecordSummary: () => ({ type: 'password', websites: ['https://github.com'], hasTotp: true }),
+        openRecordField: () => 'fixture',
+        openRecordTotpCode: async () => {
+          if (kind === 'autoCopy' || kind === 'popup') session = {};
+          return { code: '123456' };
+        },
+      },
+      tabs: { get: async () => ({ url: sender.url }), sendMessage: async () => outputs.push('message') },
+      copyCode: async () => outputs.push('clipboard'),
+    });
+    const result = kind === 'popup'
+      ? await controller.handleMessage({ action: 'hirz:fillTab', id: 'one', tabId: 7, kind: 'login' })
+      : await controller.handleMessage({ action: 'hirz:getFillCredentials', id: 'one', kind }, sender);
+    assert.deepEqual(result, { ok: false, errorKey: 'error.locked' }, kind);
+    assert.deepEqual(outputs, []);
+  }
+});
+
+test('Editable menus dispatch only known actions to the clicked frame', async () => {
+  const items = [];
+  await installMenus({ removeAll: async () => {}, create: item => items.push(item) }, 'ar');
+  assert.equal(items[0].title, 'HirzPass');
+  assert.equal(items.length, 6);
+  const calls = [];
+  const tabs = { sendMessage: (...args) => calls.push(args) };
+  for (const [index, kind] of ['login', 'username', 'password', 'copy', 'generate'].entries()) {
+    const item = items[index + 1];
+    assert.deepEqual(item.contexts, ['editable']);
+    assert.equal(item.title, translate('ar', 'menu.' + kind));
+    await dispatchCommand(tabs, { menuItemId: item.id, editable: true, frameId: 3 }, { id: 9 });
+    assert.deepEqual(calls[index], [9, { action: 'hirz:contextFill', kind }, { frameId: 3 }]);
+  }
+  await dispatchCommand(tabs, { menuItemId: 'hirz-login', editable: false }, { id: 9 });
+  await dispatchCommand(tabs, 'unknown');
+  assert.equal(calls.length, 5);
+});
+
+test('Quick fill unlocks once, scopes menu actions and filters OTP accounts', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const user = new MockHTMLInputElement();
+    user.type = 'email';
+    const password = new MockHTMLInputElement();
+    password.type = 'password';
+    const otp = new MockHTMLInputElement();
+    otp.inputMode = 'numeric';
+    otp.maxLength = 6;
+    otp.name = 'postalCode';
+    assert.equal(classifyInput(otp), null);
+    otp.name = '';
+    assert.equal(classifyInput(otp), 'totp');
+    rootElement.append(password, otp);
+    assert.equal(findRelatedFields(password).totpInput, null);
+    assert.equal(findRelatedFields(otp).totpInput, otp);
+    rootElement.replaceChildren();
+    otp.inputMode = '';
+    otp.setAttribute('autocomplete', 'one-time-code');
+    assert.equal(classifyInput(otp), 'totp');
+    rootElement.append(user, password);
+    let unlocked = false;
+    let prompts = 0;
+    const requests = [];
+    const matches = [{ id: 'one', hasTotp: true }];
+    const overlay = createAutofillOverlay({
+      getConfig: async () => ({ lang: 'ar', dir: 'rtl' }),
+      fetchMatches: async () => ({ ok: true, unlocked, biometricEnabled: true,
+        biometricProvider: 'native', nativeBiometricReady: true, matches: unlocked ? matches : [] }),
+      unlockBiometricInline: async () => {
+        prompts++;
+        unlocked = true;
+        return { ok: true };
+      },
+      generatePassword: async () => ({ ok: true, password: 'generated' }),
+      fetchCredentials: async (id, include, kind) => {
+        requests.push([id, kind]);
+        return { ok: true, username: 'test', password: 'secret', totpCode: '024681', copied: true };
+      },
+    });
+    overlay.syncInputs(scanLoginInputs(document));
+    const tabs = {
+      query: async query => {
+        assert.deepEqual(query, { active: true, currentWindow: true });
+        return [{ id: 42 }];
+      },
+      sendMessage: (id, message, opts) => {
+        assert.deepEqual([id, message.action, opts.frameId], [42, 'hirz:quickFill', 0]);
+        return overlay.quickFill(password);
+      },
+    };
+    for (const locked of [true, false]) {
+      assert.equal(!unlocked, locked);
+      user.value = password.value = '';
+      await dispatchCommand(tabs, 'hirz-quick-fill');
+      assert.equal(prompts, 1);
+      assert.equal(user.value, 'test');
+      assert.equal(password.value, 'secret');
+      assert.deepEqual(requests.slice(-2), [['one', 'login'], ['one', 'autoCopy']]);
+    }
+    user.value = password.value = '';
+    await overlay.quickFill(user, 'username');
+    assert.equal(user.value, 'test');
+    assert.equal(password.value, '');
+    user.value = '';
+    await overlay.quickFill(password, 'password');
+    assert.equal(user.value, '');
+    assert.equal(password.value, 'secret');
+    await overlay.quickFill(password, 'generate');
+    assert.equal(password.value, 'generated');
+    await overlay.quickFill(user, 'copy');
+    assert.deepEqual(requests.at(-1), ['one', 'copy']);
+    matches.unshift({ id: 'other', hasTotp: false });
+    rootElement.appendChild(otp);
+    overlay.syncInputs(scanLoginInputs(document));
+    const shadow = rootElement.children.find(node => node.getAttribute('data-hirz-host') === 'overlay').shadowRoot;
+    assert.equal(shadow.querySelector('.hirz-notice').dir, 'rtl');
+    await shadow.querySelectorAll('.hirz-badge').at(-1).dispatchAsync('click');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(requests.at(-1), ['one', 'totp']);
+    assert.equal(otp.value, '024681');
+    assert.equal(password.value, 'generated');
+    assert.equal(user.value, '');
+    overlay.destroy();
+  });
+});
+
 test('Inline overlay lock icon performs single-click native biometric unlock and clean fallback', async () => {
   await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
     let unlocked = false;
@@ -2086,10 +2263,11 @@ test('Inline generation requires explicit use, scopes confirmation and captures 
     form.querySelector = () => current;
     rootElement.append(form, unrelated.form);
     let resolveFirst;
+    let generatorUnlocked = true;
     const requests = [];
     const overlay = createAutofillOverlay({
       getConfig: async () => ({ lang: 'ar', dir: 'rtl', theme: 'dark' }),
-      fetchMatches: async () => ({ ok: true, unlocked: true, matches: [{ title: 'Saved' }] }),
+      fetchMatches: async () => ({ ok: true, unlocked: generatorUnlocked, matches: [{ title: 'Saved' }] }),
       generatePassword: async settings => {
         requests.push(settings);
         if (requests.length === 1) return new Promise(resolve => { resolveFirst = resolve; });
@@ -2137,6 +2315,13 @@ test('Inline generation requires explicit use, scopes confirmation and captures 
     form.querySelector = () => user;
     handlers.get('submit')({ target: form });
     assert.deepEqual(captures[1], { username: user.value, password: target.value });
+    generatorUnlocked = false;
+    await overlay.openDropdown(target);
+    await dropdown.querySelector('.hirz-generate').dispatchAsync('click');
+    await new Promise(resolve => setImmediate(resolve));
+    await dropdown.querySelector('.hirz-dd-submit').dispatchAsync('click');
+    assert.equal(target.value, 'fixture-3');
+    assert.ok(dropdown.querySelector('.hirz-dd-unlock'));
     detector.destroy();
     overlay.destroy();
   });
@@ -2206,7 +2391,7 @@ test('settings are bilingual, keep lock accessible and persist interception acro
   assert.equal((await bg.handleMessage({ ...changes, passkeysEnabled: 'false' })).ok, false);
   await Promise.all([bg.handleMessage(changes), bg.handleMessage({ action: 'hirz:setAutoLockMinutes', minutes: 15 })]);
   assert.deepEqual(await controller().ensurePrefsLoaded(),
-    { language: 'ar', theme: 'dark', autoLockMinutes: 15, passkeysEnabled: false });
+    { language: 'ar', theme: 'dark', autoLockMinutes: 15, passkeysEnabled: false, autoCopyTotp: true });
 });
 
 test('WebAuthn scopes rely on Chrome metadata, full suffix rules, private tenants and secure contexts', () => {

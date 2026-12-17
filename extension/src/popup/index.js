@@ -427,7 +427,7 @@ function setBusy(busy, mode = '') {
   state.busy = busy;
   const controls = [
     $('btn-settings'), $('btn-settings-back'), $('btn-settings-sync'), $('btn-native-check'),
-    $('passkeys-enabled'), $('settings-language'), $('settings-theme'),
+    $('auto-copy-totp'), $('passkeys-enabled'), $('settings-language'), $('settings-theme'),
     els.btnHeaderSync,
     els.btnHeaderLock,
     els.btnGoogleSignin,
@@ -545,6 +545,11 @@ async function copySecretWithAutoClear(secret, fieldLabel, button) {
     return false;
   }
   try {
+    const session = await sendBackgroundMessage('hirz:touchActivity');
+    if (!session.ok || !session.unlocked) {
+      await handleBackgroundLocked();
+      return false;
+    }
     await navigator.clipboard.writeText(secret);
     markButtonCopied(button);
     clearTimeout(state.clipboardFallbackTimer);
@@ -909,6 +914,7 @@ function renderState(nextState) {
 
     const canBiometrics = state.biometricSupported;
     const bioEnabled = Boolean(state.appState.biometricEnabled);
+    $('auto-copy-totp').checked = state.appState.autoCopyTotp !== false;
     $('passkeys-enabled').checked = state.appState.passkeysEnabled !== false;
     $('settings-email').textContent = state.appState.email || '';
     $('settings-sync-status').textContent = t('settings.lastSync', { time: formatSyncTime(state.lang, state.appState.lastSyncAt) });
@@ -1663,8 +1669,8 @@ async function checkNative() {
   if (state.activeTabPanel === 'settings') renderState(state.appState);
 }
 
-async function saveSettings(language, theme, passkeysEnabled = state.appState?.passkeysEnabled !== false) {
-  const result = await sendBackgroundMessage('hirz:setPreferences', { language, theme, passkeysEnabled });
+async function saveSettings(language, theme, passkeysEnabled = state.appState?.passkeysEnabled !== false, autoCopyTotp) {
+  const result = await sendBackgroundMessage('hirz:setPreferences', { language, theme, passkeysEnabled, autoCopyTotp });
   if (result.ok) {
     applyTheme(theme);
     applyLanguage(language);
@@ -1692,9 +1698,9 @@ function bindEvents() {
   });
   $('btn-settings-sync').addEventListener('click', handleSync);
   $('btn-native-check').addEventListener('click', checkNative);
-  for (const id of ['settings-language', 'settings-theme', 'passkeys-enabled']) {
+  for (const id of ['settings-language', 'settings-theme', 'passkeys-enabled', 'auto-copy-totp']) {
     $(id).addEventListener('change', () => {
-      void saveSettings($('settings-language').value, $('settings-theme').value, $('passkeys-enabled').checked);
+      void saveSettings($('settings-language').value, $('settings-theme').value, $('passkeys-enabled').checked, $('auto-copy-totp').checked);
     });
   }
   els.btnGoogleSignin.addEventListener('click', () => {

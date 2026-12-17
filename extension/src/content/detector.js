@@ -75,6 +75,10 @@ export function isVisibleInput(input) {
   return true;
 }
 
+function hasVerificationHint(input) {
+  return OTP_RE.test(getInputHints(input));
+}
+
 export function classifyInput(input) {
   if (!isVisibleInput(input)) return null;
   const type = (input.type || 'text').toLowerCase();
@@ -91,6 +95,11 @@ export function classifyInput(input) {
 
   const maxLen = input.maxLength;
   const numericMode = input.inputMode === 'numeric' || type === 'number' || type === 'tel';
+  const sixDigits = /^(?:\\d|\[0-9\])\{6\}$/.test(input.getAttribute('pattern') || '');
+  if ((numericMode && maxLen === 6 || sixDigits) && type !== 'password' &&
+      !USERNAME_RE.test(hints) && !/postal|zip|card|address|cc-|cvv|cvc|amount/i.test(hints)) {
+    return 'totp';
+  }
   if (OTP_RE.test(hints) && (numericMode || (maxLen >= 4 && maxLen <= 8) || type === 'text' || type === 'password')) {
     return 'totp';
   }
@@ -114,7 +123,7 @@ export function classifyInput(input) {
   return null;
 }
 
-function isGenericUsernameCandidate(input) {
+export function isGenericUsernameCandidate(input) {
   if (!isVisibleInput(input)) return false;
   const type = (input.type || 'text').toLowerCase();
   if (type !== 'text' && type !== 'email' && type !== 'tel') return false;
@@ -211,7 +220,8 @@ export function findRelatedFields(anchorInput) {
       } else if (!passwordInput) {
         passwordInput = entry.input;
       }
-    } else if (entry.kind === 'totp' && !totpInput) {
+    } else if (entry.kind === 'totp' && !totpInput && hasVerificationHint(entry.input)) {
+      // Length alone is sufficient for a targeted fill, never for an adjacent field.
       totpInput = entry.input;
     }
   }
@@ -256,7 +266,7 @@ export function observeLoginFields(onChange) {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['type', 'autocomplete', 'hidden', 'style', 'class', 'disabled', 'readonly'],
+    attributeFilter: ['type', 'autocomplete', 'inputmode', 'maxlength', 'pattern', 'hidden', 'style', 'class', 'disabled', 'readonly'],
   };
 
   let observer = null;
