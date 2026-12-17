@@ -46,6 +46,7 @@ const PENDING_SAVE_TTL_MS = 120_000;
 
 const CONTENT_ALLOWED_ACTIONS = new Set([
   'hirz:getContentConfig',
+  'hirz:generatePassword',
   'hirz:getMatchesForTab',
   'hirz:getFillCredentials',
   'hirz:unlockInline',
@@ -781,6 +782,7 @@ function getSenderPageUrl(sender) {
         lang,
         dir: lang === 'ar' ? 'rtl' : 'ltr',
         strings: buildContentStrings(lang),
+        theme: prefs.theme,
       };
     },
 
@@ -1314,7 +1316,7 @@ function getSenderPageUrl(sender) {
       }
     },
 
-    async 'hirz:generatePassword'(payload) {
+    async 'hirz:generatePassword'(payload, sender) {
       try {
         const password = await cryptoOps.generatePasswordValue({
           length: payload?.length ?? 20,
@@ -1323,7 +1325,7 @@ function getSenderPageUrl(sender) {
           digits: payload?.digits ?? true,
           symbols: payload?.symbols ?? true,
         });
-        if (sessionManager.isUnlocked()) {
+        if (!sender?.tab && sessionManager.isUnlocked()) {
           await sessionManager.touchActivity();
         }
         return { ok: true, password };
