@@ -1,10 +1,10 @@
 # HirzPass handoff
 
-- Active goal — browser passkeys and bilingual settings on codex/extension-passkeys-settings.
-- Changed files — extension manifest, popup, prompt, content scripts, background, core storage and crypto adapters, npm manifests, extension build, security tests and CI verify.
-- Design approved. Top-level operations bind to Chrome metadata, a private channel and a one-use extension frame. Only the worker accesses keys.
-- Shared WASM keeps the unified AAGUID and zero counter. Fresh verification uses native Windows Hello or the master password. No protected files changed.
-- Local production builds passed. All 88 tests passed including 23 extension tests. Chromium exercised localhost create/get, scope, cancel and mocked popup controls.
-- Host and remote transport were simulated. Web/Windows worker detail and Android snapshot were exercised. Native device checks remain outstanding.
-- All 18 production bundle files matched the main checkout. Draft PR requires CI and independent review before merge.
-- Next tier — Tier 4 security and CI review, Tier 3 for native device validation.
+- Active goal — reliable native badge unlock and one-shot passkey prompts on codex/native-unlock-reliability.
+- Changed files — extension background index, passkey ports and decisions, session manager, content index, overlay, passkey prompt, popup translations and extension security tests.
+- Native availability caches positive results for five minutes and failures for three seconds. Bounded native ports and session guards reject stale responses.
+- Badge remount, early click guard, read retry and localized invalid-context notice implemented. No automatic retries of native consent.
+- Locked passkey prompts auto-unlock once. Assertions select one, list many or delegate zero. Registration requires explicit Save.
+- Local web and production extension builds passed. All 92 local tests passed including 27 extension tests. CI WASM rerun passed 50/50.
+- All 18 extension bundle files matched the main checkout. Native transport and Windows Hello were simulated. Physical device validation remains.
+- Next tier — Tier 4 independent review and CI. Ask the owner before merging, then sync main and rebuild the extension.

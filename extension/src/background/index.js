@@ -41,6 +41,7 @@ import {
 export const CLIPBOARD_CLEAR_ALARM = 'hirz-clipboard-clear';
 export const NATIVE_HOST_NAME = 'app.hirz.vault';
 const NATIVE_AVAILABILITY_TTL_MS = 5 * 60_000;
+const NATIVE_NEGATIVE_TTL_MS = 3000;
 const PENDING_SAVE_TTL_MS = 120_000;
 
 const CONTENT_ALLOWED_ACTIONS = new Set([
@@ -209,6 +210,8 @@ function buildContentStrings(lang) {
     biometricCanceled: translate(lang, 'passkey.canceled'),
     biometricCanceledFallback: translate(lang, 'content.biometricCanceledFallback'),
     biometricFailedFallback: translate(lang, 'content.biometricFailedFallback'),
+    biometricBusy: translate(lang, 'passkey.windowsBusy'),
+    biometricTimeout: translate(lang, 'passkey.timeout'),
     nativeUnavailableFallback: translate(lang, 'content.nativeUnavailableFallback'),
     noMatches: translate(lang, 'content.noMatches'),
     saveTitle: translate(lang, 'content.saveTitle'),
@@ -257,6 +260,8 @@ export function createBackgroundController({
   launchGoogleAuth = () => launchGoogleOAuthIdToken(),
   launchBiometricBridge = null,
   sendNative = null,
+  pingTimeout = 3000,
+  unlockTimeout = 30000,
   alarms = defaultAlarmsApi(),
   tabs = defaultTabsApi(),
   clearClipboard = defaultClearClipboardOffscreen,
@@ -271,6 +276,66 @@ export function createBackgroundController({
   const pendingSavesByTab = new Map();
   const pendingFillByTab = new Map();
   const pendingBiometricBridges = new Map();
+
+  let nativePrompt = null;
+  let lockEpoch = 0;
+
+  // A short-lived port lets us close the native connection on timeout or dismissal.
+  async function boundedNative(payload, timeout, signal) {
+    let port;
+    let timer;
+    let cancel;
+    try {
+      return await new Promise(resolve => {
+        cancel = () => resolve({ ok: false, errorKey: 'passkey.canceled' });
+        if (signal?.aborted) return cancel();
+        signal?.addEventListener('abort', cancel, { once: true });
+        timer = setTimeout(() => resolve(payload.action === 'ping' ? null :
+          { ok: false, errorKey: 'passkey.timeout' }), timeout);
+        if (sendNative || !globalThis.chrome?.runtime?.connectNative) {
+          callNativeHost(payload).then(resolve, () => resolve(null));
+          return;
+        }
+        port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+        port.onMessage.addListener(resolve);
+        port.onDisconnect.addListener(() => {
+          void chrome.runtime.lastError;
+          resolve(null);
+        });
+        port.postMessage(payload);
+      });
+    } catch { return null; }
+    finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      port?.disconnect();
+    }
+  }
+
+  async function nativeConsent(payload, signal) {
+    if (nativePrompt) return { ok: false, errorKey: 'passkey.windowsBusy' };
+    const controller = new AbortController();
+    nativePrompt = controller;
+    try {
+      const result = await boundedNative(payload,
+        unlockTimeout, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
+      if (!result || result.errorKey === 'passkey.windowsUnavailable') {
+        nativeAvailabilityCache = { available: false, checkedAt: now() };
+        return { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true };
+      }
+      if (result.ok && (payload.action === 'enroll' || (typeof result.secret === 'string' && result.secret))) {
+        nativeAvailabilityCache = { available: true, checkedAt: now() };
+        return result;
+      }
+      const key = result.errorKey === 'passkey.windowsCanceled' ? 'passkey.canceled' : result.errorKey;
+      return { ok: false, errorKey: ['passkey.canceled', 'passkey.windowsBusy', 'passkey.timeout'].includes(key)
+        ? key : 'passkey.failed' };
+    } finally { nativePrompt = null; }
+  }
+
+  function nativeUnlock(vaultId, prefs, signal) {
+    return nativeConsent({ action: 'unlock', vaultId, arabic: prefs.language === 'ar' }, signal);
+  }
 
   async function callNativeHost(payload) {
     if (typeof sendNative === 'function') {
@@ -287,20 +352,28 @@ export function createBackgroundController({
     }
   }
 
-  async function checkNativeAvailability({ force = false } = {}) {
+  async function checkNativeAvailability({ force = false, explicit = false } = {}) {
     const currentNow = now();
     if (
       !force &&
       nativeAvailabilityCache &&
-      currentNow - nativeAvailabilityCache.checkedAt < NATIVE_AVAILABILITY_TTL_MS
+      currentNow - nativeAvailabilityCache.checkedAt <
+        (nativeAvailabilityCache.available ? NATIVE_AVAILABILITY_TTL_MS : NATIVE_NEGATIVE_TTL_MS) &&
+      (nativeAvailabilityCache.available || !explicit)
     ) {
       return nativeAvailabilityCache.available;
     }
-    if (!force && nativeAvailabilityInFlight) {
+    if (nativeAvailabilityInFlight) {
       return nativeAvailabilityInFlight;
     }
     nativeAvailabilityInFlight = (async () => {
-      const res = await callNativeHost({ action: 'ping' });
+      const previous = nativeAvailabilityCache;
+      let res = await boundedNative({ action: 'ping' }, pingTimeout);
+      // A cold explicit read gets one recovery probe. A cached failure already used its retry.
+      if (explicit && !previous && !res?.available && !nativeAvailabilityCache) {
+        res = await boundedNative({ action: 'ping' }, pingTimeout);
+      }
+      if (previous !== nativeAvailabilityCache) return Boolean(nativeAvailabilityCache?.available);
       const available = Boolean(res?.ok && res?.available);
       nativeAvailabilityCache = { available, checkedAt: now() };
       return available;
@@ -967,7 +1040,7 @@ function getSenderPageUrl(sender) {
         }
         const prefs = await ensurePrefsLoaded();
         nativeSecret = randomBase64Url(32);
-        const nativeRes = await callNativeHost({
+        const nativeRes = await nativeConsent({
           action: 'enroll',
           vaultId: cache.header.vaultId,
           secret: nativeSecret,
@@ -1315,6 +1388,7 @@ function getSenderPageUrl(sender) {
         return inlineBiometricInFlight;
       }
 
+      const epoch = lockEpoch;
       inlineBiometricInFlight = (async () => {
         if (sessionManager.isUnlocked()) {
           return { ok: true };
@@ -1326,21 +1400,18 @@ function getSenderPageUrl(sender) {
 
         if (cache.biometric.provider === 'native') {
           const prefs = await ensurePrefsLoaded();
-          const nativeRes = await callNativeHost({
-            action: 'unlock',
-            vaultId: cache.header.vaultId,
-            arabic: prefs.language === 'ar',
-          });
-          if (!nativeRes) {
-            nativeAvailabilityCache = { available: false, checkedAt: now() };
-            return { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true };
+          const active = () => epoch === lockEpoch && !sessionManager.isUnlocked();
+          if (!active()) return { ok: false, errorKey: 'passkey.canceled' };
+          const result = await nativeUnlock(cache.header.vaultId, prefs);
+          if (!result.ok) return result;
+          const current = await storage.loadVaultCache();
+          if (!active() || !sameHeader(cache.header, current?.header) ||
+              current.biometric?.credentialId !== cache.biometric.credentialId) {
+            return { ok: false, errorKey: 'passkey.canceled' };
           }
-          if (nativeRes.ok && typeof nativeRes.secret === 'string') {
-            nativeAvailabilityCache = { available: true, checkedAt: now() };
-            const unlockRes = await handlers['hirz:unlockWithBiometric']({ prfSecret: nativeRes.secret });
-            return unlockRes.ok ? { ok: true } : { ok: false, errorKey: unlockRes.errorKey || 'passkey.failed' };
-          }
-          return { ok: false, errorKey: nativeRes.errorKey || 'passkey.failed' };
+          await sessionManager.unlockWithPasskey(result.secret, cache.header, cache.biometric.envelope,
+            cache.nameEnvelope, active);
+          return { ok: sessionManager.isUnlocked() };
         }
 
         if (typeof launchBiometricBridge === 'function') {
@@ -1397,6 +1468,8 @@ function getSenderPageUrl(sender) {
 
       try {
         return await inlineBiometricInFlight;
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
       } finally {
         inlineBiometricInFlight = null;
       }
@@ -1421,7 +1494,7 @@ function getSenderPageUrl(sender) {
       return { ok: unlockRes.ok };
     },
 
-    async 'hirz:getMatchesForTab'(_payload, sender) {
+    async 'hirz:getMatchesForTab'(payload, sender) {
       const pageUrl = getSenderPageUrl(sender);
       const cache = await storage.loadVaultCache();
       const biometricEnabled = Boolean(
@@ -1430,7 +1503,7 @@ function getSenderPageUrl(sender) {
       const biometricProvider = biometricEnabled ? (cache.biometric.provider || 'webauthn') : null;
       const unlocked = sessionManager.isUnlocked();
       const nativeBiometricReady = biometricEnabled && biometricProvider === 'native' && !unlocked
-        ? await checkNativeAvailability()
+        ? await checkNativeAvailability({ explicit: payload?.explicit === true })
         : false;
       if (!parseMatchUrl(pageUrl)) {
         return {
@@ -1819,7 +1892,7 @@ function getSenderPageUrl(sender) {
     'hirz:saveItem', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
     'hirz:disableBiometric']);
 
-  async function verifyPasskey(cache, password, active) {
+  async function verifyPasskey(cache, password, active, signal) {
     const { header, biometric, nameEnvelope } = cache;
     const previous = sessionManager.isUnlocked() ? sessionManager.getSession() : null;
     const epoch = lockEpoch;
@@ -1828,7 +1901,8 @@ function getSenderPageUrl(sender) {
       if (!password) {
         if (biometric?.provider !== 'native') return false;
         const prefs = await ensurePrefsLoaded();
-        const result = await callNativeHost({ action: 'unlock', vaultId: header.vaultId, arabic: prefs.language === 'ar' });
+        if (!active() || epoch !== lockEpoch) return false;
+        const result = await nativeUnlock(header.vaultId, prefs, signal);
         if (!result?.ok || typeof result.secret !== 'string') return false;
         secret = result.secret;
       }
@@ -1843,14 +1917,14 @@ function getSenderPageUrl(sender) {
         return previous === sessionManager.getSession();
       }
       if (sessionManager.isUnlocked()) return false;
-      if (password) await sessionManager.unlock(password, header, nameEnvelope);
-      else await sessionManager.unlockWithPasskey(secret, header, biometric.envelope, nameEnvelope);
+      const valid = () => active() && epoch === lockEpoch && !sessionManager.isUnlocked();
+      if (password) await sessionManager.unlock(password, header, nameEnvelope, valid);
+      else await sessionManager.unlockWithPasskey(secret, header, biometric.envelope, nameEnvelope, valid);
       return true;
     } catch { return false; }
     finally { secret = undefined; }
   }
 
-  let lockEpoch = 0;
   const connectPasskey = passkeyPorts({
     preferences: ensurePrefsLoaded, storage, sessions: sessionManager, available: checkNativeAvailability,
     verify: verifyPasskey, serialize,
@@ -1866,7 +1940,10 @@ function getSenderPageUrl(sender) {
     if (isContentScript && !CONTENT_ALLOWED_ACTIONS.has(action)) {
       return { ok: false, errorKey: 'error.unsupportedAction' };
     }
-    if (action === 'hirz:lockVault' || action === 'hirz:signOut') lockEpoch++;
+    if (['hirz:lockVault', 'hirz:signOut', 'hirz:disableBiometric'].includes(action)) {
+      lockEpoch++;
+      nativePrompt?.abort();
+    }
     if (mutating.has(action)) return serialize(() => handlers[action](message, sender));
     return handlers[action](message, sender);
   }

@@ -142,7 +142,9 @@ export async function beginPasskey(request, sender, services) {
 
   return {
     prompt: view,
-    async decide({ id, password }) {
+    async decide({ action, id, password }) {
+      const unlockOnly = action === 'unlock';
+      if (unlockOnly && (!locked || verifiedSession)) fail();
       await check();
       if (!create && matches.length && !selected) {
         if (!matches.some(entry => entry.id === id)) fail();
@@ -151,12 +153,15 @@ export async function beginPasskey(request, sender, services) {
       if (!verifiedSession) {
         const current = await storage.loadVaultCache();
         if (!sameHeader(header, current?.header)) fail();
-        if ((!hello && !password) || !await verify(current, password, active)) {
+        if ((!hello && !password) || !await verify(current, password, active, services.signal)) {
           return { passwordRequired: true, wrongPassword: Boolean(password) };
         }
         verifiedSession = sessions.getSession();
       }
       await sessions.touchActivity();
+      await check();
+      // Unlocking a vault never authorizes a registration.
+      if (unlockOnly && create) return { prompt: { ...view, locked: false, hello: false } };
       return serialize(complete);
     },
   };
