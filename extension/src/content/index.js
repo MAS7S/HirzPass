@@ -123,7 +123,7 @@ function initContentScript() {
 
   if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-      if (!sender || sender.id !== chrome.runtime.id) {
+      if (!sender || sender.id !== chrome.runtime.id || sender.tab) {
         return false;
       }
 
@@ -149,6 +149,10 @@ function initContentScript() {
       }
 
       if (message?.action === 'hirz:fillFromPopup') {
+        if (message.origin !== location.origin) {
+          sendResponse({ ok: false, errorKey: 'autofill.tabMismatch' });
+          return false;
+        }
         const scanned = scanLoginInputs(document);
         const anchor = pickPreferredInput(scanned, lastPreferredInput);
 
