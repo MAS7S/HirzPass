@@ -62,7 +62,8 @@ const ENVELOPE_KEYS = new Set(['version', 'revision', 'nonce', 'ciphertext']);
 const BIOMETRIC_ENVELOPE_KEYS = new Set(['version', 'nonce', 'ciphertext']);
 const BIOMETRIC_KEYS = new Set(['vaultId', 'credentialId', 'salt', 'envelope', 'provider']);
 const CURSOR_KEYS = new Set(['seconds', 'nanoseconds']);
-const RECORD_KEYS = new Set(['id', 'envelope', 'updatedAt']);
+const FRAME_KEYS = new Set(['envelope', 'updatedAt']);
+const RECORD_KEYS = new Set(['id', ...FRAME_KEYS, 'conflict']);
 const OUTBOX_KEYS = new Set(['id', 'revision', 'envelope', 'parent']);
 
 export function validateHeader(header) {
@@ -185,9 +186,17 @@ function validateRecordEntry(row) {
   }
   const envelope = validateEnvelope(row.envelope);
   const updatedAt = row.updatedAt !== undefined ? validateCursor(row.updatedAt) : null;
-  return updatedAt
-    ? { id: row.id, envelope, updatedAt }
-    : { id: row.id, envelope };
+  const record = { id: row.id, envelope, ...(updatedAt && { updatedAt }) };
+  if (row.conflict !== undefined) {
+    const conflict = row.conflict;
+    if (!conflict || typeof conflict !== 'object' || Array.isArray(conflict)) {
+      throw new VaultUiError('error.localSyncFormat');
+    }
+    assertExactKeys(conflict, FRAME_KEYS);
+    const timestamp = validateCursor(conflict.updatedAt);
+    record.conflict = { envelope: validateEnvelope(conflict.envelope), ...(timestamp && { updatedAt: timestamp }) };
+  }
+  return record;
 }
 
 function validateOutboxEntry(entry) {
@@ -203,6 +212,7 @@ function validateOutboxEntry(entry) {
     throw new VaultUiError('error.localSyncFormat');
   }
   const envelope = validateEnvelope(entry.envelope);
+  if (entry.revision !== envelope.revision) throw new VaultUiError('error.localSyncFormat');
   const parent = entry.parent === null || entry.parent === undefined
     ? null
     : validateEnvelope(entry.parent);

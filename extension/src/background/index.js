@@ -524,45 +524,68 @@ export function createBackgroundController({
     };
   }
 
-  async function flushOutbox(fb, user, header, cache) {
-    const outbox = Array.isArray(cache?.outbox) ? cache.outbox : [];
-    if (!outbox.length || typeof fb?.write !== 'function') {
-      return {
-        records: [...(cache?.records ?? [])],
-        outbox,
-        flushedAny: false,
-      };
+  // Keep the encrypted local row authoritative until the exact submitted envelope is acknowledged.
+  function receiveFrame(rows, pending, frame) {
+    const { id, envelope, updatedAt } = frame;
+    const local = rows.get(id);
+    const op = pending.get(id);
+    const remote = { envelope, ...(updatedAt && { updatedAt }) };
+    if (op && !sameEnvelope(envelope, op.envelope)) {
+      if (!sameEnvelope(envelope, op.parent) &&
+          envelope.revision >= (local.conflict?.envelope.revision ?? op.parent?.revision ?? 0)) {
+        rows.set(id, { ...local, conflict: remote });
+      }
+      return;
+    }
+    if (!op && local && envelope.revision < local.envelope.revision) return;
+    pending.delete(id);
+    rows.set(id, { id, ...remote });
+  }
+
+  async function flushOutbox(fb, user, cache, onlyId) {
+    const rows = new Map(cache.records.map(row => [row.id, row]));
+    const pending = new Map(cache.outbox.map(op => [op.id, op]));
+    if (pending.size !== cache.outbox.length) throw new VaultUiError('error.localSyncFormat');
+    const snapshot = () => ({ ...cache, records: [...rows.values()], outbox: [...pending.values()] });
+
+    let repaired = false;
+    for (const op of pending.values()) {
+      if (onlyId && op.id !== onlyId) continue;
+      const row = rows.get(op.id);
+      if (!sameEnvelope(row?.envelope, op.envelope)) throw new VaultUiError('error.localSyncFormat');
+
+      // Older versions coalesced edits but advanced the authenticated revision each time.
+      const revision = (op.parent?.revision ?? 0) + 1;
+      if (op.revision !== revision) {
+        const session = sessionManager.getSession();
+        const data = cryptoOps.openRecordFull(session, op.id, op.envelope);
+        const envelope = cryptoOps.sealPasswordRecord(session, op.id, revision, data);
+        pending.set(op.id, { ...op, revision, envelope });
+        rows.set(op.id, { ...row, envelope });
+        repaired = true;
+      }
+    }
+    // Persist new nonces before network I/O so lost responses can be retried verbatim.
+    if (repaired) await storage.saveVaultCache(snapshot());
+
+    let received = false;
+    try {
+      for (const op of pending.values()) {
+        if (onlyId && op.id !== onlyId) continue;
+        const frame = await fb.write(user.uid, cache.header, op);
+        if (frame?.id !== op.id || !frame.envelope) throw new VaultUiError('error.sync');
+        receiveFrame(rows, pending, frame);
+        received = true;
+      }
+    } catch (error) {
+      // A failed write must not undo an earlier acknowledgement or conflict in this batch.
+      if (received) await storage.saveVaultCache(snapshot());
+      throw error;
     }
 
-    const recordsMap = new Map((cache?.records ?? []).map(row => [row.id, row]));
-    const remainingOutbox = [];
-    const blocked = new Set();
-    let flushedAny = false;
-
-    for (const op of outbox) {
-      if (blocked.has(op.id)) {
-        remainingOutbox.push(op);
-        continue;
-      }
-      const frame = await fb.write(user.uid, header, op);
-      flushedAny = true;
-      if (frame) {
-        recordsMap.set(frame.id, {
-          id: frame.id,
-          envelope: frame.envelope,
-          ...(frame.updatedAt ? { updatedAt: frame.updatedAt } : {}),
-        });
-      }
-      if (frame && !sameEnvelope(frame.envelope, op.envelope)) {
-        blocked.add(op.id);
-      }
-    }
-
-    return {
-      records: [...recordsMap.values()],
-      outbox: remainingOutbox,
-      flushedAny,
-    };
+    const next = snapshot();
+    if (onlyId && !next.outbox.length) next.account = { ...cache.account, lastSyncAt: now() };
+    return storage.saveVaultCache(next);
   }
 
   async function syncVaultForUser(user) {
@@ -604,21 +627,13 @@ export function createBackgroundController({
         await sessionManager.checkHeaderConsistency(header);
       }
 
-      let baseRecords = isSameVault ? (cache.records ?? []) : [];
-      let remainingOutbox = [];
-      if (isSameVault && cache.outbox?.length) {
-        const flushed = await flushOutbox(fb, user, header, cache);
-        baseRecords = flushed.records;
-        remainingOutbox = flushed.outbox;
-      }
-
-      let cursor = isSameVault ? (cache.cursor ?? null) : null;
-      const recordsMap = new Map(baseRecords.map(row => [row.id, row]));
+      const base = isSameVault && cache.outbox?.length ? await flushOutbox(fb, user, cache) : cache;
+      const pending = new Map(isSameVault ? (base.outbox ?? []).map(op => [op.id, op]) : []);
+      const rows = new Map(isSameVault ? base.records.map(row => [row.id, row]) : []);
+      let cursor = isSameVault ? (base.cursor ?? null) : null;
 
       for await (const page of fb.pull(user.uid, cursor)) {
-        for (const frame of page) {
-          recordsMap.set(frame.id, frame);
-        }
+        for (const frame of page) receiveFrame(rows, pending, frame);
         const tailCursor = page.at(-1)?.updatedAt ?? null;
         if (isNewerCursor(tailCursor, cursor)) {
           cursor = tailCursor;
@@ -630,15 +645,16 @@ export function createBackgroundController({
           uid: user.uid,
           email: user.email ?? '',
           cloud: accountIdentity,
-          lastSyncAt: now(),
+          lastSyncAt: pending.size ? cache.account.lastSyncAt : now(),
         },
         header,
         nameEnvelope: nameEnvelope ?? null,
         cursor,
-        records: [...recordsMap.values()],
+        records: [...rows.values()],
         biometric: isSameVault ? (cache.biometric ?? null) : null,
-        outbox: remainingOutbox,
+        outbox: [...pending.values()],
       });
+      if (pending.size) throw new VaultUiError('error.syncConflict');
 
       return { header };
     })().finally(() => {
@@ -681,17 +697,19 @@ export function createBackgroundController({
     return items;
   }
 
-  async function persistAndSyncRecord({ id, revision, nextData, existingRow }) {
+  async function persistAndSyncRecord({ id, nextData, existingRow }) {
     const session = sessionManager.getSession();
     const cache = await storage.loadVaultCache();
     if (!cache?.header) {
       throw new VaultUiError('error.missingLocal');
     }
 
-    const envelope = cryptoOps.sealPasswordRecord(session, id, revision, nextData);
     const existingOutbox = Array.isArray(cache.outbox) ? cache.outbox : [];
     const priorQueued = existingOutbox.find(entry => entry.id === id);
     const parent = priorQueued ? priorQueued.parent : (existingRow?.envelope ?? null);
+    // All unsent edits replace the same next cloud revision, including an unsynced creation.
+    const revision = (parent?.revision ?? 0) + 1;
+    const envelope = cryptoOps.sealPasswordRecord(session, id, revision, nextData);
     const op = { id, revision, envelope, parent };
 
     const nextRecords = [...(cache.records ?? [])];
@@ -700,6 +718,7 @@ export function createBackgroundController({
       id,
       envelope,
       ...(existingRow?.updatedAt ? { updatedAt: existingRow.updatedAt } : {}),
+      ...(existingRow?.conflict && { conflict: existingRow.conflict }),
     };
     if (rowIdx >= 0) nextRecords[rowIdx] = newRow;
     else nextRecords.push(newRow);
@@ -715,36 +734,18 @@ export function createBackgroundController({
     try {
       const fb = getFirebase();
       const user = await fb.waitForAuthReady();
-      if (user && typeof fb.write === 'function' && updatedCache.account?.cloud === fb.identity(user)) {
-        const frame = await fb.write(user.uid, updatedCache.header, op);
-        const syncedRecords = updatedCache.records.map(row => (
-          row.id === id && frame
-            ? {
-                id: frame.id,
-                envelope: frame.envelope,
-                ...(frame.updatedAt ? { updatedAt: frame.updatedAt } : {}),
-              }
-            : row
-        ));
-        updatedCache = await storage.saveVaultCache({
-          ...updatedCache,
-          account: {
-            ...updatedCache.account,
-            lastSyncAt: now(),
-          },
-          records: syncedRecords,
-          outbox: (updatedCache.outbox ?? []).filter(entry => entry.id !== id),
-        });
-        synced = true;
+      if (user && updatedCache.account?.cloud === fb.identity(user)) {
+        updatedCache = await flushOutbox(fb, user, updatedCache, id);
+        synced = !updatedCache.outbox?.some(entry => entry.id === id);
+        if (!synced) throw new VaultUiError('error.syncConflict');
       }
     } catch (error) {
       const mapped = mapErrorKey(error, 'error.sync');
-      if (mapped !== 'error.syncOffline' && mapped !== 'error.sync') {
-        throw error;
-      }
+      if (mapped !== 'error.syncOffline') throw new VaultUiError(mapped);
     }
+    if (!synced && existingRow?.conflict) throw new VaultUiError('error.syncConflict');
 
-    const summary = cryptoOps.openRecordSummary(session, id, updatedCache.records.find(r => r.id === id)?.envelope ?? envelope);
+    const summary = cryptoOps.openRecordSummary(session, id, envelope);
     return { id, synced, summary };
   }
 
@@ -1138,7 +1139,7 @@ function getSenderPageUrl(sender) {
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
         await sessionManager.touchActivity();
-        return { ok: true, items };
+        return { ok: true, items, hasSyncConflict: cache.records.some(row => row.conflict) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
       }
@@ -1240,7 +1241,6 @@ function getSenderPageUrl(sender) {
         const ts = now();
 
         let id;
-        let revision;
         let existingRow = null;
         let nextData;
 
@@ -1261,7 +1261,6 @@ function getSenderPageUrl(sender) {
               )
             : previous.passwordHistory;
           id = existingRow.id;
-          revision = existingRow.envelope.revision + 1;
           nextData = {
             ...previous,
             type: 'password',
@@ -1280,7 +1279,6 @@ function getSenderPageUrl(sender) {
           };
         } else {
           id = await cryptoOps.generateNewRecordId();
-          revision = 1;
           nextData = {
             type: 'password',
             title,
@@ -1299,7 +1297,7 @@ function getSenderPageUrl(sender) {
           };
         }
 
-        const saved = await persistAndSyncRecord({ id, revision, nextData, existingRow });
+        const saved = await persistAndSyncRecord({ id, nextData, existingRow });
         await sessionManager.touchActivity();
         return {
           ok: true,
@@ -1787,7 +1785,6 @@ function getSenderPageUrl(sender) {
           });
           const saved = await persistAndSyncRecord({
             id: existingRow.id,
-            revision: existingRow.envelope.revision + 1,
             nextData,
             existingRow,
           });
@@ -1815,7 +1812,6 @@ function getSenderPageUrl(sender) {
         };
         const saved = await persistAndSyncRecord({
           id,
-          revision: 1,
           nextData,
           existingRow: null,
         });

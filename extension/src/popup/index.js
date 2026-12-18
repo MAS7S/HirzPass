@@ -1022,6 +1022,7 @@ async function loadItems({ render = true } = {}) {
     return false;
   }
   state.items = Array.isArray(res.items) ? res.items : [];
+  if (res.hasSyncConflict) setBanner(els.vaultBanner, t('error.syncConflict'), 'error');
   if (render && !state.quickFillActive) {
     renderVaultList();
   }
