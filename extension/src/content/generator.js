@@ -1,9 +1,9 @@
 import { translate } from '../popup/i18n.js';
-import { generationFields, setNativeInputValue } from './detector.js';
+import { prepareFill } from './detector.js';
 
 export function createGenerator({ anchor, lang, generatePassword, canUse, close, position, isCurrent }) {
   const t = key => translate(lang, 'generator.' + key);
-  const owner = anchor.form;
+  const plan = prepareFill(anchor, 'generated');
   const card = document.createElement('div');
   card.className = 'hirz-generator';
   const output = document.createElement('output');
@@ -87,13 +87,10 @@ export function createGenerator({ anchor, lang, generatePassword, canUse, close,
   use.addEventListener('click', async () => {
     const request = revision;
     if (use.disabled || !isCurrent(card) || !await canUse() || !isCurrent(card) ||
-        revision !== request || owner !== anchor.form) return;
+        revision !== request) return;
     const password = output.textContent;
-    const fields = generationFields(anchor);
     close();
-    for (const field of fields) {
-      if (field.isConnected && generationFields(anchor).includes(field)) setNativeInputValue(field, password);
-    }
+    plan?.apply({ value: password });
   });
   void refresh();
   return card;
