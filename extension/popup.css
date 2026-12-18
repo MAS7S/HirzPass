@@ -399,6 +399,33 @@ select:disabled {
 }
 
 /* Forms & Inputs */
+#pending-dialog {
+  width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  padding: 20px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+
+#pending-dialog::backdrop {
+  background: #0008;
+}
+
+#pending-dialog .btn {
+  height: auto;
+  min-height: 40px;
+  padding-block: 6px;
+}
+
+#pending-confirm.is-destructive {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
 .stack-form {
   display: flex;
   flex-direction: column;

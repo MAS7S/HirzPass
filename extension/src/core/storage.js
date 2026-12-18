@@ -258,6 +258,7 @@ function validateVaultCache(cache) {
     records,
     biometric: biometric && header && biometric.vaultId === header.vaultId ? biometric : null,
     ...(outbox && outbox.length ? { outbox } : {}),
+    ...(outbox?.length && cache.recoveryOnly === true ? { recoveryOnly: true } : {}),
   };
 }
 

@@ -9,6 +9,7 @@ import { relyingParty } from '../extension/src/background/passkeys.js';
 import { sendRuntimeMessage } from '../extension/src/content/index.js';
 import { publicCredential } from '../extension/src/content/passkey-main.js';
 import { VaultSession, newRecordId } from '../web/wasm/vault.js';
+import { VaultUiError } from '../web/src/errors.js';
 import {
   CLIPBOARD_CLEAR_ALARM,
   createBackgroundController,
@@ -632,6 +633,7 @@ async function syncFixture(t, passkey, { pendingCreate = false, legacy = false }
   const storage = {
     loadPrefs: () => loadPrefs(backend), loadVaultCache: () => loadVaultCache(backend),
     saveVaultCache: cache => saveVaultCache(cache, backend),
+    clearVaultCache: () => clearVaultCache(backend),
   };
   await storage.saveVaultCache({
     account, header, records: [{ id, envelope }],
@@ -643,7 +645,8 @@ async function syncFixture(t, passkey, { pendingCreate = false, legacy = false }
   const writes = [];
   const fb = {
     online: false, remote: parent,
-    identity: () => account.cloud, waitForAuthReady: async () => account,
+    user: account, identity: user => user.cloud, waitForAuthReady: async () => fb.user,
+    signOut: async () => { fb.user = null; },
     access: async () => ({ approved: true }), getVault: async () => ({ header }),
     async write(uid, currentHeader, op) {
       if (!this.online) throw Object.assign(new Error('offline'), { code: 'unavailable' });
@@ -674,7 +677,10 @@ async function syncFixture(t, passkey, { pendingCreate = false, legacy = false }
       assert.deepEqual(record.siteKey, item.siteKey);
     } finally { bytes.fill(0); }
   }
-  return { fb, writes, edit, parent, seal, checkRecord, cache: storage.loadVaultCache,
+  const send = (action, payload, sender) => controller.handleMessage({ action, ...payload }, sender);
+  return { fb, writes, edit, parent, seal, checkRecord, cache: storage.loadVaultCache, send, storage,
+    signOut: () => send('hirz:signOut'),
+    resolve: (pending, choice, extra) => send('hirz:resolvePending', { token: pending.token, choice, ...extra }),
     list: () => controller.handleMessage({ action: 'hirz:listItems' }),
     sync: () => controller.handleMessage({ action: 'hirz:syncVault' }) };
 }
@@ -733,6 +739,203 @@ for (const passkey of [false, true]) {
     });
   }
 }
+
+test('pending edits: sign-out warns first and only clears after exact acknowledgement', async t => {
+  const { fb, edit, signOut, resolve, cache, writes } = await syncFixture(t, false);
+  await edit('Unsynced');
+  const queued = await cache();
+  fb.online = true;
+  const warning = await signOut();
+  assert.equal(warning.ok, false);
+  assert.equal(warning.pending.count, 1);
+  assert.equal(warning.pending.mode, 'signOut');
+  assert.deepEqual(await cache(), queued);
+  assert.equal(writes.length, 0);
+  const done = await resolve(warning.pending, 'sync');
+  assert.equal(done.ok, true);
+  assert.deepEqual(fb.remote, queued.outbox[0].envelope);
+  assert.equal(await cache(), null);
+  assert.equal(fb.user, null);
+});
+
+for (const missing of [false, true]) {
+  test(`pending edits: ${missing ? 'missing' : 'rotated'} header isolates the queue until confirmed rebuild`, async t => {
+    const { fb, edit, sync, cache, send, storage, writes } = await syncFixture(t, true);
+    await edit('Local key');
+    const queued = await cache();
+    const header = missing ? null : { ...queued.header, nonce: 'B'.repeat(32) };
+    fb.getVault = async () => ({ header });
+    fb.online = true;
+    const result = await sync();
+    assert.equal(result.ok, false);
+    assert.equal(result.pending.mode, 'rebuild');
+    assert.deepEqual((await cache()).outbox, queued.outbox);
+    assert.deepEqual((await cache()).header, queued.header);
+    assert.equal((await send('hirz:listItems')).ok, false);
+    const restarted = createBackgroundController({ storage, getFirebase: () => fb });
+    const { state } = await restarted.handleMessage({ action: 'hirz:getState' });
+    assert.equal(state.hasCachedVault, false);
+    assert.equal(state.pending.count, 1);
+    assert.equal((await restarted.handleMessage({ action: 'hirz:unlockVault',
+      masterPassword: 'extension sync fixture master password' })).ok, false);
+    const discard = { action: 'hirz:resolvePending', token: state.pending.token, choice: 'discard' };
+    assert.equal((await restarted.handleMessage(discard)).ok, false);
+    assert.deepEqual((await cache()).outbox, queued.outbox);
+    assert.equal((await restarted.handleMessage({ ...discard, confirmed: true })).ok, true);
+    assert.deepEqual((await cache()).header, header);
+    assert.equal((await cache()).outbox, undefined);
+    assert.equal(writes.length, 0);
+  });
+}
+
+test('pending edits: offline export authenticates the queued passkey and needs separate saved confirmation', async t => {
+  const { fb, edit, cache, signOut, resolve, send } = await syncFixture(t, true);
+  await edit('Local passkey');
+  const queued = await cache();
+  fb.access = async () => { throw Object.assign(new Error(), { code: 'auth/network-request-failed' }); };
+  await send('hirz:lockVault');
+  const { pending } = await resolve((await signOut()).pending, 'sync');
+  assert.equal(pending.mode, 'failed');
+  assert.equal(pending.locked, true);
+  assert.equal((await resolve(pending, 'saved', { confirmed: true })).ok, false);
+  assert.equal((await resolve(pending, 'export', { masterPassword: 'wrong' })).ok, false);
+  const masterPassword = 'extension sync fixture master password';
+  const { backup } = await resolve(pending, 'export', { masterPassword });
+  assert.doesNotMatch(backup, /Local passkey|user@example|biometric|outbox|sealedKey/);
+  const restored = VaultSession.importBackup(encoder.encode(masterPassword), backup);
+  try {
+    const [record] = JSON.parse(backup).records;
+    assert.deepEqual(record.envelope, queued.outbox[0].envelope);
+    const decoded = JSON.parse(new TextDecoder().decode(restored.openRecord(record.id, JSON.stringify(record.envelope))));
+    assert.equal(decoded.title, 'Local passkey');
+    assert.ok(decoded.siteKey.sealedKey);
+  } finally { lockSession(restored); }
+  assert.deepEqual(await cache(), queued);
+  assert.equal((await send('hirz:getState')).state.unlocked, false);
+  assert.equal((await resolve(pending, 'saved', { confirmed: true })).ok, true);
+  assert.equal(await cache(), null);
+});
+
+test('pending edits: stale or unconfirmed discard cannot remove a later edit with the same count', async t => {
+  const { edit, cache, signOut, resolve, send } = await syncFixture(t, false);
+  await edit('First');
+  const { pending } = await resolve((await signOut()).pending, 'sync');
+  assert.equal((await resolve(pending, 'discard')).ok, false);
+  const discard = { choice: 'discard', confirmed: true, token: pending.token };
+  assert.equal((await send('hirz:resolvePending', discard, { tab: { id: 1 } })).ok, false);
+  await edit('Second');
+  const updated = await cache();
+  assert.equal((await send('hirz:resolvePending', discard)).ok, false);
+  assert.deepEqual(await cache(), updated);
+  const retry = await resolve((await signOut()).pending, 'sync');
+  assert.equal((await resolve(retry.pending, 'discard', { confirmed: true })).ok, true);
+  assert.equal(await cache(), null);
+});
+
+test('pending edits: a different cloud account cannot see, sync, export or discard the original queue', async t => {
+  const { fb, edit, signOut, resolve, sync, cache, send } = await syncFixture(t, false);
+  await edit('Original');
+  const queued = await cache();
+  const { pending } = await signOut();
+  fb.user = { uid: 'other', cloud: 'other:other', email: 'other@example.com' };
+  fb.getVault = async () => ({ header: queued.header });
+  assert.equal((await sync()).ok, false);
+  assert.equal((await send('hirz:getState')).state.pending, undefined);
+  assert.equal((await send('hirz:getState')).state.hasCachedVault, false);
+  assert.equal((await resolve(pending, 'export')).backup, undefined);
+  assert.equal((await resolve(pending, 'discard', { confirmed: true })).ok, false);
+  assert.equal((await signOut()).pending, undefined);
+  assert.deepEqual((await cache()).outbox, queued.outbox);
+});
+
+test('pending edits: a signed-out worker cannot unlock or export a retained queue', async t => {
+  const { fb, edit, cache, storage, signOut } = await syncFixture(t, false);
+  await edit('Local');
+  const { pending } = await signOut();
+  const queued = await cache();
+  fb.user = null;
+  const worker = createBackgroundController({ storage, getFirebase: () => fb });
+  const masterPassword = 'extension sync fixture master password';
+  const { state } = await worker.handleMessage({ action: 'hirz:getState' });
+  assert.equal(state.pending, undefined);
+  assert.equal(state.hasCachedVault, false);
+  assert.equal((await worker.handleMessage({ action: 'hirz:unlockVault', masterPassword })).ok, false);
+  assert.equal((await worker.handleMessage({ action: 'hirz:resolvePending',
+    choice: 'export', token: pending.token, masterPassword })).backup, undefined);
+  assert.deepEqual(await cache(), queued);
+});
+
+test('pending edits: revoked access still locks and purges without offering recovery', async t => {
+  const { fb, edit, signOut, resolve, cache } = await syncFixture(t, false);
+  await edit('Unsynced');
+  const { pending } = await signOut();
+  fb.access = async () => ({ approved: false });
+  const res = await resolve(pending, 'sync');
+  assert.equal(res.pending, undefined);
+  assert.equal(res.errorKey, 'access.pending');
+  assert.equal(await cache(), null);
+  assert.equal(fb.user, null);
+});
+
+test('pending edits: revocation during upload cannot fall through to offline recovery', async t => {
+  const { fb, edit, signOut, resolve, cache } = await syncFixture(t, false);
+  await edit('Local');
+  fb.write = async () => { throw Object.assign(new Error(), { code: 'auth/user-token-expired' }); };
+  const result = await resolve((await signOut()).pending, 'sync');
+  assert.equal(result.errorKey, 'access.required');
+  assert.equal(result.pending, undefined);
+  assert.equal(await cache(), null);
+  assert.equal(fb.user, null);
+});
+
+test('pending edits: transaction mismatch allows old-password export and a failed reload keeps the original', async t => {
+  const { fb, edit, cache, resolve, send } = await syncFixture(t, false);
+  fb.write = async () => { throw new VaultUiError('error.cloudMismatch'); };
+  const { pending } = await edit('Local');
+  assert.equal(pending.mode, 'rebuild');
+  const blocked = await cache();
+  const masterPassword = 'extension sync fixture master password';
+  const { backup } = await resolve(pending, 'export', { masterPassword });
+  assert.deepEqual(JSON.parse(backup).header, blocked.header);
+  assert.deepEqual(JSON.parse(backup).records[0].envelope, blocked.outbox[0].envelope);
+  assert.equal((await send('hirz:getState')).state.unlocked, false);
+  fb.pull = async function* () { throw Object.assign(new Error(), { code: 'unavailable' }); };
+  assert.equal((await resolve(pending, 'saved', { confirmed: true })).ok, false);
+  assert.deepEqual(await cache(), blocked);
+  fb.pull = async function* () { fb.user = { uid: 'other', cloud: 'other:other' }; };
+  assert.equal((await resolve(pending, 'discard', { confirmed: true })).ok, false);
+  assert.deepEqual(await cache(), blocked);
+});
+
+test('pending edits: localized warnings show the count and distinguish discard from saved backup', () => {
+  for (const key of ['signOut', 'failed', 'rebuild', 'discardWarning', 'savedWarning']) {
+    const en = translate('en', 'pending.' + key, { count: 17 });
+    const ar = translate('ar', 'pending.' + key, { count: 17 });
+    assert.match(en, /17/);
+    assert.match(ar, /17/);
+    assert.match(ar, /[ا-ي]/);
+    assert.notEqual(en, ar);
+  }
+});
+
+test('pending edits: a partial sign-out sync exports only the remaining local version', async t => {
+  const { edit, fb, signOut, resolve, cache, seal } = await syncFixture(t, false);
+  const conflicted = await edit('local');
+  await edit('accepted', null);
+  const other = seal(6, 'remote');
+  fb.write = async (uid, header, op) => ({ id: op.id, envelope: op.id === conflicted.id ? other : op.envelope });
+  const { pending } = await signOut();
+  assert.equal(pending.count, 2);
+  const failed = await resolve(pending, 'sync');
+  assert.equal(failed.pending.count, 1);
+  const { backup } = await resolve(failed.pending, 'export');
+  const saved = await cache();
+  assert.deepEqual(JSON.parse(backup).records, [{ id: conflicted.id, envelope: saved.outbox[0].envelope }]);
+  assert.deepEqual(saved.records.find(row => row.id === conflicted.id).conflict.envelope, other);
+  fb.access = async () => { throw Object.assign(new Error(), { code: 'auth/user-disabled' }); };
+  assert.equal((await resolve(failed.pending, 'export')).errorKey, 'access.required');
+  assert.equal(await cache(), null);
+});
 
 test('extension sync: rejected and missing acknowledgements never clear pending edits', async t => {
   const { fb, edit, sync, cache } = await syncFixture(t, false);
@@ -2639,8 +2842,13 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
   const bg = createBackgroundController({
     storage, sessionManager: sessions,
     getFirebase: () => ({
-      async waitForAuthReady() { syncs++; return online ? { uid, email } : null; },
-      async access() { return { approved: true }; },
+      // Going offline keeps the persisted owner signed in while the access check is unavailable.
+      async waitForAuthReady() { return { uid, email }; },
+      async access() {
+        syncs++;
+        if (!online) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+        return { approved: true };
+      },
       async getVault() { return { header }; },
       identity: () => cloud,
       async write(userId, vaultHeader, op) {
@@ -3232,6 +3440,66 @@ test('Popup automatically triggers Native Messaging Windows Hello on open, suppr
     chrome.runtime.sendMessage = send;
     await initPopup();
     assert.equal(getEl('vault-banner').hidden, true);
+
+    // The discard button must display a separate warning before it can send confirmation.
+    const dialog = getEl('pending-dialog');
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    const click = async id => { getEl(id).listeners.get('click').at(-1)(); await flush(); };
+    const decisions = [];
+    chrome.runtime.sendMessage = async msg => {
+      if (msg.action === 'hirz:signOut') return { ok: false, pending: { mode: 'signOut', token: 'one', count: 3 } };
+      if (msg.action !== 'hirz:resolvePending') return send(msg);
+      decisions.push(msg);
+      if (msg.choice === 'sync') return { ok: false, pending: { mode: 'failed', token: 'two', count: 2 } };
+      return { ok: true, state: { signedIn: false, unlocked: false } };
+    };
+    await click('btn-vault-signout');
+    assert.equal(getEl('pending-message').textContent, translate('ar', 'pending.signOut', { count: 3 }));
+    assert.equal(getEl('pending-discard').hidden, true);
+    await click('pending-sync');
+    await click('pending-discard');
+    assert.equal(decisions.length, 1);
+    assert.equal(getEl('pending-message').textContent, translate('ar', 'pending.discardWarning', { count: 2 }));
+    await click('pending-cancel');
+    assert.equal(decisions.length, 1);
+    assert.equal(getEl('view-signin').hidden, true);
+    await click('btn-vault-signout');
+    await click('pending-sync');
+    await click('pending-discard');
+    await click('pending-confirm');
+    assert.equal(decisions.at(-1).confirmed, true);
+    assert.equal(decisions.at(-1).choice, 'discard');
+    assert.equal(decisions.at(-1).token, 'two');
+    assert.equal(getEl('view-signin').hidden, false);
+
+    // Reopening a blocked vault offers recovery without reactivating its ordinary unlock form.
+    let downloads = 0;
+    const create = document.createElement;
+    document.createElement = tag => tag === 'a' ? { click() { downloads++; } } : create(tag);
+    chrome.runtime.sendMessage = async msg => {
+      if (msg.action === 'hirz:getState') return { ok: true, state: {
+        signedIn: true, unlocked: false, language: 'en',
+        pending: { mode: 'rebuild', token: 'three', locked: true, count: 1 },
+      } };
+      if (msg.action !== 'hirz:resolvePending') return send(msg);
+      assert.equal(msg.choice, 'export');
+      assert.equal(msg.masterPassword, 'old fixture password');
+      return { ok: true, backup: '{}' };
+    };
+    await initPopup();
+    assert.equal(dialog.open, true);
+    assert.equal(getEl('unlock-form').hidden, true);
+    assert.equal(getEl('pending-sync').hidden, true);
+    assert.equal(getEl('pending-password').hidden, false);
+    getEl('pending-master').value = 'old fixture password';
+    await click('pending-export');
+    assert.equal(downloads, 1);
+    assert.equal(getEl('pending-master').value, '');
+    assert.equal(getEl('pending-confirm').textContent, translate('en', 'pending.savedRebuild'));
+    await click('pending-cancel');
+    assert.equal(dialog.open, false);
+    assert.equal(getEl('view-unlock').hidden, false);
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
