@@ -303,7 +303,7 @@ test('storage.js rejects plaintext/forbidden secret keys in cache, outbox, and p
   }
 });
 
-test('domain-match.js enforces exact/registrable matching, public suffix isolation, and anti-phishing protections', () => {
+test('domain-match.js enforces exact origin matching, public suffix isolation, and anti-phishing protections', () => {
   assert.equal(getRegistrableDomain('login.github.com'), 'github.com');
   assert.equal(getRegistrableDomain('portal.bbc.co.uk'), 'bbc.co.uk');
   assert.equal(getRegistrableDomain('auth.bank.com.sa'), 'bank.com.sa');
@@ -316,19 +316,19 @@ test('domain-match.js enforces exact/registrable matching, public suffix isolati
   assert.equal(exact?.matchType, 'exact');
 
   const wwwMatch = matchPageUrl('https://www.github.com/login', githubItem);
-  assert.equal(wwwMatch?.matchType, 'www');
+  assert.equal(wwwMatch, null);
 
   const subMatch = matchPageUrl('https://gist.github.com/auth', githubItem);
-  assert.equal(subMatch?.matchType, 'registrable');
+  assert.equal(subMatch, null);
 
   // Subdomain phishing must NEVER match
   assert.equal(matchPageUrl('https://github.com.evil.com/login', githubItem), null);
   assert.equal(matchPageUrl('https://evil-github.com/login', githubItem), null);
 
-  // Scheme downgrade (HTTPS item must NEVER match HTTP page, except loopback)
+  // Scheme downgrade includes loopback
   assert.equal(matchPageUrl('http://github.com/login', githubItem), null);
   const localItem = { id: 'loc', title: 'Local', url: 'https://localhost:3000/login', websites: [] };
-  assert.equal(matchPageUrl('http://localhost:3000/login', localItem)?.matchType, 'exact');
+  assert.equal(matchPageUrl('http://localhost:3000/login', localItem), null);
 
   // Shared PaaS / multi-part suffix isolation
   const paasItem = { id: 'paas', title: 'MyApp', url: 'https://victim.web.app/login', websites: [] };
@@ -337,7 +337,7 @@ test('domain-match.js enforces exact/registrable matching, public suffix isolati
   assert.equal(matchPageUrl('https://web.app/login', paasItem), null);
 
   const ukItem = { id: 'uk', title: 'BBC', url: 'https://account.bbc.co.uk', websites: [] };
-  assert.equal(matchPageUrl('https://www.bbc.co.uk/signin', ukItem)?.matchType, 'registrable');
+  assert.equal(matchPageUrl('https://www.bbc.co.uk/signin', ukItem), null);
   assert.equal(matchPageUrl('https://evil.co.uk/signin', ukItem), null);
 
   // IPv4 exactness & unsafe scheme/credentialed URL rejection
@@ -348,13 +348,41 @@ test('domain-match.js enforces exact/registrable matching, public suffix isolati
   assert.equal(parseMatchUrl('file:///etc/passwd'), null);
   assert.equal(parseMatchUrl('https://user:pass@github.com/login'), null);
 
-  // Ranking: exact > www > registrable, and trashed excluded
+  // Only active, exact origins are shown
   const ranked = findMatchingItems('https://gist.github.com', [
     { id: '1', title: 'Main', url: 'https://github.com', favorite: true, trashed: false },
     { id: '2', title: 'Gist', url: 'https://gist.github.com', favorite: false, trashed: false },
     { id: '3', title: 'Trashed', url: 'https://gist.github.com', favorite: true, trashed: true },
   ]);
-  assert.deepEqual(ranked.map(r => r.item.id), ['2', '1']);
+  assert.deepEqual(ranked.map(r => r.item.id), ['2']);
+});
+
+test('saved bare hosts default to HTTPS and keep the precise host and port', () => {
+  const item = { url: 'EXAMPLE.com:8443/login', websites: ['Bücher.example', 'site.test:443'] };
+  for (const page of ['https://example.com:8443', 'https://xn--bcher-kva.example', 'https://site.test/path']) {
+    assert.equal(matchPageUrl(page, item)?.matchType, 'exact', page);
+  }
+  for (const page of ['http://example.com:8443', 'https://example.com', 'https://www.example.com:8443',
+    'https://example.com:8444', 'http://site.test', 'https://site.test.', 'site.test']) {
+    assert.equal(matchPageUrl(page, item), null, page);
+  }
+  for (const url of ['javascript:example.com', 'site.test:abc', 'site.test:65536', 'name@site.test',
+    'https:site.test', 'https:///site.test', 'https://*', 'https://.site.test', '-site.test', '127.1',
+    'https://site.test\\@evil.test', 'https://site.test:']) {
+    assert.equal(parseMatchUrl(url, { allowBareDomain: true }), null, url);
+  }
+});
+
+test('origin policy rejects port changes, implicit upgrades and private suffixes', () => {
+  for (const [page, url] of [
+    ['https://site.test:8443', 'https://site.test'],
+    ['https://example.com', 'http://example.com'],
+    ['https://[::1]:8001', 'https://[::1]:8000'],
+    ['https://a.pages.dev', 'https://b.pages.dev'],
+    ['https://surge.sh', 'https://surge.sh'],
+  ]) assert.equal(matchPageUrl(page, { url }), null, page);
+  assert.ok(matchPageUrl('http://localhost:8080/path', { url: 'http://localhost:8080' }));
+  assert.ok(matchPageUrl('https://auth.example.com', { url: 'example.com', websites: ['auth.example.com'] }));
 });
 
 test('background controller + sessionManager + real WASM enforce zero-knowledge unlock, field scoping, TOTP, generator, auto-lock, and signOut', async () => {
@@ -1130,7 +1158,9 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   const consumed = await controller.handleMessage({ action: 'hirz:consumePendingFill', tabId: 7 });
   assert.equal(consumed.ok, true);
   assert.equal(consumed.hasPending, true);
-  assert.equal(consumed.etld1, 'github.com');
+  assert.equal(consumed.origin, 'https://github.com');
+  controller.setPendingFillForTab(7, 'https://gist.github.com');
+  assert.equal((await controller.handleMessage({ action: 'hirz:consumePendingFill', tabId: 7 })).hasPending, false);
   const consumedAgain = await controller.handleMessage({ action: 'hirz:consumePendingFill', tabId: 7 });
   assert.deepEqual(consumedAgain, { ok: true, hasPending: false });
 
@@ -1147,6 +1177,16 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   const phishFill = await controller.handleMessage({ action: 'hirz:getFillCredentials', id: githubId }, phishSender);
   assert.equal(phishFill.ok, false);
   assert.equal(phishFill.errorKey, 'autofill.tabMismatch');
+
+  for (const sender of [
+    { ...contentSender, url: 'https://github.com:8080' },
+    { ...contentSender, url: 'https://gist.github.com' },
+    { ...contentSender, origin: 'null' },
+    { ...contentSender, origin: 'https://other.test' },
+  ]) {
+    assert.deepEqual((await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, sender)).matches, []);
+    assert.equal((await controller.handleMessage({ action: 'hirz:getFillCredentials', id: githubId }, sender)).ok, false);
+  }
 
   // Legitimate sender gets credentials + TOTP
   const okFill = await controller.handleMessage(
@@ -1175,7 +1215,13 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   assert.equal(badTabFill.ok, false);
   assert.equal(badTabFill.errorKey, 'autofill.tabMismatch');
 
-  const okTabFill = await controller.handleMessage({ action: 'hirz:fillTab', tabId: 7, id: githubId, kind: 'login' });
+  for (const kind of ['login', 'generated', 'totp']) {
+    const stale = await controller.handleMessage({
+      action: 'hirz:fillTab', tabId: 7, origin: 'https://github.com:8443', id: githubId, kind, value: 'fixture',
+    });
+    assert.equal(stale.errorKey, 'autofill.tabMismatch');
+  }
+  const okTabFill = await controller.handleMessage({ action: 'hirz:fillTab', tabId: 7, origin: 'https://github.com', id: githubId, kind: 'login' });
   assert.equal(okTabFill.ok, true);
   assert.equal(sentTabMessages.length, 1);
   assert.deepEqual(sentTabMessages[0].opts, { frameId: 0 });
@@ -1195,6 +1241,11 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
     contentSender,
   );
   assert.equal(signup.mode, 'save');
+  const sibling = { ...contentSender, url: 'https://gist.github.com' };
+  assert.equal((await controller.handleMessage({ action: 'hirz:getPendingSave' }, sibling)).pending, null);
+  assert.equal((await controller.handleMessage({ action: 'hirz:confirmPendingSave' }, sibling)).ok, false);
+  await controller.handleMessage({ action: 'hirz:dismissPendingSave' }, sibling);
+  assert.equal(controller.getPendingSaveCount(), 1);
   await controller.handleMessage({ action: 'hirz:dismissPendingSave' }, contentSender);
 
   // Submitting changed password triggers update prompt; tampered candidateId is rejected
@@ -1231,19 +1282,25 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
 
   // Offline save via popup queues encrypted outbox entry and flushes on syncVault
   online = false;
+  const invalidWebsite = await controller.handleMessage({
+    action: 'hirz:saveItem', title: 'Malformed', password: 'fixture', url: 'https:///offline.test',
+  });
+  assert.equal(invalidWebsite.errorKey, 'editor.invalidWebsite');
   const offlineSave = await controller.handleMessage({
     action: 'hirz:saveItem',
     title: 'Offline Entry',
     username: 'me@offline.test',
     password: 'offline-password-123',
-    url: 'https://offline.test',
-    websites: [],
+    url: 'offline.test:8443',
+    websites: ['localhost:3000'],
     totp: '',
     notes: 'saved offline',
     favorite: false,
   });
   assert.equal(offlineSave.ok, true);
   assert.equal(offlineSave.synced, false);
+  assert.equal(offlineSave.item.url, 'https://offline.test:8443/');
+  assert.deepEqual(offlineSave.item.websites, ['https://localhost:3000/']);
 
   const cachedOffline = await storage.loadVaultCache();
   assert.equal(cachedOffline.outbox?.length, 1);
@@ -2303,7 +2360,7 @@ test('A session change during an asynchronous fill blocks secret delivery and cl
       copyCode: async () => outputs.push('clipboard'),
     });
     const result = kind === 'popup'
-      ? await controller.handleMessage({ action: 'hirz:fillTab', id: 'one', tabId: 7, kind: 'login' })
+      ? await controller.handleMessage({ action: 'hirz:fillTab', id: 'one', tabId: 7, origin: 'https://github.com', kind: 'login' })
       : await controller.handleMessage({ action: 'hirz:getFillCredentials', id: 'one', kind }, sender);
     assert.deepEqual(result, { ok: false, errorKey: 'error.locked' }, kind);
     assert.deepEqual(outputs, []);
@@ -2329,6 +2386,206 @@ test('Editable menus dispatch only known actions to the clicked frame', async ()
   assert.equal(calls.length, 5);
 });
 
+async function popupFillHarness() {
+  let receive;
+  const origin = 'https://site.test';
+  const runtime = {
+    id: 'ext', onMessage: { addListener(fn) { receive = fn; } },
+    sendMessage: async () => ({ ok: true }),
+  };
+  runInNewContext(await readFile(new URL('dist-extension/content.js', ROOT), 'utf8'), {
+    chrome: { runtime }, location: { origin }, document, window, HTMLInputElement, HTMLFormElement,
+    ShadowRoot, getComputedStyle, Event, requestAnimationFrame, MutationObserver: class { observe() {} },
+    setTimeout() {}, clearTimeout() {},
+  });
+  return (kind, extra = {}) => {
+    let result;
+    receive({ action: 'hirz:fillFromPopup', origin, kind, username: 'alice', password: 'fixture',
+      value: 'generated', totpCode: '123456', ...extra }, { id: runtime.id }, response => { result = response; });
+    return result;
+  };
+}
+
+test('popup never substitutes a username anchor for a generated password or OTP', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const user = new MockHTMLInputElement();
+    user.type = 'email';
+    document.activeElement = user;
+    rootElement.append(user);
+    const fill = await popupFillHarness();
+    for (const kind of ['generated', 'totp']) {
+      assert.equal(fill(kind).errorKey, 'autofill.noFields');
+      assert.equal(user.value, '');
+    }
+    assert.equal(fill('login').ok, true);
+    assert.equal(user.value, 'alice');
+  });
+});
+
+test('popup refuses unrelated focus, ambiguous forms and wrong origins, honors the active form', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const search = new MockHTMLInputElement();
+    search.type = 'search';
+    rootElement.append(search);
+    const fields = [1, 2].map(() => {
+      const input = new MockHTMLInputElement();
+      input.type = 'password';
+      input.form = new HTMLFormElement('form');
+      input.form.append(input);
+      rootElement.append(input.form);
+      return input;
+    });
+    const fill = await popupFillHarness();
+    for (const active of [search, null]) {
+      document.activeElement = active;
+      assert.equal(fill('login').ok, false);
+    }
+    document.activeElement = fields[1];
+    assert.equal(fill('login', { origin: 'https://site.test:8443' }).ok, false);
+    assert.equal(fill('login').ok, true);
+    assert.deepEqual(fields.map(input => input.value), ['', 'fixture']);
+    fields[1].setAttribute('autocomplete', 'new-password');
+    assert.equal(fill('login').ok, false);
+    assert.equal(fill('generated').ok, true);
+    assert.equal(fields[1].value, 'generated');
+    fields[1].type = 'text';
+    fields[1].setAttribute('autocomplete', 'one-time-code');
+    assert.equal(fill('totp').ok, true);
+    assert.equal(fields[1].value, '123456');
+  });
+});
+
+test('credential detection rejects hidden, disabled, search and misleading autocomplete inputs', async () => {
+  await withOverlayDom(async ({ MockHTMLInputElement }) => {
+    for (const properties of [{ hidden: true }, { disabled: true }, { readOnly: true }, { isConnected: false },
+      { type: 'search' }, { name: 'search_query' }, { matches: selector => selector.includes(':disabled') }]) {
+      const input = Object.assign(new MockHTMLInputElement(), { type: 'text' }, properties);
+      input.setAttribute('autocomplete', 'username');
+      assert.equal(classifyInput(input), null);
+    }
+    const fake = new MockHTMLInputElement();
+    fake.type = 'text';
+    fake.setAttribute('autocomplete', 'current-password');
+    assert.equal(classifyInput(fake), null);
+    fake.type = 'password';
+    fake.setAttribute('autocomplete', 'username');
+    assert.equal(classifyInput(fake), null);
+    fake.type = 'email';
+    fake.setAttribute('autocomplete', 'one-time-code');
+    assert.equal(classifyInput(fake), null);
+  });
+});
+
+test('popup ignores unrelated forms, numeric fields and misleading neighbors', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const form = new HTMLFormElement('form');
+    form.id = 'newsletter';
+    const email = Object.assign(new MockHTMLInputElement(), { type: 'email', form });
+    const numeric = Object.assign(new MockHTMLInputElement(), { type: 'text', inputMode: 'numeric', maxLength: 6 });
+    const arbitrary = Object.assign(new MockHTMLInputElement(), { type: 'text', name: 'description' });
+    const password = Object.assign(new MockHTMLInputElement(), { type: 'password' });
+    form.append(email);
+    rootElement.append(form, numeric, arbitrary, password);
+    const fill = await popupFillHarness();
+    document.activeElement = email;
+    assert.equal(fill('login').ok, false);
+    document.activeElement = numeric;
+    assert.equal(fill('totp').ok, false);
+    document.activeElement = password;
+    assert.equal(fill('login').ok, true);
+    assert.deepEqual([email.value, numeric.value, arbitrary.value, password.value], ['', '', '', 'fixture']);
+    password.setAttribute('autocomplete', 'current-password');
+    assert.equal(fill('generated').ok, false);
+    assert.equal(password.value, 'fixture');
+  });
+});
+
+test('popup keeps unowned inputs out of unrelated forms and shadow roots', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const pass = Object.assign(new MockHTMLInputElement(), { type: 'password' });
+    const other = Object.assign(new MockHTMLInputElement(), { type: 'email', form: new HTMLFormElement('form') });
+    const shadow = document.createElement('div');
+    const shadowUser = Object.assign(new MockHTMLInputElement(), { type: 'email' });
+    shadow.attachShadow().append(shadowUser);
+    rootElement.append(other, pass, shadow);
+    const fill = await popupFillHarness();
+    document.activeElement = pass;
+    assert.equal(fill('login').ok, true);
+    assert.deepEqual([pass.value, other.value, shadowUser.value], ['fixture', '', '']);
+    pass.value = '';
+    document.activeElement = shadow;
+    shadow.shadowRoot.activeElement = shadowUser;
+    assert.equal(fill('login').ok, true);
+    assert.deepEqual([pass.value, other.value, shadowUser.value], ['', '', 'alice']);
+  });
+});
+
+test('inline quick fill retains the original form during account lookup', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const form = new HTMLFormElement('form');
+    const other = new HTMLFormElement('form');
+    const pass = Object.assign(new MockHTMLInputElement(), { type: 'password', form });
+    rootElement.append(form, other);
+    form.append(pass);
+    const overlay = createAutofillOverlay({
+      getConfig: async () => ({}),
+      fetchMatches: async () => {
+        form.replaceChildren();
+        pass.form = other;
+        other.append(pass);
+        return { ok: true, unlocked: true, matches: [{ id: 'one' }] };
+      },
+      fetchCredentials: async () => ({ ok: true, password: 'fixture' }),
+    });
+    overlay.syncInputs(scanLoginInputs());
+    assert.equal(await overlay.quickFill(pass), false);
+    assert.equal(pass.value, '');
+    overlay.destroy();
+  });
+});
+
+test('inline actions require a compatible anchor and preserve scope across credential reads and writes', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const form = new HTMLFormElement('form');
+    const user = Object.assign(new MockHTMLInputElement(), { type: 'email', form });
+    const pass = Object.assign(new MockHTMLInputElement(), { type: 'password', form });
+    rootElement.append(form);
+    form.append(user, pass);
+    let mutate = () => {};
+    const overlay = createAutofillOverlay({
+      getConfig: async () => ({}),
+      fetchMatches: async () => ({ ok: true, unlocked: true, matches: [{ id: 'one' }] }),
+      fetchCredentials: async () => { mutate(); return { ok: true, username: 'alice', password: 'fixture' }; },
+    });
+    overlay.syncInputs(scanLoginInputs(document));
+    await overlay.quickFill(user, 'password');
+    await overlay.quickFill(pass, 'username');
+    assert.deepEqual([user.value, pass.value], ['', '']);
+    pass.setAttribute('autocomplete', 'section-other current-password');
+    await overlay.quickFill(user);
+    assert.deepEqual([user.value, pass.value], ['alice', '']);
+    user.value = '';
+    pass.removeAttribute('autocomplete');
+    mutate = () => { pass.form = new HTMLFormElement('form'); };
+    await overlay.quickFill(pass);
+    assert.deepEqual([user.value, pass.value], ['', '']);
+    pass.form = form;
+    mutate = () => { pass.disabled = true; };
+    await overlay.quickFill(user);
+    assert.equal(pass.value, '');
+    pass.disabled = false;
+    mutate = () => {};
+    user.dispatchEvent = () => { pass.type = 'search'; };
+    await overlay.quickFill(user);
+    assert.equal(pass.value, '');
+    pass.type = 'password';
+    pass.focus = () => { pass.readOnly = true; };
+    await overlay.quickFill(pass, 'password');
+    assert.equal(pass.value, '');
+    overlay.destroy();
+  });
+});
+
 test('Quick fill unlocks once, scopes menu actions and filters OTP accounts', async () => {
   await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
     const user = new MockHTMLInputElement();
@@ -2349,7 +2606,9 @@ test('Quick fill unlocks once, scopes menu actions and filters OTP accounts', as
     otp.inputMode = '';
     otp.setAttribute('autocomplete', 'one-time-code');
     assert.equal(classifyInput(otp), 'totp');
-    rootElement.append(user, password);
+    const login = document.createElement('div');
+    login.append(user, password);
+    rootElement.append(login);
     let unlocked = false;
     let prompts = 0;
     const requests = [];
@@ -2432,7 +2691,9 @@ test('Inline overlay lock icon performs single-click native biometric unlock and
     usernameInput.type = 'email';
     const passwordInput = new MockHTMLInputElement();
     passwordInput.type = 'password';
-    rootElement.append(usernameInput, passwordInput);
+    const login = document.createElement('div');
+    login.append(usernameInput, passwordInput);
+    rootElement.append(login);
 
     const overlay = createAutofillOverlay({
       getConfig: async () => ({

@@ -23,7 +23,7 @@ const state = {
   items: [],
   quickFillActive: QUICK_FILL_MODE,
   activeTabId: null,
-  activeTabUrl: '',
+  activeTabOrigin: '',
   activeTabDomain: '',
   activeTabPanel: 'vault', // 'vault' | 'editor' | 'generator'
   editingId: null,
@@ -501,15 +501,7 @@ function setActivePanel(panel) {
 
 function extractHost(item) {
   const raw = (item?.url || item?.websites?.[0] || '').trim();
-  if (!raw) return '';
-  try {
-    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw);
-    const parsed = new URL(hasScheme ? raw : `https://${raw}`);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-    return parsed.hostname || '';
-  } catch {
-    return raw.replace(/^https?:\/\//i, '').split('/')[0];
-  }
+  return parseMatchUrl(raw, { allowBareDomain: true })?.host || '';
 }
 
 function getInitial(title, host) {
@@ -637,6 +629,7 @@ async function handleFillTab(item, kind, button) {
   try {
     const res = await sendBackgroundMessage('hirz:fillTab', {
       tabId: state.activeTabId,
+      origin: state.activeTabOrigin,
       id: item.id,
       kind,
     });
@@ -832,8 +825,8 @@ function renderVaultList() {
     els.vaultResultsMeta.textContent = formatAccountCount(state.lang, total);
   }
 
-  const matchingPairs = !needle && state.activeTabUrl
-    ? findMatchingItems(state.activeTabUrl, state.items.filter(item => !item.passkeyOnly))
+  const matchingPairs = !needle && state.activeTabOrigin
+    ? findMatchingItems(state.activeTabOrigin, state.items)
     : [];
   const matchingIds = new Set(matchingPairs.map(pair => pair.item.id));
 
@@ -997,11 +990,11 @@ async function detectActiveTab() {
     state.activeTabId = typeof tab?.id === 'number' ? tab.id : QUICK_FILL_TAB_ID;
     const rawUrl = typeof tab?.url === 'string' ? tab.url : '';
     const parsed = parseMatchUrl(rawUrl);
-    state.activeTabUrl = parsed ? rawUrl : '';
-    state.activeTabDomain = parsed ? parsed.hostname.replace(/^www\./, '') : '';
+    state.activeTabOrigin = parsed?.origin || '';
+    state.activeTabDomain = parsed?.host || '';
   } catch {
     state.activeTabId = QUICK_FILL_TAB_ID;
-    state.activeTabUrl = '';
+    state.activeTabOrigin = '';
     state.activeTabDomain = '';
   }
 }
@@ -1052,7 +1045,7 @@ function openAddEditor() {
   setBanner(els.vaultBanner, '', 'error');
   state.editingId = null;
   els.editorHeading.textContent = t('editor.addTitle');
-  const parsed = parseMatchUrl(state.activeTabUrl);
+  const parsed = parseMatchUrl(state.activeTabOrigin);
   if (parsed) {
     els.editorTitleInput.value = state.activeTabDomain || parsed.hostname;
     els.editorUrlInput.value = parsed.origin;
@@ -1308,6 +1301,7 @@ function showQuickPickMatches(matches) {
       btn.disabled = true;
       const fillRes = await sendBackgroundMessage('hirz:fillTab', {
         tabId: state.activeTabId,
+        origin: state.activeTabOrigin,
         id: item.id,
         kind: 'login',
       });
@@ -1334,14 +1328,17 @@ async function maybeFulfillPendingAutofill() {
     }
   };
 
-  if (state.activeTabId === null || !state.activeTabUrl) {
+  if (state.activeTabId === null || !state.activeTabOrigin) {
     if (state.quickFillActive) revealFullVault();
     return;
   }
   const pendingRes = await sendBackgroundMessage('hirz:consumePendingFill', { tabId: state.activeTabId });
-  if (!state.quickFillActive && (!pendingRes.ok || !pendingRes.hasPending)) return;
+  if (!pendingRes.ok || !pendingRes.hasPending || pendingRes.origin !== state.activeTabOrigin) {
+    if (state.quickFillActive) revealFullVault();
+    return;
+  }
 
-  const matches = findMatchingItems(state.activeTabUrl, state.items.filter(item => !item.passkeyOnly));
+  const matches = findMatchingItems(state.activeTabOrigin, state.items);
   if (matches.length === 0) {
     if (state.quickFillActive) revealFullVault();
     return;
@@ -1354,6 +1351,7 @@ async function maybeFulfillPendingAutofill() {
 
   const fillRes = await sendBackgroundMessage('hirz:fillTab', {
     tabId: state.activeTabId,
+    origin: state.activeTabOrigin,
     id: matches[0].item.id,
     kind: 'login',
   });
@@ -1949,6 +1947,7 @@ function bindEvents() {
     }
     const res = await sendBackgroundMessage('hirz:fillTab', {
       tabId: state.activeTabId,
+      origin: state.activeTabOrigin,
       kind: 'generated',
       value: state.generatedPassword,
     });

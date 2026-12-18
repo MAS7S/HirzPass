@@ -63,7 +63,9 @@ function collectOpenShadowRoots(root = document, out = new Set()) {
 
 export function isVisibleInput(input) {
   if (!(input instanceof HTMLInputElement)) return false;
-  if (input.disabled || input.readOnly) return false;
+  if (input.isConnected === false || input.disabled || input.readOnly || input.hidden ||
+      input.matches?.(':disabled') || input.closest?.('[hidden], [inert], [aria-hidden="true"]')) return false;
+  if (input.checkVisibility && !input.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
   const type = (input.type || 'text').toLowerCase();
   if (SKIP_INPUT_TYPES.has(type)) return false;
   const rect = input.getBoundingClientRect();
@@ -82,16 +84,20 @@ function hasVerificationHint(input) {
 export function classifyInput(input) {
   if (!isVisibleInput(input)) return null;
   const type = (input.type || 'text').toLowerCase();
-  const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
+  const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
   const hints = getInputHints(input);
 
-  if (CARD_OR_IGNORED_RE.test(hints) && !autocomplete.includes('username') && !autocomplete.includes('email')) {
+  const context = [hints, input.form?.id, input.form?.name, input.form?.getAttribute?.('aria-label')].join(' ');
+  if (CARD_OR_IGNORED_RE.test(hints.replaceAll('_', ' ')) ||
+      /search|query|filter|captcha|newsletter|subscribe|mailing[-_ ]?list/i.test(context) ||
+      input.closest?.('[role="search"], [role="searchbox"], search') ||
+      autocomplete.some(token => token.startsWith('cc-'))) {
     return null;
   }
 
-  if (autocomplete.includes('one-time-code')) {
-    return 'totp';
-  }
+  if (!['text', 'email', 'tel', 'number', 'password'].includes(type)) return null;
+  if (type === 'password' && (autocomplete.includes('username') || autocomplete.includes('email'))) return null;
+  if (autocomplete.includes('one-time-code')) return type === 'email' ? null : 'totp';
 
   const maxLen = input.maxLength;
   const numericMode = input.inputMode === 'numeric' || type === 'number' || type === 'tel';
@@ -104,9 +110,8 @@ export function classifyInput(input) {
     return 'totp';
   }
 
-  if (type === 'password' || autocomplete.includes('current-password') || autocomplete.includes('new-password')) {
-    return 'password';
-  }
+  if (type === 'password') return 'password';
+  if (type === 'number' || autocomplete.includes('current-password') || autocomplete.includes('new-password')) return null;
 
   if (
     type === 'email' ||
@@ -123,47 +128,8 @@ export function classifyInput(input) {
   return null;
 }
 
-export function isGenericUsernameCandidate(input) {
-  if (!isVisibleInput(input)) return false;
-  const type = (input.type || 'text').toLowerCase();
-  if (type !== 'text' && type !== 'email' && type !== 'tel') return false;
-  const hints = getInputHints(input);
-  return !CARD_OR_IGNORED_RE.test(hints) && !OTP_RE.test(hints);
-}
-
 export function scanLoginInputs(root = document) {
-  const inputs = collectInputsDeep(root);
-  const results = [];
-  const classified = new Map();
-
-  for (const input of inputs) {
-    const kind = classifyInput(input);
-    if (kind) {
-      classified.set(input, kind);
-      results.push({ input, kind });
-    }
-  }
-
-  // Fallback for forms with a password field whose preceding username text input has an obscure name/id.
-  for (let i = 0; i < inputs.length; i++) {
-    if (classified.get(inputs[i]) !== 'password') continue;
-    const form = inputs[i].form;
-    const hasUserInScope = results.some(
-      entry => entry.kind === 'username' && (form ? entry.input.form === form : true),
-    );
-    if (hasUserInScope) continue;
-    for (let j = i - 1; j >= 0; j--) {
-      const prev = inputs[j];
-      if (form && prev.form !== form) continue;
-      if (!classified.has(prev) && isGenericUsernameCandidate(prev)) {
-        classified.set(prev, 'username');
-        results.push({ input: prev, kind: 'username' });
-        break;
-      }
-    }
-  }
-
-  return results;
+  return collectInputsDeep(root).map(input => ({ input, kind: classifyInput(input) })).filter(entry => entry.kind);
 }
 
 function passwordRole(input) {
@@ -177,14 +143,29 @@ function passwordRole(input) {
   return 'unknown';
 }
 
+function section(input) {
+  return input.getAttribute('autocomplete')?.toLowerCase().split(/\s+/).find(token => token.startsWith('section-'));
+}
+
+function scopeOf(input) {
+  return input.form || input.closest?.('[role="form"], dialog, section') || input.parentNode;
+}
+
+// Native form ownership takes precedence over DOM containment. Without a form,
+// never broaden a failed lookup to the entire document.
+function relatedInputs(anchor) {
+  const scope = scopeOf(anchor);
+  if (!scope || scope === document.body || scope === document.documentElement) return [anchor];
+  const controls = anchor.form?.elements || scope.querySelectorAll('input');
+  return Array.from(controls).filter(input => input instanceof HTMLInputElement &&
+    input.form === anchor.form && scopeOf(input) === scope &&
+    input.getRootNode?.() === anchor.getRootNode?.() && section(input) === section(anchor));
+}
+
 export function generationFields(anchor) {
   if (classifyInput(anchor) !== 'password' || passwordRole(anchor) === 'current') return [];
-  const scope = anchor.form || anchor.closest?.('[role="form"]');
-  const section = input => input.getAttribute('autocomplete')?.match(/section-\S+/i)?.[0];
-  const candidates = scope ? Array.from(scope.elements || scope.querySelectorAll('input')).filter(input =>
-    input.form === anchor.form && classifyInput(input) === 'password' && passwordRole(input) !== 'current' &&
-    section(input) === section(anchor)
-  ) : [anchor];
+  const candidates = relatedInputs(anchor).filter(input =>
+    classifyInput(input) === 'password' && passwordRole(input) !== 'current');
   const marked = candidates.filter(input => passwordRole(input) !== 'unknown');
   const pair = candidates.length === 2 && passwordRole(candidates[1]) === 'confirm'
     ? candidates : marked;
@@ -192,62 +173,100 @@ export function generationFields(anchor) {
   return pair.length === 2 ? pair : [anchor];
 }
 
-export function findRelatedFields(anchorInput) {
-  const rootNode = anchorInput?.getRootNode?.();
-  const scope = anchorInput?.form
-    || (rootNode instanceof ShadowRoot ? rootNode : null)
-    || anchorInput?.closest?.('[role="form"], main, section, body')
-    || document;
-  const scanned = scanLoginInputs(scope);
-  const all = scanned.length ? scanned : scanLoginInputs(document);
+function loginPassword(input) {
+  return ['current', 'unknown'].includes(passwordRole(input));
+}
 
-  let usernameInput = null;
-  let passwordInput = null;
-  let newPasswordInput = null;
-  let capturePasswordInput = null;
-  let totpInput = null;
-
-  for (const entry of all) {
-    if (entry.kind === 'username' && !usernameInput) {
-      usernameInput = entry.input;
-    } else if (entry.kind === 'password') {
-      if (entry.input.form === anchorInput?.form && passwordRole(entry.input) === 'new') {
-        capturePasswordInput ||= entry.input;
-      }
-      const ac = (entry.input.getAttribute('autocomplete') || '').toLowerCase();
-      if (ac.includes('new-password')) {
-        newPasswordInput = entry.input;
-      } else if (!passwordInput) {
-        passwordInput = entry.input;
-      }
-    } else if (entry.kind === 'totp' && !totpInput && hasVerificationHint(entry.input)) {
-      // Length alone is sufficient for a targeted fill, never for an adjacent field.
-      totpInput = entry.input;
-    }
-  }
-
-  const anchorKind = anchorInput
-    ? (all.find(entry => entry.input === anchorInput)?.kind ?? classifyInput(anchorInput))
-    : null;
-  if (anchorKind === 'username') usernameInput = anchorInput;
-  if (anchorKind === 'password') passwordInput = anchorInput;
-  if (anchorKind === 'totp') totpInput = anchorInput;
-
+export function findRelatedFields(anchor) {
+  if (!anchor) return {};
+  const inputs = relatedInputs(anchor);
+  const unique = candidates => candidates.length === 1 ? candidates[0] : null;
+  const groups = { username: [], password: [], totp: [] };
+  for (const input of inputs) groups[classifyInput(input)]?.push(input);
+  const { username: users, password: passwords, totp: codes } = groups;
+  const logins = passwords.filter(loginPassword);
   return {
-    usernameInput,
-    passwordInput: passwordInput || newPasswordInput,
-    capturePasswordInput,
-    totpInput,
+    usernameInput: users.includes(anchor) ? anchor : unique(users),
+    passwordInput: logins.includes(anchor) ? anchor : unique(logins),
+    capturePasswordInput: passwords.find(input => passwordRole(input) === 'new') || null,
+    totpInput: codes.includes(anchor) ? anchor : unique(codes.filter(hasVerificationHint)),
   };
 }
 
-export function setNativeInputValue(input, value) {
-  if (!input || typeof value !== 'string') return false;
+function targetsFor(anchor, kind) {
+  const role = classifyInput(anchor);
+  if (!role || !anchor.isConnected) return [];
+  if (kind === 'generated') {
+    if (role !== 'password' || passwordRole(anchor) === 'current') return [];
+    const fields = generationFields(anchor);
+    return (fields.length ? fields : [anchor]).map(input => ({ input, key: 'value' }));
+  }
+  if (role === 'password' && !loginPassword(anchor)) return [];
+  if (kind !== 'login' && role !== kind) return [];
+  if (role === 'totp') return hasVerificationHint(anchor) ? [{ input: anchor, key: 'totpCode' }] : [];
+  if (kind !== 'login') return [{ input: anchor, key: role }];
+  const fields = findRelatedFields(anchor);
+  return [
+    { input: fields.usernameInput, key: 'username' },
+    { input: fields.passwordInput, key: 'password' },
+    { input: fields.totpInput, key: 'totpCode' },
+  ].filter(target => target.input);
+}
+
+// Snapshot identities before asynchronous work. Never redirect a pending fill
+// to replacement controls, even when they carry identical autocomplete hints.
+export function prepareFill(anchor, kind) {
+  const targets = targetsFor(anchor, kind);
+  if (!targets.some(target => target.input === anchor)) return null;
+  const owner = scopeOf(anchor);
+  const root = anchor.getRootNode?.();
+  const group = section(anchor);
+  const role = classifyInput(anchor);
+  function valid(target) {
+    return scopeOf(anchor) === owner && anchor.getRootNode?.() === root &&
+      section(anchor) === group && classifyInput(anchor) === role &&
+      targetsFor(anchor, kind).some(({ input, key }) => input === target.input && key === target.key);
+  }
+  return {
+    anchor,
+    includeTotp: targets.some(target => target.key === 'totpCode'),
+    apply(values) {
+      const filled = {};
+      for (const target of targets) {
+        const value = values[target.key];
+        if (typeof value !== 'string' || !value || !valid(target)) continue;
+        if (setNativeInputValue(target.input, value, () => valid(target))) filled[target.key] = value;
+      }
+      return Object.keys(filled).length ? filled : null;
+    },
+  };
+}
+
+export function preferredInput(entries, preferred, kind = 'login') {
+  const active = getDeepActiveElement();
+  if (active instanceof HTMLInputElement) return active;
+  if (active?.isContentEditable || active?.tagName === 'TEXTAREA') return null;
+  if (preferred) return preferred;
+  // Without an explicit anchor accept only a single unambiguous group.
+  const candidates = entries.filter(entry => {
+    if (kind === 'generated') return entry.kind === 'password' && passwordRole(entry.input) !== 'current';
+    if (entry.kind === 'totp') return hasVerificationHint(entry.input);
+    return kind === 'login' && (entry.kind === 'username' || loginPassword(entry.input));
+  });
+  const first = candidates.find(entry => entry.kind === 'password')?.input || candidates[0]?.input;
+  if (!first) return null;
+  const targets = targetsFor(first, kind);
+  return candidates.every(({ input }) => targets.some(target => target.input === input)) ? first : null;
+}
+
+function setNativeInputValue(input, value, valid) {
   try {
     input.focus({ preventScroll: true });
   } catch {
-    // Ignore focus errors in background or detached nodes.
+    return false;
   }
+  // A page focus handler may synchronously move, hide or retype this input.
+  if (!valid()) return false;
   const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
   if (descriptor?.set) {
     descriptor.set.call(input, value);

@@ -3,7 +3,6 @@ import { passkeyPorts } from './passkey-ports.js';
 import { credentialFeedback, isRevokedSession } from '../../../web/src/auth-feedback.js';
 import { appendPasswordHistory } from '../../../web/src/crypto/password-history.js';
 import { VaultUiError } from '../../../web/src/errors.js';
-import { safeWebsite } from '../../../web/src/site-icons.js';
 import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.js';
 import { parseTotp } from '../../../web/src/totp.js';
 import { translate } from '../popup/i18n.js';
@@ -228,7 +227,7 @@ function buildContentStrings(lang) {
 function normalizeWebsiteInput(raw) {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed) return '';
-  const parsed = safeWebsite(trimmed);
+  const parsed = parseMatchUrl(trimmed, { allowBareDomain: true });
   if (!parsed) {
     throw new VaultUiError('editor.invalidWebsite');
   }
@@ -499,7 +498,6 @@ export function createBackgroundController({
     pendingFillByTab.set(tabId, {
       tabId,
       origin: parsedPage.origin,
-      etld1: parsedPage.etld1,
       expiresAt: now() + PENDING_SAVE_TTL_MS,
     });
     return true;
@@ -851,11 +849,12 @@ export function createBackgroundController({
     };
   }
 
-function getSenderPageUrl(sender) {
-  if (typeof sender?.url === 'string' && sender.url) return sender.url;
-  if (sender?.frameId === 0 && typeof sender?.tab?.url === 'string') return sender.tab.url;
-  return '';
-}
+  function getSenderPageUrl(sender) {
+    const page = parseMatchUrl(sender?.url || (sender?.frameId === 0 && sender.tab?.url));
+    if (!page || (sender.origin !== undefined && sender.origin !== page.origin)) return '';
+    if (sender.frameId === 0 && sender.tab?.url && parseMatchUrl(sender.tab.url)?.origin !== page.origin) return '';
+    return page.origin;
+  }
 
   async function finishSignOut(cache, user) {
     const fb = getFirebase();
@@ -1528,7 +1527,9 @@ function getSenderPageUrl(sender) {
         return { ok: true, hasPending: false };
       }
       pendingFillByTab.delete(tabId);
-      return { ok: true, hasPending: true, etld1: entry.etld1 };
+      const tab = await tabs.get(tabId).catch(() => null);
+      if (parseMatchUrl(tab?.url)?.origin !== entry.origin) return { ok: true, hasPending: false };
+      return { ok: true, hasPending: true, origin: entry.origin };
     },
 
     async 'hirz:unlockInline'(payload) {
@@ -1687,7 +1688,7 @@ function getSenderPageUrl(sender) {
         const session = sessionManager.getSession();
         const valid = guardSession(session);
         const items = listActivePasswordItems(session, cache);
-        const matches = findMatchingItems(pageUrl, items.filter(item => !item.passkeyOnly)).map(({ item, match }) => ({
+        const matches = findMatchingItems(pageUrl, items).map(({ item, match }) => ({
           id: item.id,
           title: item.title,
           username: item.username,
@@ -1728,7 +1729,7 @@ function getSenderPageUrl(sender) {
           return { ok: false, errorKey: 'error.missingLocal' };
         }
         const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
-        if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(pageUrl, summary)) {
+        if (!summary || summary.trashed || summary.type !== 'password' || summary.passkeyOnly || !matchPageUrl(pageUrl, summary)) {
           return { ok: false, errorKey: 'autofill.tabMismatch' };
         }
         const kind = payload.kind ?? 'login';
@@ -1798,7 +1799,7 @@ function getSenderPageUrl(sender) {
         const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
-        const matches = findMatchingItems(pageUrl, items.filter(item => !item.passkeyOnly));
+        const matches = findMatchingItems(pageUrl, items);
 
         const rowMap = new Map((cache?.records ?? []).map(r => [r.id, r]));
         let updateCandidate = null;
@@ -1818,14 +1819,13 @@ function getSenderPageUrl(sender) {
         }
 
         pruneExpiredPendingSaves();
-        const domain = parsedPage.hostname.replace(/^www\./, '');
+        const domain = parsedPage.host;
         const entry = {
           mode: updateCandidate ? 'update' : 'save',
           candidateId: updateCandidate?.id ?? null,
           title: updateCandidate?.title || domain,
           domain,
           origin: parsedPage.origin,
-          etld1: parsedPage.etld1,
           username,
           password,
           expiresAt: now() + PENDING_SAVE_TTL_MS,
@@ -1858,7 +1858,7 @@ function getSenderPageUrl(sender) {
         return { ok: true, pending: null };
       }
       const entry = pendingSavesByTab.get(tabId);
-      if (!entry || entry.etld1 !== parsedPage.etld1) {
+      if (!entry || entry.origin !== parsedPage.origin) {
         return { ok: true, pending: null };
       }
       return {
@@ -1882,7 +1882,7 @@ function getSenderPageUrl(sender) {
       const tabId = sender?.tab?.id;
       const parsedPage = parseMatchUrl(getSenderPageUrl(sender));
       const entry = tabId !== undefined && tabId !== null ? pendingSavesByTab.get(tabId) : null;
-      if (!entry || !parsedPage || entry.etld1 !== parsedPage.etld1) {
+      if (!entry || !parsedPage || entry.origin !== parsedPage.origin) {
         return { ok: false, errorKey: 'error.missingLocal' };
       }
 
@@ -1909,7 +1909,7 @@ function getSenderPageUrl(sender) {
             return { ok: false, errorKey: 'error.missingLocal' };
           }
           const summary = cryptoOps.openRecordSummary(session, existingRow.id, existingRow.envelope);
-          if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(origin, summary)) {
+          if (!summary || summary.trashed || summary.type !== 'password' || summary.passkeyOnly || !matchPageUrl(origin, summary)) {
             return { ok: false, errorKey: 'autofill.tabMismatch' };
           }
           const nextData = await buildUpdatedRecord({
@@ -1958,8 +1958,9 @@ function getSenderPageUrl(sender) {
     },
 
     async 'hirz:dismissPendingSave'(_payload, sender) {
-      if (sender?.tab?.id !== undefined && sender?.tab?.id !== null) {
-        clearPendingSave(sender.tab.id);
+      const tabId = sender?.tab?.id;
+      if (pendingSavesByTab.get(tabId)?.origin === getSenderPageUrl(sender)) {
+        pendingSavesByTab.delete(tabId);
       }
       return { ok: true };
     },
@@ -1977,47 +1978,30 @@ function getSenderPageUrl(sender) {
       if (!sessionManager.isUnlocked()) return { ok: false, errorKey: 'error.locked' };
       const session = sessionManager.getSession();
       const valid = guardSession(session);
-      if (kind === 'generated') {
-        const value = typeof payload?.value === 'string' ? payload.value : '';
-        if (!value) return { ok: false, errorKey: 'error.inputLength' };
-        try {
-          const tab = await tabs.get(tabId);
-          if (!valid()) return { ok: false, errorKey: 'error.locked' };
-          const response = await tabs.sendMessage(
-            tabId,
-            {
-              action: 'hirz:fillFromPopup',
-              kind: 'generated',
-              origin: new URL(tab.url).origin,
-              value,
-            },
-            { frameId: 0 },
-          );
-          return response?.ok ? { ok: true } : { ok: false, errorKey: response?.errorKey || 'autofill.noFields' };
-        } catch {
-          return { ok: false, errorKey: 'autofill.noFields' };
-        }
-      }
-
-      const id = typeof payload?.id === 'string' ? payload.id : '';
-      if (!id) {
-        return { ok: false, errorKey: 'error.missingLocal' };
-      }
-
       try {
         const tab = await tabs.get(tabId);
-        const tabUrl = tab?.url || '';
+        const page = parseMatchUrl(tab?.url);
+        if (!page || page.origin !== payload.origin) return { ok: false, errorKey: 'autofill.tabMismatch' };
+        const msg = { action: 'hirz:fillFromPopup', kind, origin: page.origin };
+        if (kind === 'generated') {
+          if (!valid()) return { ok: false, errorKey: 'error.locked' };
+          if (typeof payload.value !== 'string' || !payload.value) return { ok: false, errorKey: 'error.inputLength' };
+          const response = await tabs.sendMessage(tabId, { ...msg, value: payload.value }, { frameId: 0 });
+          return response?.ok ? { ok: true } : { ok: false, errorKey: response?.errorKey || 'autofill.noFields' };
+        }
+
+        const id = typeof payload?.id === 'string' ? payload.id : '';
+        if (!id) return { ok: false, errorKey: 'error.missingLocal' };
         const cache = await storage.loadVaultCache();
         if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const row = (cache?.records ?? []).find(entry => entry.id === id);
         if (!row) return { ok: false, errorKey: 'error.missingLocal' };
 
         const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
-        if (!summary || summary.trashed || summary.type !== 'password' || !matchPageUrl(tabUrl, summary)) {
+        if (!summary || summary.trashed || summary.type !== 'password' || summary.passkeyOnly || !matchPageUrl(page.origin, summary)) {
           return { ok: false, errorKey: 'autofill.tabMismatch' };
         }
 
-        const msg = { action: 'hirz:fillFromPopup', kind, origin: new URL(tabUrl).origin };
         if (kind === 'login') {
           if (summary.hasTotp) msg.autoCopyId = id;
           msg.username = cryptoOps.openRecordField(session, row.id, row.envelope, 'username');
@@ -2034,6 +2018,9 @@ function getSenderPageUrl(sender) {
           return { ok: false, errorKey: 'totp.invalid' };
         }
 
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
+        const current = await tabs.get(tabId);
+        if (parseMatchUrl(current?.url)?.origin !== page.origin) return { ok: false, errorKey: 'autofill.tabMismatch' };
         if (!valid()) return { ok: false, errorKey: 'error.locked' };
         const response = await tabs.sendMessage(tabId, msg, { frameId: 0 });
         await sessionManager.touchActivity();
