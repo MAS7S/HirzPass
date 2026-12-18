@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { access, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -229,6 +230,10 @@ test('storage.js rejects plaintext/forbidden secret keys in cache, outbox, and p
     }],
   }, backend);
   assert.equal(withOutbox.outbox?.length, 1);
+  const [row] = valid.records;
+  await assert.rejects(saveVaultCache({
+    ...valid, records: [{ ...row, conflict: { envelope: row.envelope, password: 'forbidden' } }],
+  }, backend), /error.localSyncFormat/);
 
   const prefs = await savePrefs({ autoLockMinutes: 15, language: 'ar', theme: 'dark' }, backend);
   assert.deepEqual(prefs, { autoCopyTotp: true, passkeysEnabled: true, autoLockMinutes: 15, language: 'ar', theme: 'dark' });
@@ -605,6 +610,179 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
   assert.equal(signOutRes.state.unlocked, false);
   assert.equal(signOutRes.state.hasCachedVault, false);
   assert.equal(await storage.loadVaultCache(), null);
+});
+
+// Exercise the real encrypted cache and WASM records with Firestore's compare-and-set contract.
+async function syncFixture(t, passkey, { pendingCreate = false, legacy = false } = {}) {
+  await initWasm(await readFile(new URL('web/wasm/vault_bg.wasm', ROOT)));
+  const vault = VaultSession.create(encoder.encode('extension sync fixture master password'));
+  const header = JSON.parse(vault.headerJson());
+  const id = newRecordId();
+  const account = makeFakeCipherFixture().account;
+  const item = { type: 'password', title: 'Original', username: 'alice', password: passkey ? '' : 'private-value' };
+  if (passkey) {
+    const { credentialId, sealedKey } = JSON.parse(vault.createSitePasskey(id, 'example.com', -7));
+    item.siteKey = { id: credentialId, keyId: id, rp: 'example.com', sealedKey, handle: 'YWxpY2U' };
+  }
+  const seal = (revision, title) => JSON.parse(vault.sealRecord(id, revision,
+    encoder.encode(JSON.stringify({ ...item, title }))));
+  const parent = pendingCreate ? null : seal(5, 'Original');
+  const envelope = legacy ? seal(8, 'Legacy edit') : parent ?? seal(1, 'Original');
+  const backend = createMemoryStorageBackend();
+  const storage = {
+    loadPrefs: () => loadPrefs(backend), loadVaultCache: () => loadVaultCache(backend),
+    saveVaultCache: cache => saveVaultCache(cache, backend),
+  };
+  await storage.saveVaultCache({
+    account, header, records: [{ id, envelope }],
+    outbox: pendingCreate || legacy ? [{ id, envelope, revision: envelope.revision, parent }] : [],
+  });
+  const sessions = createSessionManager({ crypto: { initWasm, unlockSession: async () => vault, lockSession } });
+  t.after(() => sessions.lock());
+  await sessions.unlock('fixture', header);
+  const writes = [];
+  const fb = {
+    online: false, remote: parent,
+    identity: () => account.cloud, waitForAuthReady: async () => account,
+    access: async () => ({ approved: true }), getVault: async () => ({ header }),
+    async write(uid, currentHeader, op) {
+      if (!this.online) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+      writes.push(structuredClone(op));
+      if (isDeepStrictEqual(this.remote, op.parent)) {
+        if (op.revision !== (this.remote?.revision ?? 0) + 1 || op.envelope.revision !== op.revision) {
+          throw Object.assign(new Error('invalid revision'), { code: 'permission-denied' });
+        }
+        this.remote = op.envelope;
+      }
+      return { id, envelope: this.remote };
+    },
+    async *pull() {
+      if (this.remote) yield [{ id, envelope: this.remote, updatedAt: { seconds: 200, nanoseconds: 0 } }];
+    },
+  };
+  const controller = createBackgroundController({ storage, sessionManager: sessions, getFirebase: () => fb });
+  const edit = (title, recordId = id) => controller.handleMessage({
+    action: 'hirz:saveItem', id: recordId, title, username: item.username,
+    password: passkey ? '' : 'private-value-' + title,
+  });
+  function checkRecord(encrypted, title) {
+    const bytes = vault.openRecord(id, JSON.stringify(encrypted));
+    try {
+      const record = JSON.parse(new TextDecoder().decode(bytes));
+      assert.equal(record.title, title);
+      assert.equal(record.password, passkey || title === 'Cloud edit' ? item.password : 'private-value-' + title);
+      assert.deepEqual(record.siteKey, item.siteKey);
+    } finally { bytes.fill(0); }
+  }
+  return { fb, writes, edit, parent, seal, checkRecord, cache: storage.loadVaultCache,
+    list: () => controller.handleMessage({ action: 'hirz:listItems' }),
+    sync: () => controller.handleMessage({ action: 'hirz:syncVault' }) };
+}
+
+for (const passkey of [false, true]) {
+  const kind = passkey ? 'passkey' : 'password';
+  for (const pendingCreate of [false, true]) {
+    test(`extension sync: ${kind} offline edits coalesce above ${pendingCreate ? 'a pending creation' : 'the confirmed revision'}`, async t => {
+      const { edit, fb, cache, sync, writes, parent, checkRecord } = await syncFixture(t, passkey, { pendingCreate });
+      for (const title of ['First', 'Second', 'Latest']) {
+        const result = await edit(title);
+        assert.equal(result.ok, true);
+        assert.equal(result.synced, false);
+      }
+      const queued = await cache();
+      assert.equal(queued.outbox.length, 1);
+      assert.deepEqual(queued.outbox[0].parent, parent);
+      fb.online = true;
+      const result = await sync();
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].revision, pendingCreate ? 1 : 6);
+      assert.equal(result.ok, true);
+      assert.equal((await cache()).outbox, undefined);
+      checkRecord(fb.remote, 'Latest');
+    });
+  }
+
+  for (const direct of [true, false]) {
+    test(`extension sync: ${kind} retains both versions on ${direct ? 'immediate save' : 'reconnection'} conflict`, async t => {
+      const { edit, fb, cache, sync, list, parent, seal, checkRecord } = await syncFixture(t, passkey);
+      fb.remote = seal(6, 'Cloud edit');
+      fb.online = direct;
+      const local = await edit('Local edit');
+      fb.online = true;
+      const result = direct ? local : await sync();
+      assert.equal(result.ok, false);
+      assert.equal(result.errorKey, 'error.syncConflict');
+      assert.equal((await list()).hasSyncConflict, true);
+      assert.notEqual(result.synced, true);
+      assert.equal((await sync()).ok, false);
+      const saved = await cache();
+      assert.deepEqual(saved.outbox[0].parent, parent);
+      assert.deepEqual(saved.outbox[0].envelope, saved.records[0].envelope);
+      assert.deepEqual(saved.records[0].conflict.envelope, fb.remote);
+      assert.equal(saved.account.lastSyncAt, makeFakeCipherFixture().account.lastSyncAt);
+      assert.doesNotMatch(JSON.stringify(saved), /Local edit|Cloud edit|private-value|sealedKey|siteKey/);
+      checkRecord(saved.records[0].envelope, 'Local edit');
+      checkRecord(saved.records[0].conflict.envelope, 'Cloud edit');
+      // A later exact acknowledgement can clear the pending operation, even after a lost reply.
+      fb.remote = saved.outbox[0].envelope;
+      assert.equal((await sync()).ok, true);
+      const confirmed = await cache();
+      assert.equal(confirmed.outbox, undefined);
+      assert.equal(confirmed.records[0].conflict, undefined);
+      assert.equal((await list()).hasSyncConflict, false);
+    });
+  }
+}
+
+test('extension sync: rejected and missing acknowledgements never clear pending edits', async t => {
+  const { fb, edit, sync, cache } = await syncFixture(t, false);
+  fb.write = async () => { throw new Error('rejected'); };
+  assert.equal((await edit('Local')).ok, false);
+  const queued = await cache();
+  assert.equal(queued.outbox.length, 1);
+  for (const reply of [null, { id: 'other', envelope: queued.outbox[0].envelope }]) {
+    fb.write = async () => reply;
+    assert.equal((await sync()).ok, false);
+    assert.deepEqual((await cache()).outbox, queued.outbox);
+  }
+});
+
+test('extension sync: a later rejection preserves earlier conflicts and acknowledgements', async t => {
+  const { fb, edit, sync, cache, seal, checkRecord } = await syncFixture(t, true);
+  const conflict = await edit('Local key');
+  const accepted = await edit('New login', null);
+  const rejected = await edit('Another login', null);
+  const other = seal(6, 'Remote key');
+  fb.write = async (uid, header, op) => {
+    if (op.id === conflict.id) return { id: op.id, envelope: other };
+    if (op.id === accepted.id) return { id: op.id, envelope: op.envelope };
+    throw Object.assign(new Error('denied'), { code: 'permission-denied' });
+  };
+  assert.equal((await sync()).ok, false);
+  const saved = await cache();
+  assert.deepEqual(saved.outbox.map(op => op.id), [conflict.id, rejected.id]);
+  const row = saved.records.find(record => record.id === conflict.id);
+  checkRecord(row.envelope, 'Local key');
+  assert.deepEqual(row.conflict.envelope, other);
+  assert.equal(saved.account.lastSyncAt, makeFakeCipherFixture().account.lastSyncAt);
+});
+
+test('extension sync: repair older skipped revisions once, even if the acknowledgement is lost', async t => {
+  const { fb, cache, sync, writes, checkRecord } = await syncFixture(t, true, { legacy: true });
+  fb.online = true;
+  const write = fb.write.bind(fb);
+  fb.write = async (...args) => {
+    await write(...args);
+    throw Object.assign(new Error('lost reply'), { code: 'unavailable' });
+  };
+  assert.equal((await sync()).ok, false);
+  assert.deepEqual((await cache()).outbox[0].envelope, fb.remote);
+  fb.write = write;
+  assert.equal((await sync()).ok, true);
+  assert.equal(writes[0].revision, 6);
+  assert.deepEqual(writes[1], writes[0]);
+  assert.equal((await cache()).outbox, undefined);
+  checkRecord(fb.remote, 'Legacy edit');
 });
 
 test('privilege separation, frameId:0 fillTab isolation, auto-save/update with history, and offline outbox sync', async () => {
@@ -1117,6 +1295,7 @@ test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard,
     'error.copy',
     'error.noCloudVault',
     'error.sync',
+    'error.syncConflict',
     'error.syncOffline',
     'error.setup',
     'error.locked',
@@ -2942,6 +3121,7 @@ test('Popup automatically triggers Native Messaging Windows Hello on open, suppr
     body: new MockPopupEl('body'),
     getElementById: getEl,
     createElement: tag => new MockPopupEl(tag),
+    querySelector: selector => selector === '.tab-bar' ? getEl('tab-bar') : null,
     querySelectorAll: () => [],
     addEventListener() {},
   };
@@ -3037,6 +3217,21 @@ test('Popup automatically triggers Native Messaging Windows Hello on open, suppr
     assert.equal(focusedId, 'unlock-master');
     assert.equal(getEl('biometric-unlock-wrap').hidden, false);
     assert.equal(getEl('btn-biometric-unlock').disabled, false);
+
+    // A conflict stored while the popup was closed must be visible on the next vault load.
+    await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
+    const send = chrome.runtime.sendMessage;
+    chrome.runtime.sendMessage = msg => msg.action === 'hirz:listItems'
+      ? { ok: true, items: [], hasSyncConflict: true } : send(msg);
+    for (const language of ['en', 'ar']) {
+      await controller.handleMessage({ action: 'hirz:setLanguage', language });
+      await initPopup();
+      assert.equal(getEl('vault-banner').hidden, false);
+      assert.equal(getEl('vault-banner').textContent, translate(language, 'error.syncConflict'));
+    }
+    chrome.runtime.sendMessage = send;
+    await initPopup();
+    assert.equal(getEl('vault-banner').hidden, true);
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
