@@ -234,6 +234,7 @@ function clearVaultMemory() {
 
 function clearSensitiveUiState() {
   clearVaultMemory();
+  $('pending-master').value = '';
   if (els.signinPassword) {
     els.signinPassword.value = '';
     setPasswordVisibility(els.signinPassword, els.toggleSigninPassword, false);
@@ -426,6 +427,7 @@ function updateAutoLockOptionLabels(select) {
 function setBusy(busy, mode = '') {
   state.busy = busy;
   const controls = [
+    $('pending-sync'), $('pending-export'), $('pending-discard'), $('pending-confirm'), $('pending-cancel'), $('pending-master'),
     $('btn-settings'), $('btn-settings-back'), $('btn-settings-sync'), $('btn-native-check'),
     $('auto-copy-totp'), $('passkeys-enabled'), $('settings-language'), $('settings-theme'),
     els.btnHeaderSync,
@@ -935,13 +937,18 @@ function renderState(nextState) {
     clearVaultMemory();
     state.activeTabPanel = 'vault';
     els.headerTitle.textContent = t('app.name');
+    const blocked = Boolean(state.appState.pending);
+    els.unlockForm.hidden = els.unlockDesc.hidden = blocked;
+    els.unlockTitle.textContent = t(blocked ? 'pending.title' : 'unlock.title');
     els.unlockEmail.textContent = state.appState.email || '';
     els.biometricBar.hidden = true;
 
     const minutes = String(state.appState.autoLockMinutes || 5);
     els.unlockAutolock.value = ALLOWED_AUTO_LOCK_SET.has(Number(minutes)) ? minutes : '5';
 
-    if (!state.appState.hasCachedVault) {
+    if (blocked) {
+      els.unlockSyncStatus.textContent = t('error.pendingRebuild');
+    } else if (!state.appState.hasCachedVault) {
       els.unlockSyncStatus.textContent = t('unlock.syncNeeded');
     } else if (state.appState.lastSyncAt > 0) {
       els.unlockSyncStatus.textContent = t('unlock.cachedStatus', {
@@ -960,7 +967,7 @@ function renderState(nextState) {
     const reason = state.appState.lockReason;
     if (reason === 'autolock' || reason === 'timeout') {
       setBanner(els.unlockNotice, t('unlock.idleNotice'), 'info');
-    } else if (reason === 'header_rotated') {
+    } else if (!blocked && reason === 'header_rotated') {
       setBanner(els.unlockNotice, t('unlock.rotatedNotice'), 'info');
     } else {
       setBanner(els.unlockNotice, '', 'info');
@@ -1112,6 +1119,7 @@ async function handleEditorSubmit(event) {
       favorite: els.editorFavoriteInput.checked,
     });
     if (!res.ok) {
+      if (showPendingResponse(res)) return;
       if (res.errorKey === 'error.locked') {
         await handleBackgroundLocked();
         return;
@@ -1184,6 +1192,7 @@ async function handleSignInSubmit(event) {
   try {
     const res = await sendBackgroundMessage('hirz:signIn', { email, password });
     if (!res.ok) {
+      if (showPendingResponse(res)) return;
       const key = res.errorKey || 'access.emailFailed';
       const variant = key === 'access.verificationSent' || key === 'access.pending' ? 'info' : 'error';
       setBanner(els.signinBanner, t(key), variant);
@@ -1209,6 +1218,7 @@ async function handleGoogleSignIn() {
   try {
     const res = await sendBackgroundMessage('hirz:signInWithGoogle');
     if (!res.ok) {
+      if (showPendingResponse(res)) return;
       const key = res.errorKey || 'access.googleFailed';
       const variant = key === 'access.verificationSent' || key === 'access.pending' ? 'info' : 'error';
       setBanner(els.signinBanner, t(key), variant);
@@ -1378,6 +1388,7 @@ async function handleUnlockSubmit(event) {
   try {
     const res = await sendBackgroundMessage('hirz:unlockVault', { masterPassword });
     if (!res.ok) {
+      if (showPendingResponse(res)) return;
       setBanner(els.unlockError, t(res.errorKey || 'error.wrongMaster'), 'error');
       els.unlockMaster.focus();
       return;
@@ -1587,6 +1598,11 @@ async function handleSync() {
   try {
     const res = await sendBackgroundMessage('hirz:syncVault');
     if (!res.ok) {
+      if (showPendingResponse(res)) return;
+      if (['access.pending', 'access.required', 'error.pendingOwner'].includes(res.errorKey)) {
+        await refreshAfterFailure(res.errorKey);
+        return;
+      }
       const msg = t(res.errorKey || 'error.sync');
       if (state.appState?.unlocked) {
         setBanner(els.vaultBanner, msg, 'error');
@@ -1630,19 +1646,116 @@ async function handleQuickLock() {
   }
 }
 
-async function handleSignOut() {
-  if (state.busy) return;
-  clearSensitiveUiState();
-  setBanner(els.signinBanner, '', 'error');
-  setBanner(els.unlockError, '', 'error');
-  setBanner(els.vaultBanner, '', 'error');
-  setBusy(true, 'signout');
+let pendingReview = null;
+let confirmation = null;
+
+function closePending() {
+  pendingReview = confirmation = null;
+  $('pending-master').value = '';
+  if ($('pending-dialog').open) $('pending-dialog').close();
+}
+
+function showPending(pending, confirmChoice = null) {
+  pendingReview = pending;
+  confirmation = confirmChoice;
+  const { mode, count, locked } = pending;
+  const rebuild = mode === 'rebuild';
+  const recover = !confirmation && mode !== 'signOut';
+  $('pending-title').textContent = t('pending.title');
+  $('pending-message').textContent = t('pending.' + (confirmation ? confirmation + 'Warning' : mode), { count });
+  setBanner($('pending-error'), '');
+  $('pending-master').value = '';
+  $('pending-label').textContent = t('pending.password');
+  $('pending-password').hidden = !recover || !locked;
+  $('pending-sync').hidden = rebuild || Boolean(confirmation);
+  $('pending-sync').textContent = t('pending.sync');
+  $('pending-export').hidden = $('pending-discard').hidden = !recover;
+  $('pending-export').textContent = t('pending.export');
+  $('pending-discard').textContent = t('pending.discard');
+  $('pending-confirm').hidden = !confirmation;
+  $('pending-confirm').classList.toggle('is-destructive', confirmation === 'discard');
+  if (confirmation) $('pending-confirm').textContent = t('pending.' + confirmation + (rebuild ? 'Rebuild' : 'SignOut'));
+  $('pending-cancel').textContent = t('editor.cancel');
+  if (!$('pending-dialog').open) $('pending-dialog').showModal();
+  $('pending-cancel').focus();
+}
+
+function showPendingResponse(res) {
+  if (!res.pending) return false;
+  if (res.state && !res.state.unlocked) {
+    clearSensitiveUiState();
+    state.quickFillActive = false;
+    renderState(res.state);
+  }
+  showPending(res.pending);
+  return true;
+}
+
+async function refreshAfterFailure(key) {
+  closePending();
+  const current = await sendBackgroundMessage('hirz:getState');
+  if (current.ok) {
+    if (!current.state.unlocked) clearSensitiveUiState();
+    renderState(current.state);
+  }
+  const banner = !state.appState?.signedIn ? els.signinBanner
+    : state.appState.unlocked ? els.vaultBanner : els.unlockError;
+  setBanner(banner, t(key || 'error.generic'), 'error');
+}
+
+function downloadPending(backup) {
+  const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }));
   try {
-    const res = await sendBackgroundMessage('hirz:signOut');
-    renderState(res.ok ? res.state : { signedIn: false, unlocked: false });
-    els.signinEmail.focus();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'hirz-pending-' + new Date().toISOString().slice(0, 10) + '.json';
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+async function handlePendingAction(choice) {
+  if (state.busy) return;
+  const request = pendingReview;
+  const masterPassword = choice === 'export' ? $('pending-master').value : undefined;
+  $('pending-master').value = '';
+  setBusy(true, choice === 'sync' ? 'sync' : 'signout');
+  try {
+    const res = choice
+      ? await sendBackgroundMessage('hirz:resolvePending', {
+          choice, token: request.token, confirmed: choice === confirmation, masterPassword,
+        })
+      : await sendBackgroundMessage('hirz:signOut');
+    if (showPendingResponse(res)) return;
+    if (!res.ok) {
+      if (request && !['access.pending', 'access.required', 'error.pendingChanged', 'error.pendingOwner'].includes(res.errorKey)) {
+        if (res.errorKey === 'error.wrongMaster') showPending({ ...request, locked: true });
+        setBanner($('pending-error'), t(res.errorKey || 'error.generic'), 'error');
+      } else {
+        await refreshAfterFailure(res.errorKey);
+      }
+      return;
+    }
+    if (choice === 'export') {
+      try {
+        downloadPending(res.backup);
+        showPending(request, 'saved');
+      } catch {
+        setBanner($('pending-error'), t('error.generic'), 'error');
+      }
+      return;
+    }
+    closePending();
+    clearSensitiveUiState();
+    setBanner(els.signinBanner, '');
+    setBanner(els.unlockError, '');
+    setBanner(els.vaultBanner, '');
+    renderState(res.state);
   } finally {
     setBusy(false);
+    if ($('pending-dialog').open) $('pending-cancel').focus();
+    else if (!state.appState?.signedIn) els.signinEmail.focus();
   }
 }
 
@@ -1685,6 +1798,15 @@ async function saveSettings(language, theme, passkeysEnabled = state.appState?.p
 }
 
 function bindEvents() {
+  $('pending-dialog').addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!state.busy) closePending();
+  });
+  $('pending-cancel').addEventListener('click', closePending);
+  $('pending-sync').addEventListener('click', () => void handlePendingAction('sync'));
+  $('pending-export').addEventListener('click', () => void handlePendingAction('export'));
+  $('pending-discard').addEventListener('click', () => showPending(pendingReview, 'discard'));
+  $('pending-confirm').addEventListener('click', () => void handlePendingAction(confirmation));
   $('btn-settings').addEventListener('click', () => {
     setBanner(els.vaultBanner, '');
     setActivePanel('settings');
@@ -1863,11 +1985,11 @@ function bindEvents() {
   });
 
   els.btnUnlockSignout.addEventListener('click', () => {
-    void handleSignOut();
+    void handlePendingAction();
   });
 
   els.btnVaultSignout.addEventListener('click', () => {
-    void handleSignOut();
+    void handlePendingAction();
   });
 
   els.unlockAutolock.addEventListener('change', event => {
@@ -1948,6 +2070,11 @@ async function init() {
   applyTheme(initialTheme);
   applyLanguage(initialLang);
   renderState(bgState);
+  if (bgState?.pending) {
+    if (state.quickFillActive) exitQuickFillToUnlock();
+    showPending(bgState.pending);
+    return;
+  }
   if (savedPrefs && bgState && (bgState.theme !== initialTheme || bgState.language !== initialLang)) {
     void saveSettings(initialLang, initialTheme);
   }

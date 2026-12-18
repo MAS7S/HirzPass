@@ -562,6 +562,22 @@
     </li>
   </template>
 
+  <dialog id="pending-dialog" aria-labelledby="pending-title" aria-describedby="pending-message">
+    <div class="stack-form">
+      <h2 id="pending-title" class="view-title"></h2>
+      <p id="pending-message" role="alert"></p>
+      <div id="pending-error" class="banner banner-error" role="alert" hidden></div>
+      <div class="field" id="pending-password" hidden>
+        <label id="pending-label" for="pending-master"></label>
+        <input type="password" id="pending-master" autocomplete="off">
+      </div>
+      <button type="button" id="pending-sync" class="btn btn-primary"></button>
+      <button type="button" id="pending-export" class="btn btn-secondary"></button>
+      <button type="button" id="pending-confirm" class="btn btn-secondary" hidden></button>
+      <button type="button" id="pending-discard" class="btn-link danger-link"></button>
+      <button type="button" id="pending-cancel" class="btn btn-secondary" autofocus></button>
+    </div>
+  </dialog>
   <script type="module" src="popup.js"></script>
 </body>
 </html>
