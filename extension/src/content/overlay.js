@@ -533,15 +533,19 @@ export function createAutofillOverlay({
   async function copyTotp(id, kind = 'autoCopy') {
     const result = await fetchCredentials(id, false, kind);
     if (result?.skipped) return;
+    return showNotice(result?.copied ? 'content.totpCopied' : 'error.copy');
+  }
+
+  async function showNotice(key) {
     const cfg = await getConfig();
     ensureMounted();
     const notice = document.createElement('div');
     notice.className = 'hirz-notice';
     notice.dir = cfg?.dir || 'ltr';
     notice.setAttribute('role', 'status');
-    notice.textContent = translate(cfg?.lang, result?.copied ? 'content.totpCopied' : 'error.copy');
+    notice.textContent = translate(cfg?.lang, key);
     shadow.appendChild(notice);
-    setTimeout(() => notice.remove(), 2200);
+    setTimeout(() => notice.remove(), key === 'error.syncConflict' ? 6000 : 2200);
   }
 
   function eligible(result, kind) {
@@ -1034,6 +1038,7 @@ export function createAutofillOverlay({
     closeDropdown,
     hideAll,
     copyTotp,
+    showNotice,
     async quickFill(preferredInput, requestedKind) {
       const target = preferredInput || activeInput || document.activeElement;
       const validTarget = target instanceof HTMLInputElement && (badges.has(target) || classifyInput(target))
