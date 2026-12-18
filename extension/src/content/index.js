@@ -1,4 +1,4 @@
-import { classifyInput, findRelatedFields, getDeepActiveElement, isGenericUsernameCandidate, isVisibleInput, observeLoginFields, scanLoginInputs, setNativeInputValue } from './detector.js';
+import { getDeepActiveElement, isVisibleInput, observeLoginFields, preferredInput, prepareFill, scanLoginInputs } from './detector.js';
 import { createAutofillOverlay } from './overlay.js';
 import { createSaveBanner } from './save-banner.js';
 import { createSaveDetector } from './save-detector.js';
@@ -16,16 +16,6 @@ export async function sendRuntimeMessage(action, payload = {}) {
     if (!read || attempt) return { ok: false };
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-}
-
-function pickPreferredInput(entries, currentPreferred) {
-  if (currentPreferred && currentPreferred.isConnected && entries.some(e => e.input === currentPreferred)) {
-    return currentPreferred;
-  }
-  return entries.find(e => e.kind === 'password')?.input
-    || entries.find(e => e.kind === 'username')?.input
-    || entries.find(e => e.kind === 'totp')?.input
-    || null;
 }
 
 function initContentScript() {
@@ -96,14 +86,11 @@ function initContentScript() {
       overlay.attachToInput(active);
       return;
     }
-    lastPreferredInput = pickPreferredInput(entries, lastPreferredInput);
   });
 
   document.addEventListener('focusin', event => {
     const target = event.composedPath?.()[0] ?? event.target;
-    if (target instanceof HTMLInputElement && classifyInput(target)) {
-      lastPreferredInput = target;
-    }
+    if (target instanceof HTMLInputElement) lastPreferredInput = target;
   }, true);
 
   async function showPendingSaveIfPresent() {
@@ -131,11 +118,10 @@ function initContentScript() {
       if (message?.action === 'hirz:quickFill' || message?.action === 'hirz:contextFill') {
         const scanned = scanLoginInputs(document);
         const context = message.action === 'hirz:contextFill';
-        const target = context ? contextInput : pickPreferredInput(scanned, lastPreferredInput);
+        const target = context ? contextInput : preferredInput(scanned, lastPreferredInput);
         contextInput = null;
         if (context && target?.isConnected && !scanned.some(entry => entry.input === target) &&
-            ((message.kind === 'username' && isGenericUsernameCandidate(target)) ||
-             (message.kind === 'copy' && isVisibleInput(target)))) {
+            message.kind === 'copy' && isVisibleInput(target)) {
           scanned.push({ input: target });
         }
         overlay.syncInputs(scanned);
@@ -154,50 +140,17 @@ function initContentScript() {
           sendResponse({ ok: false, errorKey: 'autofill.tabMismatch' });
           return false;
         }
-        const scanned = scanLoginInputs(document);
-        const anchor = pickPreferredInput(scanned, lastPreferredInput);
-
-        if (!anchor) {
+        const anchor = preferredInput(scanLoginInputs(), lastPreferredInput, message.kind);
+        const filled = prepareFill(anchor, message.kind)?.apply(message);
+        if (!filled) {
           sendResponse({ ok: false, errorKey: 'autofill.noFields' });
           return false;
         }
-
-        const fields = findRelatedFields(anchor);
-        if (message.kind === 'generated' && typeof message.value === 'string') {
-          const target = fields.passwordInput || anchor;
-          setNativeInputValue(target, message.value);
-          sendResponse({ ok: true });
-          return false;
+        if (message.kind === 'login' && (filled.username || filled.password)) {
+          saveDetector.markAutofilled(filled.username || '', filled.password || '');
+          if (message.autoCopyId) void overlay.copyTotp(message.autoCopyId);
         }
-
-        if (message.kind === 'totp' && typeof message.totpCode === 'string') {
-          const target = fields.totpInput || anchor;
-          setNativeInputValue(target, message.totpCode);
-          sendResponse({ ok: true });
-          return false;
-        }
-
-        if (message.kind === 'login') {
-          let filledUser = '';
-          let filledPass = '';
-          if (fields.usernameInput && typeof message.username === 'string' && message.username) {
-            setNativeInputValue(fields.usernameInput, message.username);
-            filledUser = message.username;
-          }
-          if (fields.passwordInput && typeof message.password === 'string' && message.password) {
-            setNativeInputValue(fields.passwordInput, message.password);
-            filledPass = message.password;
-          }
-          if (fields.totpInput && typeof message.totpCode === 'string' && message.totpCode) {
-            setNativeInputValue(fields.totpInput, message.totpCode);
-          }
-          saveDetector.markAutofilled(filledUser, filledPass);
-          if ((filledUser || filledPass) && message.autoCopyId) void overlay.copyTotp(message.autoCopyId);
-          sendResponse({ ok: Boolean(filledUser || filledPass || (fields.totpInput && message.totpCode)) });
-          return false;
-        }
-
-        sendResponse({ ok: false });
+        sendResponse({ ok: true });
         return false;
       }
 
