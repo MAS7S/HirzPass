@@ -237,7 +237,7 @@ function normalizeWebsiteInput(raw) {
 
 export function createBackgroundController({
   getFirebase = createDefaultFirebaseGetter(),
-  storage = {
+  storage: vaultStorage = {
     loadVaultCache,
     saveVaultCache,
     clearVaultCache,
@@ -272,7 +272,7 @@ export function createBackgroundController({
   now = () => Date.now(),
 } = {}) {
   let prefsReadyPromise = null;
-  let syncInFlight = null;
+  let review = null;
   let nativeAvailabilityCache = null;
   let nativeAvailabilityInFlight = null;
   let inlineBiometricInFlight = null;
@@ -283,6 +283,69 @@ export function createBackgroundController({
 
   let nativePrompt = null;
   let lockEpoch = 0;
+
+  function ownsCache(fb, user, cache) {
+    return Boolean(user?.uid && cache?.account?.uid === user.uid &&
+      cache.account.cloud === fb.identity(user));
+  }
+
+  // Keep a blocked snapshot out of every normal unlock path, including inline fills and passkeys.
+  const storage = {
+    ...vaultStorage,
+    async loadVaultCache() {
+      const cache = await vaultStorage.loadVaultCache();
+      if (cache?.recoveryOnly) return null;
+      if (cache?.outbox?.length) {
+        const fb = getFirebase();
+        if (!ownsCache(fb, await fb.waitForAuthReady(), cache)) return null;
+      }
+      return cache;
+    },
+  };
+
+  function snapshotKey(cache) {
+    return JSON.stringify([cache.account.uid, cache.account.cloud, cache.header, cache.outbox, cache.recoveryOnly]);
+  }
+
+  // A confirmation is valid only for this owner, header, action and exact set of encrypted edits.
+  function pendingReview(cache, mode) {
+    const key = snapshotKey(cache);
+    if (review?.key !== key || review.mode !== mode) {
+      review = { key, mode, token: crypto.randomUUID(), exported: false };
+    }
+    return { mode, token: review.token, count: cache.outbox.length,
+      locked: !sameHeader(cache.header, sessionManager.getUnlockedHeader()) };
+  }
+
+  async function lockForTransition(reason) {
+    lockEpoch++;
+    nativePrompt?.abort();
+    clearPendingSave();
+    await sessionManager.lock(reason);
+  }
+
+  async function removeNativeEnrollment(cache) {
+    if (cache?.biometric?.provider === 'native' && cache.header?.vaultId) {
+      await callNativeHost({ action: 'remove', vaultId: cache.header.vaultId }).catch(() => {});
+    }
+  }
+
+  async function isolatePending(cache) {
+    await lockForTransition('header_rotated');
+    if (!cache.recoveryOnly) {
+      await storage.saveVaultCache({ ...cache, recoveryOnly: true, biometric: null });
+      await removeNativeEnrollment(cache);
+    }
+    throw new VaultUiError('error.pendingRebuild');
+  }
+
+  async function requireOwner(fb, user, cache) {
+    if (!cache?.outbox?.length || ownsCache(fb, user, cache)) return;
+    review = null;
+    await lockForTransition('account_changed');
+    if (user) await fb.signOut(user);
+    throw new VaultUiError('error.pendingOwner');
+  }
 
   function guardSession(session) {
     const epoch = lockEpoch;
@@ -482,7 +545,7 @@ export function createBackgroundController({
     return write;
   }
 
-  async function buildState(userOverride) {
+  async function buildState(userOverride, recoveryMode = 'rebuild') {
     const prefs = await ensurePrefsLoaded();
     let user = userOverride;
     if (user === undefined) {
@@ -493,7 +556,10 @@ export function createBackgroundController({
         user = null;
       }
     }
-    const cache = await storage.loadVaultCache();
+    const raw = await vaultStorage.loadVaultCache();
+    const foreign = raw?.outbox?.length && !ownsCache(getFirebase(), user, raw);
+    const cache = foreign || raw?.recoveryOnly ? null : raw;
+    if (foreign && sessionManager.isUnlocked()) await lockForTransition('account_changed');
     const sessionStatus = sessionManager.getStatus();
     const biometricEnabled = Boolean(
       cache?.biometric && cache?.header && cache.biometric.vaultId === cache.header.vaultId,
@@ -504,6 +570,7 @@ export function createBackgroundController({
       : false;
     return {
       signedIn: Boolean(user),
+      ...(raw?.recoveryOnly && !foreign && { pending: pendingReview(raw, recoveryMode) }),
       email: user?.email ?? cache?.account?.email ?? '',
       uid: user?.uid ?? cache?.account?.uid ?? '',
       hasCachedVault: Boolean(cache?.header),
@@ -580,6 +647,7 @@ export function createBackgroundController({
     } catch (error) {
       // A failed write must not undo an earlier acknowledgement or conflict in this batch.
       if (received) await storage.saveVaultCache(snapshot());
+      if (error.key === 'error.cloudMismatch') await isolatePending(snapshot());
       throw error;
     }
 
@@ -588,17 +656,23 @@ export function createBackgroundController({
     return storage.saveVaultCache(next);
   }
 
-  async function syncVaultForUser(user) {
-    if (syncInFlight) return syncInFlight;
-    syncInFlight = (async () => {
-      const fb = getFirebase();
-      const cache = await storage.loadVaultCache();
+  async function syncVaultForUser(user, replace = false) {
+    const fb = getFirebase();
+    const cache = await vaultStorage.loadVaultCache();
+    await requireOwner(fb, user, cache);
+    try {
       const { header, nameEnvelope } = await fb.getVault(user.uid);
       const accountIdentity = fb.identity(user);
+      const isSameVault = !replace && cache?.account?.cloud === accountIdentity &&
+        cache.account.uid === user.uid && sameHeader(cache.header, header);
+      if (!replace && cache?.outbox?.length && (!isSameVault || cache.recoveryOnly)) {
+        await isolatePending(cache);
+      }
 
       if (!header) {
         clearPendingSave();
         await sessionManager.lock('no_vault');
+        if (replace) await requireOwner(fb, await fb.waitForAuthReady(), cache);
         await storage.saveVaultCache({
           account: {
             uid: user.uid,
@@ -615,12 +689,6 @@ export function createBackgroundController({
         });
         return { header: null };
       }
-
-      const isSameVault = Boolean(
-        cache &&
-        cache.account?.cloud === accountIdentity &&
-        sameHeader(cache.header, header),
-      );
 
       if (!isSameVault) {
         clearPendingSave();
@@ -640,6 +708,7 @@ export function createBackgroundController({
         }
       }
 
+      if (cache?.outbox?.length) await requireOwner(fb, await fb.waitForAuthReady(), cache);
       await storage.saveVaultCache({
         account: {
           uid: user.uid,
@@ -657,29 +726,34 @@ export function createBackgroundController({
       if (pending.size) throw new VaultUiError('error.syncConflict');
 
       return { header };
-    })().finally(() => {
-      syncInFlight = null;
-    });
-    return syncInFlight;
+    } catch (error) {
+      if (isRevokedSession(error?.code)) {
+        await revokeAccess(fb, user, 'session_revoked');
+        throw new VaultUiError('access.required');
+      }
+      throw error;
+    }
+  }
+
+  async function revokeAccess(fb, user, reason) {
+    review = null;
+    await lockForTransition(reason);
+    await fb.signOut(user).catch(() => {});
+    const cache = await vaultStorage.loadVaultCache();
+    if (!cache?.outbox?.length || ownsCache(fb, user, cache)) await storage.clearVaultCache();
   }
 
   async function verifyApprovedAccess(fb, user) {
     try {
       const result = await fb.access(user);
       if (!result?.approved) {
-        clearPendingSave();
-        await sessionManager.lock('access_denied');
-        await fb.signOut(user).catch(() => {});
-        await storage.clearVaultCache();
+        await revokeAccess(fb, user, 'access_denied');
         throw new VaultUiError('access.pending');
       }
       return result;
     } catch (error) {
       if (isRevokedSession(error?.code)) {
-        clearPendingSave();
-        await sessionManager.lock('session_revoked');
-        await fb.signOut(user).catch(() => {});
-        await storage.clearVaultCache();
+        await revokeAccess(fb, user, 'session_revoked');
         throw new VaultUiError('access.required');
       }
       throw error;
@@ -734,7 +808,7 @@ export function createBackgroundController({
     try {
       const fb = getFirebase();
       const user = await fb.waitForAuthReady();
-      if (user && updatedCache.account?.cloud === fb.identity(user)) {
+      if (user && ownsCache(fb, user, updatedCache)) {
         updatedCache = await flushOutbox(fb, user, updatedCache, id);
         synced = !updatedCache.outbox?.some(entry => entry.id === id);
         if (!synced) throw new VaultUiError('error.syncConflict');
@@ -783,6 +857,78 @@ function getSenderPageUrl(sender) {
   return '';
 }
 
+  async function finishSignOut(cache, user) {
+    const fb = getFirebase();
+    if (user && !ownsCache(fb, await fb.waitForAuthReady(), cache)) throw new VaultUiError('error.pendingOwner');
+    review = null;
+    await lockForTransition('signout');
+    await clearClipboardIfDirty();
+    await removeNativeEnrollment(cache);
+    await fb.signOut(user);
+    await storage.clearVaultCache();
+    nativeAvailabilityCache = null;
+    return { ok: true, state: await buildState(null) };
+  }
+
+  async function exportPending(cache, masterPassword) {
+    let temporary;
+    try {
+      if (!sameHeader(cache.header, sessionManager.getUnlockedHeader())) {
+        if (typeof masterPassword !== 'string' || !masterPassword) throw new VaultUiError('error.wrongMaster');
+        temporary = await cryptoOps.unlockSession(masterPassword, cache.header);
+      }
+      const records = cache.outbox.map(({ id, envelope }) => ({ id, envelope }));
+      return (temporary ?? sessionManager.getSession()).exportBackup(JSON.stringify(records));
+    } finally {
+      if (temporary) cryptoOps.lockSession(temporary);
+    }
+  }
+
+  async function resolvePending({ token, choice, confirmed, masterPassword }) {
+    const fb = getFirebase();
+    const user = await fb.waitForAuthReady();
+    const cache = await vaultStorage.loadVaultCache();
+    const request = review;
+    if (!cache?.outbox?.length || !request || token !== request.token ||
+        !ownsCache(fb, user, cache) || snapshotKey(cache) !== request.key) {
+      throw new VaultUiError('error.pendingChanged');
+    }
+    const rebuild = request.mode === 'rebuild';
+    if (choice === 'sync' && !rebuild) {
+      const result = await handlers['hirz:syncVault']();
+      const latest = await vaultStorage.loadVaultCache();
+      if (!latest?.outbox?.length) {
+        return result.ok ? finishSignOut(latest, user) : result;
+      }
+      if (!ownsCache(fb, await fb.waitForAuthReady(), latest)) throw new VaultUiError('error.pendingOwner');
+      return { ok: false, state: await buildState(user, 'failed'), pending: pendingReview(latest, 'failed') };
+    }
+    if (request.mode === 'signOut') throw new VaultUiError('error.pendingChanged');
+    if (choice === 'export') {
+      // Preserve offline recovery for a signed-in owner. Explicit denial/revocation always wins.
+      try {
+        await verifyApprovedAccess(fb, user);
+      } catch (error) {
+        if (mapErrorKey(error) !== 'error.syncOffline') throw error;
+      }
+      const backup = await exportPending(cache, masterPassword);
+      if (request !== review || !ownsCache(fb, await fb.waitForAuthReady(), cache)) {
+        throw new VaultUiError('error.pendingChanged');
+      }
+      request.exported = true;
+      return { ok: true, backup };
+    }
+    if (confirmed !== true || !(choice === 'discard' || (choice === 'saved' && request.exported))) {
+      throw new VaultUiError('error.pendingChanged');
+    }
+    if (!rebuild) return finishSignOut(cache, user);
+    await verifyApprovedAccess(fb, user);
+    // Replace only after the new snapshot has been fetched successfully.
+    await syncVaultForUser(user, true);
+    review = null;
+    return { ok: true, state: await buildState(user) };
+  }
+
   const handlers = {
     async 'hirz:getState'() {
       return { ok: true, state: await buildState() };
@@ -829,11 +975,7 @@ function getSenderPageUrl(sender) {
           await fb.signOut(user).catch(() => {});
           return { ok: false, errorKey: 'access.verificationSent' };
         }
-        const accessResult = await fb.access(user);
-        if (!accessResult?.approved) {
-          await fb.signOut(user).catch(() => {});
-          return { ok: false, errorKey: 'access.pending' };
-        }
+        await verifyApprovedAccess(fb, user);
         await syncVaultForUser(user);
         return { ok: true, state: await buildState(user) };
       } catch (error) {
@@ -852,11 +994,7 @@ function getSenderPageUrl(sender) {
           await fb.signOut(user).catch(() => {});
           return { ok: false, errorKey: 'access.verificationSent' };
         }
-        const accessResult = await fb.access(user);
-        if (!accessResult?.approved) {
-          await fb.signOut(user).catch(() => {});
-          return { ok: false, errorKey: 'access.pending' };
-        }
+        await verifyApprovedAccess(fb, user);
         await syncVaultForUser(user);
         return { ok: true, state: await buildState(user) };
       } catch (error) {
@@ -865,26 +1003,23 @@ function getSenderPageUrl(sender) {
     },
 
     async 'hirz:signOut'() {
-      clearPendingSave();
-      await clearClipboardIfDirty();
       try {
-        const cache = await storage.loadVaultCache();
-        if (cache?.biometric?.provider === 'native' && cache?.header?.vaultId) {
-          await callNativeHost({ action: 'remove', vaultId: cache.header.vaultId });
-        }
-      } catch {
-        // Ignore native cleanup errors on sign-out.
-      }
-      await sessionManager.lock('signout');
-      try {
+        const cache = await vaultStorage.loadVaultCache();
+        if (!cache?.outbox?.length) return await finishSignOut(cache);
         const fb = getFirebase();
-        await fb.signOut().catch(() => {});
-      } catch {
-        // Firebase may be unconfigured in local tests.
+        await requireOwner(fb, await fb.waitForAuthReady(), cache);
+        return { ok: false, pending: pendingReview(cache, 'signOut') };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error) };
       }
-      await storage.clearVaultCache();
-      nativeAvailabilityCache = null;
-      return { ok: true, state: await buildState(null) };
+    },
+
+    async 'hirz:resolvePending'(payload) {
+      try {
+        return await resolvePending(payload);
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error) };
+      }
     },
 
     async 'hirz:syncVault'() {
@@ -1947,7 +2082,7 @@ function getSenderPageUrl(sender) {
   }
   const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signOut', 'hirz:syncVault',
     'hirz:saveItem', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
-    'hirz:disableBiometric']);
+    'hirz:disableBiometric', 'hirz:resolvePending', 'hirz:unlockVault', 'hirz:unlockInline', 'hirz:unlockWithBiometric']);
 
   async function verifyPasskey(cache, password, active, signal) {
     const { header, biometric, nameEnvelope } = cache;
@@ -2001,7 +2136,14 @@ function getSenderPageUrl(sender) {
       lockEpoch++;
       nativePrompt?.abort();
     }
-    if (mutating.has(action)) return serialize(() => handlers[action](message, sender));
+    if (mutating.has(action)) return serialize(async () => {
+      const result = await handlers[action](message, sender);
+      if (!isContentScript && result.errorKey === 'error.pendingRebuild') {
+        const state = await buildState();
+        return { ...result, state, pending: state.pending };
+      }
+      return result;
+    });
     return handlers[action](message, sender);
   }
 
