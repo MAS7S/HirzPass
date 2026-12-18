@@ -1,10 +1,9 @@
 # HirzPass handoff
 
-- Active goal — extension productivity on codex/extension-productivity from merged PR #58.
-- Changed files — extension manifest, popup HTML/CSS, popup index and i18n, core storage, background commands/index, offscreen index, content detector/generator/index/overlay and extension security tests.
-- Default-on TOTP copy uses the offscreen clipboard and existing clear alarm. Targeted OTP fills filter matching accounts. Numeric-only guesses require direct targeting.
-- Editable menus add contextMenus only. The shortcut and menu reuse existing unlock and picker flows. Review frame routing, field selection and clipboard lifecycle.
-- Owner authorized Solo Override. Session guards reject stale responses. Generated copy/fill requires unlock. Popup fill checks the destination origin.
-- Web and production extension builds passed. Local suites passed (extension 32, features 26, TOTP 3, WASM/auth 20, full WASM 50 including overlapping tests).
-- DOM, clipboard and biometrics used mocks. Live Chrome and physical Windows Hello remain unverified.
-- Next tier — Tier 4 for follow-up review. Owner approved merge after documented self-review and CI. Sync main, rebuild the extension and monitor deployment.
+- Active goal — preserve extension sync conflicts and coalesce offline edits on codex/extension-sync-conflicts from main 19a88b5.
+- Changed files — extension background index, core storage, popup index and i18n, content index and overlay, extension security tests and this handoff.
+- Keep encrypted local edits queued with the remote conflict until exact acknowledgement. Preserve partial batch results. Show conflicts in the popup and inline save flow.
+- Seal at confirmed parent revision + 1 or 1 for pending creations. Repair older gaps when unlocked and persist before retry.
+- Production extension and web builds passed. All 43 extension tests passed, including 11 new sync cases for passwords and passkeys with real WASM and simulated Firestore. Popup localization used a mock DOM.
+- No rules, Rust or vault format changes. Manual conflict resolution and sign-out behavior remain outside scope.
+- Next tier — Tier 4 review and CI. Owner requested stopping after opening the draft PR without monitoring or merging.

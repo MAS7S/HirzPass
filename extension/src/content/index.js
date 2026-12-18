@@ -52,7 +52,8 @@ function initContentScript() {
 
   const saveBanner = createSaveBanner({
     onConfirm: async ({ candidateId }) => {
-      await sendRuntimeMessage('hirz:confirmPendingSave', { candidateId });
+      const result = await sendRuntimeMessage('hirz:confirmPendingSave', { candidateId });
+      if (result?.errorKey === 'error.syncConflict') await overlay.showNotice(result.errorKey);
     },
     onDismiss: async () => {
       await sendRuntimeMessage('hirz:dismissPendingSave');
