@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
-    "@capacitor/core": "^8.6.3",
+    "@capacitor/core": "^9.2.0",
     "@capgo/capacitor-native-biometric": "^8.9.3",
     "@tauri-apps/api": "2.13.0",
     "firebase": "13.4.0",
