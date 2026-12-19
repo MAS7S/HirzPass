@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -20,10 +25,13 @@ test('Rust registration, PowerShell script and installer hooks agree on host nam
   assert.match(rust, new RegExp(`NATIVE_HOST_NAME: &str = "${HOST_NAME.replace('.', '\\.')}"`));
   for (const key of REG_KEYS) {
     assert.ok(rust.includes(key), `registration.rs is missing ${key}`);
-    assert.ok(ps1.includes(`HKCU:\\${key}`), `register-native-host.ps1 is missing HKCU:\\${key}`);
+    const subkey = key.replace(/^Software\\/, '');
+    assert.ok(ps1.includes(`'${subkey}'`), `register-native-host.ps1 is missing ${subkey}`);
     assert.ok(hooks.includes(`DeleteRegKey HKCU "${key}"`), `installer hook does not remove ${key}`);
   }
   assert.ok(ps1.includes(`name = '${HOST_NAME}'`));
+  assert.ok(ps1.includes("[string]$RegistryRoot = 'HKCU:\\Software'"), 'script must default to HKCU\\Software');
+  assert.ok(ps1.includes("-notmatch '^HKCU:\\\\'"), 'script must refuse registry roots outside HKCU');
 });
 
 test('manifest location is identical in Rust and PowerShell and registration is per-user only', async () => {
@@ -59,6 +67,18 @@ test('installer registers the bundled host after install and cleans up registry 
   assert.ok(/NSIS_HOOK_POSTUNINSTALL/.test(hooks));
 });
 
+test('installer hook checks the registration exit code and fails visibly on errors', async () => {
+  const hooks = await read('src-tauri/nsis/installer-hooks.nsh');
+  const post = hooks.match(/NSIS_HOOK_POSTINSTALL[\s\S]*?!macroend/)?.[0] ?? '';
+  assert.match(post, /ExecWait '[^']*--register[^']*' \$0/, 'exit code must be captured');
+  assert.match(post, /IfErrors /, 'a host that cannot be started must fail');
+  assert.match(post, /StrCmp \$0 "0" /, 'exit code 0 (registered or pending) must succeed');
+  assert.match(post, /MessageBox MB_ICONSTOP\|MB_OK [^\n]*\/SD IDOK/, 'errors need a message that never blocks silent installs');
+  assert.match(post, /Abort /);
+  assert.ok(post.includes('registration-status.json'), 'the message must point at the diagnostics file');
+  assert.match(post, /Push \$0[\s\S]*Pop \$0/, '$0 must be preserved for the Tauri template');
+});
+
 test('host CLI accepts the flags the installer and script rely on', async () => {
   const main = await read('crates/hirz-native-host/src/main.rs');
   for (const flag of ['--register', '--legacy-manifest', '--extension-id']) {
@@ -66,12 +86,21 @@ test('host CLI accepts the flags the installer and script rely on', async () => 
   }
 });
 
-test('PowerShell script only accepts well-formed extension IDs and never widens origins to non-extension schemes', async () => {
-  const ps1 = await read('scripts/register-native-host.ps1');
-  assert.ok(ps1.includes("[ValidatePattern('^$|^[a-p]{32}$')]"));
+test('PowerShell script mirrors registration.rs: real extension IDs only, pending instead of placeholders', async () => {
+  const [ps1, rust] = await Promise.all([
+    read('scripts/register-native-host.ps1'),
+    read('crates/hirz-native-host/src/registration.rs'),
+  ]);
+  assert.ok(ps1.includes("-cnotmatch '^[a-p]{32}$'"), 'extension IDs must be 32 lowercase letters a-p');
   assert.ok(ps1.includes("if ($trimmed.StartsWith('chrome-extension://'))"));
   assert.ok(ps1.includes("elseif ($trimmed.Contains('://'))"));
-  assert.ok(ps1.includes('chrome-extension://$host/'));
+  assert.ok(ps1.includes('chrome-extension://$id/'));
+  assert.ok(!ps1.includes('chrome-extension://hirzpass/'), 'no placeholder origin may be written');
+  assert.ok(!/\$host\b/i.test(ps1), '$host is a read-only automatic variable in PowerShell');
+  for (const text of [ps1, rust]) {
+    assert.ok(text.includes('registration-status.json'), 'both must write the same diagnostics file');
+    assert.ok(text.includes('--extension-id <32-letter ID>'), 'both must give the same pending guidance');
+  }
 });
 
 test('extension declares nativeMessaging and the host manifest name matches what the extension connects to', async () => {
@@ -81,4 +110,241 @@ test('extension declares nativeMessaging and the host manifest name matches what
   ]);
   assert.ok(manifest.permissions.includes('nativeMessaging'));
   assert.ok(background.includes(`'${HOST_NAME}'`) || background.includes(`"${HOST_NAME}"`));
+});
+
+// ---------------------------------------------------------------------------
+// Behavioural checks (Windows only). They run in throwaway sandboxes: a temp
+// LOCALAPPDATA, a temp install dir and a disposable HKCU\Software\HirzPassTest-*
+// key that is deleted afterwards. The real browser registration is never read
+// or written.
+// ---------------------------------------------------------------------------
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const isWindows = process.platform === 'win32';
+const ID_A = 'a'.repeat(32);
+const ID_B = 'b'.repeat(32);
+const ID_C = 'c'.repeat(32);
+const origin = id => `chrome-extension://${id}/`;
+const BROWSER_SUBKEYS = REG_KEYS.map(key => key.replace(/^Software\\/, ''));
+
+function writeFile(path, contents) {
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, contents);
+  return path;
+}
+
+function manifest(hostPath, origins) {
+  return JSON.stringify({ name: HOST_NAME, description: 'test', path: hostPath, type: 'stdio', allowed_origins: origins });
+}
+
+function scriptSandbox(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'hirz-nm-ps1-'));
+  const regKey = `Software\\HirzPassTest-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    spawnSync('reg.exe', ['delete', `HKCU\\${regKey}`, '/f'], { stdio: 'ignore' });
+  });
+  const localAppData = join(dir, 'LocalAppData');
+  mkdirSync(localAppData);
+  const nativeHostDir = join(localAppData, HOST_NAME, 'native-host');
+  return {
+    dir,
+    regKey,
+    localAppData,
+    hostExe: writeFile(join(dir, 'HirzPass', 'hirz-native-host.exe'), ''),
+    canonical: join(nativeHostDir, 'hirz-native-host.json'),
+    status: join(nativeHostDir, 'registration-status.json'),
+  };
+}
+
+function runScript(box, args = []) {
+  return spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', join(repoRoot, 'scripts', 'register-native-host.ps1'),
+      '-HostExePath', box.hostExe,
+      '-RegistryRoot', `HKCU:\\${box.regKey}`,
+      ...args,
+    ],
+    { env: { ...process.env, LOCALAPPDATA: box.localAppData }, encoding: 'utf8' },
+  );
+}
+
+function setRegistered(box, subkey, value) {
+  const r = spawnSync('reg.exe', ['add', `HKCU\\${box.regKey}\\${subkey}`, '/ve', '/d', value, '/f'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+function registered(box, subkey) {
+  const r = spawnSync('reg.exe', ['query', `HKCU\\${box.regKey}\\${subkey}`, '/ve'], { encoding: 'utf8' });
+  if (r.status !== 0) return null;
+  return r.stdout.match(/REG_SZ\s+(.+?)\r?\n/)?.[1] ?? null;
+}
+
+const readJson = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+const output = r => `exit ${r.status}\nstdout: ${r.stdout}\nstderr: ${r.stderr}`;
+
+test('script: no valid extension ID is a clean pending registration', { skip: !isWindows && 'Windows only' }, t => {
+  const box = scriptSandbox(t);
+  writeFile(join(box.dir, 'HirzPass', 'hirz-native-host.json'), manifest('C:\\Old\\hirz-native-host.exe', ['chrome-extension://hirzpass/']));
+
+  const r = runScript(box);
+
+  assert.equal(r.status, 0, output(r));
+  assert.ok(!existsSync(box.canonical), 'no manifest with a placeholder origin may be written');
+  for (const subkey of BROWSER_SUBKEYS) assert.equal(registered(box, subkey), null);
+  assert.ok(existsSync(join(box.dir, 'HirzPass', 'hirz-native-host.json')), 'legacy origins are kept while pending');
+  const status = readJson(box.status);
+  assert.equal(status.status, 'pending');
+  assert.equal(status.trigger, 'script');
+  assert.match(status.detail, /--extension-id <32-letter ID>/);
+});
+
+test('script: registers real IDs, keeps existing origins in order and drops placeholders', { skip: !isWindows && 'Windows only' }, t => {
+  const box = scriptSandbox(t);
+  const otherHost = writeFile(join(box.dir, 'Other', 'hirz-native-host.exe'), '');
+  const registeredManifest = writeFile(join(box.dir, 'Other', 'hirz-native-host.json'), manifest(otherHost, [origin(ID_A)]));
+  for (const subkey of BROWSER_SUBKEYS) setRegistered(box, subkey, registeredManifest);
+  const sibling = writeFile(
+    join(box.dir, 'HirzPass', 'hirz-native-host.json'),
+    manifest(box.hostExe, ['chrome-extension://hirzpass/', origin(ID_B), 'https://evil.example/']),
+  );
+
+  const r = runScript(box, ['-ExtensionId', `${ID_C},${ID_A}`]);
+
+  assert.equal(r.status, 0, output(r));
+  const written = readJson(box.canonical);
+  assert.equal(written.name, HOST_NAME);
+  assert.equal(written.type, 'stdio');
+  assert.equal(written.path, box.hostExe);
+  assert.deepEqual(written.allowed_origins, [origin(ID_A), origin(ID_B), origin(ID_C)]);
+  for (const subkey of BROWSER_SUBKEYS) assert.equal(registered(box, subkey), box.canonical);
+  assert.ok(!existsSync(sibling), 'the legacy sibling manifest is removed after a successful registration');
+  const status = readJson(box.status);
+  assert.equal(status.status, 'registered');
+  assert.ok(status.detail.includes(`replaced previous host ${otherHost}`), status.detail);
+});
+
+test('script: invalid extension IDs are rejected with exit code 2 and nothing is written', { skip: !isWindows && 'Windows only' }, t => {
+  const box = scriptSandbox(t);
+  for (const bad of ['hirzpass', 'A'.repeat(32), `https://${ID_A}/`]) {
+    const r = runScript(box, ['-ExtensionId', bad]);
+    assert.equal(r.status, 2, `${bad}: ${output(r)}`);
+  }
+  assert.ok(!existsSync(box.canonical));
+  assert.ok(!existsSync(box.status));
+  for (const subkey of BROWSER_SUBKEYS) assert.equal(registered(box, subkey), null);
+});
+
+test('script: real registration errors fail with exit code 1', { skip: !isWindows && 'Windows only' }, t => {
+  const box = scriptSandbox(t);
+  writeFileSync(join(box.localAppData, HOST_NAME), 'a file where the directory should be');
+
+  const r = runScript(box, ['-ExtensionId', ID_A]);
+
+  assert.equal(r.status, 1, output(r));
+  assert.match(r.stderr, /failed/);
+  for (const subkey of BROWSER_SUBKEYS) assert.equal(registered(box, subkey), null);
+});
+
+function findMakensis() {
+  if (process.env.MAKENSIS) return process.env.MAKENSIS;
+  if (!isWindows) return null;
+  const r = spawnSync('where.exe', ['makensis.exe'], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() : null;
+}
+
+function compileNsis(makensis, script, dir) {
+  const path = writeFile(join(dir, `${Math.random().toString(16).slice(2)}.nsi`), script);
+  const r = spawnSync(makensis, ['/V2', '/WX', path], { encoding: 'utf8' });
+  assert.equal(r.status, 0, `makensis failed:\n${r.stdout}\n${r.stderr}`);
+}
+
+const makensis = findMakensis();
+
+test('installer hook: succeeds on exit 0 and fails visibly on 1, 2 or any other error', { skip: !makensis && 'makensis not available (set MAKENSIS)' }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hirz-nm-nsis-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const instDir = join(dir, 'install');
+  const fakeHost = join(dir, 'fake-host.exe');
+  const installer = join(dir, 'hook-test.exe');
+  mkdirSync(instDir);
+
+  // Fake host: records its command line and exits with the code in exit-code.txt.
+  compileNsis(makensis, `Unicode true
+Name "fake-host"
+OutFile "${fakeHost}"
+RequestExecutionLevel user
+SilentInstall silent
+Section
+  FileOpen $0 "$EXEDIR\\args.txt" w
+  FileWrite $0 $CMDLINE
+  FileClose $0
+  StrCpy $1 0
+  ClearErrors
+  FileOpen $0 "$EXEDIR\\exit-code.txt" r
+  IfErrors done
+  FileRead $0 $1
+  FileClose $0
+  done:
+  SetErrorLevel $1
+SectionEnd
+`, dir);
+
+  // Minimal installer that runs the real hook the way Tauri's template does.
+  compileNsis(makensis, `Unicode true
+Name "hook-test"
+OutFile "${installer}"
+RequestExecutionLevel user
+SilentInstall silent
+InstallDir "${instDir}"
+!include "${join(repoRoot, 'src-tauri', 'nsis', 'installer-hooks.nsh')}"
+Section Install
+  SetOutPath $INSTDIR
+  StrCpy $0 "kept"
+  !insertmacro NSIS_HOOK_POSTINSTALL
+  FileOpen $1 "$INSTDIR\\section-completed.txt" w
+  FileWrite $1 $0
+  FileClose $1
+SectionEnd
+`, dir);
+
+  const host = join(instDir, 'hirz-native-host.exe');
+  const completed = join(instDir, 'section-completed.txt');
+  const install = hostExit => {
+    rmSync(completed, { force: true });
+    rmSync(host, { force: true });
+    if (hostExit !== null) {
+      writeFileSync(host, readFileSync(fakeHost));
+      writeFileSync(join(instDir, 'exit-code.txt'), String(hostExit));
+    }
+    return spawnSync(installer, ['/S'], { encoding: 'utf8' }).status;
+  };
+
+  await t.test('exit 0 (registered or pending) completes the install', () => {
+    assert.equal(install(0), 0);
+    assert.equal(readFileSync(completed, 'utf8'), 'kept', '$0 must be restored after the hook');
+    const args = readFileSync(join(instDir, 'args.txt'), 'utf8');
+    assert.ok(args.includes(`--register --legacy-manifest "${instDir}\\hirz-native-host.json"`), args);
+  });
+
+  for (const code of [1, 2, 3]) {
+    await t.test(`exit ${code} aborts the install with a non-zero result`, () => {
+      assert.notEqual(install(code), 0);
+      assert.ok(!existsSync(completed), 'the install must stop at the failed registration');
+    });
+  }
+
+  await t.test('a bundled host that cannot be started aborts the install', () => {
+    rmSync(completed, { force: true });
+    writeFileSync(host, 'not an executable');
+    assert.notEqual(spawnSync(installer, ['/S']).status, 0);
+    assert.ok(!existsSync(completed));
+  });
+
+  await t.test('a missing bundled host is skipped', () => {
+    assert.equal(install(null), 0);
+    assert.ok(existsSync(completed));
+  });
 });
