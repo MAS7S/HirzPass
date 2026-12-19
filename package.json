@@ -13,7 +13,8 @@
     "build:extension:emulator": "node scripts/build-extension.mjs --emulators",
     "test:e2e": "firebase emulators:exec --only auth,firestore --project demo-password-vault \"python3 tests/pwa-e2e.py\"",
     "dev": "python3 scripts/serve-web.py",
-    "test:totp": "node --test tests/totp.test.mjs"
+    "test:totp": "node --test tests/totp.test.mjs",
+    "test:windows-native-host": "node --test tests/windows-native-host.test.mjs"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
