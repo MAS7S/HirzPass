@@ -16,6 +16,11 @@ updates:
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # eframe 0.32+ changed the egui API (e.g. Panel::show takes &mut Ui); needs a
+      # dedicated desktop UI migration PR. Remove this entry when that PR lands.
+      - dependency-name: eframe
+        versions: [">=0.32.0"]
   - package-ecosystem: gradle
     directory: /android
     schedule:
