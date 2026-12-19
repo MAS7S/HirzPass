@@ -291,46 +291,80 @@ mod host {
 }
 
 #[cfg(windows)]
-fn run_register_cli() -> Option<std::process::ExitCode> {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    if !args.iter().any(|arg| arg == "--register") {
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RegisterArgs {
+    legacy_manifests: Vec<std::path::PathBuf>,
+    extension_ids: Vec<String>,
+}
+
+/// Returns `None` when the process was not started with `--register` (normal
+/// native messaging host mode), otherwise the parsed installer arguments.
+#[cfg(windows)]
+fn parse_register_args(args: &[std::ffi::OsString]) -> Option<Result<RegisterArgs, String>> {
+    if !args.iter().skip(1).any(|arg| arg == "--register") {
         return None;
     }
 
-    let Ok(current_exe) = std::env::current_exe() else {
-        eprintln!("hirz-native-host: could not locate current executable");
-        return Some(std::process::ExitCode::FAILURE);
+    let mut parsed = RegisterArgs::default();
+    let mut rest = args.iter().skip(1);
+    while let Some(arg) = rest.next() {
+        let mut value = |flag: &str| match rest.next() {
+            Some(val) if !val.to_string_lossy().starts_with("--") => Ok(val.clone()),
+            _ => Err(format!("{flag} requires a value")),
+        };
+        if arg == "--register" {
+            continue;
+        } else if arg == "--legacy-manifest" {
+            match value("--legacy-manifest") {
+                Ok(val) => parsed.legacy_manifests.push(std::path::PathBuf::from(val)),
+                Err(err) => return Some(Err(err)),
+            }
+        } else if arg == "--extension-id" {
+            let id = match value("--extension-id") {
+                Ok(val) => val.to_string_lossy().into_owned(),
+                Err(err) => return Some(Err(err)),
+            };
+            if registration::extension_origin(&id).is_none() {
+                return Some(Err(format!(
+                    "invalid --extension-id {id:?}: expected 32 letters a-p"
+                )));
+            }
+            parsed.extension_ids.push(id);
+        } else {
+            return Some(Err(format!("unknown argument {:?}", arg.to_string_lossy())));
+        }
+    }
+    Some(Ok(parsed))
+}
+
+/// Exit codes: 0 registered or pending (no valid extension ID yet),
+/// 1 registration failed, 2 invalid arguments. Details are always written to
+/// `registration-status.json` next to the canonical manifest.
+#[cfg(windows)]
+fn run_register_cli() -> Option<std::process::ExitCode> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let parsed = match parse_register_args(&args)? {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("hirz-native-host: {err}");
+            return Some(std::process::ExitCode::from(2));
+        }
     };
 
-    let mut legacy_manifests = Vec::new();
-    let mut extension_ids = Vec::new();
-    let mut idx = 1;
-    while idx < args.len() {
-        if args[idx] == "--legacy-manifest" {
-            if let Some(val) = args.get(idx + 1) {
-                legacy_manifests.push(std::path::PathBuf::from(val));
-                idx += 2;
-                continue;
-            }
-        } else if args[idx] == "--extension-id" {
-            if let Some(val) = args.get(idx + 1) {
-                extension_ids.push(val.to_string_lossy().into_owned());
-                idx += 2;
-                continue;
-            }
-        }
-        idx += 1;
+    let result = std::env::current_exe().and_then(|current_exe| {
+        registration::register_for_installer(
+            &current_exe,
+            &parsed.legacy_manifests,
+            &parsed.extension_ids,
+        )
+    });
+    match &result {
+        Ok(outcome) => eprintln!("hirz-native-host: {}", outcome.describe()),
+        Err(err) => eprintln!("hirz-native-host: failed to register native messaging host: {err}"),
     }
-
-    let legacy_refs: Vec<&std::path::Path> =
-        legacy_manifests.iter().map(std::path::PathBuf::as_path).collect();
-    let id_refs: Vec<&str> = extension_ids.iter().map(String::as_str).collect();
-    if let Err(err) = registration::register_host(&current_exe, &legacy_refs, &id_refs) {
-        eprintln!("hirz-native-host: failed to register native messaging host: {err}");
-        return Some(std::process::ExitCode::FAILURE);
-    }
-
-    Some(std::process::ExitCode::SUCCESS)
+    Some(std::process::ExitCode::from(registration::exit_code_for(
+        &result,
+    )))
 }
 
 #[cfg(windows)]
@@ -344,3 +378,73 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(windows))]
 fn main() {}
+
+#[cfg(all(test, windows))]
+mod register_cli_tests {
+    use super::{RegisterArgs, parse_register_args};
+    use std::{ffi::OsString, path::PathBuf};
+
+    const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        std::iter::once("hirz-native-host.exe")
+            .chain(list.iter().copied())
+            .map(OsString::from)
+            .collect()
+    }
+
+    #[test]
+    fn host_mode_is_untouched_without_register_flag() {
+        assert!(parse_register_args(&args(&[])).is_none());
+        assert!(
+            parse_register_args(&args(&[
+                "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
+            ]))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn installer_flags_are_parsed() {
+        let parsed = parse_register_args(&args(&[
+            "--register",
+            "--legacy-manifest",
+            r"C:\Program Files\HirzPass\hirz-native-host.json",
+            "--extension-id",
+            ID,
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            parsed,
+            RegisterArgs {
+                legacy_manifests: vec![PathBuf::from(
+                    r"C:\Program Files\HirzPass\hirz-native-host.json"
+                )],
+                extension_ids: vec![ID.to_string()],
+            }
+        );
+        assert_eq!(
+            parse_register_args(&args(&["--register"]))
+                .unwrap()
+                .unwrap(),
+            RegisterArgs::default()
+        );
+    }
+
+    #[test]
+    fn malformed_register_arguments_are_rejected() {
+        for bad in [
+            &["--register", "--extension-id", "hirzpass"][..],
+            &["--register", "--extension-id"][..],
+            &["--register", "--legacy-manifest"][..],
+            &["--register", "--legacy-manifest", "--extension-id", ID][..],
+            &["--register", "--unknown"][..],
+        ] {
+            assert!(
+                parse_register_args(&args(bad)).unwrap().is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+    }
+}
