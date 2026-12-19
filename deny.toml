@@ -1,0 +1,20 @@
+# cargo-deny policy for HirzPass (run by the `audit` job in ci-release.yml).
+# Scope is deliberately narrow: known vulnerabilities and untrusted sources.
+# Licenses and duplicate-version bans are not enforced here.
+
+[graph]
+all-features = false
+
+[advisories]
+# Unmaintained notices only fail the build when a workspace crate depends on
+# the crate directly; transitive Tauri/GTK notices are reported but not fatal.
+unmaintained = "workspace"
+yanked = "deny"
+# Add reviewed exceptions here as: { id = "RUSTSEC-YYYY-NNNN", reason = "..." }
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

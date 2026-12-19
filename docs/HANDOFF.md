@@ -1,16 +1,12 @@
 # HirzPass handoff
 
-- Active goal: run the Tauri desktop app and Windows native host tests in GitHub Actions, on branch `claude/tauri-windows-ci-tests-9ae0dc` (from main 9942b09). Owner approved the plan.
-- Changed files: `.github/workflows/ci-release.yml`, this handoff.
-- New `changes` job (ubuntu, no checkout): lists PR files with `gh api --paginate .../pulls/N/files` (including `previous_filename`) and sets `windows=true` when Windows-relevant paths change. Always true on push to main, on workflow_dispatch, or if the API call fails.
-- New `test_windows` job (windows-2022, 30 min, cache key `cargo-wintest-`, separate from build_windows' `cargo-windows-`), on PRs too:
-  - writes a placeholder `dist/index.html` (needed by `generate_context!`, no WASM or web build)
-  - `cargo build --release -p hirz-native-host` (the Tauri resource)
-  - `cargo test --release` for vault-core, vault-desktop-store, hirz-desktop, hirz-native-host and hirz-windows, with LTO off and 16 codegen units through env vars (Cargo.toml unchanged)
-  - `node --test tests/windows-native-host.test.mjs` with `MAKENSIS` pinned to the runner's NSIS 3.10; the step fails if makensis is missing, so the hook tests can't be skipped silently
-  - a guard step that fails if the real Chrome/Edge `NativeMessagingHosts\app.hirz.vault` keys, leftover `HirzPassTest-*` keys, or real app-data folders exist
-- `verify` also runs `npm run test:windows-native-host` (static drift checks on Linux).
-- `build_windows` now `needs: [verify, test_windows]`, and its duplicate `cargo test` step is removed.
-- Verified locally: YAML parses, all `needs` resolve, actions are SHA-pinned, and every bash and PowerShell run block parses. The filter was tested on PRs 55/62/64 and on sample paths. Node test: 11 passed, 1 skipped (no local makensis).
-- Not verified locally: the cargo steps (no Rust or MSVC on this machine) and the workflow on a real runner.
-- Status: uncommitted, awaiting owner review. Next tier: Tier 4 review, then a draft PR and check the first `test_windows` run time.
+- Active goal: automated dependency auditing in CI, branch `ci/dependency-audit` (from main 223ccbc). Draft PR for review (Tier 4, touches workflows).
+- Changed files: `.github/workflows/ci-release.yml`, `.github/dependabot.yml`, `deny.toml`, `docs/SecurityRoadmap.md`, this handoff.
+- New `audit` job (ubuntu): `npm audit --omit=dev --audit-level=high` (blocking), `npm audit --audit-level=high` (report only, continue-on-error), and SHA-pinned `EmbarkStudios/cargo-deny-action` v2.1.5 with `check advisories sources`.
+- `deploy_web` and `release` now `needs` `audit`. The job runs on PRs too, so a failing advisory blocks merge once required.
+- `deny.toml`: advisories (unmaintained=workspace, yanked=deny) and sources only. No license or ban checks.
+- Dependabot: weekly npm, cargo, gradle (/android) and github-actions, minor/patch grouped for npm and cargo.
+- Verified locally: YAML parses, `needs` resolve, `npm audit --omit=dev` finds 0 vulnerabilities.
+- Known: full `npm audit` reports 1 high (tar via firebase-tools, dev tooling only) and 13 moderate; reported, not blocking.
+- Not verified: cargo-deny (no Rust on this machine). The first CI run may surface advisories or yanked crates needing `ignore` entries in `deny.toml`.
+- Status: ready for review. Next tier: Tier 4 review; then check the first `audit` run and the Dependabot PRs it opens.
