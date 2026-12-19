@@ -866,8 +866,10 @@ pub fn run() {
                 window.set_icon(icon.clone())?;
             }
             install_session_lock(&window)?;
-            if let Err(err) = native_registration::ensure_registered_for_current_app() {
-                eprintln!("Hirz native messaging registration skipped: {err}");
+            // Never fails startup; only repairs a registration this installation owns.
+            match native_registration::ensure_registered_for_current_app() {
+                Ok(outcome) => eprintln!("Hirz native messaging: {}", outcome.describe()),
+                Err(err) => eprintln!("Hirz native messaging registration failed: {err}"),
             }
             Ok(())
         })
