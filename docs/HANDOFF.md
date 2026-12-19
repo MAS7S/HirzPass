@@ -1,15 +1,16 @@
 # HirzPass handoff
 
-- Active goal: centralize Windows native host registration with a pending state and installation ownership, on branch `claude/windows-native-host-registration-114ad6` (from main e8fd2df). Owner approved the plan, scoped to the registration Rust files only.
-- Changed files: `crates/hirz-native-host/src/registration.rs` (single registration flow plus tests), `crates/hirz-native-host/src/main.rs` (strict `--register` parsing plus tests), `src-tauri/src/windows.rs` (startup calls the ownership-aware flow), `src-tauri/nsis/installer-hooks.nsh` (exit code checked), `scripts/register-native-host.ps1` (aligned with registration.rs), `tests/windows-native-host.test.mjs` (drift plus behavioural tests), this handoff.
-- Behaviour:
-  - Only real extension IDs (`[a-p]{32}`) become origins, and the `chrome-extension://hirzpass/` placeholder is gone.
-  - With no valid ID, the result is `Pending`: no manifest or registry write and no legacy cleanup, exit code 0, and `registration-status.json` next to the manifest says how to finish.
-  - Exit codes: 0 registered or pending, 1 real failure (status `failed`), 2 bad arguments.
-  - The installer is authoritative. Startup skips when another live installation owns the registration, judged from the canonical manifest and the HKCU-registered manifests (no shared-state writes in that case). Startup repairs its own registration, or takes over one whose owner exe is gone.
-- NSIS hook: exit 0 (registered or pending) continues. Exit 1, 2 or any other code, or a host that fails to start, triggers DetailPrint, a MessageBox (`/SD IDOK`, so it never blocks silent installs) pointing at registration-status.json, and Abort. The install is then marked failed and the updater relaunch is skipped.
-- PS1: same ID rules, origin order, pending state, status file and exit codes (0/1/2) as Rust. Accepts comma-separated IDs. Adds a `-RegistryRoot` test hook that must stay under HKCU. Fixed a bug: the old script assigned to the read-only `$host` variable, so every origin threw.
-- Tests: `cargo test -p hirz-native-host` gives 19 passed and no new clippy warnings. `node --test tests/windows-native-host.test.mjs` gives 18 passed. The behavioural PS1 tests use a temp LOCALAPPDATA and a disposable HKCU\Software\HirzPassTest-* key. The NSIS tests need `MAKENSIS` (nsis-3.11 from tauri-apps/binary-releases, SHA-1 verified) and skip otherwise; CI is ubuntu, so it skips them. Ran on an isolated rustup 1.100.1 gnullvm toolchain in the session scratchpad (no system install).
-- Not run: the full `hirz-windows` (Tauri) build. The isolated toolchain lacks advapi32/ole32 import libs and a resource compiler. Covered instead by a scratch crate that `#[path]`-includes registration.rs with the src-tauri windows-sys features under `deny(warnings)`, plus the startup block. No full Tauri NSIS installer build (only the hook in a minimal test installer) and no real `--register` run (it would write the real HKCU).
-- Open follow-ups: the extension has no pinned `key`. Uninstall leaves registration-status.json. The hook is verified with NSIS 3.11, while Tauri CLI 2.13 may bundle 3.13.
-- Status: uncommitted, awaiting owner review. Next tier: Tier 4 review, then a draft PR with CI `desktop`/`ci-release`.
+- Active goal: run the Tauri desktop app and Windows native host tests in GitHub Actions, on branch `claude/tauri-windows-ci-tests-9ae0dc` (from main 9942b09). Owner approved the plan.
+- Changed files: `.github/workflows/ci-release.yml`, this handoff.
+- New `changes` job (ubuntu, no checkout): lists PR files with `gh api --paginate .../pulls/N/files` (including `previous_filename`) and sets `windows=true` when Windows-relevant paths change. Always true on push to main, on workflow_dispatch, or if the API call fails.
+- New `test_windows` job (windows-2022, 30 min, cache key `cargo-wintest-`, separate from build_windows' `cargo-windows-`), on PRs too:
+  - writes a placeholder `dist/index.html` (needed by `generate_context!`, no WASM or web build)
+  - `cargo build --release -p hirz-native-host` (the Tauri resource)
+  - `cargo test --release` for vault-core, vault-desktop-store, hirz-desktop, hirz-native-host and hirz-windows, with LTO off and 16 codegen units through env vars (Cargo.toml unchanged)
+  - `node --test tests/windows-native-host.test.mjs` with `MAKENSIS` pinned to the runner's NSIS 3.10; the step fails if makensis is missing, so the hook tests can't be skipped silently
+  - a guard step that fails if the real Chrome/Edge `NativeMessagingHosts\app.hirz.vault` keys, leftover `HirzPassTest-*` keys, or real app-data folders exist
+- `verify` also runs `npm run test:windows-native-host` (static drift checks on Linux).
+- `build_windows` now `needs: [verify, test_windows]`, and its duplicate `cargo test` step is removed.
+- Verified locally: YAML parses, all `needs` resolve, actions are SHA-pinned, and every bash and PowerShell run block parses. The filter was tested on PRs 55/62/64 and on sample paths. Node test: 11 passed, 1 skipped (no local makensis).
+- Not verified locally: the cargo steps (no Rust or MSVC on this machine) and the workflow on a real runner.
+- Status: uncommitted, awaiting owner review. Next tier: Tier 4 review, then a draft PR and check the first `test_windows` run time.
