@@ -96,6 +96,26 @@ jobs:
           path: web/wasm/
           if-no-files-found: error
 
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - name: npm audit (shipped dependencies, fail on high or critical)
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit (build tooling, report only)
+        continue-on-error: true
+        run: npm audit --audit-level=high
+      - name: cargo deny (advisories and sources, report only until the Cargo.lock follow-up lands)
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories sources
+
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -209,7 +229,7 @@ jobs:
           Write-Host 'No real native messaging registration, test registry keys, or app data were left behind.'
 
   deploy_web:
-    needs: verify
+    needs: [verify, audit]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     permissions:
       contents: read
@@ -518,7 +538,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [verify, deploy_web, build_windows, build_android]
+    needs: [verify, audit, deploy_web, build_windows, build_android]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
