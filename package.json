@@ -20,16 +20,16 @@
     "@capacitor/cli": "^8.6.3",
     "@firebase/rules-unit-testing": "6.0.0",
     "@simplewebauthn/server": "13.3.3",
-    "@tauri-apps/cli": "2.13.0",
+    "@tauri-apps/cli": "2.13.1",
     "esbuild": "0.28.2",
-    "firebase-tools": "15.38.1"
+    "firebase-tools": "15.40.0"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
     "@capacitor/core": "^8.6.3",
     "@capgo/capacitor-native-biometric": "^8.9.3",
     "@tauri-apps/api": "2.13.0",
-    "firebase": "13.4.0",
+    "firebase": "13.5.1",
     "jsqr": "1.4.0",
     "tldts": "7.6.9"
   },
