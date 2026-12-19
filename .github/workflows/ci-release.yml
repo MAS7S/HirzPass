@@ -71,6 +71,8 @@ jobs:
       - run: npm ci
       - run: npm run test:totp
       - run: node --test tests/android-csp.test.mjs
+      - name: Check native host drift guards (behavioural checks run in test_windows)
+        run: npm run test:windows-native-host
       - name: Test native Rust and browser-target WebAssembly
         run: |
           cargo test --release --locked -p vault-core -p vault-wasm
@@ -93,6 +95,118 @@ jobs:
           name: browser-wasm
           path: web/wasm/
           if-no-files-found: error
+
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      windows: ${{ steps.filter.outputs.windows }}
+    steps:
+      - name: Detect Windows desktop and native host changes
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')"; then
+            echo "::warning::Could not list pull request files; running the Windows tests anyway."
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pattern='^(src-tauri/|crates/(hirz-native-host|hirz-desktop|vault-desktop-store|vault-core)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/register-native-host\.ps1$|tests/windows-native-host\.test\.mjs$|extension/manifest\.json$|extension/src/background/|package(-lock)?\.json$|\.github/workflows/ci-release\.yml$)'
+          if printf '%s\n' "$files" | grep -qE "$pattern"; then
+            windows=true
+          else
+            windows=false
+          fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "Windows desktop and native host tests needed: $windows"
+
+  test_windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # Optimised test builds (Argon2id is too slow unoptimised) without the
+      # release-only LTO / single codegen unit that would slow compilation.
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - name: Cache Rust Cargo and test artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~\.cargo\bin
+            ~\.cargo\registry\index
+            ~\.cargo\registry\cache
+            ~\.cargo\git\db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-wintest-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-wintest-
+      - name: Prepare a placeholder frontend for Tauri unit tests
+        shell: pwsh
+        run: |
+          # tauri::generate_context! needs frontendDist to exist; unit tests never load it.
+          if (Test-Path dist) { throw 'dist/ unexpectedly exists in the checkout' }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Set-Content -Path dist/index.html -Encoding utf8 -Value '<!doctype html><title>HirzPass test</title>'
+      - name: Build the bundled native host (Tauri resource)
+        run: cargo build --locked --release -p hirz-native-host
+      - name: Test vault storage, Windows data protection, Tauri app, and native host
+        run: cargo test --locked --release -p vault-core -p vault-desktop-store -p hirz-desktop -p hirz-native-host -p hirz-windows
+      - name: Test native host registration script and installer hooks
+        shell: pwsh
+        run: |
+          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $makensis)) { throw "makensis.exe not found at $makensis; installer hook tests must not be skipped" }
+          $env:MAKENSIS = $makensis
+          node --test tests/windows-native-host.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Confirm the tests left real user state untouched
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $problems = @()
+          foreach ($key in @(
+              'HKCU:\Software\Google\Chrome\NativeMessagingHosts\app.hirz.vault',
+              'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\app.hirz.vault')) {
+            if (Test-Path $key) { $problems += $key }
+          }
+          Get-ChildItem 'HKCU:\Software' -ErrorAction SilentlyContinue |
+            Where-Object { $_.PSChildName -like 'HirzPassTest-*' } |
+            ForEach-Object { $problems += $_.Name }
+          foreach ($dir in @(
+              (Join-Path $env:LOCALAPPDATA 'app.hirz.vault'),
+              (Join-Path $env:APPDATA 'app.hirz.vault'),
+              (Join-Path $env:LOCALAPPDATA 'Hirz'))) {
+            if (Test-Path $dir) { $problems += $dir }
+          }
+          if ($problems.Count -gt 0) {
+            $problems | ForEach-Object { Write-Host "::error::Tests touched real user state: $_" }
+            exit 1
+          }
+          Write-Host 'No real native messaging registration, test registry keys, or app data were left behind.'
 
   deploy_web:
     needs: verify
@@ -142,7 +256,7 @@ jobs:
         run: npx --no-install firebase deploy --non-interactive --only firestore:rules,hosting --project "$FIREBASE_PROJECT_ID"
 
   build_windows:
-    needs: verify
+    needs: [verify, test_windows]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: windows-2022
     permissions:
@@ -167,8 +281,6 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-windows-
-      - name: Test vault storage, recovery, and Windows data protection
-        run: cargo test --locked --release -p vault-core -p vault-desktop-store -p hirz-desktop
       - run: npm ci
       - name: Install Binaryen (wasm-opt)
         shell: pwsh
