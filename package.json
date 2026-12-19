@@ -17,7 +17,7 @@
     "test:windows-native-host": "node --test tests/windows-native-host.test.mjs"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3",
+    "@capacitor/cli": "^9.2.0",
     "@firebase/rules-unit-testing": "6.0.0",
     "@simplewebauthn/server": "13.3.3",
     "@tauri-apps/cli": "2.13.0",
