@@ -10,8 +10,21 @@ all-features = false
 # the crate directly; transitive Tauri/GTK notices are reported but not fatal.
 unmaintained = "workspace"
 yanked = "deny"
-# Add reviewed exceptions here as: { id = "RUSTSEC-YYYY-NNNN", reason = "..." }
-ignore = []
+# Reviewed exceptions only. Each entry needs a reason and an exit condition.
+ignore = [
+    # Timing variability in constant-time operations of crypto-bigint < 0.7.9.
+    # Reached only through p256 0.13 -> elliptic-curve 0.13 -> crypto-bigint 0.5.5
+    # (ECDSA P-256 passkey code in vault-core). The fix needs the p256 0.14 /
+    # elliptic-curve 0.14 major upgrade, which is cryptographic code and goes in a
+    # separate Tier 4 PR with [APPROVED-SECURITY]. Remove this entry in that PR.
+    { id = "RUSTSEC-2026-0387", reason = "Fix requires p256 0.14 major upgrade; tracked as a separate Tier 4 PR" },
+    # AVX-512 backend bug in curve25519-dalek. On 4.0.0-4.1.3 the backend is only
+    # built on nightly and the advisory's own workaround is to compile on stable.
+    # HirzPass builds on stable (rust-toolchain.toml pins 1.100.1) and sets no
+    # target-cpu=native or curve25519_dalek_backend flags. Remove when
+    # ed25519-dalek moves to curve25519-dalek >= 5.1.0.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only on 4.1.3; HirzPass builds on stable" },
+]
 
 [sources]
 unknown-registry = "deny"

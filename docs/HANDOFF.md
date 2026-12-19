@@ -1,12 +1,10 @@
 # HirzPass handoff
 
-- Active goal: automated dependency auditing in CI, branch `ci/dependency-audit` (from main 223ccbc). Draft PR for review (Tier 4, touches workflows).
-- Changed files: `.github/workflows/ci-release.yml`, `.github/dependabot.yml`, `deny.toml`, `docs/SecurityRoadmap.md`, this handoff.
-- New `audit` job (ubuntu): `npm audit --omit=dev --audit-level=high` (blocking), `npm audit --audit-level=high` (report only, continue-on-error), and SHA-pinned `EmbarkStudios/cargo-deny-action` v2.1.5 with `check advisories sources`.
-- `deploy_web` and `release` now `needs` `audit`. The job runs on PRs too, so a failing advisory blocks merge once required.
-- `deny.toml`: advisories (unmaintained=workspace, yanked=deny) and sources only. No license or ban checks.
-- Dependabot: weekly npm, cargo, gradle (/android) and github-actions, minor/patch grouped for npm and cargo.
-- Verified locally: YAML parses, `needs` resolve, `npm audit --omit=dev` finds 0 vulnerabilities.
-- Known: full `npm audit` reports 1 high (tar via firebase-tools, dev tooling only) and 13 moderate; reported, not blocking.
-- cargo-deny is report-only (`continue-on-error`): the first run found real Cargo.lock issues (serde_json RUSTSEC-2026-0649/0650/0659, yanked serde/serde_core/serde_derive/sha2/pin-project-lite/owned_ttf_parser, crypto-bigint 0.5.5 RUSTSEC-2026-0387, curve25519-dalek RUSTSEC-2026-0620 likely n/a on stable). Cargo.lock untouched here.
-- Status: ready for review. Next: follow-up PR (Tier 3, needs [APPROVED-SECURITY] for crypto deps) to update Cargo.lock, then remove `continue-on-error`.
+- Active goal: clean Cargo.lock and make cargo-deny blocking again, branch `claude/cargo-lock-cleanup` (from main 96849f7). Draft PR, Tier 4 review needed (workflow + dependency policy touching crypto crates' audit).
+- Changed files: `Cargo.lock`, `deny.toml`, `.github/workflows/ci-release.yml`, `docs/SecurityRoadmap.md`, this handoff.
+- Cargo.lock: selective `cargo update -p` only: serde_json 1.0.154 -> 1.0.157, serde/serde_core/serde_derive 1.0.229 -> 1.0.230, pin-project-lite 0.2.18 -> 0.2.19, owned_ttf_parser 0.25.1 -> 0.25.3. No RustCrypto crate changed (sha2 0.10.9 and 0.11.2 untouched).
+- `deny.toml` ignores (documented, with exit conditions): RUSTSEC-2026-0387 (crypto-bigint 0.5.5 via p256 0.13 -> elliptic-curve 0.13; fix needs p256 0.14) and RUSTSEC-2026-0620 (curve25519-dalek 4.1.3 AVX-512 backend is nightly-only; we build on stable 1.100.1, no target-cpu=native).
+- `continue-on-error` removed from the cargo-deny step: it now blocks `deploy_web` and `release` via `audit`.
+- Rust 1.100.1 was installed locally (rustup) only to run `cargo update`; no local build/test. CI must verify Rust tests, WASM build and cargo-deny.
+- Status: ready for review. If the CI cargo-deny step still fails (e.g. a yanked sha2), read its output first; do not force RustCrypto versions.
+- Next (Tier 4, [APPROVED-SECURITY], separate PR): upgrade p256 0.14 / ed25519-dalek and drop both ignores. Also review build-tooling npm alerts (tar via firebase-tools).
