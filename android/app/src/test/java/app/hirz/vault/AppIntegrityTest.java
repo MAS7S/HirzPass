@@ -20,8 +20,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.Shadows;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowPackageManager;
 import org.robolectric.shadows.ShadowSigningInfo;
 
 @RunWith(RobolectricTestRunner.class)
@@ -119,10 +120,10 @@ public class AppIntegrityTest {
 
         PackageInfo pkgInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
         SigningInfo signingInfo = new SigningInfo();
-        ShadowSigningInfo shadowSigningInfo = Shadows.shadowOf(signingInfo);
+        ShadowSigningInfo shadowSigningInfo = (ShadowSigningInfo) Shadow.extract(signingInfo);
         shadowSigningInfo.setSignatures(new Signature[] {new Signature(certBytes)});
         pkgInfo.signingInfo = signingInfo;
-        Shadows.shadowOf(context.getPackageManager()).installPackage(pkgInfo);
+        ((ShadowPackageManager) Shadow.extract(context.getPackageManager())).installPackage(pkgInfo);
 
         assertTrue(AppIntegrity.verifySigningCertificate(context, expectedHex));
         assertTrue(AppIntegrity.verifySigningCertificate(context, expectedHex.toUpperCase(Locale.ROOT)));
@@ -147,7 +148,7 @@ public class AppIntegrityTest {
 
         PackageInfo pkgInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
         pkgInfo.signatures = new Signature[] {new Signature(certBytes)};
-        Shadows.shadowOf(context.getPackageManager()).installPackage(pkgInfo);
+        ((ShadowPackageManager) Shadow.extract(context.getPackageManager())).installPackage(pkgInfo);
 
         assertTrue(AppIntegrity.verifySigningCertificate(context, expectedHex));
         assertFalse(AppIntegrity.verifySigningCertificate(context, flipFirstHexChar(expectedHex)));
@@ -156,7 +157,7 @@ public class AppIntegrityTest {
         pkgInfo.signatures = new Signature[] {
             new Signature(certBytes), new Signature(new byte[] {0x04, 0x05})
         };
-        Shadows.shadowOf(context.getPackageManager()).installPackage(pkgInfo);
+        ((ShadowPackageManager) Shadow.extract(context.getPackageManager())).installPackage(pkgInfo);
         assertFalse(AppIntegrity.verifySigningCertificate(context, expectedHex));
     }
 
