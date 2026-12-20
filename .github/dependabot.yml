@@ -1,21 +1,37 @@
 version: 2
 updates:
+  # Major versions are upgraded intentionally in dedicated PRs (for example
+  # Capacitor 9, Kotlin 2.5, Gradle 9), so they are ignored here. Security
+  # updates are not affected by `schedule` or `ignore` and still arrive at once.
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+        # Crypto-sensitive crates never join the routine group; Dependabot still
+        # opens a separate PR for each so it gets a manual Tier 4 review.
+        exclude-patterns:
+          - ed25519-dalek
+          - p256
+          - getrandom
     ignore:
       # eframe 0.32+ changed the egui API (e.g. Panel::show takes &mut Ui); needs a
       # dedicated desktop UI migration PR. Remove this entry when that PR lands.
@@ -24,10 +40,26 @@ updates:
   - package-ecosystem: gradle
     directory: /android
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
+    groups:
+      gradle-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
