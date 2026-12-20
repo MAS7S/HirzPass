@@ -17,15 +17,15 @@
     "test:windows-native-host": "node --test tests/windows-native-host.test.mjs"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3",
+    "@capacitor/cli": "^8.7.1",
     "@firebase/rules-unit-testing": "6.0.0",
     "@simplewebauthn/server": "14.2.1",
     "@tauri-apps/cli": "2.13.1",
     "esbuild": "0.28.2",
-    "firebase-tools": "15.38.1"
+    "firebase-tools": "15.40.0"
   },
   "dependencies": {
-    "@capacitor/android": "^8.6.3",
+    "@capacitor/android": "^8.7.1",
     "@capacitor/core": "^8.6.3",
     "@capgo/capacitor-native-biometric": "^8.9.3",
     "@tauri-apps/api": "2.13.0",
