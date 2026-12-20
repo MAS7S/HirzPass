@@ -52,7 +52,7 @@ pub(crate) fn auth_data(rp: &str, flags: u8) -> Result<Vec<u8>> {
 }
 
 fn cose_key(key: &SigningKey) -> Result<Vec<u8>> {
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     let mut encoder = Encoder::new(Vec::new());
     // RFC 8949 deterministic key order: 1, 3, -1, -2, -3.
     let mut encode =
@@ -111,7 +111,7 @@ pub(crate) fn generate(alg: i32) -> Result<KeyMaterial> {
                     let mut spki =
                         hex::decode("3059301306072a8648ce3d020106082a8648ce3d030107034200")
                             .map_err(|_| VaultError::InvalidEncoding)?;
-                    spki.extend(key.verifying_key().to_encoded_point(false).as_bytes());
+                    spki.extend(key.verifying_key().to_sec1_point(false).as_bytes());
                     return Ok(KeyMaterial {
                         private: scalar,
                         cose: cose_key(&key)?,
@@ -302,7 +302,7 @@ mod tests {
                 .unwrap();
         let key = SigningKey::from_slice(&secret).unwrap();
         assert_eq!(
-            hex::encode(key.verifying_key().to_encoded_point(false).as_bytes()),
+            hex::encode(key.verifying_key().to_sec1_point(false).as_bytes()),
             concat!(
                 "04",
                 "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
