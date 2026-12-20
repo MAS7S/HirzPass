@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-minicbor = { version = "0.26", features = ["alloc"] }
+minicbor = { version = "2.3", features = ["alloc"] }
 serde_json.workspace = true
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }
