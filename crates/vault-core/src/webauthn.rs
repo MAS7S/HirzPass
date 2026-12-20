@@ -292,6 +292,48 @@ mod tests {
         );
     }
 
+    // Known-answer tests: secrets already stored in vaults must keep producing the same
+    // public keys and valid signatures across p256 and ed25519-dalek upgrades.
+    #[test]
+    fn stored_es256_secret_keeps_its_public_key_and_signs() {
+        // RFC 6979 appendix A.2.5 P-256 key pair.
+        let secret =
+            hex::decode("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")
+                .unwrap();
+        let key = SigningKey::from_slice(&secret).unwrap();
+        assert_eq!(
+            hex::encode(key.verifying_key().to_encoded_point(false).as_bytes()),
+            concat!(
+                "04",
+                "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+                "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
+            )
+        );
+        let message = b"sample";
+        let signature = Signature::from_der(&sign(ES256, &secret, message).unwrap()).unwrap();
+        key.verifying_key().verify(message, &signature).unwrap();
+    }
+
+    #[test]
+    fn stored_ed25519_secret_matches_rfc8032_vector() {
+        // RFC 8032 section 7.1, test 1 (empty message).
+        let seed =
+            hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .unwrap();
+        let key = ed25519_dalek::SigningKey::try_from(seed.as_slice()).unwrap();
+        assert_eq!(
+            hex::encode(key.verifying_key().to_bytes()),
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        );
+        assert_eq!(
+            hex::encode(sign(EDDSA, &seed, b"").unwrap()),
+            concat!(
+                "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155",
+                "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+            )
+        );
+    }
+
     #[test]
     fn registration_signature_and_scope() {
         let mut vault = Vault::create(b"a long test-only passphrase").unwrap();

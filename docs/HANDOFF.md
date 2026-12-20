@@ -1,10 +1,10 @@
 # HirzPass handoff
 
-- Active goal: clean Cargo.lock and make cargo-deny blocking again, branch `claude/cargo-lock-cleanup` (from main 96849f7). Draft PR, Tier 4 review needed (workflow + dependency policy touching crypto crates' audit).
-- Changed files: `Cargo.lock`, `deny.toml`, `.github/workflows/ci-release.yml`, `docs/SecurityRoadmap.md`, this handoff.
-- Cargo.lock: selective `cargo update -p` only: serde_json 1.0.154 -> 1.0.157, serde/serde_core/serde_derive 1.0.229 -> 1.0.230, pin-project-lite 0.2.18 -> 0.2.19, owned_ttf_parser 0.25.1 -> 0.25.3 (needs ab_glyph 0.2.32 -> 0.2.33). sha2 0.11.2 (yanked, flagged by CI) -> 0.11.3, patch release with identical dependencies; sha2 0.10.9 untouched. No other RustCrypto crate changed.
-- `deny.toml` ignores (documented, with exit conditions): RUSTSEC-2026-0387 (crypto-bigint 0.5.5 via p256 0.13 -> elliptic-curve 0.13; fix needs p256 0.14) and RUSTSEC-2026-0620 (curve25519-dalek 4.1.3 AVX-512 backend is nightly-only; we build on stable 1.100.1, no target-cpu=native).
-- `continue-on-error` removed from the cargo-deny step: it now blocks `deploy_web` and `release` via `audit`.
-- Rust 1.100.1 was installed locally (rustup) only to run `cargo update`; no local build/test. CI must verify Rust tests, WASM build and cargo-deny.
-- Status: ready for review. If CI cargo-deny still fails, read its output first; do not force RustCrypto versions.
-- Next (Tier 4, [APPROVED-SECURITY], separate PR): upgrade p256 0.14 / ed25519-dalek and drop both ignores. Also review build-tooling npm alerts (tar via firebase-tools).
+- Active goal: upgrade p256 0.13 -> 0.14 and ed25519-dalek 2.2 -> 3.0, branch `crypto-deps-upgrade` (from main b5486fc). Draft PR, Tier 4, [APPROVED-SECURITY] given by the owner; the review is self-performed unless another agent reviews it.
+- Changed files: `crates/vault-core/Cargo.toml`, `crates/hirz-desktop/Cargo.toml`, `Cargo.lock`, `crates/vault-core/src/webauthn.rs` (known-answer tests), `deny.toml`, `docs/SecurityRoadmap.md`, this handoff.
+- Why: removes crypto-bigint 0.5.5 (RUSTSEC-2026-0387) and moves curve25519-dalek to 5.1.0 (RUSTSEC-2026-0620 patched), so both cargo-deny ignores are gone and `ignore = []`.
+- Lock effect: also drops sha2 0.10.9, digest 0.10, signature 2, rand_core 0.6, generic-array; the tree is on the same RustCrypto generation as rsa 0.10 and argon2 0.6.
+- New tests: RFC 6979 A.2.5 P-256 key (public point and signature verify) and RFC 8032 test 1 (public key and exact signature) prove stored secrets keep working.
+- No local compile: the machine has no MSVC linker, so CI (Rust tests, WASM build, cargo-deny, Windows, Android) is the compiler. Fix API changes in ecdsa 0.17 / signature 3 / rand_core 0.10 as CI reports them.
+- Two-strike rule: if the same compile error survives two fixes, stop and report.
+- Next: after CI is green and review, merge; then optionally drop the getrandom exclusion in `.github/dependabot.yml` only if the owner agrees.
