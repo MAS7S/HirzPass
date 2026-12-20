@@ -376,6 +376,11 @@ def device_backup_test(browser, url):
 
     with browser.new_context() as restored:
         page = restored.new_page()
+        # Collect page-side errors so a flaky restore reports its real cause, not only the generic UI message.
+        page_log = []
+        page.on("console", lambda message: page_log.append(f"console.{message.type}: {message.text}")
+                if message.type in ("error", "warning") else None)
+        page.on("pageerror", lambda error: page_log.append(f"pageerror: {error}"))
         page.goto(url)
         page.locator("#import").click()
         page.locator("#restore [name=backup]").set_input_files({
@@ -383,7 +388,24 @@ def device_backup_test(browser, url):
         })
         page.locator("#restore [name=password]").fill(MASTER)
         page.locator("#restore").get_by_role("button", name="Import", exact=True).click()
-        expect(page.get_by_text("Automatic backup fixture", exact=True)).to_be_visible(timeout=20000)
+        try:
+            expect(page.get_by_text("Automatic backup fixture", exact=True)).to_be_visible(timeout=20000)
+        except AssertionError:
+            current = backup["current"]
+            try:
+                json.loads(current)
+                parses = True
+            except ValueError as error:
+                parses = f"no ({error})"
+            status = page.locator("#restore [role=status]")
+            print("Device backup restore diagnostics:")
+            print(f"  backup bytes={len(current.encode())} parses_as_json={parses} head={current[:80]!r} tail={current[-40:]!r}")
+            print(f"  status text={status.first.inner_text() if status.count() else None!r}")
+            print(f"  restore dialog open={page.locator('#restore').evaluate('node => node.open')}")
+            print(f"  page log ({len(page_log)} entries):")
+            for line in page_log[-20:]:
+                print(f"    {line[:300]}")
+            raise
     print("Device backup: automatic encrypted snapshots, previous copy retention, and clean-profile restore passed")
 
 
