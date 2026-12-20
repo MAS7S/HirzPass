@@ -23,5 +23,5 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 [target.'cfg(windows)'.dependencies]
 ed25519-dalek = "3.0"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
-rfd = { version = "0.15", default-features = false }
+rfd = { version = "0.18", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices", "Win32_UI_Input_KeyboardAndMouse"] }
