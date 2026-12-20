@@ -1,7 +1,7 @@
 version: 2
 updates:
   # Major versions are upgraded intentionally in dedicated PRs (for example
-  # Capacitor 9, Kotlin 2.5, Gradle 9), so they are ignored here. Security
+  # Capacitor 9), so they are ignored here. Security
   # updates are not affected by `schedule` or `ignore` and still arrive at once.
   - package-ecosystem: npm
     directory: /
@@ -48,19 +48,6 @@ updates:
       gradle-minor-patch:
         update-types: [minor, patch]
     ignore:
-      # okhttp 5.5+ requires compileSdk 37 and a newer Android Gradle plugin than
-      # 8.13; it broke the release build. Remove once the project moves to compileSdk 37.
-      - dependency-name: com.squareup.okhttp3:okhttp
-        versions: [">=5.5.0"]
-      # Kotlin Gradle plugin 2.5 is incompatible with Gradle 8.13 (the version CI pins);
-      # the Android check on the grouped PR failed. Remove after the Gradle upgrade.
-      - dependency-name: org.jetbrains.kotlin:kotlin-gradle-plugin
-        versions: [">=2.5.0"]
-      # android/app/build.gradle pins the Robolectric SDK jars for offline test runs;
-      # robolectric 4.16+ wants newer jars and fails the unit tests. Remove after the pins
-      # in build.gradle are updated.
-      - dependency-name: org.robolectric:robolectric
-        versions: [">=4.16.0"]
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
