@@ -436,7 +436,7 @@ jobs:
               (.info.signatures | type == "array" and length > 0))
           ' android/app/src/main/res/raw/privileged_apps.json > /dev/null
       - name: Build debug APK and run unit tests
-        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
   build_android:
     needs: verify
