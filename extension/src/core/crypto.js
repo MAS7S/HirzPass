@@ -11,7 +11,7 @@ export const RECORD_TYPES = new Set([
   'sharedItem', 'emailMask', 'emergencyContact', 'attachmentChunk',
 ]);
 
-export const ALLOWED_SECRET_FIELDS = new Set(['username', 'password']);
+export const ALLOWED_SECRET_FIELDS = new Set(['username', 'password', 'notes']);
 
 let wasmReadyPromise = null;
 
@@ -251,12 +251,14 @@ export function openRecordSummary(session, id, envelope) {
     hasTotp: Boolean(typeof value.totp === 'string' && value.totp.trim()),
     favorite: value.favorite === true,
     trashed: value.trashed === true,
+    folderId: typeof value.folderId === 'string' ? value.folderId : '',
+    hasNotes: Boolean(typeof value.notes === 'string' && value.notes.trim()),
     modifiedAt: Number.isSafeInteger(value.modifiedAt) ? value.modifiedAt : 0,
   };
 }
 
 /**
- * Open a single allowed credential field ('username' | 'password') for an active, non-trashed item.
+ * Open a single allowed credential field ('username' | 'password' | 'notes') for an active, non-trashed item.
  */
 export function openRecordField(session, id, envelope, field) {
   if (!ALLOWED_SECRET_FIELDS.has(field)) {

@@ -786,6 +786,55 @@ export function createBackgroundController({
     return items;
   }
 
+  function listVaultExtras(session, cache) {
+    const folders = [];
+    const trash = [];
+    for (const row of cache?.records ?? []) {
+      const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
+      if (!summary) continue;
+      if (summary.type === 'folder' && !summary.trashed) {
+        folders.push({ id: summary.id, title: summary.title });
+      } else if (summary.type === 'password' && summary.trashed) {
+        trash.push(summary);
+      }
+    }
+    folders.sort((a, b) => a.title.localeCompare(b.title));
+    trash.sort((a, b) => b.modifiedAt - a.modifiedAt || a.title.localeCompare(b.title));
+    return { folders, trash };
+  }
+
+  function assessPasswordHealth(session, cache, id) {
+    const uses = new Map();
+    let target = null;
+    for (const row of cache?.records ?? []) {
+      const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
+      if (!summary || summary.trashed || summary.type !== 'password') continue;
+      let item;
+      try {
+        item = cryptoOps.openRecordFull(session, row.id, row.envelope);
+      } catch {
+        continue;
+      }
+      const password = typeof item.password === 'string' ? item.password : '';
+      if (!password) continue;
+      uses.set(password, (uses.get(password) ?? 0) + 1);
+      if (row.id === id) target = { password, changedAt: Number(item.passwordChangedAt) || 0 };
+    }
+    if (!target) return null;
+    const maxAge = 180 * 24 * 60 * 60 * 1000;
+    const { password, changedAt } = target;
+    const result = {
+      weak: password.length < 12 || new Set(password).size < 5 ||
+        /^(password|qwerty|letmein|admin|123456)/i.test(password),
+      reused: uses.get(password) > 1,
+      old: changedAt > 0 && now() - changedAt > maxAge,
+      unknownAge: !changedAt,
+    };
+    uses.clear();
+    target.password = '';
+    return result;
+  }
+
   async function persistAndSyncRecord({ id, nextData, existingRow }) {
     const session = sessionManager.getSession();
     const cache = await storage.loadVaultCache();
@@ -1296,8 +1345,9 @@ export function createBackgroundController({
         const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
+        const { folders, trash } = listVaultExtras(session, cache);
         await sessionManager.touchActivity();
-        return { ok: true, items, hasSyncConflict: cache.records.some(row => row.conflict) };
+        return { ok: true, items, folders, trash, hasSyncConflict: cache.records.some(row => row.conflict) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
       }
@@ -1357,6 +1407,84 @@ export function createBackgroundController({
         return { ok: true, item };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
+      }
+    },
+
+    async 'hirz:getItemHealth'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id) {
+        return { ok: false, errorKey: 'error.missingLocal' };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const valid = guardSession(session);
+        const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
+        const health = assessPasswordHealth(session, cache, id);
+        await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
+        return health ? { ok: true, health } : { ok: false, errorKey: 'error.passwordUnavailable' };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:moveItem'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      const folderId = typeof payload?.folderId === 'string' ? payload.folderId : '';
+      if (!id) {
+        return { ok: false, errorKey: 'error.missingLocal' };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const records = cache?.records ?? [];
+        const existingRow = records.find(entry => entry.id === id);
+        if (!existingRow) {
+          return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        if (folderId) {
+          const folderRow = records.find(entry => entry.id === folderId);
+          const folder = folderRow && cryptoOps.openRecordSummary(session, folderRow.id, folderRow.envelope);
+          if (!folder || folder.type !== 'folder' || folder.trashed) {
+            return { ok: false, errorKey: 'error.missingLocal' };
+          }
+        }
+        const previous = cryptoOps.openRecordFull(session, existingRow.id, existingRow.envelope);
+        if ((previous.folderId || '') === folderId) {
+          return { ok: true, id, synced: true, unchanged: true };
+        }
+        const nextData = { ...previous, type: 'password', folderId, modifiedAt: now() };
+        const saved = await persistAndSyncRecord({ id, nextData, existingRow });
+        await sessionManager.touchActivity();
+        return { ok: true, id: saved.id, synced: saved.synced, item: saved.summary };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:createFolder'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const title = typeof payload?.title === 'string' ? payload.title.trim() : '';
+      if (!title || title.length > 120) {
+        return { ok: false, errorKey: 'error.inputLength' };
+      }
+      try {
+        const id = await cryptoOps.generateNewRecordId();
+        const nextData = { type: 'folder', title, modifiedAt: now() };
+        const saved = await persistAndSyncRecord({ id, nextData, existingRow: null });
+        await sessionManager.touchActivity();
+        return { ok: true, id: saved.id, synced: saved.synced };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
       }
     },
 
@@ -2092,7 +2220,7 @@ export function createBackgroundController({
     return result;
   }
   const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signOut', 'hirz:syncVault',
-    'hirz:saveItem', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
+    'hirz:saveItem', 'hirz:moveItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
     'hirz:disableBiometric', 'hirz:resolvePending', 'hirz:unlockVault', 'hirz:unlockInline', 'hirz:unlockWithBiometric']);
 
   async function verifyPasskey(cache, password, active, signal) {
