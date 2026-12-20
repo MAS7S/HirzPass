@@ -122,8 +122,9 @@ jobs:
       pull-requests: read
     outputs:
       windows: ${{ steps.filter.outputs.windows }}
+      android: ${{ steps.filter.outputs.android }}
     steps:
-      - name: Detect Windows desktop and native host changes
+      - name: Detect Windows desktop, native host and Android changes
         id: filter
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,12 +135,14 @@ jobs:
           set -uo pipefail
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "windows=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files" \
               --jq '.[] | .filename, (.previous_filename // empty)')"; then
-            echo "::warning::Could not list pull request files; running the Windows tests anyway."
+            echo "::warning::Could not list pull request files; running the Windows and Android checks anyway."
             echo "windows=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           pattern='^(src-tauri/|crates/(hirz-native-host|hirz-desktop|vault-desktop-store|vault-core)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/register-native-host\.ps1$|tests/windows-native-host\.test\.mjs$|extension/manifest\.json$|extension/src/background/|package(-lock)?\.json$|\.github/workflows/ci-release\.yml$)'
@@ -150,6 +153,14 @@ jobs:
           fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "Windows desktop and native host tests needed: $windows"
+          android_pattern='^(android/|capacitor\.config\.json$|package(-lock)?\.json$|scripts/android-csp\.mjs$|\.github/workflows/ci-release\.yml$)'
+          if printf '%s\n' "$files" | grep -qE "$android_pattern"; then
+            android=true
+          else
+            android=false
+          fi
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "Android debug build and unit tests needed: $android"
 
   test_windows:
     needs: changes
@@ -370,6 +381,62 @@ jobs:
             HirzPass-Setup-x64.exe
             SHA256SUMS-Windows.txt
           if-no-files-found: error
+
+  # Pull requests cannot use the release signing secrets, so this builds the debug
+  # variant and runs the unit tests. It catches dependency and SDK breakage (for
+  # example a library requiring a newer compileSdk) before merge.
+  android_check:
+    needs: [verify, changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache Gradle and Robolectric dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2
+          key: ${{ runner.os }}-${{ runner.arch }}-android-deps-${{ hashFiles('android/**/build.gradle', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-deps-
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: 8.13
+          cache-disabled: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-wasm
+          path: web/wasm/
+      - name: Install Node dependencies and build unified web app
+        run: |
+          npm ci
+          npm run build -- --production
+          npx cap sync android
+      - name: Verify committed Google Credential Manager privileged apps
+        run: |
+          jq -e '
+            (.apps | type == "array" and length > 0) and
+            any(.apps[]; .type == "android" and
+              (.info.package_name | type == "string" and length > 0) and
+              (.info.signatures | type == "array" and length > 0))
+          ' android/app/src/main/res/raw/privileged_apps.json > /dev/null
+      - name: Build debug APK and run unit tests
+        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
   build_android:
     needs: verify
