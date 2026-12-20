@@ -654,6 +654,23 @@ export function createBackgroundController({
     return storage.saveVaultCache(next);
   }
 
+  // Pull newer encrypted records before unlocking so web-app edits and deletions show up without a sign-out.
+  // Offline or transient failures fall back to the local cache; revoked access clears it and is reported.
+  async function refreshCacheForUnlock() {
+    let user = null;
+    try {
+      const fb = getFirebase();
+      user = await fb.waitForAuthReady();
+      if (!user) return null;
+      await verifyApprovedAccess(fb, user);
+      await syncVaultForUser(user);
+    } catch (error) {
+      const cache = await storage.loadVaultCache();
+      if (!cache?.header) throw error;
+    }
+    return storage.loadVaultCache();
+  }
+
   async function syncVaultForUser(user, replace = false) {
     const fb = getFirebase();
     const cache = await vaultStorage.loadVaultCache();
@@ -1049,6 +1066,12 @@ export function createBackgroundController({
 
       try {
         let cache = await storage.loadVaultCache();
+        if (cache?.header) {
+          try { cache = (await refreshCacheForUnlock()) ?? cache; } catch (syncError) {
+            return { ok: false, errorKey: mapErrorKey(syncError, 'error.sync') };
+          }
+          if (!cache?.header) return { ok: false, errorKey: 'access.required' };
+        }
         if (!cache?.header) {
           let user = null;
           try {
@@ -1248,7 +1271,8 @@ export function createBackgroundController({
         return { ok: false, errorKey: 'passkey.failed' };
       }
       try {
-        const cache = await storage.loadVaultCache();
+        let cache = await storage.loadVaultCache();
+        if (cache?.header) cache = (await refreshCacheForUnlock().catch(() => null)) ?? await storage.loadVaultCache();
         if (!cache?.header || !cache?.biometric || cache.biometric.vaultId !== cache.header.vaultId) {
           return { ok: false, errorKey: 'passkey.failed' };
         }
