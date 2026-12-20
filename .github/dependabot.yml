@@ -52,6 +52,10 @@ updates:
       # 8.13; it broke the release build. Remove once the project moves to compileSdk 37.
       - dependency-name: com.squareup.okhttp3:okhttp
         versions: [">=5.5.0"]
+      # Kotlin Gradle plugin 2.5 is incompatible with Gradle 8.13 (the version CI pins);
+      # the Android check on the grouped PR failed. Remove after the Gradle upgrade.
+      - dependency-name: org.jetbrains.kotlin:kotlin-gradle-plugin
+        versions: [">=2.5.0"]
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
