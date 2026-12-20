@@ -56,6 +56,11 @@ updates:
       # the Android check on the grouped PR failed. Remove after the Gradle upgrade.
       - dependency-name: org.jetbrains.kotlin:kotlin-gradle-plugin
         versions: [">=2.5.0"]
+      # android/app/build.gradle pins the Robolectric SDK jars for offline test runs;
+      # robolectric 4.16+ wants newer jars and fails the unit tests. Remove after the pins
+      # in build.gradle are updated.
+      - dependency-name: org.robolectric:robolectric
+        versions: [">=4.16.0"]
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
