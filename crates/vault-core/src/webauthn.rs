@@ -52,7 +52,7 @@ pub(crate) fn auth_data(rp: &str, flags: u8) -> Result<Vec<u8>> {
 }
 
 fn cose_key(key: &SigningKey) -> Result<Vec<u8>> {
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     let mut encoder = Encoder::new(Vec::new());
     // RFC 8949 deterministic key order: 1, 3, -1, -2, -3.
     let mut encode =
@@ -111,7 +111,7 @@ pub(crate) fn generate(alg: i32) -> Result<KeyMaterial> {
                     let mut spki =
                         hex::decode("3059301306072a8648ce3d020106082a8648ce3d030107034200")
                             .map_err(|_| VaultError::InvalidEncoding)?;
-                    spki.extend(key.verifying_key().to_encoded_point(false).as_bytes());
+                    spki.extend(key.verifying_key().to_sec1_point(false).as_bytes());
                     return Ok(KeyMaterial {
                         private: scalar,
                         cose: cose_key(&key)?,
@@ -289,6 +289,48 @@ mod tests {
         assert_eq!(
             hex::encode(&data[37..53]),
             "8f92fe5bd7754f7b856ce3c4187bb608"
+        );
+    }
+
+    // Known-answer tests: secrets already stored in vaults must keep producing the same
+    // public keys and valid signatures across p256 and ed25519-dalek upgrades.
+    #[test]
+    fn stored_es256_secret_keeps_its_public_key_and_signs() {
+        // RFC 6979 appendix A.2.5 P-256 key pair.
+        let secret =
+            hex::decode("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")
+                .unwrap();
+        let key = SigningKey::from_slice(&secret).unwrap();
+        assert_eq!(
+            hex::encode(key.verifying_key().to_sec1_point(false).as_bytes()),
+            concat!(
+                "04",
+                "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+                "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
+            )
+        );
+        let message = b"sample";
+        let signature = Signature::from_der(&sign(ES256, &secret, message).unwrap()).unwrap();
+        key.verifying_key().verify(message, &signature).unwrap();
+    }
+
+    #[test]
+    fn stored_ed25519_secret_matches_rfc8032_vector() {
+        // RFC 8032 section 7.1, test 1 (empty message).
+        let seed =
+            hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .unwrap();
+        let key = ed25519_dalek::SigningKey::try_from(seed.as_slice()).unwrap();
+        assert_eq!(
+            hex::encode(key.verifying_key().to_bytes()),
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        );
+        assert_eq!(
+            hex::encode(sign(EDDSA, &seed, b"").unwrap()),
+            concat!(
+                "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155",
+                "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+            )
         );
     }
 
