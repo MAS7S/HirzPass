@@ -9,12 +9,12 @@ base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Security_Credentials_UI",
     "Win32_Foundation",
     "Win32_System_WinRT",
 ] }
-windows-future = "0.3.2"
+windows-future = "0.101.0"
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",

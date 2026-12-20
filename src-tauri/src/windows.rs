@@ -342,7 +342,7 @@ fn random_hex() -> Result<String, &'static str> {
 fn shell_dialog_path(dialog: &IFileDialog, hwnd: isize) -> Result<Option<PathBuf>, &'static str> {
     match unsafe { dialog.Show(Some(WIN_HWND(hwnd as *mut _))) } {
         Ok(()) => {}
-        Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
+        Err(error) if error.code() == HRESULT::from_components(1, 7, ERROR_CANCELLED.0) => return Ok(None),
         Err(_) => return Err("backup.deviceFailed"),
     }
     let item = unsafe { dialog.GetResult() }.map_err(|_| "backup.deviceFailed")?;
