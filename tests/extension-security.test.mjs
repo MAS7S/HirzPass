@@ -187,6 +187,7 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
     'extension/src/popup/i18n.js',
     'extension/src/popup/index.js',
     'extension/src/popup/rpc.js',
+    'extension/src/popup/passphrase.js',
     'extension/src/content/detector.js',
     'extension/src/content/overlay.js',
     'extension/src/content/save-detector.js',
@@ -1140,7 +1141,7 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword: masterPhrase });
 
   // Content script cannot invoke privileged actions
-  for (const privileged of ['hirz:listItems', 'hirz:getItemField', 'hirz:saveItem', 'hirz:fillTab', 'hirz:lockVault', 'hirz:consumePendingFill', 'hirz:completeBiometricBridge']) {
+  for (const privileged of ['hirz:listItems', 'hirz:getItemField', 'hirz:getItemHealth', 'hirz:saveItem', 'hirz:moveItem', 'hirz:createFolder', 'hirz:fillTab', 'hirz:lockVault', 'hirz:consumePendingFill', 'hirz:completeBiometricBridge']) {
     const blocked = await controller.handleMessage({ action: privileged, id: githubId, field: 'password' }, contentSender);
     assert.deepEqual(blocked, { ok: false, errorKey: 'error.unsupportedAction' });
   }
@@ -1312,6 +1313,34 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   const cachedAfterSync = await storage.loadVaultCache();
   assert.equal(cachedAfterSync.outbox, undefined);
   assert.ok(pushedWrites.some(op => op.id === offlineSave.id));
+
+  // Popup folders, move, notes copy and password health stay encrypted and validated
+  const noteField = await controller.handleMessage({ action: 'hirz:getItemField', id: offlineSave.id, field: 'notes' });
+  assert.deepEqual(noteField, { ok: true, value: 'saved offline' });
+  assert.equal((await controller.handleMessage({ action: 'hirz:createFolder', title: '  ' })).errorKey, 'error.inputLength');
+  const folderRes = await controller.handleMessage({ action: 'hirz:createFolder', title: 'Work' });
+  assert.equal(folderRes.ok, true);
+  assert.doesNotMatch(JSON.stringify(await storage.loadVaultCache()), /"Work"/);
+  const badMove = await controller.handleMessage({ action: 'hirz:moveItem', id: offlineSave.id, folderId: offlineSave.id });
+  assert.equal(badMove.errorKey, 'error.missingLocal');
+  const moveRes = await controller.handleMessage({ action: 'hirz:moveItem', id: offlineSave.id, folderId: folderRes.id });
+  assert.equal(moveRes.ok, true);
+  assert.equal(moveRes.item.folderId, folderRes.id);
+  const listed = await controller.handleMessage({ action: 'hirz:listItems' });
+  assert.deepEqual(listed.folders, [{ id: folderRes.id, title: 'Work' }]);
+  assert.ok(Array.isArray(listed.trash));
+  const moved = listed.items.find(item => item.id === offlineSave.id);
+  assert.equal(moved.folderId, folderRes.id);
+  assert.equal(moved.hasNotes, true);
+  assert.equal('notes' in moved, false);
+  assert.equal(listed.items.some(item => item.id === folderRes.id), false);
+  const healthRes = await controller.handleMessage({ action: 'hirz:getItemHealth', id: offlineSave.id });
+  assert.equal(healthRes.ok, true);
+  assert.deepEqual(Object.keys(healthRes.health).sort(), ['old', 'reused', 'unknownAge', 'weak']);
+  assert.doesNotMatch(JSON.stringify(healthRes), /offline-password-123/);
+  for (const action of ['hirz:moveItem', 'hirz:createFolder', 'hirz:getItemHealth']) {
+    assert.equal((await controller.handleMessage({ action, id: offlineSave.id, title: 'x' }, sender)).ok, false);
+  }
 });
 
 test('offscreen clearSystemClipboard writes empty string or uses execCommand fallback', async () => {
@@ -3017,7 +3046,8 @@ test('settings are bilingual, keep lock accessible and persist interception acro
   for (const id of ['btn-settings-back', 'passkeys-enabled', 'native-status', 'btn-native-check',
     'biometric-bar', 'settings-language', 'settings-theme', 'vault-autolock', 'settings-email',
     'settings-sync-status', 'btn-settings-sync', 'btn-vault-signout']) assert.ok(panel.includes('id="' + id + '"'));
-  assert.match(html, /id="btn-settings"[\s\S]+id="btn-header-lock"[\s\S]+<\/header>/);
+  assert.match(html, /id="btn-header-lock"[\s\S]+<\/header>/);
+  assert.match(html, /<\/header>[\s\S]+id="popup-bottombar"[\s\S]+id="btn-settings"[\s\S]+id="btn-add-account"[\s\S]+id="btn-fullscreen"/);
   assert.doesNotMatch(html, /vault-footer/);
   for (const [, key] of panel.matchAll(/data-label="([^"]+)"/g)) {
     assert.notEqual(translate('en', key), key);
