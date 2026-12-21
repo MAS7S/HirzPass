@@ -514,10 +514,10 @@ function applyLanguage(lang) {
   els.labelGenLower.textContent = t('generator.lowercase');
   els.labelGenDigits.textContent = t('generator.digits');
   els.labelGenSymbols.textContent = t('generator.symbols');
-  els.btnGeneratorRegen.textContent = t('generator.regenerate');
-  els.btnGeneratorCopy.textContent = t('generator.copy');
-  els.btnGeneratorInsert.textContent = t('generator.insert');
-  els.btnDetailFill.textContent = t('vault.fillAction');
+  setButtonLabel(els.btnGeneratorRegen, t('generator.regenerate'));
+  setButtonLabel(els.btnGeneratorCopy, t('generator.copy'));
+  setButtonLabel(els.btnGeneratorInsert, t('generator.insert'));
+  setButtonLabel(els.btnDetailFill, t('vault.fillAction'));
   els.btnDetailFillTotp.textContent = t('vault.fillTotp');
   updateGeneratorStrengthDisplay();
 
@@ -856,6 +856,7 @@ function openDetail(item, { trashed = false } = {}) {
 
   const host = extractHost(item);
   els.detailInitial.textContent = getInitial(item.title, host);
+  applyAvatarTone(els.detailInitial.parentElement, host);
   els.detailTitle.textContent = item.title || '';
   els.detailHost.textContent = host;
   els.detailHost.hidden = !host;
@@ -1045,6 +1046,40 @@ function openFullscreen() {
 function extractHost(item) {
   const raw = (item?.url || item?.websites?.[0] || '').trim();
   return parseMatchUrl(raw, { allowBareDomain: true })?.host || '';
+}
+
+function setButtonLabel(button, text) {
+  if (!button) return;
+  const label = button.querySelector?.('.btn-label');
+  (label ?? button).textContent = text;
+}
+
+/** Letter-tile tone, matching the main app's per-site icon colors. */
+function avatarTone(host) {
+  const name = String(host || '').toLowerCase().replace(/^www\./, '');
+  if (!name) return 'violet';
+  if (/(^|\.)amazon\.(com|ca|de|fr|it|es|in|ae|sa|co\.uk|co\.jp|com\.au)$/.test(name)) return 'amber';
+  if (/(^|\.)(netflix|youtube)\.com$/.test(name)) return 'red';
+  if (/(^|\.)(google|microsoft|facebook|paypal)\.com$/.test(name)) return 'blue';
+  return ['blue', 'violet', 'green'][Array.from(name).reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 3];
+}
+
+function applyAvatarTone(avatar, host) {
+  if (!avatar?.classList) return;
+  for (const tone of ['blue', 'violet', 'green', 'amber', 'red']) avatar.classList.remove(`tone-${tone}`);
+  avatar.classList.add(`tone-${avatarTone(host)}`);
+}
+
+function renderGeneratorOutput(value) {
+  const output = els.generatorOutput;
+  if (!output) return;
+  output.replaceChildren();
+  for (const run of String(value || '').match(/\d+|\D+/g) ?? []) {
+    const part = document.createElement('span');
+    if (/^\d/.test(run)) part.className = 'generated-digits';
+    part.textContent = run;
+    output.appendChild(part);
+  }
 }
 
 function getInitial(title, host) {
@@ -1281,6 +1316,7 @@ function buildAccountCard(item, { isMatching = false, trashed = false } = {}) {
 
   const host = extractHost(item);
   initialEl.textContent = getInitial(item.title, host);
+  applyAvatarTone(initialEl.parentElement, host);
   if (item.favorite) {
     favEl.hidden = false;
     favEl.setAttribute('aria-label', t('vault.favorite'));
@@ -1775,7 +1811,7 @@ async function refreshGeneratedPassword() {
     const opts = getWordOptions();
     els.genWordsVal.textContent = String(opts.count);
     state.generatedPassword = generatePassphrase(opts);
-    els.generatorOutput.textContent = state.generatedPassword;
+    renderGeneratorOutput(state.generatedPassword);
     void pingActivityThrottled();
     return;
   }
@@ -1784,7 +1820,7 @@ async function refreshGeneratedPassword() {
   const res = await sendBackgroundMessage('hirz:generatePassword', opts);
   if (res.ok && typeof res.password === 'string' && state.generatorMode === 'characters') {
     state.generatedPassword = res.password;
-    els.generatorOutput.textContent = res.password;
+    renderGeneratorOutput(res.password);
   }
 }
 
@@ -1899,6 +1935,7 @@ function showQuickPickMatches(matches) {
     initial.className = 'account-initial';
     initial.textContent = getInitial(item.title, extractHost(item));
     avatar.appendChild(initial);
+    applyAvatarTone(avatar, extractHost(item));
 
     const meta = document.createElement('div');
     meta.className = 'account-meta';
