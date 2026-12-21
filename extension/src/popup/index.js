@@ -1036,9 +1036,10 @@ function handleAddChoice(kind) {
   }
 }
 
-function openFullscreen() {
+function openFullscreen(section = '') {
   if (typeof chrome === 'undefined' || typeof chrome?.tabs?.create !== 'function' || !chrome?.runtime?.getURL) return;
-  void chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?view=tab') })
+  const target = section ? `vault.html#${section}` : 'vault.html';
+  void chrome.tabs.create({ url: chrome.runtime.getURL(target) })
     .then(() => globalThis.close?.())
     .catch(() => {});
 }
@@ -2465,12 +2466,7 @@ function bindEvents() {
   $('pending-discard').addEventListener('click', () => showPending(pendingReview, 'discard'));
   $('pending-confirm').addEventListener('click', () => void handlePendingAction(confirmation));
   $('btn-settings').addEventListener('click', () => {
-    setBanner(els.vaultBanner, '');
-    state.detail = null;
-    setActivePanel('settings');
-    $('view-settings').scrollTop = 0;
-    $('btn-settings-back').focus();
-    void checkNative();
+    openFullscreen('settings');
   });
   $('btn-settings-back').addEventListener('click', () => {
     setBanner(els.vaultBanner, '');
@@ -2578,7 +2574,7 @@ function bindEvents() {
   $('btn-account-signout').addEventListener('click', () => void handlePendingAction());
   els.folderForm.addEventListener('submit', event => void handleCreateFolder(event));
   els.btnFullscreen.hidden = IS_TAB_VIEW;
-  els.btnFullscreen.addEventListener('click', openFullscreen);
+  els.btnFullscreen.addEventListener('click', () => openFullscreen(''));
 
   els.vaultSort.addEventListener('change', () => {
     state.sort = SORT_MODES.has(els.vaultSort.value) ? els.vaultSort.value : 'lastUsed';
