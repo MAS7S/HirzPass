@@ -163,7 +163,10 @@ function collectElements() {
   els.rowMenuCopyTotp = $('row-menu-copy-totp');
   els.rowMenuCopyNote = $('row-menu-copy-note');
   els.rowMenuMove = $('row-menu-move');
+  els.rowMenuRemoveFolder = $('row-menu-remove-folder');
   els.rowMenuEdit = $('row-menu-edit');
+  els.rowMenuTrash = $('row-menu-trash');
+  els.rowMenuRestore = $('row-menu-restore');
 
   els.detailInitial = $('detail-initial');
   els.detailTitle = $('detail-title');
@@ -255,6 +258,9 @@ function collectElements() {
   els.labelEditorNotes = $('label-editor-notes');
   els.editorNotesInput = $('editor-notes-input');
   els.editorFavoriteInput = $('editor-favorite-input');
+  els.editorFolderInput = $('editor-folder-input');
+  els.editorAvatar = $('editor-avatar');
+  els.btnEditorTrash = $('btn-editor-trash');
   els.labelEditorFavorite = $('label-editor-favorite');
   els.btnEditorSave = $('btn-editor-save');
 
@@ -336,6 +342,8 @@ function clearVaultMemory() {
   state.rowMenuItem = null;
   state.items.length = 0;
   state.items = [];
+  state.avatarPhoto = null;
+  els.accountAvatar?.replaceChildren();
   state.folders = [];
   state.trash = [];
   state.hasSyncConflict = false;
@@ -649,8 +657,18 @@ function renderSidePanels() {
   els.notificationsEmpty.hidden = state.hasSyncConflict;
   els.notificationsDot.hidden = !state.hasSyncConflict;
   els.accountEmail.textContent = appState.email || '';
-  els.accountAvatar.textContent = getInitial(appState.email || '', '');
-  els.accountSyncStatus.textContent = syncText;
+  if (state.avatarPhoto && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(state.avatarPhoto)) {
+    els.accountAvatar.replaceChildren();
+    const img = document.createElement('img');
+    img.className = 'avatar-img';
+    img.src = state.avatarPhoto;
+    img.alt = '';
+    els.accountAvatar.append(img);
+  } else {
+    els.accountAvatar.replaceChildren();
+    els.accountAvatar.textContent = getInitial(appState.email || '', '');
+  }
+  els.accountSyncStatus.textContent = state.hasSyncConflict ? syncText : t('bottom.upToDate');
 }
 
 /* ---------- Popovers ---------- */
@@ -793,10 +811,18 @@ function renderMoveMenu(item) {
 
 function openRowMenu(item, anchor) {
   state.rowMenuItem = item;
+  const isPassword = !item.type || item.type === 'password';
+  const isTrashed = Boolean(item.trashed);
+  els.rowMenuCopyUser.hidden = !isPassword || isTrashed;
   els.rowMenuCopyUser.disabled = !item.username;
-  els.rowMenuCopyPass.hidden = Boolean(item.passkeyOnly);
-  els.rowMenuCopyTotp.hidden = !item.hasTotp;
-  els.rowMenuCopyNote.hidden = !item.hasNotes;
+  els.rowMenuCopyPass.hidden = !isPassword || isTrashed || Boolean(item.passkeyOnly);
+  els.rowMenuCopyTotp.hidden = !isPassword || isTrashed || !item.hasTotp;
+  els.rowMenuCopyNote.hidden = isTrashed || !item.hasNotes;
+  els.rowMenuMove.hidden = isTrashed;
+  if (els.rowMenuRemoveFolder) els.rowMenuRemoveFolder.hidden = isTrashed || !item.folderId;
+  els.rowMenuEdit.hidden = !isPassword || isTrashed;
+  if (els.rowMenuTrash) els.rowMenuTrash.hidden = isTrashed;
+  if (els.rowMenuRestore) els.rowMenuRestore.hidden = !isTrashed;
   openPopover(els.menuRow, anchor);
 }
 
@@ -1630,6 +1656,14 @@ async function loadItems({ render = true } = {}) {
   state.folders = Array.isArray(res.folders) ? res.folders : [];
   state.trash = Array.isArray(res.trash) ? res.trash : [];
   state.hasSyncConflict = Boolean(res.hasSyncConflict);
+  void sendBackgroundMessage('hirz:getAvatar').then(avatarRes => {
+    if (avatarRes?.ok && typeof avatarRes.photo === 'string' && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(avatarRes.photo)) {
+      state.avatarPhoto = avatarRes.photo;
+    } else {
+      state.avatarPhoto = null;
+    }
+    if (typeof updateSyncMeta === 'function') updateSyncMeta();
+  });
   if (res.hasSyncConflict) setBanner(els.vaultBanner, t('error.syncConflict'), 'error');
   if (state.detail) {
     const pool = state.detail.trashed ? state.trash : state.items;
@@ -1661,13 +1695,40 @@ function openAddEditor() {
   state.editingId = null;
   state.editorReturn = 'vault';
   els.editorHeading.textContent = t('editor.addTitle');
+  populateEditorFolders('');
+  updateEditorAvatar('', els.editorUrlInput.value);
+  if (els.btnEditorTrash) els.btnEditorTrash.hidden = true;
   const parsed = parseMatchUrl(state.activeTabOrigin);
   if (parsed) {
     els.editorTitleInput.value = state.activeTabDomain || parsed.hostname;
     els.editorUrlInput.value = parsed.origin;
+    updateEditorAvatar(els.editorTitleInput.value, parsed.origin);
   }
   setActivePanel('editor');
   els.editorTitleInput.focus();
+}
+
+function populateEditorFolders(selectedId) {
+  if (!els.editorFolderInput) return;
+  els.editorFolderInput.replaceChildren();
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = t('full.noFolder');
+  els.editorFolderInput.append(none);
+  for (const folder of state.folders || []) {
+    const opt = document.createElement('option');
+    opt.value = folder.id;
+    opt.textContent = folder.title || folder.id;
+    els.editorFolderInput.append(opt);
+  }
+  els.editorFolderInput.value = selectedId || '';
+}
+
+function updateEditorAvatar(title, url) {
+  if (!els.editorAvatar) return;
+  const host = parseMatchUrl((url || '').trim(), { allowBareDomain: true })?.host || '';
+  els.editorAvatar.textContent = getInitial(title || host, host);
+  applyAvatarTone(els.editorAvatar, host);
 }
 
 async function openEditorForItem(id) {
@@ -1694,6 +1755,9 @@ async function openEditorForItem(id) {
   els.editorTotpInput.value = res.item.totp || '';
   els.editorNotesInput.value = res.item.notes || '';
   els.editorFavoriteInput.checked = Boolean(res.item.favorite);
+  populateEditorFolders(res.item.folderId || '');
+  updateEditorAvatar(res.item.title || '', res.item.url || '');
+  if (els.btnEditorTrash) els.btnEditorTrash.hidden = false;
   setActivePanel('editor');
   els.editorTitleInput.focus();
 }
@@ -1726,6 +1790,7 @@ async function handleEditorSubmit(event) {
       websites,
       totp: els.editorTotpInput.value.trim(),
       notes: els.editorNotesInput.value,
+      folderId: els.editorFolderInput ? els.editorFolderInput.value : undefined,
       favorite: els.editorFavoriteInput.checked,
     });
     if (!res.ok) {
@@ -2592,6 +2657,48 @@ function bindEvents() {
   els.rowMenuCopyTotp.addEventListener('click', withRowItem(item => void handleCopyTotp(item, els.rowMenuCopyTotp)));
   els.rowMenuCopyNote.addEventListener('click', withRowItem(item => void handleCopyField(item, 'notes', els.rowMenuCopyNote)));
   els.rowMenuEdit.addEventListener('click', withRowItem(item => void openEditorForItem(item.id)));
+  if (els.rowMenuRemoveFolder) {
+    els.rowMenuRemoveFolder.addEventListener('click', withRowItem(async item => {
+      const res = await sendBackgroundMessage('hirz:moveItem', { id: item.id, folderId: '' });
+      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      await loadItems({ render: true });
+      showToast(t('row.removeFolder'));
+    }));
+  }
+  if (els.rowMenuTrash) {
+    els.rowMenuTrash.addEventListener('click', withRowItem(async item => {
+      const res = await sendBackgroundMessage('hirz:trashItem', { id: item.id });
+      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      await loadItems({ render: true });
+      showToast(t('row.trash'));
+    }));
+  }
+  if (els.rowMenuRestore) {
+    els.rowMenuRestore.addEventListener('click', withRowItem(async item => {
+      const res = await sendBackgroundMessage('hirz:restoreItem', { id: item.id });
+      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      await loadItems({ render: true });
+      showToast(t('row.restore'));
+    }));
+  }
+  if (els.editorTitleInput) {
+    els.editorTitleInput.addEventListener('input', () => updateEditorAvatar(els.editorTitleInput.value, els.editorUrlInput?.value || ''));
+  }
+  if (els.editorUrlInput) {
+    els.editorUrlInput.addEventListener('input', () => updateEditorAvatar(els.editorTitleInput?.value || '', els.editorUrlInput.value));
+  }
+  if (els.btnEditorTrash) {
+    els.btnEditorTrash.addEventListener('click', async () => {
+      if (!state.editingId || state.busy) return;
+      const res = await sendBackgroundMessage('hirz:trashItem', { id: state.editingId });
+      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      clearEditorFields();
+      state.detail = null;
+      await loadItems({ render: true });
+      setActivePanel('vault');
+      showToast(t('row.trash'));
+    });
+  }
   els.rowMenuMove.addEventListener('click', event => {
     event.stopPropagation();
     const item = state.rowMenuItem;

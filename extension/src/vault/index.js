@@ -27,6 +27,7 @@ const state = {
   lastUsed: new Map(),
   selectedIds: new Set(),
   userEmail: '',
+  avatarPhoto: null,
   lastSyncedAt: null,
   hasSyncConflict: false,
   pending: null,
@@ -173,6 +174,12 @@ function clearSensitiveDom() {
   if (editPwd) editPwd.type = 'password';
   state.genValue = '';
   $('gen-output')?.replaceChildren();
+  state.avatarPhoto = null;
+  const settingsAvatar = $('settings-avatar');
+  if (settingsAvatar) {
+    settingsAvatar.replaceChildren();
+    settingsAvatar.textContent = '';
+  }
   stopTotpTimer();
   for (const id of ['unlock-password', 'signin-password', 'edit-password', 'edit-totp', 'pending-password-input']) {
     const input = $(id);
@@ -276,11 +283,13 @@ function updateHeading() {
 }
 
 function updateSyncLabels() {
-  const text = state.lastSyncedAt ? formatSyncTime(state.lang, state.lastSyncedAt) : '';
+  const text = state.lastSyncedAt
+    ? (state.hasSyncConflict ? formatSyncTime(state.lang, state.lastSyncedAt) : t('bottom.upToDate'))
+    : '';
   const sidebarSync = $('sidebar-sync-status');
   if (sidebarSync) sidebarSync.textContent = text;
   const settingsSync = $('settings-sync-status');
-  if (settingsSync) settingsSync.textContent = text;
+  if (settingsSync) settingsSync.textContent = state.lastSyncedAt ? formatSyncTime(state.lang, state.lastSyncedAt) : '';
   const dot = $('notifications-dot');
   if (dot) dot.hidden = !state.hasSyncConflict;
 }
@@ -359,12 +368,23 @@ function renderTable() {
   if (rows.length === 0) {
     table.hidden = true;
     empty.hidden = false;
-    $('empty-title').textContent = state.view === 'trash' ? t('nav.trash') : t('vault.emptyTitle');
-    $('empty-desc').textContent = state.view === 'trash'
-      ? t('detail.trashed')
-      : state.category === 'all' || state.category === 'password' || state.category === 'passkey'
-        ? t('vault.emptyDescription')
-        : t('add.inApp');
+    const emptyMap = {
+      passkey: 'vault.emptyPasskeys',
+      note: 'vault.emptyNotes',
+      card: 'vault.emptyCards',
+      contact: 'vault.emptyContacts',
+      document: 'vault.emptyDocuments',
+    };
+    if (state.view === 'trash') {
+      $('empty-title').textContent = t('vault.emptyTrash');
+      $('empty-desc').textContent = '';
+    } else if (emptyMap[state.category]) {
+      $('empty-title').textContent = t(emptyMap[state.category]);
+      $('empty-desc').textContent = '';
+    } else {
+      $('empty-title').textContent = t('vault.emptyTitle');
+      $('empty-desc').textContent = t('vault.emptyDescription');
+    }
     $('select-all-items').checked = false;
     return;
   }
@@ -410,7 +430,11 @@ function renderTable() {
     titleEl.textContent = item.title || host || '—';
     const subEl = document.createElement('span');
     subEl.className = 'item-subtitle';
-    subEl.textContent = item.username || host || '';
+    if (item.type === 'note') subEl.textContent = t('full.catNotes');
+    else if (item.type === 'card') subEl.textContent = t('full.catCards');
+    else if (item.type === 'contact') subEl.textContent = t('full.catContacts');
+    else if (item.type === 'document') subEl.textContent = t('full.catDocuments');
+    else subEl.textContent = item.username || host || '';
     textWrap.append(titleEl, subEl);
     cell.append(avatar, textWrap);
     tdTitle.append(cell);
@@ -456,7 +480,19 @@ function updateSelectionBar() {
 
 function openRowMenu(itemId, anchor) {
   state.menuItemId = itemId;
+  const item = [...state.items, ...state.trash].find((x) => x.id === itemId);
   const menu = $('row-menu');
+  const isPassword = !item?.type || item.type === 'password';
+  const isTrashed = Boolean(item?.trashed);
+  menu.querySelector('[data-action="copy-user"]').hidden = !isPassword || isTrashed;
+  menu.querySelector('[data-action="copy-pass"]').hidden = !isPassword || isTrashed;
+  menu.querySelector('[data-action="copy-note"]').hidden = !item?.hasNotes || isTrashed;
+  menu.querySelector('[data-action="open-url"]').hidden = !isPassword || !(item?.url || item?.websites?.[0]);
+  menu.querySelector('[data-action="edit"]').hidden = !isPassword || isTrashed;
+  menu.querySelector('[data-action="move"]').hidden = isTrashed;
+  menu.querySelector('[data-action="remove-folder"]').hidden = isTrashed || !item?.folderId;
+  menu.querySelector('[data-action="trash"]').hidden = isTrashed;
+  menu.querySelector('[data-action="restore"]').hidden = !isTrashed;
   const rect = anchor.getBoundingClientRect();
   menu.hidden = false;
   const menuWidth = menu.offsetWidth || 190;
@@ -510,8 +546,12 @@ async function openDetail(item) {
   $('detail-title').textContent = item.title || host || '—';
   $('detail-host').textContent = host;
   $('detail-fav').hidden = !item.favorite;
+  const isPassword = !item.type || item.type === 'password';
   $('detail-trashed').hidden = !item.trashed;
-  $('btn-detail-edit').hidden = Boolean(item.trashed);
+  $('btn-detail-edit').hidden = Boolean(item.trashed) || !isPassword;
+  $('detail-row-username').hidden = !isPassword;
+  $('detail-row-password').hidden = !isPassword;
+  $('detail-health-card').hidden = !isPassword || Boolean(item.trashed);
 
   $('detail-username').textContent = item.username || '—';
   $('detail-password').textContent = '••••••••••••';
@@ -674,8 +714,18 @@ async function regeneratePassword() {
 function renderSettings() {
   const email = state.userEmail || '';
   $('settings-email').textContent = email;
-  $('settings-avatar').textContent = (email.charAt(0) || 'H').toUpperCase();
-  applyAvatarTone($('settings-avatar'), email.split('@')[1] || '');
+  const avatarEl = $('settings-avatar');
+  avatarEl.replaceChildren();
+  if (state.avatarPhoto && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(state.avatarPhoto)) {
+    const img = document.createElement('img');
+    img.className = 'avatar-img';
+    img.src = state.avatarPhoto;
+    img.alt = '';
+    avatarEl.append(img);
+  } else {
+    avatarEl.textContent = (email.charAt(0) || 'H').toUpperCase();
+    applyAvatarTone(avatarEl, email.split('@')[1] || '');
+  }
   $('settings-lang').value = state.lang;
   $('settings-theme').value = state.theme;
   $('settings-autolock').value = String(state.autoLockMinutes);
@@ -695,6 +745,16 @@ function renderSettings() {
   }
 }
 
+async function loadAvatar() {
+  const res = await sendBackgroundMessage('hirz:getAvatar');
+  if (res?.ok && typeof res.photo === 'string' && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(res.photo)) {
+    state.avatarPhoto = res.photo;
+  } else {
+    state.avatarPhoto = null;
+  }
+  if (state.view === 'settings') renderSettings();
+}
+
 async function loadVaultItems() {
   const res = await sendBackgroundMessage('hirz:listItems');
   if (!res?.ok) {
@@ -703,13 +763,16 @@ async function loadVaultItems() {
     }
     return;
   }
-  state.items = Array.isArray(res.items) ? res.items : [];
+  const pwItems = Array.isArray(res.items) ? res.items : [];
+  const otherItems = Array.isArray(res.otherItems) ? res.otherItems : [];
+  state.items = [...pwItems, ...otherItems];
   state.folders = Array.isArray(res.folders) ? res.folders : [];
   state.trash = Array.isArray(res.trash) ? res.trash : [];
   state.hasSyncConflict = Boolean(res.hasSyncConflict);
   renderFolders();
   renderTable();
   updateSyncLabels();
+  void loadAvatar();
 }
 
 function applyState(s) {
@@ -818,8 +881,8 @@ function bindEvents() {
   $('unlock-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     setBanner($('unlock-error'), '');
-    const password = $('unlock-password').value;
-    const res = await sendBackgroundMessage('hirz:unlockVault', { password });
+    const masterPassword = $('unlock-password').value;
+    const res = await sendBackgroundMessage('hirz:unlockVault', { masterPassword });
     $('unlock-password').value = '';
     if (!res?.ok) return setBanner($('unlock-error'), t(res?.errorKey || 'error.wrongMaster'));
     await refreshState();
@@ -970,9 +1033,26 @@ function bindEvents() {
     const action = btn.dataset.action;
     if (action === 'copy-user') await copySecretField(item.id, 'username');
     else if (action === 'copy-pass') await copySecretField(item.id, 'password');
+    else if (action === 'copy-note') await copySecretField(item.id, 'notes');
     else if (action === 'open-url') safeOpenUrl(item.url || item.websites?.[0] || '');
     else if (action === 'edit') await openEditor(item.id);
     else if (action === 'move') await openDetail(item);
+    else if (action === 'remove-folder') {
+      const res = await sendBackgroundMessage('hirz:moveItem', { id: item.id, folderId: '' });
+      if (!res?.ok) return showToast(t(res?.errorKey || 'error.generic'));
+      showToast(t('row.removeFolder'));
+      await loadVaultItems();
+    } else if (action === 'trash') {
+      const res = await sendBackgroundMessage('hirz:trashItem', { id: item.id });
+      if (!res?.ok) return showToast(t(res?.errorKey || 'error.generic'));
+      showToast(t('row.trash'));
+      await loadVaultItems();
+    } else if (action === 'restore') {
+      const res = await sendBackgroundMessage('hirz:restoreItem', { id: item.id });
+      if (!res?.ok) return showToast(t(res?.errorKey || 'error.generic'));
+      showToast(t('row.restore'));
+      await loadVaultItems();
+    }
   });
 
   // Create item
@@ -1020,7 +1100,7 @@ function bindEvents() {
     const folderId = e.target.value || null;
     const res = await sendBackgroundMessage('hirz:moveItem', { id: state.detailItem.id, folderId });
     if (!res?.ok) return showToast(t(res?.errorKey || 'error.generic'));
-    showToast(t('move.done') || 'Moved');
+    showToast(folderId ? t('move.done', { folder: folderNameById(folderId) }) : t('row.removeFolder'));
     await loadVaultItems();
   });
 

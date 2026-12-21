@@ -14,8 +14,10 @@ import {
   lockSession,
   mapCryptoErrorKey,
   openName,
+  openAvatarPhoto,
   openRecordField,
   openRecordForEdit,
+  openRecordForUpdate,
   openRecordFull,
   openRecordSummary,
   openRecordTotpCode,
@@ -248,9 +250,11 @@ export function createBackgroundController({
   sessionManager = createSessionManager(),
   cryptoOps = {
     openRecordSummary,
+    openAvatarPhoto,
     openRecordField,
     openRecordFull,
     openRecordForEdit,
+    openRecordForUpdate,
     openRecordTotpCode,
     sealPasswordRecord,
     generateNewRecordId,
@@ -775,6 +779,8 @@ export function createBackgroundController({
     }
   }
 
+  const OTHER_ITEM_TYPES = new Set(['note', 'card', 'contact', 'document']);
+
   function listActivePasswordItems(session, cache) {
     const items = [];
     for (const row of cache?.records ?? []) {
@@ -789,18 +795,22 @@ export function createBackgroundController({
   function listVaultExtras(session, cache) {
     const folders = [];
     const trash = [];
+    const otherItems = [];
     for (const row of cache?.records ?? []) {
       const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
       if (!summary) continue;
       if (summary.type === 'folder' && !summary.trashed) {
         folders.push({ id: summary.id, title: summary.title });
-      } else if (summary.type === 'password' && summary.trashed) {
+      } else if (OTHER_ITEM_TYPES.has(summary.type) && !summary.trashed) {
+        otherItems.push(summary);
+      } else if ((summary.type === 'password' || OTHER_ITEM_TYPES.has(summary.type)) && summary.trashed) {
         trash.push(summary);
       }
     }
     folders.sort((a, b) => a.title.localeCompare(b.title));
+    otherItems.sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title));
     trash.sort((a, b) => b.modifiedAt - a.modifiedAt || a.title.localeCompare(b.title));
-    return { folders, trash };
+    return { folders, trash, otherItems };
   }
 
   function assessPasswordHealth(session, cache, id) {
@@ -1337,6 +1347,75 @@ export function createBackgroundController({
       }
     },
 
+    async 'hirz:getAvatar'() {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      try {
+        const session = sessionManager.getSession();
+        const valid = guardSession(session);
+        const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
+        for (const row of cache?.records ?? []) {
+          const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
+          if (summary?.type === 'avatar') {
+            const photo = typeof cryptoOps.openAvatarPhoto === 'function'
+              ? cryptoOps.openAvatarPhoto(session, row.id, row.envelope)
+              : '';
+            return { ok: true, photo: photo || null };
+          }
+        }
+        return { ok: true, photo: null };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:trashItem'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id) return { ok: false, errorKey: 'error.missingLocal' };
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const existingRow = (cache?.records ?? []).find(entry => entry.id === id);
+        if (!existingRow) return { ok: false, errorKey: 'error.missingLocal' };
+        const previous = cryptoOps.openRecordForUpdate(session, existingRow.id, existingRow.envelope);
+        if (previous.trashed === true) return { ok: true, id, synced: true, unchanged: true };
+        const ts = now();
+        const nextData = { ...previous, trashed: true, trashedAt: ts, modifiedAt: ts };
+        const saved = await persistAndSyncRecord({ id, nextData, existingRow });
+        await sessionManager.touchActivity();
+        return { ok: true, id: saved.id, synced: saved.synced, item: saved.summary };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    async 'hirz:restoreItem'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id) return { ok: false, errorKey: 'error.missingLocal' };
+      try {
+        const session = sessionManager.getSession();
+        const cache = await storage.loadVaultCache();
+        const existingRow = (cache?.records ?? []).find(entry => entry.id === id);
+        if (!existingRow) return { ok: false, errorKey: 'error.missingLocal' };
+        const previous = cryptoOps.openRecordForUpdate(session, existingRow.id, existingRow.envelope);
+        if (previous.trashed !== true) return { ok: true, id, synced: true, unchanged: true };
+        const nextData = { ...previous, trashed: false, trashedAt: 0, modifiedAt: now() };
+        const saved = await persistAndSyncRecord({ id, nextData, existingRow });
+        await sessionManager.touchActivity();
+        return { ok: true, id: saved.id, synced: saved.synced, item: saved.summary };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
     async 'hirz:listItems'() {
       if (!sessionManager.isUnlocked()) {
         return { ok: false, errorKey: 'error.locked' };
@@ -1345,9 +1424,9 @@ export function createBackgroundController({
         const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
-        const { folders, trash } = listVaultExtras(session, cache);
+        const { folders, trash, otherItems } = listVaultExtras(session, cache);
         await sessionManager.touchActivity();
-        return { ok: true, items, folders, trash, hasSyncConflict: cache.records.some(row => row.conflict) };
+        return { ok: true, items, otherItems, folders, trash, hasSyncConflict: cache.records.some(row => row.conflict) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
       }
@@ -1523,6 +1602,18 @@ export function createBackgroundController({
 
         const notes = typeof payload?.notes === 'string' ? payload.notes : '';
         const favorite = payload?.favorite === true;
+        const folderIdRaw = typeof payload?.folderId === 'string' ? payload.folderId.trim() : undefined;
+        let folderIdResolved;
+        if (folderIdRaw !== undefined) {
+          if (folderIdRaw) {
+            const folderRow = (cache?.records ?? []).find(entry => entry.id === folderIdRaw);
+            const folder = folderRow && cryptoOps.openRecordSummary(session, folderRow.id, folderRow.envelope);
+            if (!folder || folder.type !== 'folder' || folder.trashed) {
+              return { ok: false, errorKey: 'error.missingLocal' };
+            }
+          }
+          folderIdResolved = folderIdRaw;
+        }
         const editorEmail = cache?.account?.email ?? '';
         const ts = now();
 
@@ -1557,6 +1648,7 @@ export function createBackgroundController({
             websites,
             totp: totpRaw,
             notes,
+            ...(folderIdResolved !== undefined ? { folderId: folderIdResolved } : {}),
             favorite,
             passwordChangedAt: passwordChanged ? ts : (previous.passwordChangedAt || 0),
             lastUpdatedByEmail: passwordChanged ? editorEmail : (previous.lastUpdatedByEmail || ''),
@@ -1574,6 +1666,7 @@ export function createBackgroundController({
             websites,
             totp: totpRaw,
             notes,
+            ...(folderIdResolved !== undefined ? { folderId: folderIdResolved } : {}),
             favorite,
             trashed: false,
             modifiedAt: ts,
@@ -2220,7 +2313,7 @@ export function createBackgroundController({
     return result;
   }
   const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signOut', 'hirz:syncVault',
-    'hirz:saveItem', 'hirz:moveItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
+    'hirz:saveItem', 'hirz:moveItem', 'hirz:trashItem', 'hirz:restoreItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
     'hirz:disableBiometric', 'hirz:resolvePending', 'hirz:unlockVault', 'hirz:unlockInline', 'hirz:unlockWithBiometric']);
 
   async function verifyPasskey(cache, password, active, signal) {

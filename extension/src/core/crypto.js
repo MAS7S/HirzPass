@@ -258,6 +258,28 @@ export function openRecordSummary(session, id, envelope) {
 }
 
 /**
+ * Open an encrypted avatar record photo as a bounded data URL.
+ */
+export function openAvatarPhoto(session, id, envelope) {
+  const item = readDecryptedRecord(session, id, envelope);
+  if (!item || item.type !== 'avatar' || typeof item.photo !== 'string') return '';
+  if (item.photo.length > 30000) return '';
+  if (!/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(item.photo)) return '';
+  return item.photo;
+}
+
+/**
+ * Open a user record (password, note, card, contact, document) for non-destructive metadata updates (move/trash/restore).
+ */
+export function openRecordForUpdate(session, id, envelope) {
+  const item = readDecryptedRecord(session, id, envelope);
+  if (!item || item.type === 'avatar' || item.type === 'attachmentChunk' || item.type === 'folder') {
+    throw new VaultUiError('error.passwordUnavailable');
+  }
+  return item;
+}
+
+/**
  * Open a single allowed credential field ('username' | 'password' | 'notes') for an active, non-trashed item.
  */
 export function openRecordField(session, id, envelope, field) {
@@ -299,6 +321,7 @@ export function openRecordForEdit(session, id, envelope) {
       : [],
     totp: typeof item.totp === 'string' ? item.totp : '',
     notes: typeof item.notes === 'string' ? item.notes : '',
+    folderId: typeof item.folderId === 'string' ? item.folderId : '',
     favorite: item.favorite === true,
   };
 }
