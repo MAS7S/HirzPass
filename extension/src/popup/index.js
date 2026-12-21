@@ -216,6 +216,10 @@ function collectElements() {
   els.notificationsSyncStatus = $('notifications-sync-status');
   els.notificationsEmpty = $('notifications-empty');
   els.accountAvatar = $('account-avatar');
+  els.btnAccountIcon = $('btn-account-icon');
+  els.btnAccountAvatar = $('btn-account-avatar');
+  els.rowMenuDivider1 = $('row-menu-divider-1');
+  els.rowMenuDivider2 = $('row-menu-divider-2');
   els.accountEmail = $('account-email');
   els.accountSyncStatus = $('account-sync-status');
   els.folderForm = $('folder-form');
@@ -344,6 +348,11 @@ function clearVaultMemory() {
   state.items = [];
   state.avatarPhoto = null;
   els.accountAvatar?.replaceChildren();
+  if (els.btnAccountAvatar) {
+    els.btnAccountAvatar.removeAttribute('src');
+    els.btnAccountAvatar.hidden = true;
+  }
+  if (els.btnAccountIcon) els.btnAccountIcon.hidden = false;
   state.folders = [];
   state.trash = [];
   state.hasSyncConflict = false;
@@ -657,16 +666,27 @@ function renderSidePanels() {
   els.notificationsEmpty.hidden = state.hasSyncConflict;
   els.notificationsDot.hidden = !state.hasSyncConflict;
   els.accountEmail.textContent = appState.email || '';
-  if (state.avatarPhoto && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(state.avatarPhoto)) {
+  const hasValidAvatar = Boolean(state.avatarPhoto && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(state.avatarPhoto));
+  if (hasValidAvatar) {
     els.accountAvatar.replaceChildren();
     const img = document.createElement('img');
     img.className = 'avatar-img';
     img.src = state.avatarPhoto;
     img.alt = '';
     els.accountAvatar.append(img);
+    if (els.btnAccountAvatar) {
+      els.btnAccountAvatar.src = state.avatarPhoto;
+      els.btnAccountAvatar.hidden = false;
+    }
+    if (els.btnAccountIcon) els.btnAccountIcon.hidden = true;
   } else {
     els.accountAvatar.replaceChildren();
     els.accountAvatar.textContent = getInitial(appState.email || '', '');
+    if (els.btnAccountAvatar) {
+      els.btnAccountAvatar.removeAttribute('src');
+      els.btnAccountAvatar.hidden = true;
+    }
+    if (els.btnAccountIcon) els.btnAccountIcon.hidden = false;
   }
   els.accountSyncStatus.textContent = state.hasSyncConflict ? syncText : t('bottom.upToDate');
 }
@@ -823,6 +843,8 @@ function openRowMenu(item, anchor) {
   els.rowMenuEdit.hidden = !isPassword || isTrashed;
   if (els.rowMenuTrash) els.rowMenuTrash.hidden = isTrashed;
   if (els.rowMenuRestore) els.rowMenuRestore.hidden = !isTrashed;
+  if (els.rowMenuDivider1) els.rowMenuDivider1.hidden = isTrashed;
+  if (els.rowMenuDivider2) els.rowMenuDivider2.hidden = isTrashed;
   openPopover(els.menuRow, anchor);
 }
 
@@ -1657,12 +1679,13 @@ async function loadItems({ render = true } = {}) {
   state.trash = Array.isArray(res.trash) ? res.trash : [];
   state.hasSyncConflict = Boolean(res.hasSyncConflict);
   void sendBackgroundMessage('hirz:getAvatar').then(avatarRes => {
+    if (!state.appState?.unlocked) return;
     if (avatarRes?.ok && typeof avatarRes.photo === 'string' && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(avatarRes.photo)) {
       state.avatarPhoto = avatarRes.photo;
     } else {
       state.avatarPhoto = null;
     }
-    if (typeof updateSyncMeta === 'function') updateSyncMeta();
+    if (typeof renderSidePanels === 'function') renderSidePanels();
   });
   if (res.hasSyncConflict) setBanner(els.vaultBanner, t('error.syncConflict'), 'error');
   if (state.detail) {
@@ -2657,28 +2680,37 @@ function bindEvents() {
   els.rowMenuCopyTotp.addEventListener('click', withRowItem(item => void handleCopyTotp(item, els.rowMenuCopyTotp)));
   els.rowMenuCopyNote.addEventListener('click', withRowItem(item => void handleCopyField(item, 'notes', els.rowMenuCopyNote)));
   els.rowMenuEdit.addEventListener('click', withRowItem(item => void openEditorForItem(item.id)));
+  const handleRowMutationError = async res => {
+    if (showPendingResponse(res)) return true;
+    if (res?.errorKey === 'error.locked') {
+      await handleBackgroundLocked();
+      return true;
+    }
+    showToast(t(res?.errorKey || 'error.generic'), true);
+    return true;
+  };
   if (els.rowMenuRemoveFolder) {
     els.rowMenuRemoveFolder.addEventListener('click', withRowItem(async item => {
       const res = await sendBackgroundMessage('hirz:moveItem', { id: item.id, folderId: '' });
-      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      if (!res.ok) return void handleRowMutationError(res);
       await loadItems({ render: true });
-      showToast(t('row.removeFolder'));
+      showToast(t('full.removedFromFolder'));
     }));
   }
   if (els.rowMenuTrash) {
     els.rowMenuTrash.addEventListener('click', withRowItem(async item => {
       const res = await sendBackgroundMessage('hirz:trashItem', { id: item.id });
-      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      if (!res.ok) return void handleRowMutationError(res);
       await loadItems({ render: true });
-      showToast(t('row.trash'));
+      showToast(t('full.movedToTrash'));
     }));
   }
   if (els.rowMenuRestore) {
     els.rowMenuRestore.addEventListener('click', withRowItem(async item => {
       const res = await sendBackgroundMessage('hirz:restoreItem', { id: item.id });
-      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      if (!res.ok) return void handleRowMutationError(res);
       await loadItems({ render: true });
-      showToast(t('row.restore'));
+      showToast(t('full.restoredFromTrash'));
     }));
   }
   if (els.editorTitleInput) {
@@ -2691,12 +2723,12 @@ function bindEvents() {
     els.btnEditorTrash.addEventListener('click', async () => {
       if (!state.editingId || state.busy) return;
       const res = await sendBackgroundMessage('hirz:trashItem', { id: state.editingId });
-      if (!res.ok) return showToast(t(res.errorKey || 'error.generic'), true);
+      if (!res.ok) return void handleRowMutationError(res);
       clearEditorFields();
       state.detail = null;
       await loadItems({ render: true });
       setActivePanel('vault');
-      showToast(t('row.trash'));
+      showToast(t('full.movedToTrash'));
     });
   }
   els.rowMenuMove.addEventListener('click', event => {

@@ -10,7 +10,7 @@
   <div class="popup-shell">
     <header class="topbar">
       <div id="topbar-brand" class="topbar-brand">
-        <img class="brand-logo" src="icons/vault-192.png" alt="" width="24" height="24">
+        <img class="brand-logo" src="icons/vault-192.png" alt="" width="30" height="30">
         <div class="brand-text">
           <span class="brand-name" data-label="app.name">HirzPass</span>
         </div>
@@ -47,7 +47,8 @@
         </button>
 
         <button type="button" id="btn-account" class="icon-btn header-action" data-title="header.account" hidden>
-          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="10" r="3"></circle><path d="M7 20.66V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.66"></path></svg>
+          <svg id="btn-account-icon" class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="10" r="3"></circle><path d="M7 20.66V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.66"></path></svg>
+          <img id="btn-account-avatar" class="btn-account-avatar" alt="" hidden>
         </button>
 
         <button type="button" id="btn-lang" class="lang-btn">AR</button>
@@ -770,11 +771,11 @@
           <button type="button" id="row-menu-copy-pass" class="menu-item" role="menuitem"><span class="menu-label" data-label="vault.copyPass">Copy password</span></button>
           <button type="button" id="row-menu-copy-totp" class="menu-item" role="menuitem"><span class="menu-label" data-label="vault.copyTotp">Copy verification code</span></button>
           <button type="button" id="row-menu-copy-note" class="menu-item" role="menuitem"><span class="menu-label" data-label="row.copyNote">Copy note</span></button>
-          <div class="menu-divider" role="separator"></div>
+          <div id="row-menu-divider-1" class="menu-divider" role="separator"></div>
           <button type="button" id="row-menu-move" class="menu-item" role="menuitem"><span class="menu-label" data-label="row.move">Move</span></button>
           <button type="button" id="row-menu-remove-folder" class="menu-item" role="menuitem" hidden><span class="menu-label" data-label="row.removeFolder">Remove from folder</span></button>
           <button type="button" id="row-menu-edit" class="menu-item" role="menuitem"><span class="menu-label" data-label="row.edit">Edit</span></button>
-          <div class="menu-divider" role="separator"></div>
+          <div id="row-menu-divider-2" class="menu-divider" role="separator"></div>
           <button type="button" id="row-menu-trash" class="menu-item is-danger" role="menuitem"><span class="menu-label" data-label="row.trash">Move to trash</span></button>
           <button type="button" id="row-menu-restore" class="menu-item" role="menuitem" hidden><span class="menu-label" data-label="row.restore">Restore</span></button>
         </div>
