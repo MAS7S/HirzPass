@@ -418,14 +418,17 @@
 
         <!-- Panel B: Add / Edit Account Editor -->
         <div id="panel-editor" class="tab-panel editor-panel" hidden>
-          <div class="editor-header">
-            <h2 id="editor-heading" class="editor-title">Add account</h2>
-            <button type="button" id="btn-editor-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+          <div class="panel-header editor-header">
+            <button type="button" id="btn-editor-cancel" class="icon-btn back-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+            <h2 id="editor-heading" class="panel-title editor-title">Add account</h2>
           </div>
           <form id="editor-form" class="stack-form editor-form" novalidate>
             <div class="field">
               <label id="label-editor-title" for="editor-title-input">Title</label>
-              <input id="editor-title-input" type="text" maxlength="120" required>
+              <div class="editor-title-row">
+                <span id="editor-avatar" class="account-avatar editor-avatar-tile" aria-hidden="true">H</span>
+                <input id="editor-title-input" type="text" maxlength="120" required>
+              </div>
             </div>
 
             <div class="field">
@@ -489,12 +492,18 @@
               <textarea id="editor-notes-input" rows="2" class="compact-textarea"></textarea>
             </div>
 
+            <div class="field">
+              <label id="label-editor-folder" for="editor-folder-input" data-label="editor.folderLabel">Folder</label>
+              <select id="editor-folder-input" class="compact-select"></select>
+            </div>
+
             <label class="checkbox-row">
               <input id="editor-favorite-input" type="checkbox">
               <span id="label-editor-favorite">Mark as favorite</span>
             </label>
 
             <button type="submit" id="btn-editor-save" class="btn btn-primary">Save account</button>
+            <button type="button" id="btn-editor-trash" class="btn btn-danger-outline" data-label="row.trash" hidden>Move to trash</button>
           </form>
         </div>
 
@@ -763,7 +772,11 @@
           <button type="button" id="row-menu-copy-note" class="menu-item" role="menuitem"><span class="menu-label" data-label="row.copyNote">Copy note</span></button>
           <div class="menu-divider" role="separator"></div>
           <button type="button" id="row-menu-move" class="menu-item" role="menuitem"><span class="menu-label" data-label="row.move">Move</span></button>
+          <button type="button" id="row-menu-remove-folder" class="menu-item" role="menuitem" hidden><span class="menu-label" data-label="row.removeFolder">Remove from folder</span></button>
           <button type="button" id="row-menu-edit" class="menu-item" role="menuitem"><span class="menu-label" data-label="row.edit">Edit</span></button>
+          <div class="menu-divider" role="separator"></div>
+          <button type="button" id="row-menu-trash" class="menu-item is-danger" role="menuitem"><span class="menu-label" data-label="row.trash">Move to trash</span></button>
+          <button type="button" id="row-menu-restore" class="menu-item" role="menuitem" hidden><span class="menu-label" data-label="row.restore">Restore</span></button>
         </div>
 
         <div id="menu-move" class="popover popover-row" role="menu" hidden>

@@ -910,6 +910,15 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
 .account-avatar.tone-green { background: #cff3e0; color: #176048; }
 .account-avatar.tone-amber { background: #ffe4a8; color: #654503; }
 .account-avatar.tone-red { background: #fbd4db; color: #8e2635; }
+.account-avatar { overflow: hidden; }
+.avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.editor-title-row { display: flex; align-items: center; gap: 10px; }
+.editor-title-row input { flex: 1; min-width: 0; }
+.editor-avatar-tile { flex: none; width: 38px; height: 38px; border-radius: 10px; font-size: 16px; }
+.btn-danger-outline { background: transparent; border: 1px solid var(--danger-border); color: var(--danger); }
+.btn-danger-outline:hover:not(:disabled) { background: var(--danger-bg); }
+#panel-account { display: flex; flex-direction: column; min-height: 100%; }
+#panel-account .account-menu { margin-top: auto; padding-top: 16px; }
 
 .account-fav {
   position: absolute;
