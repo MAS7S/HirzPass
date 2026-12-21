@@ -35,7 +35,7 @@ import {
   saveVaultCache,
 } from '../extension/src/core/storage.js';
 import { clearSystemClipboard, writeSystemClipboard } from '../extension/src/offscreen/index.js';
-import { classifyInput, findRelatedFields, scanLoginInputs } from '../extension/src/content/detector.js';
+import { classifyInput, findRelatedFields, prepareFill, scanLoginInputs } from '../extension/src/content/detector.js';
 import { createAutofillOverlay } from '../extension/src/content/overlay.js';
 import { createSaveDetector } from '../extension/src/content/save-detector.js';
 import { translate } from '../extension/src/popup/i18n.js';
@@ -2449,6 +2449,73 @@ test('popup never substitutes a username anchor for a generated password or OTP'
     }
     assert.equal(fill('login').ok, true);
     assert.equal(user.value, 'alice');
+  });
+});
+
+test('paired login fill covers sibling wrappers without a form, from either field and from the popup', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const div = () => document.createElement('div');
+    const field = type => Object.assign(new MockHTMLInputElement(), { type });
+    const user = field('email');
+    const pass = field('password');
+    const page = div();
+    const left = div();
+    const right = div();
+    const outer = div();
+    const inner = div();
+    left.append(user);
+    right.append(inner);
+    inner.append(pass);
+    outer.append(left, right);
+    page.append(outer);
+    rootElement.append(page);
+    const values = { username: 'alice', password: 'fixture' };
+    for (const anchor of [user, pass]) {
+      assert.deepEqual(Object.keys(prepareFill(anchor, 'login').apply(values)).sort(), ['password', 'username']);
+      [user.value, pass.value] = ['', ''];
+    }
+    const search = Object.assign(field('text'), { name: 'q' });
+    const hidden = Object.assign(field('text'), { name: 'username', hidden: true });
+    const disabled = Object.assign(field('email'), { disabled: true });
+    left.append(search, hidden, disabled);
+    prepareFill(pass, 'login').apply(values);
+    assert.deepEqual([user.value, pass.value, search.value, hidden.value, disabled.value], ['alice', 'fixture', '', '', '']);
+    [user.value, pass.value] = ['', ''];
+    const fill = await popupFillHarness();
+    for (const active of [user, pass, null]) {
+      document.activeElement = active;
+      assert.equal(fill('login').ok, true);
+      assert.deepEqual([user.value, pass.value], ['alice', 'fixture']);
+      [user.value, pass.value] = ['', ''];
+    }
+  });
+});
+
+test('paired login fill keeps multi-step pages and unrelated groups single-field', async () => {
+  await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+    const div = () => document.createElement('div');
+    const field = type => Object.assign(new MockHTMLInputElement(), { type });
+    const [a, b, c] = [div(), div(), div()];
+    const user = field('email');
+    a.append(user);
+    rootElement.append(a);
+    assert.deepEqual(Object.keys(prepareFill(user, 'login').apply({ username: 'alice', password: 'fixture' })), ['username']);
+    a.replaceChildren();
+    const pass = field('password');
+    b.append(pass);
+    c.append(a);
+    a.append(user);
+    rootElement.replaceChildren();
+    const page = div();
+    page.append(c, b);
+    const second = field('password');
+    const extra = div();
+    extra.append(second);
+    page.append(extra);
+    rootElement.append(page);
+    const filled = prepareFill(user, 'login').apply({ username: 'alice', password: 'fixture' });
+    assert.deepEqual(Object.keys(filled), ['username']);
+    assert.deepEqual([pass.value, second.value], ['', '']);
   });
 });
 

@@ -151,15 +151,40 @@ function scopeOf(input) {
   return input.form || input.closest?.('[role="form"], dialog, section') || input.parentNode;
 }
 
+const MAX_WRAPPER_DEPTH = 6;
+const COMPLEMENT = { username: 'password', password: 'username' };
+
+function sameGroup(input, anchor) {
+  return input instanceof HTMLInputElement && input.form === anchor.form &&
+    input.getRootNode?.() === anchor.getRootNode?.() && section(input) === section(anchor);
+}
+
+function isBoundary(node) {
+  return !node || typeof node.querySelectorAll !== 'function' ||
+    node === document.body || node === document.documentElement;
+}
+
 // Native form ownership takes precedence over DOM containment. Without a form,
-// never broaden a failed lookup to the entire document.
+// pair a username with a password that lives in a sibling wrapper by climbing to
+// the nearest ancestor holding both, never past the page body or a shadow root.
 function relatedInputs(anchor) {
+  if (anchor.form) {
+    return Array.from(anchor.form.elements || anchor.form.querySelectorAll('input')).filter(input => sameGroup(input, anchor));
+  }
   const scope = scopeOf(anchor);
-  if (!scope || scope === document.body || scope === document.documentElement) return [anchor];
-  const controls = anchor.form?.elements || scope.querySelectorAll('input');
-  return Array.from(controls).filter(input => input instanceof HTMLInputElement &&
-    input.form === anchor.form && scopeOf(input) === scope &&
-    input.getRootNode?.() === anchor.getRootNode?.() && section(input) === section(anchor));
+  if (isBoundary(scope)) return [anchor];
+  const nearest = Array.from(scope.querySelectorAll('input')).filter(input =>
+    sameGroup(input, anchor) && scopeOf(input) === scope);
+  const wanted = COMPLEMENT[classifyInput(anchor)];
+  if (!wanted) return nearest;
+  let ancestor = scope;
+  for (let depth = 0; depth < MAX_WRAPPER_DEPTH && !isBoundary(ancestor); depth++) {
+    const inputs = Array.from(ancestor.querySelectorAll('input')).filter(input => sameGroup(input, anchor));
+    if (inputs.some(input => input !== anchor && classifyInput(input) === wanted)) return inputs;
+    if (ancestor.matches?.('[role="form"], dialog, section')) break;
+    ancestor = ancestor.parentNode;
+  }
+  return nearest;
 }
 
 export function generationFields(anchor) {
