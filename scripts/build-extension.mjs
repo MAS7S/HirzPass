@@ -71,6 +71,7 @@ try {
     entryPoints: {
       background: 'extension/src/background/index.js',
       popup: 'extension/src/popup/index.js',
+      vault: 'extension/src/vault/index.js',
       passkey: 'extension/src/content/passkey-prompt.js',
       offscreen: 'extension/src/offscreen/index.js',
       'unlock-bridge': 'extension/src/bridge/index.js',
@@ -103,6 +104,8 @@ try {
   await cp('extension/manifest.json', join(staging, 'manifest.json'));
   await cp('extension/popup.html', join(staging, 'popup.html'));
   await cp('extension/popup.css', join(staging, 'popup.css'));
+  await cp('extension/vault.html', join(staging, 'vault.html'));
+  await cp('extension/vault.css', join(staging, 'vault.css'));
   await cp('extension/offscreen.html', join(staging, 'offscreen.html'));
   await cp('extension/unlock-bridge.html', join(staging, 'unlock-bridge.html'));
   await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));

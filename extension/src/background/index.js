@@ -2267,7 +2267,17 @@ export function createBackgroundController({
     if (typeof action !== 'string' || !Object.hasOwn(handlers, action)) {
       return { ok: false, errorKey: 'error.unsupportedAction' };
     }
-    const isContentScript = Boolean(sender?.tab);
+    const runtimeId = globalThis.chrome?.runtime?.id;
+    const extensionOrigin = typeof globalThis.chrome?.runtime?.getURL === 'function'
+      ? globalThis.chrome.runtime.getURL('')
+      : '';
+    const isExtensionPage = Boolean(
+      extensionOrigin &&
+      typeof sender?.url === 'string' &&
+      sender.url.startsWith(extensionOrigin) &&
+      (!runtimeId || sender.id === runtimeId),
+    );
+    const isContentScript = Boolean(sender?.tab) && !isExtensionPage;
     if (isContentScript && !CONTENT_ALLOWED_ACTIONS.has(action)) {
       return { ok: false, errorKey: 'error.unsupportedAction' };
     }
