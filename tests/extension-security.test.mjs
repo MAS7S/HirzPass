@@ -118,6 +118,7 @@ test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and str
     'clipboardWrite',
     'nativeMessaging',
     'contextMenus',
+    'favicon',
   ]);
   assert.equal(manifest.host_permissions, undefined);
   const sites = ['https://*/*', 'http://localhost/*'];

@@ -162,6 +162,29 @@ const ITEM_TYPE_ICONS = {
   document: [['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }], ['polyline', { points: '14 2 14 8 20 8' }]],
 };
 
+function chromeLocalFaviconUrl(rawUrl) {
+  if (typeof chrome === 'undefined' || typeof chrome?.runtime?.getURL !== 'function') return null;
+  const parsed = parseMatchUrl((rawUrl || '').trim(), { allowBareDomain: true });
+  if (!parsed?.origin || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return null;
+  try {
+    const url = new URL(chrome.runtime.getURL('/_favicon/'));
+    url.searchParams.set('pageUrl', parsed.origin);
+    url.searchParams.set('size', '32');
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function setAvatarImage(container, src, fallbackFn) {
+  const img = document.createElement('img');
+  img.className = 'avatar-img';
+  img.alt = '';
+  img.addEventListener('error', () => fallbackFn(), { once: true });
+  img.src = src;
+  container.replaceChildren(img);
+}
+
 const VALID_AVATAR_RE = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
 const VALID_FAVICON_RE = /^data:image\/(webp|png|jpeg|x-icon);base64,[A-Za-z0-9+/=]+$/;
 const faviconCache = new Map();
@@ -199,13 +222,15 @@ function clearAvatarAndFavicons() {
     settingsAvatar.replaceChildren();
     settingsAvatar.textContent = '';
   }
+  const topBtn = $('btn-top-profile');
+  if (topBtn) topBtn.classList.remove('has-avatar');
   const topAvatar = $('top-profile-avatar');
   if (topAvatar) {
     topAvatar.removeAttribute('src');
     topAvatar.hidden = true;
   }
   const topIcon = $('top-profile-icon');
-  if (topIcon) topIcon.hidden = false;
+  if (topIcon) topIcon.removeAttribute('hidden');
 }
 
 function clearSensitiveDom() {
@@ -488,29 +513,33 @@ function renderTable() {
       avatar.append(makeSvgIcon(ITEM_TYPE_ICONS[item.type], 'type-svg'));
     } else {
       applyAvatarTone(avatar, host);
+      const fallbackLetter = (item.title || host || '?').trim().charAt(0).toUpperCase();
+      const showLetter = () => {
+        avatar.replaceChildren();
+        avatar.textContent = fallbackLetter;
+      };
+      const tryChromeLocal = () => {
+        const localUrl = chromeLocalFaviconUrl(item.url || item.websites?.[0] || '');
+        if (!localUrl) return showLetter();
+        setAvatarImage(avatar, localUrl, showLetter);
+      };
       const cachedIcon = faviconCache.get(item.id);
       if (cachedIcon && VALID_FAVICON_RE.test(cachedIcon)) {
-        const iconImg = document.createElement('img');
-        iconImg.className = 'avatar-img';
-        iconImg.src = cachedIcon;
-        iconImg.alt = '';
-        avatar.append(iconImg);
+        setAvatarImage(avatar, cachedIcon, tryChromeLocal);
+      } else if (faviconCache.has(item.id)) {
+        tryChromeLocal();
       } else {
-        avatar.textContent = (item.title || host || '?').trim().charAt(0).toUpperCase();
-        if (!faviconCache.has(item.id)) {
-          faviconCache.set(item.id, null);
-          void sendBackgroundMessage('hirz:getFavicon', { id: item.id }).then((res) => {
-            if ($('state-unlocked')?.hidden) return;
-            if (res?.ok && typeof res.favicon === 'string' && VALID_FAVICON_RE.test(res.favicon)) {
-              faviconCache.set(item.id, res.favicon);
-              const img = document.createElement('img');
-              img.className = 'avatar-img';
-              img.src = res.favicon;
-              img.alt = '';
-              avatar.replaceChildren(img);
-            }
-          });
-        }
+        showLetter();
+        faviconCache.set(item.id, null);
+        void sendBackgroundMessage('hirz:getFavicon', { id: item.id }).then((res) => {
+          if ($('state-unlocked')?.hidden) return;
+          if (res?.ok && typeof res.favicon === 'string' && VALID_FAVICON_RE.test(res.favicon)) {
+            faviconCache.set(item.id, res.favicon);
+            setAvatarImage(avatar, res.favicon, tryChromeLocal);
+          } else {
+            tryChromeLocal();
+          }
+        });
       }
     }
     const textWrap = document.createElement('div');
@@ -802,17 +831,20 @@ async function regeneratePassword() {
 }
 
 function renderTopProfileAvatar() {
+  const btn = $('btn-top-profile');
   const img = $('top-profile-avatar');
   const icon = $('top-profile-icon');
   if (!img || !icon) return;
   if (state.avatarPhoto && VALID_AVATAR_RE.test(state.avatarPhoto)) {
     img.src = state.avatarPhoto;
     img.hidden = false;
-    icon.hidden = true;
+    icon.setAttribute('hidden', '');
+    btn?.classList.add('has-avatar');
   } else {
     img.removeAttribute('src');
     img.hidden = true;
-    icon.hidden = false;
+    icon.removeAttribute('hidden');
+    btn?.classList.remove('has-avatar');
   }
 }
 

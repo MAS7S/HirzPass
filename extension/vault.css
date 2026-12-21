@@ -652,8 +652,11 @@ html[dir="rtl"] .switch-row input[type="checkbox"][role="switch"]:checked::after
 }
 
 /* ---------- Polish Pass: Icons, Collapsible Folders, Create Menu, Category Pills, Stacked Settings ---------- */
-.profile-btn { padding: 0; border-radius: 50%; }
-.top-profile-avatar { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; display: block; border: 1px solid var(--line); }
+.profile-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; border-radius: 50%; }
+.top-profile-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; display: block; border: 1px solid var(--line); flex: none; }
+#btn-top-profile.has-avatar #top-profile-icon,
+#btn-top-profile #top-profile-icon[hidden] { display: none !important; }
+#btn-top-profile:not(.has-avatar) #top-profile-avatar { display: none !important; }
 .sidebar-quick-bar { display: flex; align-items: center; gap: 4px; padding-inline: 6px; padding-block-end: 6px; border-block-end: 1px solid var(--line); }
 .folders-toggle { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; padding: 4px 4px; border-radius: 6px; color: var(--muted); }
 .folders-toggle:hover { color: var(--ink); background: var(--row-hover); }

@@ -28,7 +28,8 @@
     "offscreen",
     "clipboardWrite",
     "nativeMessaging",
-    "contextMenus"
+    "contextMenus",
+    "favicon"
   ],
   "web_accessible_resources": [{
     "resources": ["passkey.html"],

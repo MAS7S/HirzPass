@@ -216,6 +216,7 @@ function collectElements() {
   els.notificationsSyncStatus = $('notifications-sync-status');
   els.notificationsEmpty = $('notifications-empty');
   els.accountAvatar = $('account-avatar');
+  els.btnAccount = $('btn-account');
   els.btnAccountIcon = $('btn-account-icon');
   els.btnAccountAvatar = $('btn-account-avatar');
   els.rowMenuDivider1 = $('row-menu-divider-1');
@@ -347,12 +348,14 @@ function clearVaultMemory() {
   state.items.length = 0;
   state.items = [];
   state.avatarPhoto = null;
+  popupFaviconCache.clear();
   els.accountAvatar?.replaceChildren();
+  els.btnAccount?.classList.remove('has-avatar');
   if (els.btnAccountAvatar) {
     els.btnAccountAvatar.removeAttribute('src');
     els.btnAccountAvatar.hidden = true;
   }
-  if (els.btnAccountIcon) els.btnAccountIcon.hidden = false;
+  if (els.btnAccountIcon) els.btnAccountIcon.removeAttribute('hidden');
   state.folders = [];
   state.trash = [];
   state.hasSyncConflict = false;
@@ -674,19 +677,21 @@ function renderSidePanels() {
     img.src = state.avatarPhoto;
     img.alt = '';
     els.accountAvatar.append(img);
+    els.btnAccount?.classList.add('has-avatar');
     if (els.btnAccountAvatar) {
       els.btnAccountAvatar.src = state.avatarPhoto;
       els.btnAccountAvatar.hidden = false;
     }
-    if (els.btnAccountIcon) els.btnAccountIcon.hidden = true;
+    if (els.btnAccountIcon) els.btnAccountIcon.setAttribute('hidden', '');
   } else {
     els.accountAvatar.replaceChildren();
     els.accountAvatar.textContent = getInitial(appState.email || '', '');
+    els.btnAccount?.classList.remove('has-avatar');
     if (els.btnAccountAvatar) {
       els.btnAccountAvatar.removeAttribute('src');
       els.btnAccountAvatar.hidden = true;
     }
-    if (els.btnAccountIcon) els.btnAccountIcon.hidden = false;
+    if (els.btnAccountIcon) els.btnAccountIcon.removeAttribute('hidden');
   }
   els.accountSyncStatus.textContent = state.hasSyncConflict ? syncText : t('bottom.upToDate');
 }
@@ -1111,6 +1116,61 @@ function avatarTone(host) {
   if (/(^|\.)(netflix|youtube)\.com$/.test(name)) return 'red';
   if (/(^|\.)(google|microsoft|facebook|paypal)\.com$/.test(name)) return 'blue';
   return ['blue', 'violet', 'green'][Array.from(name).reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 3];
+}
+
+const VALID_POPUP_FAVICON_RE = /^data:image\/(webp|png|jpeg|x-icon);base64,[A-Za-z0-9+/=]+$/;
+const popupFaviconCache = new Map();
+
+function chromeLocalFaviconUrl(rawUrl) {
+  if (typeof chrome === 'undefined' || typeof chrome?.runtime?.getURL !== 'function') return null;
+  const parsed = parseMatchUrl((rawUrl || '').trim(), { allowBareDomain: true });
+  if (!parsed?.origin || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return null;
+  try {
+    const url = new URL(chrome.runtime.getURL('/_favicon/'));
+    url.searchParams.set('pageUrl', parsed.origin);
+    url.searchParams.set('size', '32');
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function attachPopupFavicon(container, item, initialEl) {
+  const showLetter = () => {
+    container.replaceChildren(initialEl);
+  };
+  const showImg = (src, onError) => {
+    const img = document.createElement('img');
+    img.className = 'favicon-img';
+    img.alt = '';
+    img.addEventListener('error', onError, { once: true });
+    img.src = src;
+    container.replaceChildren(img);
+  };
+  const tryChromeLocal = () => {
+    const localUrl = chromeLocalFaviconUrl(item?.url || item?.websites?.[0] || '');
+    if (!localUrl) return showLetter();
+    showImg(localUrl, showLetter);
+  };
+  const cached = popupFaviconCache.get(item.id);
+  if (cached && VALID_POPUP_FAVICON_RE.test(cached)) {
+    showImg(cached, tryChromeLocal);
+    return;
+  }
+  if (popupFaviconCache.has(item.id)) {
+    tryChromeLocal();
+    return;
+  }
+  popupFaviconCache.set(item.id, null);
+  void sendBackgroundMessage('hirz:getFavicon', { id: item.id }).then(res => {
+    if (!state.appState?.unlocked) return;
+    if (res?.ok && typeof res.favicon === 'string' && VALID_POPUP_FAVICON_RE.test(res.favicon)) {
+      popupFaviconCache.set(item.id, res.favicon);
+      showImg(res.favicon, tryChromeLocal);
+    } else {
+      tryChromeLocal();
+    }
+  });
 }
 
 function applyAvatarTone(avatar, host) {
@@ -2025,6 +2085,7 @@ function showQuickPickMatches(matches) {
     initial.textContent = getInitial(item.title, extractHost(item));
     avatar.appendChild(initial);
     applyAvatarTone(avatar, extractHost(item));
+    attachPopupFavicon(avatar, item, initial);
 
     const meta = document.createElement('div');
     meta.className = 'account-meta';
