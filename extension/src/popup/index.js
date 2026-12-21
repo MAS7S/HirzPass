@@ -168,6 +168,7 @@ function collectElements() {
   els.rowMenuTrash = $('row-menu-trash');
   els.rowMenuRestore = $('row-menu-restore');
 
+  els.detailHero = $('detail-hero');
   els.detailInitial = $('detail-initial');
   els.detailTitle = $('detail-title');
   els.detailHost = $('detail-host');
@@ -188,6 +189,7 @@ function collectElements() {
   els.detailRowTotp = $('detail-row-totp');
   els.detailTotpCode = $('detail-totp-code');
   els.detailTotpTimer = $('detail-totp-timer');
+  els.detailTotpFill = $('detail-totp-fill');
   els.btnDetailFillTotp = $('btn-detail-fill-totp');
   els.btnDetailCopyTotp = $('btn-detail-copy-totp');
   els.detailRowPasskey = $('detail-row-passkey');
@@ -219,6 +221,10 @@ function collectElements() {
   els.btnAccount = $('btn-account');
   els.btnAccountIcon = $('btn-account-icon');
   els.btnAccountAvatar = $('btn-account-avatar');
+  els.settingsAvatarWrap = $('settings-avatar-wrap');
+  els.settingsAvatarIcon = $('settings-avatar-icon');
+  els.settingsAvatar = $('settings-avatar');
+  els.settingsVersion = $('settings-version');
   els.rowMenuDivider1 = $('row-menu-divider-1');
   els.rowMenuDivider2 = $('row-menu-divider-2');
   els.accountEmail = $('account-email');
@@ -244,6 +250,7 @@ function collectElements() {
 
   els.editorHeading = $('editor-heading');
   els.btnEditorCancel = $('btn-editor-cancel');
+  els.btnEditorSaveTop = $('btn-editor-save-top');
   els.editorForm = $('editor-form');
   els.labelEditorTitle = $('label-editor-title');
   els.editorTitleInput = $('editor-title-input');
@@ -271,6 +278,8 @@ function collectElements() {
 
   els.generatorOutput = $('generator-output');
   els.generatorStrength = $('generator-strength');
+  els.generatorStrengthRow = $('generator-strength-row');
+  els.generatorStrengthFill = $('generator-strength-fill');
   els.btnGeneratorRegen = $('btn-generator-regen');
   els.labelGenLength = $('label-gen-length');
   els.genLengthVal = $('gen-length-val');
@@ -328,9 +337,23 @@ function clearEditorFields() {
   }
   if (els.editorNotesInput) els.editorNotesInput.value = '';
   if (els.editorFavoriteInput) els.editorFavoriteInput.checked = false;
+  if (els.editorAvatar) {
+    els.editorAvatar.dataset.faviconKey = '';
+    els.editorAvatar.querySelector?.('.favicon-img')?.remove();
+  }
 }
 
 function clearDetailSecrets() {
+  if (els.detailInitial?.parentElement) {
+    els.detailInitial.parentElement.dataset.faviconKey = '';
+    els.detailInitial.parentElement.querySelector?.('.favicon-img')?.remove();
+    els.detailInitial.hidden = false;
+  }
+  if (els.detailHero) delete els.detailHero.dataset.siteTone;
+  if (els.detailTotpFill) {
+    els.detailTotpFill.style.width = '100%';
+    els.detailTotpFill.classList.remove('is-expiring');
+  }
   if (els.detailPassword) els.detailPassword.textContent = MASK;
   if (els.detailNotes) els.detailNotes.textContent = MASK;
   if (els.detailPassword) els.detailPassword.classList.remove('is-revealed');
@@ -356,6 +379,18 @@ function clearVaultMemory() {
     els.btnAccountAvatar.hidden = true;
   }
   if (els.btnAccountIcon) els.btnAccountIcon.removeAttribute('hidden');
+  els.settingsAvatarWrap?.classList.remove('has-avatar');
+  if (els.settingsAvatar) {
+    els.settingsAvatar.removeAttribute('src');
+    els.settingsAvatar.hidden = true;
+  }
+  if (els.settingsAvatarIcon) els.settingsAvatarIcon.removeAttribute('hidden');
+  if (els.settingsVersion) els.settingsVersion.textContent = '';
+  const settingsEmailEl = $('settings-email');
+  if (settingsEmailEl) settingsEmailEl.textContent = '';
+  const settingsSyncEl = $('settings-sync-status');
+  if (settingsSyncEl) settingsSyncEl.textContent = '';
+  els.quickPickList?.replaceChildren();
   state.folders = [];
   state.trash = [];
   state.hasSyncConflict = false;
@@ -515,7 +550,12 @@ function applyLanguage(lang) {
   if (els.btnQuickFillMaster) els.btnQuickFillMaster.textContent = t('quickfill.useMaster');
 
   els.editorHeading.textContent = state.editingId ? t('editor.editTitle') : t('editor.addTitle');
-  els.btnEditorCancel.textContent = t('editor.cancel');
+  els.btnEditorCancel.setAttribute('aria-label', t('editor.cancel'));
+  els.btnEditorCancel.title = t('editor.cancel');
+  if (els.btnEditorSaveTop) {
+    els.btnEditorSaveTop.setAttribute('aria-label', t('editor.save'));
+    els.btnEditorSaveTop.title = t('editor.save');
+  }
   els.labelEditorTitle.textContent = t('editor.titleLabel');
   els.editorTitleInput.placeholder = t('editor.titlePlaceholder');
   els.labelEditorUsername.textContent = t('editor.usernameLabel');
@@ -548,7 +588,7 @@ function applyLanguage(lang) {
   els.btnBiometricConfirm.textContent = t('unlock.biometricConfirmBtn');
   els.btnBiometricCancel.textContent = t('unlock.biometricCancelBtn');
   els.labelVaultAutolock.textContent = t('settings.autolock');
-  els.btnVaultSignout.textContent = t('unlock.signOut');
+  setButtonLabel(els.btnVaultSignout, t('unlock.signOut'));
 
   updateAutoLockOptionLabels(els.unlockAutolock);
   updateAutoLockOptionLabels(els.vaultAutolock);
@@ -575,6 +615,7 @@ function setBusy(busy, mode = '') {
   const controls = [
     $('pending-sync'), $('pending-export'), $('pending-discard'), $('pending-confirm'), $('pending-cancel'), $('pending-master'),
     $('btn-settings'), $('btn-settings-back'), $('btn-settings-sync'), $('btn-native-check'),
+    $('btn-account-settings'), $('btn-settings-change-master'), $('btn-settings-import'), $('btn-settings-export'),
     $('auto-copy-totp'), $('passkeys-enabled'), $('settings-language'), $('settings-theme'),
     els.btnHeaderSync,
     els.btnHeaderLock,
@@ -593,6 +634,7 @@ function setBusy(busy, mode = '') {
     els.vaultSearch,
     els.btnAddAccount,
     els.btnEditorSave,
+    els.btnEditorSaveTop,
     els.btnEditorCancel,
     els.btnBiometricEnable,
     els.btnBiometricDisable,
@@ -617,7 +659,7 @@ function setBusy(busy, mode = '') {
     ? t('unlock.biometricEnabling')
     : t('unlock.biometricConfirmBtn');
   els.btnUnlockSubmit.textContent = busy && mode === 'unlock' ? t('unlock.unlocking') : t('unlock.submit');
-  $('btn-settings-sync').textContent = busy && mode === 'sync' ? t('unlock.syncing') : t('unlock.syncNow');
+  setButtonLabel($('btn-settings-sync'), busy && mode === 'sync' ? t('unlock.syncing') : t('unlock.syncNow'));
   els.btnUnlockSync.textContent = busy && mode === 'sync' ? t('unlock.syncing') : t('unlock.syncNow');
   els.btnEditorSave.textContent = busy && mode === 'save' ? t('editor.saving') : t('editor.save');
 }
@@ -683,6 +725,12 @@ function renderSidePanels() {
       els.btnAccountAvatar.hidden = false;
     }
     if (els.btnAccountIcon) els.btnAccountIcon.setAttribute('hidden', '');
+    els.settingsAvatarWrap?.classList.add('has-avatar');
+    if (els.settingsAvatar) {
+      els.settingsAvatar.src = state.avatarPhoto;
+      els.settingsAvatar.hidden = false;
+    }
+    if (els.settingsAvatarIcon) els.settingsAvatarIcon.setAttribute('hidden', '');
   } else {
     els.accountAvatar.replaceChildren();
     els.accountAvatar.textContent = getInitial(appState.email || '', '');
@@ -692,6 +740,12 @@ function renderSidePanels() {
       els.btnAccountAvatar.hidden = true;
     }
     if (els.btnAccountIcon) els.btnAccountIcon.removeAttribute('hidden');
+    els.settingsAvatarWrap?.classList.remove('has-avatar');
+    if (els.settingsAvatar) {
+      els.settingsAvatar.removeAttribute('src');
+      els.settingsAvatar.hidden = true;
+    }
+    if (els.settingsAvatarIcon) els.settingsAvatarIcon.removeAttribute('hidden');
   }
   els.accountSyncStatus.textContent = state.hasSyncConflict ? syncText : t('bottom.upToDate');
 }
@@ -908,8 +962,12 @@ function openDetail(item, { trashed = false } = {}) {
   clearDetailSecrets();
 
   const host = extractHost(item);
+  const detailAvatar = els.detailInitial.parentElement;
   els.detailInitial.textContent = getInitial(item.title, host);
-  applyAvatarTone(els.detailInitial.parentElement, host);
+  els.detailInitial.hidden = false;
+  applyAvatarTone(detailAvatar, host);
+  if (els.detailHero) els.detailHero.dataset.siteTone = avatarTone(host);
+  attachPopupFavicon(detailAvatar, item, els.detailInitial);
   els.detailTitle.textContent = item.title || '';
   els.detailHost.textContent = host;
   els.detailHost.hidden = !host;
@@ -1135,23 +1193,52 @@ function chromeLocalFaviconUrl(rawUrl) {
   }
 }
 
+let faviconTokenSeq = 0;
+
 function attachPopupFavicon(container, item, initialEl) {
+  if (!container || !initialEl) return;
+  const key = String(item?.id || item?.url || item?.websites?.[0] || '');
+  const token = String(++faviconTokenSeq);
+  container.dataset.faviconKey = key;
+  container.dataset.faviconToken = token;
+  const isCurrent = () => Boolean(state.appState?.unlocked) && container.dataset.faviconKey === key && container.dataset.faviconToken === token;
+  const clearImg = () => {
+    container.querySelector?.('.favicon-img')?.remove();
+  };
   const showLetter = () => {
-    container.replaceChildren(initialEl);
+    if (!isCurrent()) return;
+    clearImg();
+    initialEl.hidden = false;
   };
   const showImg = (src, onError) => {
+    if (!isCurrent()) return;
+    clearImg();
     const img = document.createElement('img');
     img.className = 'favicon-img';
     img.alt = '';
-    img.addEventListener('error', onError, { once: true });
+    img.addEventListener('error', () => {
+      if (!isCurrent() || !img.isConnected) return;
+      onError();
+    }, { once: true });
     img.src = src;
-    container.replaceChildren(img);
+    initialEl.hidden = true;
+    container.appendChild(img);
   };
   const tryChromeLocal = () => {
+    if (!isCurrent()) return;
     const localUrl = chromeLocalFaviconUrl(item?.url || item?.websites?.[0] || '');
     if (!localUrl) return showLetter();
     showImg(localUrl, showLetter);
   };
+  if (!state.appState?.unlocked) {
+    clearImg();
+    initialEl.hidden = false;
+    return;
+  }
+  if (!item?.id) {
+    tryChromeLocal();
+    return;
+  }
   const cached = popupFaviconCache.get(item.id);
   if (cached && VALID_POPUP_FAVICON_RE.test(cached)) {
     showImg(cached, tryChromeLocal);
@@ -1163,7 +1250,7 @@ function attachPopupFavicon(container, item, initialEl) {
   }
   popupFaviconCache.set(item.id, null);
   void sendBackgroundMessage('hirz:getFavicon', { id: item.id }).then(res => {
-    if (!state.appState?.unlocked) return;
+    if (!isCurrent()) return;
     if (res?.ok && typeof res.favicon === 'string' && VALID_POPUP_FAVICON_RE.test(res.favicon)) {
       popupFaviconCache.set(item.id, res.favicon);
       showImg(res.favicon, tryChromeLocal);
@@ -1349,10 +1436,16 @@ function renderTotpSlot(entry) {
   const formatted = formatTotpDisplay(entry.code);
   const remainingText = t('vault.totpRemaining', { count: entry.remainingSeconds });
   const expiring = entry.remainingSeconds <= 5;
+  const period = entry.period || 30;
+  const pct = Math.max(0, Math.min(100, Math.round((entry.remainingSeconds / period) * 100)));
   for (const target of entry.targets) {
     target.codeEl.textContent = formatted;
     target.timerEl.textContent = remainingText;
     target.timerEl.classList.toggle('is-expiring', expiring);
+    if (target.codeEl === els.detailTotpCode && els.detailTotpFill) {
+      els.detailTotpFill.style.width = `${pct}%`;
+      els.detailTotpFill.classList.toggle('is-expiring', expiring);
+    }
   }
 }
 
@@ -1424,8 +1517,11 @@ function buildAccountCard(item, { isMatching = false, trashed = false } = {}) {
   const moreBtn = fragment.querySelector('.more-btn');
 
   const host = extractHost(item);
+  const avatarEl = initialEl.parentElement;
   initialEl.textContent = getInitial(item.title, host);
-  applyAvatarTone(initialEl.parentElement, host);
+  initialEl.hidden = false;
+  applyAvatarTone(avatarEl, host);
+  attachPopupFavicon(avatarEl, item, initialEl);
   if (item.favorite) {
     favEl.hidden = false;
     favEl.setAttribute('aria-label', t('vault.favorite'));
@@ -1570,7 +1666,20 @@ function renderVaultList() {
 
   els.vaultEmpty.hidden = true;
   const batch = document.createDocumentFragment();
+  const showLetterDividers = state.sort === 'name' && !needle;
+  let lastLetter = '';
   for (const item of remaining) {
+    if (showLetterDividers) {
+      const letter = getInitial(item.title, extractHost(item));
+      if (letter !== lastLetter) {
+        lastLetter = letter;
+        const divider = document.createElement('li');
+        divider.className = 'letter-divider';
+        divider.setAttribute('role', 'presentation');
+        divider.textContent = letter;
+        batch.appendChild(divider);
+      }
+    }
     batch.appendChild(buildAccountCard(item, { trashed }));
   }
   els.vaultList.appendChild(batch);
@@ -1608,6 +1717,13 @@ function renderState(nextState) {
     $('view-settings').hidden = true;
     $('settings-email').textContent = '';
     $('settings-sync-status').textContent = '';
+    if (els.settingsVersion) els.settingsVersion.textContent = '';
+    els.settingsAvatarWrap?.classList.remove('has-avatar');
+    if (els.settingsAvatar) {
+      els.settingsAvatar.removeAttribute('src');
+      els.settingsAvatar.hidden = true;
+    }
+    if (els.settingsAvatarIcon) els.settingsAvatarIcon.removeAttribute('hidden');
     els.biometricEnrollMaster.value = '';
   }
   if (signedIn && unlocked) {
@@ -1621,6 +1737,9 @@ function renderState(nextState) {
     $('passkeys-enabled').checked = state.appState.passkeysEnabled !== false;
     $('settings-email').textContent = state.appState.email || '';
     $('settings-sync-status').textContent = t('settings.lastSync', { time: formatSyncTime(state.lang, state.appState.lastSyncAt) });
+    if (els.settingsVersion) {
+      els.settingsVersion.textContent = globalThis.chrome?.runtime?.getManifest?.()?.version || '0.1.0';
+    }
     renderNativeStatus();
     els.biometricBar.hidden = !canBiometrics && !bioEnabled;
     els.btnBiometricEnable.hidden = !canBiometrics || bioEnabled;
@@ -1810,8 +1929,20 @@ function populateEditorFolders(selectedId) {
 function updateEditorAvatar(title, url) {
   if (!els.editorAvatar) return;
   const host = parseMatchUrl((url || '').trim(), { allowBareDomain: true })?.host || '';
+  els.editorAvatar.querySelector?.('.favicon-img')?.remove();
   els.editorAvatar.textContent = getInitial(title || host, host);
   applyAvatarTone(els.editorAvatar, host);
+  const initialSpan = document.createElement('span');
+  initialSpan.className = 'account-initial';
+  initialSpan.textContent = els.editorAvatar.textContent;
+  els.editorAvatar.replaceChildren(initialSpan);
+  if (!host) {
+    els.editorAvatar.dataset.faviconKey = '';
+    return;
+  }
+  const existing = state.editingId ? state.items.find(it => it.id === state.editingId) : null;
+  const stub = existing && extractHost(existing) === host ? existing : { url: (url || '').trim(), websites: [] };
+  attachPopupFavicon(els.editorAvatar, stub, initialSpan);
 }
 
 async function openEditorForItem(id) {
@@ -1940,6 +2071,8 @@ function updateGeneratorStrengthDisplay() {
   const rating = bits >= 64 ? 'strong' : bits >= 40 ? 'fair' : 'weak';
   els.generatorStrength.dataset.strength = rating;
   els.generatorStrength.textContent = t(`generator.${rating}`);
+  if (els.generatorStrengthRow) els.generatorStrengthRow.dataset.strength = rating;
+  if (els.generatorStrengthFill) els.generatorStrengthFill.dataset.strength = rating;
 }
 
 function setGeneratorMode(mode) {
@@ -2615,13 +2748,23 @@ function bindEvents() {
   $('pending-discard').addEventListener('click', () => showPending(pendingReview, 'discard'));
   $('pending-confirm').addEventListener('click', () => void handlePendingAction(confirmation));
   $('btn-settings').addEventListener('click', () => {
-    openFullscreen('settings');
+    setBanner(els.vaultBanner, '');
+    setActivePanel('settings');
+    $('btn-settings-back').focus();
   });
   $('btn-settings-back').addEventListener('click', () => {
     setBanner(els.vaultBanner, '');
     setActivePanel('vault');
     $('btn-settings').focus();
   });
+  $('btn-account-settings')?.addEventListener('click', () => {
+    setBanner(els.vaultBanner, '');
+    setActivePanel('settings');
+    $('btn-settings-back').focus();
+  });
+  $('btn-settings-change-master')?.addEventListener('click', () => showToast(t('full.settingsChangeMasterHint')));
+  $('btn-settings-import')?.addEventListener('click', () => showToast(t('full.settingsImportHint')));
+  $('btn-settings-export')?.addEventListener('click', () => showToast(t('full.settingsExportHint')));
   $('btn-settings-sync').addEventListener('click', handleSync);
   $('btn-native-check').addEventListener('click', checkNative);
   for (const id of ['settings-language', 'settings-theme', 'passkeys-enabled', 'auto-copy-totp']) {
@@ -2863,6 +3006,10 @@ function bindEvents() {
     } else if (!$('pending-dialog').open && SUB_PANELS.has(state.activeTabPanel) && !els.viewVault.hidden) {
       if (state.activeTabPanel === 'editor') {
         els.btnEditorCancel.click();
+      } else if (state.activeTabPanel === 'settings') {
+        setBanner(els.vaultBanner, '');
+        setActivePanel('vault');
+        $('btn-settings').focus();
       } else {
         state.detail = state.activeTabPanel === 'detail' ? null : state.detail;
         setActivePanel('vault');

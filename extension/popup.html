@@ -312,7 +312,7 @@
             <button type="button" id="btn-detail-edit" class="btn-link edit-link" data-label="detail.edit">Edit</button>
           </div>
           <div class="detail-scroll">
-            <div class="detail-hero">
+            <div id="detail-hero" class="detail-hero">
               <div class="account-avatar detail-avatar" aria-hidden="true">
                 <span id="detail-initial" class="account-initial"></span>
               </div>
@@ -368,6 +368,7 @@
                     <span id="detail-totp-code" class="totp-code" dir="ltr">••••••</span>
                     <span id="detail-totp-timer" class="totp-timer"></span>
                   </span>
+                  <div class="totp-track" aria-hidden="true"><div id="detail-totp-fill" class="totp-fill"></div></div>
                 </div>
                 <button type="button" id="btn-detail-fill-totp" class="btn btn-secondary btn-xs" hidden></button>
                 <button type="button" id="btn-detail-copy-totp" class="copy-btn" data-title="vault.copyTotp">
@@ -422,86 +423,98 @@
           <div class="panel-header editor-header">
             <button type="button" id="btn-editor-cancel" class="icon-btn back-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
             <h2 id="editor-heading" class="panel-title editor-title">Add account</h2>
+            <button type="submit" id="btn-editor-save-top" form="editor-form" class="icon-btn editor-save-top" data-title="editor.save">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
           </div>
           <form id="editor-form" class="stack-form editor-form" novalidate>
-            <div class="field">
-              <label id="label-editor-title" for="editor-title-input">Title</label>
-              <div class="editor-title-row">
-                <span id="editor-avatar" class="account-avatar editor-avatar-tile" aria-hidden="true">H</span>
-                <input id="editor-title-input" type="text" maxlength="120" required>
+            <div class="editor-card">
+              <span class="editor-section-title" data-label="editor.sectionLogin">Login details</span>
+              <div class="field">
+                <label id="label-editor-title" for="editor-title-input">Title</label>
+                <div class="editor-title-row">
+                  <span id="editor-avatar" class="account-avatar editor-avatar-tile" aria-hidden="true">H</span>
+                  <input id="editor-title-input" type="text" maxlength="120" required>
+                </div>
+              </div>
+
+              <div class="field">
+                <label id="label-editor-username" for="editor-username-input">Username or email</label>
+                <input id="editor-username-input" type="text" maxlength="320" autocomplete="off">
+              </div>
+
+              <div class="field">
+                <div class="field-label-row">
+                  <label id="label-editor-password" for="editor-password-input">Password</label>
+                  <button type="button" id="btn-editor-generate" class="btn-link accent-link">Generate</button>
+                </div>
+                <div class="input-with-action">
+                  <input id="editor-password-input" type="password" autocomplete="new-password">
+                  <button type="button" id="toggle-editor-password" class="reveal-btn" aria-pressed="false">
+                    <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                      <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                      <line x1="2" y1="2" x2="22" y2="22"></line>
+                    </svg>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div class="field">
-              <label id="label-editor-username" for="editor-username-input">Username or email</label>
-              <input id="editor-username-input" type="text" maxlength="320" autocomplete="off">
-            </div>
-
-            <div class="field">
-              <div class="field-label-row">
-                <label id="label-editor-password" for="editor-password-input">Password</label>
-                <button type="button" id="btn-editor-generate" class="btn-link accent-link">Generate</button>
+            <div class="editor-card">
+              <span class="editor-section-title" data-label="editor.sectionWeb">Website &amp; verification</span>
+              <div class="field">
+                <label id="label-editor-url" for="editor-url-input">Website URL</label>
+                <input id="editor-url-input" type="url" autocomplete="off">
               </div>
-              <div class="input-with-action">
-                <input id="editor-password-input" type="password" autocomplete="new-password">
-                <button type="button" id="toggle-editor-password" class="reveal-btn" aria-pressed="false">
-                  <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                  <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
-                    <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
-                    <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
-                    <line x1="2" y1="2" x2="22" y2="22"></line>
-                  </svg>
-                </button>
+
+              <div class="field">
+                <label id="label-editor-websites" for="editor-websites-input">Additional websites (one per line)</label>
+                <textarea id="editor-websites-input" rows="2" class="compact-textarea"></textarea>
               </div>
-            </div>
 
-            <div class="field">
-              <label id="label-editor-url" for="editor-url-input">Website URL</label>
-              <input id="editor-url-input" type="url" autocomplete="off">
-            </div>
-
-            <div class="field">
-              <label id="label-editor-websites" for="editor-websites-input">Additional websites (one per line)</label>
-              <textarea id="editor-websites-input" rows="2" class="compact-textarea"></textarea>
-            </div>
-
-            <div class="field">
-              <label id="label-editor-totp" for="editor-totp-input">TOTP key or otpauth:// URI</label>
-              <div class="input-with-action">
-                <input id="editor-totp-input" type="password" autocomplete="off" spellcheck="false">
-                <button type="button" id="toggle-editor-totp" class="reveal-btn" aria-pressed="false">
-                  <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                  <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
-                    <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
-                    <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
-                    <line x1="2" y1="2" x2="22" y2="22"></line>
-                  </svg>
-                </button>
+              <div class="field">
+                <label id="label-editor-totp" for="editor-totp-input">TOTP key or otpauth:// URI</label>
+                <div class="input-with-action">
+                  <input id="editor-totp-input" type="password" autocomplete="off" spellcheck="false">
+                  <button type="button" id="toggle-editor-totp" class="reveal-btn" aria-pressed="false">
+                    <svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                      <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                      <line x1="2" y1="2" x2="22" y2="22"></line>
+                    </svg>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div class="field">
-              <label id="label-editor-notes" for="editor-notes-input">Notes</label>
-              <textarea id="editor-notes-input" rows="2" class="compact-textarea"></textarea>
-            </div>
+            <div class="editor-card">
+              <span class="editor-section-title" data-label="editor.sectionOther">Organization &amp; notes</span>
+              <div class="field">
+                <label id="label-editor-notes" for="editor-notes-input">Notes</label>
+                <textarea id="editor-notes-input" rows="2" class="compact-textarea"></textarea>
+              </div>
 
-            <div class="field">
-              <label id="label-editor-folder" for="editor-folder-input" data-label="editor.folderLabel">Folder</label>
-              <select id="editor-folder-input" class="compact-select"></select>
-            </div>
+              <div class="field">
+                <label id="label-editor-folder" for="editor-folder-input" data-label="editor.folderLabel">Folder</label>
+                <select id="editor-folder-input" class="compact-select"></select>
+              </div>
 
-            <label class="checkbox-row">
-              <input id="editor-favorite-input" type="checkbox">
-              <span id="label-editor-favorite">Mark as favorite</span>
-            </label>
+              <label class="checkbox-row">
+                <input id="editor-favorite-input" type="checkbox">
+                <span id="label-editor-favorite">Mark as favorite</span>
+              </label>
+            </div>
 
             <button type="submit" id="btn-editor-save" class="btn btn-primary">Save account</button>
             <button type="button" id="btn-editor-trash" class="btn btn-danger-outline" data-label="row.trash" hidden>Move to trash</button>
@@ -516,7 +529,13 @@
           </div>
           <div class="generator-preview-card">
             <div id="generator-output" class="generator-output" dir="ltr"></div>
-            <span id="generator-strength" class="generator-strength"></span>
+            <div class="generator-strength-wrap">
+              <div id="generator-strength-row" class="generator-strength-row" data-strength="strong">
+                <svg class="svg-icon generator-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
+                <span id="generator-strength" class="generator-strength" data-strength="strong"></span>
+              </div>
+              <div class="strength-track" aria-hidden="true"><div id="generator-strength-fill" class="strength-fill" data-strength="strong"></div></div>
+            </div>
           </div>
 
           <div class="segmented" role="group" data-title="generator.mode">
@@ -616,11 +635,15 @@
             <span id="account-sync-status" class="detail-host"></span>
           </div>
           <div class="account-menu">
-            <button type="button" id="btn-account-lock" class="menu-item">
+            <button type="button" id="btn-account-settings" class="menu-item menu-item-nav">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.7 2.6 1.6.9 2.6-.7 2 3.5-1.9 1.9v3.6l1.9 1.9-2 3.5-2.6-.7-1.6.9L14 22h-4l-.7-2.6-1.6-.9-2.6.7-2-3.5L5 13.8v-3.6L3.1 8.3l2-3.5 2.6.7 1.6-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+              <span class="menu-label" data-label="settings.title">Settings</span>
+            </button>
+            <button type="button" id="btn-account-lock" class="menu-item menu-item-nav">
               <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
               <span class="menu-label" data-label="account.lock">Lock app</span>
             </button>
-            <button type="button" id="btn-account-signout" class="menu-item is-danger">
+            <button type="button" id="btn-account-signout" class="menu-item menu-item-nav is-danger">
               <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
               <span class="menu-label" data-label="account.logout">Log out</span>
             </button>
@@ -642,81 +665,148 @@
           </form>
         </div>
 
-        <section id="view-settings" class="view view-padded" aria-labelledby="settings-title" hidden>
+        <section id="view-settings" class="view settings-view" aria-labelledby="settings-title" hidden>
           <div class="settings-heading">
             <button type="button" id="btn-settings-back" class="icon-btn back-btn">
               <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
             </button>
-            <h1 class="view-title" id="settings-title" data-label="settings.title"></h1>
+            <h1 class="view-title" id="settings-title" data-label="settings.title">Settings</h1>
           </div>
-          <div class="settings-card">
-            <label class="settings-row">
-              <strong data-label="settings.passkeys"></strong>
-              <input type="checkbox" role="switch" id="passkeys-enabled" aria-describedby="passkeys-hint">
-            </label>
-            <p id="passkeys-hint" data-label="settings.passkeysHint"></p>
-          </div>
-          <div class="settings-card">
-            <label class="settings-row">
-              <strong data-label="settings.autoCopyTotp"></strong>
-              <input type="checkbox" role="switch" id="auto-copy-totp">
-            </label>
-          </div>
-          <div class="settings-card">
-            <div class="settings-row">
-              <strong data-label="settings.biometric"></strong>
-              <button type="button" class="btn-link accent-link" id="btn-native-check" data-label="settings.check"></button>
-            </div>
-            <p id="native-status" role="status"></p>
-            <div id="biometric-bar" class="biometric-bar" hidden>
-              <button type="button" id="btn-biometric-enable" class="btn-link biometric-link" hidden>Enable biometric unlock</button>
-              <div id="biometric-active-row" class="biometric-active-row" hidden>
-                <span id="label-biometric-active" class="biometric-status-label">Biometric unlock enabled</span>
-                <button type="button" id="btn-biometric-disable" class="btn-link danger-link">Disable</button>
-              </div>
-              <form id="biometric-enroll-form" class="biometric-enroll-form" novalidate hidden>
-                <label id="label-biometric-master" for="biometric-enroll-master">Confirm master password</label>
-                <div class="biometric-enroll-row">
-                  <input id="biometric-enroll-master" type="password" autocomplete="current-password" required>
-                  <button type="submit" id="btn-biometric-confirm" class="btn btn-primary btn-sm">Enable</button>
-                  <button type="button" id="btn-biometric-cancel" class="btn btn-secondary btn-sm">Cancel</button>
-                </div>
-              </form>
-            </div>
 
-          </div>
-          <div class="settings-card">
-            <div class="settings-row">
-              <label id="label-vault-autolock" for="vault-autolock">Auto-lock</label>
-              <select id="vault-autolock" class="compact-select">
-                <option value="1">1 min</option>
-                <option value="5">5 min</option>
-                <option value="15">15 min</option>
-                <option value="30">30 min</option>
-              </select>
-            </div>
-            <label class="settings-row"><span data-label="settings.language"></span>
-              <select class="compact-select" id="settings-language">
-                <option value="en" data-label="settings.en"></option>
-                <option value="ar" data-label="settings.ar"></option>
-              </select>
-            </label>
-            <label class="settings-row"><span data-label="settings.theme"></span>
-              <select class="compact-select" id="settings-theme">
-                <option value="system" data-label="settings.system"></option>
-                <option value="light" data-label="settings.light"></option>
-                <option value="dark" data-label="settings.dark"></option>
-              </select>
-            </label>
-          </div>
-          <div class="settings-card">
-            <strong data-label="settings.account"></strong>
-            <bdi id="settings-email"></bdi>
-            <p id="settings-sync-status"></p>
-            <div class="settings-row">
-              <button type="button" id="btn-settings-sync" class="btn btn-secondary btn-sm" data-label="unlock.syncNow"></button>
-              <button type="button" id="btn-vault-signout" class="btn-link danger-link">Sign out</button>
-            </div>
+          <div class="settings-body">
+            <div class="settings-section-label" data-label="settings.account">Account and sync</div>
+            <section class="setting-group">
+              <div class="setting-row setting-account-row">
+                <span id="settings-avatar-wrap" class="account-avatar settings-avatar" aria-hidden="true">
+                  <svg id="settings-avatar-icon" class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="10" r="3"></circle><path d="M7 20.66V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.66"></path></svg>
+                  <img id="settings-avatar" class="avatar-img" alt="" hidden>
+                </span>
+                <span class="setting-copy">
+                  <bdi id="settings-email" class="setting-title"></bdi>
+                  <small id="settings-sync-status" class="setting-subtitle"></small>
+                </span>
+              </div>
+              <button type="button" id="btn-settings-sync" class="setting-row setting-row-btn">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+                <span class="setting-copy"><span class="btn-label" data-label="unlock.syncNow">Sync now</span></span>
+              </button>
+              <button type="button" id="btn-vault-signout" class="setting-row setting-row-btn is-danger">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+                <span class="setting-copy"><span class="btn-label" data-label="unlock.signOut">Sign out</span></span>
+              </button>
+            </section>
+
+            <div class="settings-section-label" data-label="full.settingsPreferences">Preferences</div>
+            <section class="setting-group">
+              <label class="setting-row setting-row-select" for="settings-language">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                <span class="setting-copy"><span data-label="settings.language">Language</span></span>
+                <select class="compact-select setting-select" id="settings-language">
+                  <option value="en" data-label="settings.en"></option>
+                  <option value="ar" data-label="settings.ar"></option>
+                </select>
+              </label>
+              <label class="setting-row setting-row-select" for="settings-theme">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>
+                <span class="setting-copy"><span data-label="settings.theme">Theme</span></span>
+                <select class="compact-select setting-select" id="settings-theme">
+                  <option value="system" data-label="settings.system"></option>
+                  <option value="light" data-label="settings.light"></option>
+                  <option value="dark" data-label="settings.dark"></option>
+                </select>
+              </label>
+            </section>
+
+            <div class="settings-section-label" data-label="full.settingsSecurity">Security &amp; Biometrics</div>
+            <section class="setting-group">
+              <label class="setting-row setting-row-select" for="vault-autolock">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                <span class="setting-copy"><span id="label-vault-autolock">Auto-lock</span></span>
+                <select id="vault-autolock" class="compact-select setting-select">
+                  <option value="1">1 min</option>
+                  <option value="5">5 min</option>
+                  <option value="15">15 min</option>
+                  <option value="30">30 min</option>
+                </select>
+              </label>
+              <div class="setting-row">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path><path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"></path><path d="M2 12a10 10 0 0 1 18-6"></path><path d="M2 16h.01"></path><path d="M21.8 16c.2-2 .131-5.354 0-6"></path><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"></path><path d="M8.65 22c.21-.66.45-1.32.57-2"></path><path d="M9 6.8a6 6 0 0 1 9 5.2v2"></path></svg>
+                <span class="setting-copy">
+                  <span data-label="settings.biometric">Biometric unlock</span>
+                  <small id="native-status" class="setting-subtitle" role="status"></small>
+                </span>
+                <button type="button" class="btn-link accent-link setting-inline-action" id="btn-native-check" data-label="settings.check"></button>
+              </div>
+              <div id="biometric-bar" class="biometric-bar setting-biometric-bar" hidden>
+                <button type="button" id="btn-biometric-enable" class="btn-link biometric-link" hidden>Enable biometric unlock</button>
+                <div id="biometric-active-row" class="biometric-active-row" hidden>
+                  <span id="label-biometric-active" class="biometric-status-label">Biometric unlock enabled</span>
+                  <button type="button" id="btn-biometric-disable" class="btn-link danger-link">Disable</button>
+                </div>
+                <form id="biometric-enroll-form" class="biometric-enroll-form" novalidate hidden>
+                  <label id="label-biometric-master" for="biometric-enroll-master">Confirm master password</label>
+                  <div class="biometric-enroll-row">
+                    <input id="biometric-enroll-master" type="password" autocomplete="current-password" required>
+                    <button type="submit" id="btn-biometric-confirm" class="btn btn-primary btn-sm">Enable</button>
+                    <button type="button" id="btn-biometric-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+                  </div>
+                </form>
+              </div>
+              <button type="button" id="btn-settings-change-master" class="setting-row setting-row-btn">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                <span class="setting-copy">
+                  <span data-label="full.settingsChangeMaster">Change Master Password</span>
+                  <small class="setting-subtitle" data-label="full.settingsInAppHint">Available in the main HirzPass app.</small>
+                </span>
+              </button>
+            </section>
+
+            <div class="settings-section-label" data-label="full.settingsAutofill">Autofill and Autosave</div>
+            <section class="setting-group">
+              <label class="setting-row setting-row-switch" for="passkeys-enabled">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>
+                <span class="setting-copy">
+                  <span data-label="settings.passkeys">Passkeys</span>
+                  <small id="passkeys-hint" class="setting-subtitle" data-label="settings.passkeysHint"></small>
+                </span>
+                <input type="checkbox" role="switch" id="passkeys-enabled" aria-describedby="passkeys-hint">
+              </label>
+              <label class="setting-row setting-row-switch" for="auto-copy-totp">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
+                <span class="setting-copy"><span data-label="settings.autoCopyTotp">Copy verification code after filling a login</span></span>
+                <input type="checkbox" role="switch" id="auto-copy-totp">
+              </label>
+              <label class="setting-row setting-row-select" for="settings-clipboard-clear">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                <span class="setting-copy"><span data-label="full.settingsClipboardClear">Clear copied data from clipboard</span></span>
+                <select id="settings-clipboard-clear" class="compact-select setting-select" disabled>
+                  <option value="30" data-label="full.settingsClipboard30s">30 seconds</option>
+                </select>
+              </label>
+            </section>
+
+            <div class="settings-section-label" data-label="full.settingsImportExport">Import and Export</div>
+            <section class="setting-group">
+              <button type="button" id="btn-settings-import" class="setting-row setting-row-btn">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span class="setting-copy">
+                  <span data-label="full.settingsImport">Import</span>
+                  <small class="setting-subtitle" data-label="full.settingsInAppHint">Available in the main HirzPass app.</small>
+                </span>
+              </button>
+              <button type="button" id="btn-settings-export" class="setting-row setting-row-btn">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                <span class="setting-copy">
+                  <span data-label="full.settingsExport">Export</span>
+                  <small class="setting-subtitle" data-label="full.settingsInAppHint">Available in the main HirzPass app.</small>
+                </span>
+              </button>
+              <div class="setting-row">
+                <svg class="svg-icon setting-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+                <span class="setting-copy"><span data-label="full.settingsVersion">Version</span></span>
+                <span id="settings-version" class="setting-meta"></span>
+              </div>
+            </section>
           </div>
         </section>
 
