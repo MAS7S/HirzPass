@@ -306,9 +306,9 @@
         <!-- Panel D: Item Detail -->
         <div id="panel-detail" class="tab-panel detail-panel" hidden>
           <div class="panel-header">
-            <button type="button" id="btn-detail-back" class="icon-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+            <button type="button" id="btn-detail-back" class="icon-btn back-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
             <span class="panel-header-spacer"></span>
-            <button type="button" id="btn-detail-edit" class="btn btn-secondary btn-sm" data-label="detail.edit">Edit</button>
+            <button type="button" id="btn-detail-edit" class="btn-link edit-link" data-label="detail.edit">Edit</button>
           </div>
           <div class="detail-scroll">
             <div class="detail-hero">
@@ -325,8 +325,14 @@
             <div id="detail-trashed" class="banner banner-info" data-label="detail.trashed" hidden></div>
 
             <div id="detail-actions" class="detail-actions">
-              <button type="button" id="btn-detail-fill" class="btn btn-primary btn-sm" hidden></button>
-              <button type="button" id="btn-detail-open" class="btn btn-secondary btn-sm" data-label="row.open" hidden>Open website</button>
+              <button type="button" id="btn-detail-fill" class="action-tile" hidden>
+                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
+                <span class="btn-label"></span>
+              </button>
+              <button type="button" id="btn-detail-open" class="action-tile" hidden>
+                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
+                <span class="btn-label" data-label="row.open">Open website</span>
+              </button>
             </div>
 
             <div class="detail-card">
@@ -374,24 +380,19 @@
                   <span class="detail-value" data-label="detail.passkey"></span>
                 </div>
               </div>
-            </div>
-
-            <div id="detail-health-card" class="detail-card">
-              <div class="detail-field">
+              <div id="detail-health-card" class="detail-field">
                 <div class="detail-field-text">
                   <span class="detail-label" data-label="detail.health">Password health</span>
                   <span id="detail-health" class="detail-health"></span>
                 </div>
               </div>
-            </div>
-
-            <div id="detail-websites-card" class="detail-card" hidden>
-              <span class="detail-label detail-card-label" data-label="detail.websites">Websites</span>
-              <ul id="detail-websites" class="detail-websites"></ul>
-            </div>
-
-            <div id="detail-notes-card" class="detail-card" hidden>
-              <div class="detail-field">
+              <div id="detail-websites-card" class="detail-field" hidden>
+                <div class="detail-field-text">
+                  <span class="detail-label" data-label="detail.websites">Websites</span>
+                  <ul id="detail-websites" class="detail-websites"></ul>
+                </div>
+              </div>
+              <div id="detail-notes-card" class="detail-field" hidden>
                 <div class="detail-field-text">
                   <span class="detail-label" data-label="detail.notes">Notes</span>
                   <span id="detail-notes" class="detail-value detail-notes">••••••</span>
@@ -405,10 +406,7 @@
                   <svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="20 6 9 17 4 12"></polyline></svg>
                 </button>
               </div>
-            </div>
-
-            <div id="detail-folder-card" class="detail-card" hidden>
-              <div class="detail-field">
+              <div id="detail-folder-card" class="detail-field" hidden>
                 <div class="detail-field-text">
                   <span class="detail-label" data-label="detail.folder">Folder</span>
                   <span id="detail-folder" class="detail-value"></span>
@@ -503,56 +501,48 @@
         <!-- Panel C: Password Generator -->
         <div id="panel-generator" class="tab-panel generator-panel" hidden>
           <div class="panel-header">
-            <button type="button" id="btn-generator-back" class="icon-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+            <button type="button" id="btn-generator-back" class="icon-btn back-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
             <h2 class="panel-title" data-label="generator.title">Password generator</h2>
           </div>
+          <div class="generator-preview-card">
+            <div id="generator-output" class="generator-output" dir="ltr"></div>
+            <span id="generator-strength" class="generator-strength"></span>
+          </div>
+
           <div class="segmented" role="group" data-title="generator.mode">
             <button type="button" id="gen-mode-characters" class="segmented-btn is-active" aria-pressed="true" data-label="generator.characters">Characters</button>
             <button type="button" id="gen-mode-words" class="segmented-btn" aria-pressed="false" data-label="generator.words">Words</button>
           </div>
 
-          <div class="generator-preview-card">
-            <div id="generator-output" class="generator-output" dir="ltr"></div>
-            <div class="generator-preview-meta">
-              <span id="generator-strength" class="strength-pill"></span>
-              <button type="button" id="btn-generator-regen" class="btn btn-secondary btn-sm">Regenerate</button>
-            </div>
-          </div>
-
           <div id="generator-character-options" class="generator-options">
-            <div class="slider-row">
-              <label id="label-gen-length" for="gen-length">Length</label>
-              <span id="gen-length-val" class="length-val">20</span>
+            <div class="generator-option">
+              <span class="generator-option-label"><label id="label-gen-length" for="gen-length">Length</label> <span id="gen-length-val" class="length-val">20</span></span>
+              <input id="gen-length" type="range" min="8" max="64" value="20" class="length-slider">
             </div>
-            <input id="gen-length" type="range" min="8" max="64" value="20" class="length-slider">
-
-            <div class="toggle-grid">
-              <label class="checkbox-row">
-                <input id="gen-upper" type="checkbox" checked>
-                <span id="label-gen-upper">Uppercase (A–Z)</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="gen-lower" type="checkbox" checked>
-                <span id="label-gen-lower">Lowercase (a–z)</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="gen-digits" type="checkbox" checked>
-                <span id="label-gen-digits">Numbers (0–9)</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="gen-symbols" type="checkbox" checked>
-                <span id="label-gen-symbols">Symbols (!@#$)</span>
-              </label>
-            </div>
+            <label class="generator-option">
+              <span id="label-gen-upper">Uppercase (A–Z)</span>
+              <input id="gen-upper" type="checkbox" role="switch" checked>
+            </label>
+            <label class="generator-option">
+              <span id="label-gen-lower">Lowercase (a–z)</span>
+              <input id="gen-lower" type="checkbox" role="switch" checked>
+            </label>
+            <label class="generator-option">
+              <span id="label-gen-digits">Numbers (0–9)</span>
+              <input id="gen-digits" type="checkbox" role="switch" checked>
+            </label>
+            <label class="generator-option">
+              <span id="label-gen-symbols">Symbols (!@#$)</span>
+              <input id="gen-symbols" type="checkbox" role="switch" checked>
+            </label>
           </div>
 
           <div id="generator-word-options" class="generator-options" hidden>
-            <div class="slider-row">
-              <label for="gen-words" data-label="generator.wordCount">Words</label>
-              <span id="gen-words-val" class="length-val">5</span>
+            <div class="generator-option">
+              <span class="generator-option-label"><label for="gen-words" data-label="generator.wordCount">Words</label> <span id="gen-words-val" class="length-val">5</span></span>
+              <input id="gen-words" type="range" min="3" max="10" value="5" class="length-slider">
             </div>
-            <input id="gen-words" type="range" min="3" max="10" value="5" class="length-slider">
-            <div class="settings-row">
+            <div class="generator-option">
               <label for="gen-separator" data-label="generator.separator">Separator</label>
               <select id="gen-separator" class="compact-select">
                 <option value="-" data-label="generator.separatorHyphen">Hyphen ( - )</option>
@@ -561,28 +551,36 @@
                 <option value=" " data-label="generator.separatorSpace">Space</option>
               </select>
             </div>
-            <div class="toggle-grid">
-              <label class="checkbox-row">
-                <input id="gen-word-upper" type="checkbox" checked>
-                <span data-label="generator.capitalize">Capitalize a word</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="gen-word-digits" type="checkbox" checked>
-                <span data-label="generator.includeNumber">Include a number</span>
-              </label>
-            </div>
+            <label class="generator-option">
+              <span data-label="generator.capitalize">Capitalize a word</span>
+              <input id="gen-word-upper" type="checkbox" role="switch" checked>
+            </label>
+            <label class="generator-option">
+              <span data-label="generator.includeNumber">Include a number</span>
+              <input id="gen-word-digits" type="checkbox" role="switch" checked>
+            </label>
           </div>
 
           <div class="generator-actions">
-            <button type="button" id="btn-generator-copy" class="btn btn-secondary">Copy</button>
-            <button type="button" id="btn-generator-insert" class="btn btn-primary">Insert on page</button>
+            <button type="button" id="btn-generator-copy" class="action-tile">
+              <svg class="svg-icon icon-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg><svg class="svg-icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span class="btn-label">Copy</span>
+            </button>
+            <button type="button" id="btn-generator-regen" class="action-tile">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+              <span class="btn-label">Regenerate</span>
+            </button>
+            <button type="button" id="btn-generator-insert" class="action-tile">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
+              <span class="btn-label">Insert on page</span>
+            </button>
           </div>
         </div>
 
         <!-- Panel E: Notifications -->
         <div id="panel-notifications" class="tab-panel side-panel" hidden>
           <div class="panel-header">
-            <button type="button" id="btn-notifications-back" class="icon-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+            <button type="button" id="btn-notifications-back" class="icon-btn back-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
             <h2 class="panel-title" data-label="header.notifications">Notifications</h2>
           </div>
           <div id="notification-conflict" class="banner banner-error" data-label="notifications.conflict" hidden></div>
@@ -598,7 +596,7 @@
         <!-- Panel F: Account -->
         <div id="panel-account" class="tab-panel side-panel" hidden>
           <div class="panel-header">
-            <button type="button" id="btn-account-back" class="icon-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+            <button type="button" id="btn-account-back" class="icon-btn back-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
             <h2 class="panel-title" data-label="header.account">Account</h2>
           </div>
           <div class="account-summary">
@@ -622,7 +620,7 @@
         <!-- Panel G: New Folder -->
         <div id="panel-folder" class="tab-panel side-panel" hidden>
           <div class="panel-header">
-            <button type="button" id="btn-folder-back" class="icon-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+            <button type="button" id="btn-folder-back" class="icon-btn back-btn" data-title="detail.back"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
             <h2 class="panel-title" data-label="folder.newTitle">New folder</h2>
           </div>
           <form id="folder-form" class="stack-form" novalidate>
@@ -636,10 +634,8 @@
 
         <section id="view-settings" class="view view-padded" aria-labelledby="settings-title" hidden>
           <div class="settings-heading">
-            <button type="button" id="btn-settings-back" class="icon-btn">
-              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M20 12H4m7-7-7 7 7 7"/>
-              </svg>
+            <button type="button" id="btn-settings-back" class="icon-btn back-btn">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
             </button>
             <h1 class="view-title" id="settings-title" data-label="settings.title"></h1>
           </div>
@@ -716,13 +712,14 @@
 
         <nav id="popup-bottombar" class="popup-bottombar">
           <button type="button" id="btn-settings" class="icon-btn bar-btn" data-title="bottom.settings"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.7 2.6 1.6.9 2.6-.7 2 3.5-1.9 1.9v3.6l1.9 1.9-2 3.5-2.6-.7-1.6.9L14 22h-4l-.7-2.6-1.6-.9-2.6.7-2-3.5L5 13.8v-3.6L3.1 8.3l2-3.5 2.6.7 1.6-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
-          <button type="button" id="btn-add-account" class="icon-btn bar-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-add" data-title="bottom.add">
+          <button type="button" id="btn-add-account" class="icon-btn bar-btn bar-add" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-add" data-title="bottom.add">
             <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
             <span id="label-add-account" class="visually-hidden">Add</span>
           </button>
           <span class="bar-spacer"></span>
-          <button type="button" id="btn-fullscreen" class="icon-btn bar-btn" data-title="bottom.fullscreen">
-            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
+          <button type="button" id="btn-fullscreen" class="bar-pill" data-title="bottom.fullscreen">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M9 21H3v-6"></path><path d="M21 3l-7 7"></path><path d="M3 21l7-7"></path></svg>
+            <span data-label="bottom.fullscreenShort">Full screen</span>
           </button>
         </nav>
 
