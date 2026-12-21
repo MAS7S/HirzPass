@@ -15,6 +15,7 @@ import {
   mapCryptoErrorKey,
   openName,
   openAvatarPhoto,
+  openRecordFavicon,
   openRecordField,
   openRecordForEdit,
   openRecordForUpdate,
@@ -251,6 +252,7 @@ export function createBackgroundController({
   cryptoOps = {
     openRecordSummary,
     openAvatarPhoto,
+    openRecordFavicon,
     openRecordField,
     openRecordFull,
     openRecordForEdit,
@@ -1344,6 +1346,28 @@ export function createBackgroundController({
         return { ok: true, state: await buildState() };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
+      }
+    },
+
+    async 'hirz:getFavicon'(payload) {
+      if (!sessionManager.isUnlocked()) {
+        return { ok: false, errorKey: 'error.locked' };
+      }
+      const id = typeof payload?.id === 'string' ? payload.id : '';
+      if (!id) return { ok: true, favicon: null };
+      try {
+        const session = sessionManager.getSession();
+        const valid = guardSession(session);
+        const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
+        const row = (cache?.records ?? []).find(entry => entry.id === id);
+        if (!row) return { ok: true, favicon: null };
+        const favicon = typeof cryptoOps.openRecordFavicon === 'function'
+          ? cryptoOps.openRecordFavicon(session, row.id, row.envelope)
+          : '';
+        return { ok: true, favicon: favicon || null };
+      } catch {
+        return { ok: true, favicon: null };
       }
     },
 

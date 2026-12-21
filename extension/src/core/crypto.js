@@ -269,6 +269,21 @@ export function openAvatarPhoto(session, id, envelope) {
 }
 
 /**
+ * Open an optional locally cached/synced favicon stored inside a vault record.
+ * Strictly allows raster base64 data URLs only (no SVG, no external URLs).
+ */
+export function openRecordFavicon(session, id, envelope) {
+  const item = readDecryptedRecord(session, id, envelope);
+  if (!item || item.type === 'avatar' || item.type === 'attachmentChunk' || item.type === 'folder') return '';
+  const raw = typeof item.favicon === 'string'
+    ? item.favicon
+    : (typeof item.icon === 'string' ? item.icon : '');
+  if (!raw || raw.length > 16384) return '';
+  if (!/^data:image\/(webp|png|jpeg|x-icon);base64,[A-Za-z0-9+/=]+$/.test(raw)) return '';
+  return raw;
+}
+
+/**
  * Open a user record (password, note, card, contact, document) for non-destructive metadata updates (move/trash/restore).
  */
 export function openRecordForUpdate(session, id, envelope) {

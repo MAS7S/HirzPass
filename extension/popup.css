@@ -912,6 +912,7 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
 .account-avatar.tone-red { background: #fbd4db; color: #8e2635; }
 .account-avatar { overflow: hidden; }
 .avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.btn-account-avatar { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; display: block; border: 1px solid var(--line); }
 .editor-title-row { display: flex; align-items: center; gap: 10px; }
 .editor-title-row input { flex: 1; min-width: 0; }
 .editor-avatar-tile { flex: none; width: 38px; height: 38px; border-radius: 10px; font-size: 16px; }
