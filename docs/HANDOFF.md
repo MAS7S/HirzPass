@@ -1,8 +1,9 @@
 # HirzPass handoff
 
-- Active goal: Restore paired username/email + password autofill in the browser extension on branch `fix-extension-autofill-pair`.
-- Root cause: `relatedInputs()` in `extension/src/content/detector.js` (introduced with exact-scope validation in 2f17613) required related inputs to share the same immediate parent when no `<form>` exists, so email and password in sibling wrappers filled only the clicked field. Inline icon and popup fills share this path.
-- Fix: without a form, climb to the nearest ancestor (max 6 levels, stopping at body, shadow root, dialog/section/role=form) that holds the complementary login field; forms, section-* groups, shadow roots and the native value setter + input/change events are unchanged. Ambiguous matches still fall back to single-field.
-- Changed files: `extension/src/content/detector.js`, `tests/extension-security.test.mjs` (two regression tests: sibling-wrapper pairing from email, password and popup; multi-step and ambiguous pages stay single-field).
-- Status: `npm run build:extension` and `node --test tests/extension-security.test.mjs` pass (66/66). Ready for PR checks and user merge approval.
-- Next tier: Tier 1 for follow-ups.
+- Active goal: Dependabot alert coverage for Android libraries, branch `android-dependency-submission`. Draft PR (touches the build workflow); self-reviewed unless another agent reviews it.
+- Changed files: `.github/workflows/ci-release.yml`, this handoff.
+- `android_dependency_graph` (PRs touching Android, and main): resolves the Gradle graph with a read-only token and stores it as an artifact. `submit_android_dependencies` (main only): holds `contents: write`, runs no project code, submits the graph.
+- Neither job blocks deploy or release. Submission itself can only be verified on main after merge: check that the repository SBOM lists `pkg:maven` packages.
+- Repository settings already changed by owner request: Dependabot alerts, secret scanning and push protection are on; automatic security update PRs stay off.
+- Owner handles in Google Cloud: review of the Firebase client keys.
+- Next, in order: protect `main` (settings), then design proposals for the P0 items in `docs/SecurityRoadmap.md`, reviewed before any code.
