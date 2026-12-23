@@ -438,6 +438,70 @@ jobs:
       - name: Build debug APK and run unit tests
         run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
+  # GitHub cannot read Gradle builds on its own, so Dependabot alerts only cover the
+  # Android libraries once their resolved graph is submitted. This job runs project
+  # code with a read-only token and only stores the graph as an artifact.
+  android_dependency_graph:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore Gradle dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2
+          key: ${{ runner.os }}-${{ runner.arch }}-android-deps-${{ hashFiles('android/**/build.gradle', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-deps-
+      - name: Generate the Capacitor Gradle modules
+        run: |
+          npm ci --ignore-scripts
+          npx cap update android
+      - name: Generate the Android dependency graph
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        env:
+          # Only what ships in the release APK counts as runtime; the rest is development.
+          DEPENDENCY_GRAPH_RUNTIME_INCLUDE_CONFIGURATIONS: releaseRuntimeClasspath
+        with:
+          gradle-version: 9.6.0
+          build-root-directory: android
+          cache-disabled: true
+          dependency-graph: generate-and-upload
+          artifact-retention-days: 7
+
+  # Holds the write token, so it runs no project code.
+  submit_android_dependencies:
+    needs: android_dependency_graph
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Submit the Android dependency graph to GitHub
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: 9.6.0
+          cache-disabled: true
+          dependency-graph: download-and-submit
+
   build_android:
     needs: verify
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
