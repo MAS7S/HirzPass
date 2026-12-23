@@ -128,14 +128,32 @@ for (const [provider, open] of [['password', passwordDevice], ['google.com', goo
     await assertVaultWorks(current);
     await assertSucceeds(setDoc(record(current, 'd'), recordFields()));
 
-    // Refreshing keeps the original sign-in time; only a new sign-in restores access.
+    // A new sign-in restores access.
     await laterSignIn();
-    const refreshed = await lost.user.getIdTokenResult(true);
-    assert.equal(Number(refreshed.claims.auth_time), lost.authTime);
-    await assertVaultRejected(lost);
     await assertVaultWorks(await open(email));
   });
 }
+
+// Production keeps the original sign-in time when a token is refreshed. The Auth emulator
+// stores one last sign-in per account and gives it to every refreshed token, so it cannot
+// reproduce this case. Mocked claims cover only the rule's side of it.
+test('a refreshed token with its original sign-in time stays rejected', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const device = authTime => ({
+    uid: 'refreshed',
+    db: environment.authenticatedContext('refreshed', {
+      email: 'refreshed@example.test', email_verified: true, iat: now, auth_time: authTime,
+      firebase: { sign_in_provider: 'google.com' },
+    }).firestore(),
+  });
+  await seed(async db => {
+    await setDoc(doc(db, 'approvedUsers', 'refreshed'), { active: true });
+    await setDoc(doc(db, 'users', 'refreshed', 'vault', 'header'), headerFields());
+    await setDoc(doc(db, 'users', 'refreshed', 'security', 'sessions'), { validAfter: now - 60 });
+  });
+  await assertVaultRejected(device(now - 61));
+  await assertVaultWorks(device(now - 60));
+});
 
 test('an older session cannot sign out a newer one, and the cutoff only moves forward', async () => {
   const email = await passwordAccount();
@@ -186,7 +204,7 @@ test('a revoked administrator loses access management', async () => {
 });
 
 for (const approval of ['invitation', 'legacy']) {
-  test(`largest vault transactions stay within rule lookup limits (${approval})`, async () => {
+  test(`vault operations stay within rule limits (${approval})`, async () => {
     const email = await passwordAccount();
     // Google sign-in also evaluates the administrator lookup.
     const device = await googleDevice(email);
@@ -207,6 +225,18 @@ for (const approval of ['invitation', 'legacy']) {
     await assertSucceeds(updateDoc(record(device, '0'), {
       revision: 2, nonce: bytes(24, 2), ciphertext: bytes(17), updatedAt: serverTimestamp(),
     }));
+
+    await assertSucceeds(updateDoc(header(device), {
+      salt: bytes(16, 2), nonce: bytes(24, 2), ciphertext: bytes(48, 2),
+    }));
+    await assertSucceeds(updateDoc(header(device), {
+      nameEnvelope: { revision: 1, nonce: bytes(24), ciphertext: bytes(40) },
+    }));
+
+    // Repairing a broken header is the costliest rule and must fit the expression limit.
+    await seed(db => updateDoc(doc(db, 'users', device.uid, 'vault', 'header'), { salt: 'broken' }));
+    await assertSucceeds(updateDoc(header(device), { repairing: true }));
+    await assertSucceeds(setDoc(header(device), headerFields()));
 
     await assertSucceeds(updateDoc(header(device), { deleting: true }));
     await assertSucceeds(runTransaction(device.db, async tx => {
