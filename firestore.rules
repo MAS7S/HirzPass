@@ -2,6 +2,8 @@ rules_version = '2';
 
 // /invitations/{email}: Verified email allowlist with active (bool), updatedAt (timestamp), and optional firstAccessAt (timestamp).
 // /approvedUsers/{uid}: legacy approvals with active (bool).
+// /users/{uid}/security/sessions: validAfter (int, seconds). Sessions whose sign-in
+// (auth_time) is older are rejected, including ID tokens that have not expired yet.
 // /users/{uid}/vault/header: one header per approved owner, with immutable identity.
 // Password changes replace the wrapper. Deleting and repairing markers freeze record writes.
 // version (int 1), vaultId (32 lowercase hex characters), salt (16 bytes),
@@ -32,8 +34,19 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
+    function sessionsPath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/security/sessions;
+    }
+
+    // Accounts that never signed out other devices have no document.
+    function currentSession() {
+      return !exists(sessionsPath(request.auth.uid))
+        || request.auth.token.auth_time >= get(sessionsPath(request.auth.uid)).data.validAfter;
+    }
+
     function isAccessAdmin() {
-      return verifiedAccount() && request.auth.token.firebase.sign_in_provider == 'google.com'
+      return verifiedAccount() && currentSession()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
         && get(/databases/$(database)/documents/accessAdmin/owner).data.uid == request.auth.uid;
     }
 
@@ -48,7 +61,7 @@ service cloud.firestore {
     }
 
     function isApprovedOwner(uid) {
-      return isOwner(uid) && verifiedAccount()
+      return isOwner(uid) && verifiedAccount() && currentSession()
         && (isAccessAdmin() || hasInvitation(uid));
     }
 
@@ -65,7 +78,7 @@ service cloud.firestore {
     }
 
     match /invitations/{email} {
-      allow get: if isAccessAdmin() || (verifiedAccount() && verifiedEmail() == email);
+      allow get: if isAccessAdmin() || (verifiedAccount() && currentSession() && verifiedEmail() == email);
       allow list: if isAccessAdmin();
       allow create: if isAccessAdmin() && validInvitation(email, request.resource.data)
         && request.resource.data.updatedAt == request.time
@@ -73,7 +86,7 @@ service cloud.firestore {
       allow update: if validInvitation(email, request.resource.data) && (
         (isAccessAdmin() && request.resource.data.updatedAt == request.time
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'updatedAt']))
-        || (verifiedAccount() && verifiedEmail() == email && resource.data.active == true
+        || (verifiedAccount() && currentSession() && verifiedEmail() == email && resource.data.active == true
           && !('firstAccessAt' in resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstAccessAt'])
           && request.resource.data.firstAccessAt == request.time)
@@ -81,7 +94,7 @@ service cloud.firestore {
     }
 
     match /approvedUsers/{uid} {
-      allow get: if isAccessAdmin() || (isOwner(uid) && verifiedAccount());
+      allow get: if isAccessAdmin() || (isOwner(uid) && verifiedAccount() && currentSession());
       allow list: if isAccessAdmin();
       allow update: if isAccessAdmin() && request.resource.data.keys().hasOnly(['active'])
         && request.resource.data.active is bool;
@@ -159,6 +172,22 @@ service cloud.firestore {
 
     function deletedVaultPath(uid, vaultId) {
       return /databases/$(database)/documents/users/$(uid)/deletedVaults/$(vaultId);
+    }
+
+    // The cutoff equals the caller's own sign-in, so the caller stays signed in. Requiring
+    // a recent sign-in keeps a stolen session from signing out the owner.
+    function endsOtherSessions(data) {
+      return data.keys().hasOnly(['validAfter']) && data.validAfter is int
+        && data.validAfter == request.auth.token.auth_time
+        && request.auth.token.auth_time * 1000 > request.time.toMillis() - 300000;
+    }
+
+    match /users/{uid}/security/sessions {
+      // A rejected session may still read the cutoff to learn why it was rejected.
+      allow get: if isOwner(uid) && verifiedAccount();
+      allow create: if isApprovedOwner(uid) && endsOtherSessions(request.resource.data);
+      allow update: if isApprovedOwner(uid) && endsOtherSessions(request.resource.data)
+        && request.resource.data.validAfter > resource.data.validAfter;
     }
 
     match /users/{uid}/deletedVaults/{vaultId} {

@@ -1,9 +1,9 @@
 # HirzPass handoff
 
-- Active goal: Dependabot alert coverage for Android libraries, branch `android-dependency-submission`. Draft PR (touches the build workflow); self-reviewed unless another agent reviews it.
-- Changed files: `.github/workflows/ci-release.yml`, this handoff.
-- `android_dependency_graph` (PRs touching Android, and main): resolves the Gradle graph with a read-only token and stores it as an artifact. `submit_android_dependencies` (main only): holds `contents: write`, runs no project code, submits the graph.
-- Neither job blocks deploy or release. Submission itself can only be verified on main after merge: check that the repository SBOM lists `pkg:maven` packages.
-- Repository settings already changed by owner request: Dependabot alerts, secret scanning and push protection are on; automatic security update PRs stay off.
-- Owner handles in Google Cloud: review of the Firebase client keys.
-- Next, in order: protect `main` (settings), then design proposals for the P0 items in `docs/SecurityRoadmap.md`, reviewed before any code.
+- Active goal: P0 session revocation, step 1 (experiment), branch `session-revocation-rules`. Draft PR, **do not merge** without the owner's decision. The owner approved `firestore.rules` changes for this experiment only.
+- Question being tested: does Firestore expose `request.auth.token.auth_time`? Firebase documents the pattern for Realtime Database only.
+- Changed files: `firestore.rules` (`currentSession`, `/users/{uid}/security/sessions`), `tests/session-revocation.test.mjs` (tokens issued by the Auth emulator, not mocked claims), `package.json` (`test:firestore` also starts the Auth emulator), this handoff.
+- Behaviour is unchanged for accounts without a `sessions` document. No client writes that document yet.
+- Merging deploys the rules to production. The emulator cannot prove production behaviour; that needs a separate Firebase project or an owner-approved check.
+- Two-strike rule: if `auth_time` does not work, stop and report to the owner before any other step.
+- Do not start: app UI, extension check, memory work, or anything in `crates/`. The design is awaiting the owner's answers to its seven decisions.
