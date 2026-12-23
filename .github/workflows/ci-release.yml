@@ -442,7 +442,7 @@ jobs:
   # Android libraries once their resolved graph is submitted. This job runs project
   # code with a read-only token and only stores the graph as an artifact.
   android_dependency_graph:
-    needs: changes
+    needs: [verify, changes]
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -470,11 +470,15 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-android-deps-${{ hashFiles('android/**/build.gradle', 'android/**/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-android-deps-
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-wasm
+          path: web/wasm/
       - name: Generate the Capacitor Gradle modules
         run: |
-          npm ci --ignore-scripts
-          mkdir -p android/app/src/main/assets
-          npx cap update android
+          npm ci
+          npm run build -- --production
+          npx cap sync android
       - name: Generate the Android dependency graph
         uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         env:
