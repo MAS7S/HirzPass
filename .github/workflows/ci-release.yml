@@ -473,6 +473,7 @@ jobs:
       - name: Generate the Capacitor Gradle modules
         run: |
           npm ci --ignore-scripts
+          mkdir -p android/app/src/main/assets
           npx cap update android
       - name: Generate the Android dependency graph
         uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
