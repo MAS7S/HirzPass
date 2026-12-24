@@ -371,16 +371,19 @@
   </div></dialog>
   <dialog id="recovery-reset-dialog" aria-labelledby="recovery-reset-title"><form id="recovery-reset-form">
     <div class="dialog-title"><h2 id="recovery-reset-title" data-i18n="recovery.reset">Reset recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
-    <p class="muted" data-i18n="recovery.explain">Keep the code outside HirzPass. A new code replaces the previous code on this device.</p>
-    <p class="muted" data-i18n="recovery.backupWarning">Backup files exported before the reset can still be opened with the old code. Delete old backups you no longer need and export a new one.</p>
+    <p id="recovery-explain" class="muted" data-i18n="recovery.explain">Keep the code outside HirzPass. A new code replaces the previous code on this device.</p>
+    <p class="muted" data-i18n="recovery.perDevice">Each device has its own recovery code, which works only on the device where you created it. A new code also removes the codes on your other synced devices, so create a new one on each.</p>
+    <p class="muted" data-i18n="recovery.backupWarning">Backups from this app open with your master password, not this code. Files exported by the older HirzPass desktop app can still be opened with the old code, so delete those you no longer need and export a new backup.</p>
     <label id="recovery-password"><span data-i18n="vault.master">Master password</span><input name="password" type="password" required maxlength="1024" autocomplete="current-password"></label>
     <div id="recovery-result" hidden>
       <output id="recovery-code" dir="ltr"></output>
       <button id="recovery-copy" type="button" class="primary" data-i18n="recovery.copy">Copy code</button>
       <p id="recovery-copy-hint" class="muted"></p>
+      <button id="recovery-confirm" type="button" class="plain" data-i18n="recovery.confirm" hidden>I saved the new code</button>
     </div>
     <p class="form-message" role="status"></p>
     <button id="recovery-reset-submit" type="submit" class="primary" data-i18n="recovery.reset">Reset recovery code</button>
+    <button id="recovery-later" type="button" class="plain" data-i18n="recovery.later" hidden>Later</button>
   </form></dialog>
   <dialog id="recover-dialog" aria-labelledby="recover-title"><form id="recover-form">
     <div class="dialog-title"><h2 id="recover-title" data-i18n="recovery.use">Use recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>

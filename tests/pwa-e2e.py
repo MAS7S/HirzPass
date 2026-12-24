@@ -987,7 +987,27 @@ def cloud_test(browser, url):
     a.locator("#recovery-reset-dialog [data-close]").click()
     expect(b.locator("#unlocked")).to_be_hidden(timeout=20000)
     expect(b.locator("#recover-vault")).to_be_hidden()
+
+    # Both devices still have an old code. Retiring it on one removes it from the other for good.
+    set_old_recovery(b)
+    lock_app(a)
+    set_old_recovery(a)
+    open_vault(a)
+    expect(a.locator("#recovery-later")).to_be_visible()
+    a.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    a.locator("#recovery-reset-submit").click()
+    expect(a.locator("#recovery-confirm")).to_be_visible(timeout=20000)
+    before = stored_vaults(a)[0]
+    assert before["recovery"]["version"] == 1 and before["pendingRecovery"]["version"] == 2
+    a.locator("#recovery-confirm").click()
+    expect(a.locator("#recovery-reset-dialog")).to_be_hidden(timeout=20000)
+    assert stored_vaults(a)[0]["header"] != before["header"]
     open_vault(b)
+    expect(b.locator("#recovery-reset-dialog")).to_be_hidden()
+    assert not stored_vaults(b)[0].get("recovery")
+    sync_now(b)
+    sync_now(a)
+    assert stored_vaults(a)[0]["recovery"] == before["pendingRecovery"]
     rotated_password = "Updated master password for both devices"
     change_vault_password(a, rotated_password)
     expect(b.locator("#unlocked")).to_be_hidden(timeout=20000)
@@ -1791,6 +1811,7 @@ def workspace_test(browser, url):
     page.locator("#settings-language").select_option("ar")
     page.locator("#reset-recovery").click()
     expect(page.locator("#recovery-reset-dialog")).to_contain_text(AR["recovery.backupWarning"])
+    expect(page.locator("#recovery-reset-dialog")).to_contain_text(AR["recovery.perDevice"])
     page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
     expect(code).to_have_text(code_format, timeout=20000)
@@ -1847,6 +1868,116 @@ def workspace_test(browser, url):
     assert not errors, errors
     context.close()
     print("Workspace: typed items, custom fields, reminders, folders, trash, local password health, settings, import and recovery passed")
+
+
+def set_old_recovery(page, envelope=None):
+    """Give every local vault the kind of recovery wrapper that earlier releases stored."""
+    page.evaluate("""async envelope => {
+        const db = await new Promise(done => { indexedDB.open('password-vault').onsuccess = e => done(e.target.result); });
+        const store = db.transaction('vaults', 'readwrite').objectStore('vaults');
+        const vaults = await new Promise(done => { store.getAll().onsuccess = e => done(e.target.result); });
+        for (const vault of vaults) store.put({ ...vault, recovery: envelope });
+        await new Promise(done => { store.transaction.oncomplete = done; });
+        db.close();
+    }""", envelope or {"version": 1, "nonce": "A" * 32, "ciphertext": "A" * 64})
+
+
+def stored_vaults(page):
+    return page.evaluate("""async () => {
+        const db = await new Promise(done => { indexedDB.open('password-vault').onsuccess = e => done(e.target.result); });
+        const vaults = await new Promise(done => {
+            db.transaction('vaults').objectStore('vaults').getAll().onsuccess = e => done(e.target.result);
+        });
+        db.close();
+        return vaults;
+    }""")
+
+
+def old_recovery_code_test(browser, url):
+    fixture = json.loads((ROOT / "tests/fixtures/recovery-code-v1.json").read_text())
+    password = "original recovery fixture password"
+    with browser.new_context(viewport={"width": 390, "height": 844}) as context:
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("#unlock-form")).to_be_visible()
+        page.evaluate("""async ({ header, envelope, record }) => {
+            const db = await new Promise(done => { indexedDB.open('password-vault').onsuccess = e => done(e.target.result); });
+            const change = db.transaction(['vaults', 'records'], 'readwrite');
+            change.objectStore('vaults').add({ id: crypto.randomUUID(), header, recovery: envelope, created: Date.now() });
+            const { id: profile } = await new Promise(done => {
+                change.objectStore('vaults').getAll().onsuccess = e => done(e.target.result[0]);
+            });
+            change.objectStore('records').add({ profile, ...record });
+            await new Promise(done => { change.oncomplete = done; });
+            db.close();
+        }""", fixture)
+        page.reload()
+        dialog = page.locator("#recovery-reset-dialog")
+        code = page.locator("#recovery-code")
+        confirm = page.locator("#recovery-confirm")
+
+        def unlock(secret):
+            page.locator("#master").fill(secret)
+            page.locator("#unlock-submit").click()
+            expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+
+        def create(secret):
+            expect(confirm).to_be_hidden()
+            page.locator("#recovery-reset-form [name=password]").fill(secret)
+            page.locator("#recovery-reset-submit").click()
+            expect(code).not_to_have_text("", timeout=20000)
+            expect(confirm).to_be_visible()
+            return code.text_content()
+
+        def recover(secret, next_password, *, works=True):
+            page.locator("#recover-vault").click()
+            page.locator("#recover-form [name=code]").fill(secret)
+            page.locator("#recover-form [name=password]").fill(next_password)
+            page.locator("#recover-form [name=confirm]").fill(next_password)
+            page.locator("#recover-form button[type=submit]").click()
+            if works:
+                expect(page.locator("#recover-dialog")).to_be_hidden(timeout=20000)
+            else:
+                expect(page.locator("#recover-form .form-message")).not_to_have_text("", timeout=20000)
+                page.locator("#recover-dialog [data-close]").click()
+
+        # "Later" changes nothing, and the next unlock asks again.
+        unlock(password)
+        expect(dialog.get_by_role("heading", name="Create a new recovery code")).to_be_visible()
+        expect(dialog).to_contain_text("Each device has its own recovery code")
+        dialog.get_by_role("button", name="Later").click()
+        expect(dialog).to_be_hidden()
+        assert stored_vaults(page)[0]["recovery"] == fixture["envelope"]
+        lock_app(page)
+        unlock(password)
+        expect(dialog).to_be_visible()
+
+        # Without confirmation, both the old and the new code still open the vault.
+        unconfirmed = create(password)
+        dialog.get_by_role("button", name="Later").click()
+        assert stored_vaults(page)[0]["recovery"] == fixture["envelope"]
+        lock_app(page)
+        recover(unconfirmed, MASTER)
+        recover(fixture["code"], MASTER)
+
+        # Confirming removes the old wrapper, so only the new code works from now on.
+        unlock(MASTER)
+        expect(page.locator("#records")).to_contain_text("Old code fixture")
+        expect(dialog).to_be_visible()
+        final = create(MASTER)
+        confirm.click()
+        expect(dialog).to_be_hidden(timeout=20000)
+        saved, = stored_vaults(page)
+        assert saved["recovery"]["version"] == 2 and not saved.get("pendingRecovery")
+        assert fixture["envelope"]["ciphertext"] not in json.dumps(saved)
+        lock_app(page)
+        recover(fixture["code"], password, works=False)
+        recover(unconfirmed, password, works=False)
+        recover(final, password)
+        unlock(password)
+        expect(page.locator("#records")).to_contain_text("Old code fixture")
+        expect(dialog).to_be_hidden()
+    print("Old recovery code: reminder, confirmation and removal passed")
 
 
 def totp_test(browser, url):
@@ -2234,6 +2365,7 @@ with ExitStack() as stack:
     browser = runner.chromium.launch(executable_path=os.getenv("HIRZ_CHROMIUM"))
     local_test(browser, local_url)
     workspace_test(browser, local_url)
+    old_recovery_code_test(browser, local_url)
     android_autofill_test(browser, local_url)
     totp_test(browser, local_url)
     language_test(browser, local_url)

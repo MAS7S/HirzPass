@@ -3,7 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
-import { completedRotationPatch, isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
+import {
+  completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, recoveryWrapper, retiredRecoveryPatch,
+  rotatedHeaderPatch, sameUnlockState,
+} from '../web/src/crypto/vault-revision.js';
 import {
   findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
@@ -127,6 +130,37 @@ test('an interrupted cloud reset keeps the old recovery code until a new one is 
   assert.equal(resumed.passkey, undefined);
   assert.deepEqual(resumed.recovery, recovery);
   assert.deepEqual({ ...pending, ...completedRotationPatch(pending.rotation, replacement) }.recovery, replacement);
+});
+
+test('an old recovery code is removed only on confirmation and sync cannot restore it', () => {
+  const header = { version: 1, vaultId: 'vault', salt: 'salt', nonce: 'nonce', ciphertext: 'wrapped' };
+  const next = { ...header, nonce: 'nextNonce', ciphertext: 'nextWrapped' };
+  const old = { version: 1, nonce: 'oldNonce', ciphertext: 'old' };
+  const replacement = { version: 2, salt: 'salt', nonce: 'newNonce', ciphertext: 'new' };
+  const oldCode = 'ab'.repeat(32), newCode = 'hsgf-shsg 9gk8KHGSHSG6WHSG';
+  const device = { header, cloud: 'account', recovery: old };
+  assert.equal(hasOldRecoveryCode(device), true);
+  assert.equal(hasOldRecoveryCode({ header }), false);
+  assert.equal(recoveryWrapper(device, newCode), old);
+
+  const unconfirmed = { ...device, pendingRecovery: replacement };
+  assert.equal(hasOldRecoveryCode(unconfirmed), true);
+  assert.equal(recoveryWrapper(unconfirmed, oldCode), old);
+  assert.equal(recoveryWrapper(unconfirmed, newCode), replacement);
+
+  const confirmed = { ...unconfirmed, ...retiredRecoveryPatch(unconfirmed, next) };
+  assert.equal(hasOldRecoveryCode(confirmed), false);
+  assert.equal(JSON.stringify(confirmed).includes('oldNonce'), false);
+  const synced = { ...confirmed, ...completedRotationPatch(confirmed.rotation) };
+  assert.deepEqual(synced.header, next);
+  assert.deepEqual(synced.recovery, replacement);
+  assert.equal(recoveryWrapper(synced, oldCode), replacement);
+
+  // Every other device drops its old wrapper, and none of them can send one back with a header.
+  const other = { ...unconfirmed, ...rotatedHeaderPatch(unconfirmed, next, 'account') };
+  assert.equal(other.recovery, undefined);
+  assert.equal(other.pendingRecovery, undefined);
+  assert.deepEqual({ ...synced, ...rotatedHeaderPatch(synced, next, 'account') }, synced);
 });
 
 test('cloud recovery requires the exact confirmed header and no pending rotation', () => {
