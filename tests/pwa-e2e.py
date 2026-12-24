@@ -994,6 +994,7 @@ def cloud_test(browser, url):
     set_old_recovery(a)
     open_vault(a)
     expect(a.locator("#recovery-later")).to_be_visible()
+    expect(a.locator("#recovery-synced")).to_have_text("Create a new code on your other devices too.")
     a.locator("#recovery-reset-form [name=password]").fill(MASTER)
     a.locator("#recovery-reset-submit").click()
     expect(a.locator("#recovery-confirm")).to_be_visible(timeout=20000)
@@ -1810,8 +1811,12 @@ def workspace_test(browser, url):
     # Reset again in Arabic. The code stays left to right and the old one stops working.
     page.locator("#settings-language").select_option("ar")
     page.locator("#reset-recovery").click()
-    expect(page.locator("#recovery-reset-dialog")).to_contain_text(AR["recovery.backupWarning"])
-    expect(page.locator("#recovery-reset-dialog")).to_contain_text(AR["recovery.perDevice"])
+    more = page.locator("#recovery-more")
+    expect(more.locator("p").first).to_be_hidden()
+    more.locator("summary").click()
+    for key in ("explain", "perDevice", "backupWarning"):
+        expect(more.get_by_text(AR[f"recovery.{key}"], exact=True)).to_be_visible()
+    expect(page.locator("#recovery-synced")).to_be_hidden()
     page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
     expect(code).to_have_text(code_format, timeout=20000)
@@ -1819,15 +1824,18 @@ def workspace_test(browser, url):
     assert secret != old_secret
     assert code.evaluate("e => getComputedStyle(e).direction") == "ltr"
     assert page.locator("html").get_attribute("dir") == "rtl"
-    expect(page.locator("#recovery-copy-hint")).to_have_text(AR["recovery.copyHint"].replace("{seconds}", "5"))
+    hint = page.locator("#recovery-copy-hint")
+    expect(hint).to_have_text("")
     copy = page.locator("#recovery-copy")
     expect(copy).to_have_text(AR["recovery.copy"])
     copy.click()
     expect(copy).to_have_text(AR["recovery.copied"])
+    expect(hint).to_have_text(AR["recovery.copyHint.few"].replace("{seconds}", "5"))
     page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
     expect(copy).to_have_text(AR["recovery.copy"])
     page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''", timeout=15000)
-    page.locator("#recovery-reset-dialog [data-close]").click()
+    page.get_by_role("button", name=AR["recovery.confirm"], exact=True).click()
+    expect(page.locator("#recovery-reset-dialog")).to_be_hidden()
     page.locator("#settings-language").select_option("en")
     stored = page.evaluate("""async () => {
         const values = [...Object.values(localStorage), ...Object.values(sessionStorage)];
@@ -1943,8 +1951,10 @@ def old_recovery_code_test(browser, url):
 
         # "Later" changes nothing, and the next unlock asks again.
         unlock(password)
-        expect(dialog.get_by_role("heading", name="Create a new recovery code")).to_be_visible()
-        expect(dialog).to_contain_text("Each device has its own recovery code")
+        expect(dialog.get_by_role("heading", name="New recovery code")).to_be_visible()
+        expect(dialog.get_by_text("Each device has its own recovery code")).to_be_hidden()
+        dialog.get_by_text("Learn more", exact=True).click()
+        expect(dialog.get_by_text("Each device has its own recovery code")).to_be_visible()
         dialog.get_by_role("button", name="Later").click()
         expect(dialog).to_be_hidden()
         assert stored_vaults(page)[0]["recovery"] == fixture["envelope"]

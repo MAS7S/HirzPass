@@ -5119,14 +5119,13 @@ function clearRecoveryCode() {
   replacementCode = undefined;
   el('recovery-code').textContent = '';
   el('recovery-result').hidden = true;
-  el('recovery-confirm').hidden = true;
+  el('recovery-copy-hint').textContent = '';
   el('recovery-password').hidden = false;
   el('recovery-reset-submit').hidden = false;
 }
 
 function showRecoveryCode(code) {
   el('recovery-code').textContent = code;
-  el('recovery-copy-hint').textContent = t('recovery.copyHint', { seconds: number(copyMs() / 1000) });
   el('recovery-password').hidden = true;
   el('recovery-reset-submit').hidden = true;
   el('recovery-result').hidden = false;
@@ -5139,6 +5138,9 @@ async function copyRecoveryCode() {
   const current = () => el('recovery-code').textContent === code;
   if (!await copySecret(session, Promise.resolve(code), 'item.copied', current) || !current()) return;
   setRecoveryCopyLabel('recovery.copied');
+  const seconds = copyMs() / 1000;
+  const plural = new Intl.PluralRules(language()).select(seconds);
+  el('recovery-copy-hint').textContent = t(`recovery.copyHint.${plural}`, { seconds: number(seconds) });
   recoveryCopyTimer = setTimeout(() => setRecoveryCopyLabel('recovery.copy'), 2_000);
 }
 
@@ -5154,14 +5156,11 @@ function openRecoveryReset() {
   el('recovery-reset-form').reset();
   clearRecoveryCode();
   const retiring = hasOldRecoveryCode(profile);
-  for (const [id, key] of [
-    ['recovery-reset-title', retiring ? 'recovery.retireTitle' : 'recovery.reset'],
-    ['recovery-explain', retiring ? 'recovery.retireExplain' : 'recovery.explain'],
-    ['recovery-reset-submit', retiring ? 'recovery.create' : 'recovery.reset'],
-  ]) {
-    el(id).dataset.i18n = key;
-    el(id).textContent = t(key);
-  }
+  const explain = el('recovery-explain');
+  explain.dataset.i18n = retiring ? 'recovery.retireExplain' : 'recovery.explain';
+  explain.textContent = t(explain.dataset.i18n);
+  el('recovery-more').open = false;
+  el('recovery-synced').hidden = !profile.cloud;
   el('recovery-later').hidden = !retiring;
   el('recovery-reset-dialog').showModal();
 }
@@ -5216,7 +5215,6 @@ el('recovery-reset-form').onsubmit = event => {
         profile = saved;
         showRecoveryCode(issued.code);
         replacementCode = { worker, header: issued.header, envelope: issued.envelope };
-        el('recovery-confirm').hidden = false;
         await reloadProfiles();
         return;
       }
@@ -5260,7 +5258,10 @@ el('recovery-confirm').onclick = () => void action(el('recovery-reset-form'), as
   const item = profile;
   const account = user;
   const replacement = replacementCode;
-  if (!worker || replacement?.worker !== worker || maintenance) return;
+  if (!worker || maintenance) return;
+  // Without an old code to remove, the new code is already in use.
+  if (!replacement) return el('recovery-reset-dialog').close();
+  if (replacement.worker !== worker) return;
   if (item.cloud) requireCloudAccount(item, account);
   maintenance = worker;
   setSavingRecovery(true);
