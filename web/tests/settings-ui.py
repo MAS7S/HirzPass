@@ -25,7 +25,7 @@ def settings(page):
 
 def close_settings(page):
     page.locator('#security-settings [data-close]').click()
-    expect(page.locator('[data-tab=home]')).to_have_attribute('aria-current', 'page')
+    expect(page.locator('[data-tab=profile]')).to_have_attribute('aria-current', 'page')
 
 
 # Every window dims the page behind it with the same black, without blur.
@@ -307,6 +307,8 @@ def run(browser, url, android=False):
     if android:
         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
         expect(page.locator('#security-settings')).to_be_hidden()
+        expect(page.locator('[data-tab=profile]')).to_have_attribute('aria-current', 'page')
+        page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
         expect(page.locator('[data-tab=home]')).to_have_attribute('aria-current', 'page')
         assert not errors, errors
         context.close()
@@ -337,6 +339,7 @@ def run(browser, url, android=False):
     page.locator('#import-confirm-btn').click()
     expect(page.locator('#import-passwords-dialog')).to_be_hidden(timeout=20000)
     close_settings(page)
+    page.locator('[data-tab=home]').click()
     expect(page.locator('#records')).to_contain_text('Chrome fixture')
     expect(page.locator('#records')).to_contain_text('Bitwarden fixture')
     settings(page)

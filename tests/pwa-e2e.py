@@ -97,6 +97,13 @@ def close_settings(page):
         close_settings_page(page)
     if page.locator('#security-settings').evaluate('(dialog) => dialog.open'):
         page.locator('#security-settings [data-close]').first.click()
+        go_home(page)
+
+
+def go_home(page):
+    # Closing Settings returns to the page it was opened from.
+    expect(page.locator('[data-tab="profile"]')).to_have_attribute("aria-current", "page")
+    page.locator('[data-tab="home"]').click()
 
 
 def lock_app(page):
@@ -298,7 +305,7 @@ def local_test(browser, url):
     open_settings(page)
     page.locator("#clear-clipboard-btn").click()
     assert page.evaluate("navigator.clipboard.readText()") == ""
-    page.locator("#security-settings [data-close]").click()
+    close_settings(page)
     hold(account)
     expect(page.locator("#notice")).to_contain_text("Password copied")
     page.clock.fast_forward(15_100)
@@ -601,7 +608,7 @@ def passkey_test(browser, url):
         page.locator("#passkey-form input").fill(MASTER)
         page.get_by_role("button", name="Enable passkey unlock").click()
         expect(page.locator("#passkey-form")).to_be_hidden(timeout=20000)
-        page.locator("#security-settings .close").click()
+        close_settings(page)
         page.wait_for_function("() => navigator.serviceWorker.controller !== null")
         context.set_offline(True)
         page.evaluate("localStorage.setItem('fixture.webauthnGetMode', 'hold')")
@@ -641,7 +648,7 @@ def passkey_test(browser, url):
         open_settings(page)
         page.locator("#biometric-switch").uncheck()
         expect(page.locator("#biometric-switch")).not_to_be_checked()
-        page.locator("#security-settings .close").click()
+        close_settings(page)
         lock_app(page)
         expect(page.locator("#passkey-unlock")).to_be_hidden()
         open_vault(page)
@@ -651,7 +658,7 @@ def passkey_test(browser, url):
         page.locator("#passkey-form input").fill(MASTER)
         page.get_by_role("button", name="Enable passkey unlock").click()
         expect(page.locator("#passkey-form")).to_be_hidden()
-        page.locator("#security-settings .close").click()
+        close_settings(page)
         forget_vault(page, "Passkey vault")
     print("WebAuthn: local enrollment, offline passkey unlock, removal, and password fallback passed")
 
@@ -890,7 +897,7 @@ def windows_sign_in_test(browser, url, admin):
         page.locator("#passkey-form [name=master]").fill(MASTER)
         page.locator("#passkey-form button[type=submit]").click()
         expect(page.locator("#passkey-form")).to_be_hidden()
-        page.locator("#security-settings .dialog-title [data-close]").click()
+        close_settings(page)
         page.evaluate("localStorage.setItem('fixture.cancelHello', 'true')")
         page.reload()
         expect(page.locator("#lock-title")).to_have_text("Unlock your vault", timeout=20000)
@@ -932,7 +939,7 @@ def windows_sign_in_test(browser, url, admin):
         open_settings(page)
         page.locator("#biometric-switch").uncheck()
         expect(page.locator("#biometric-switch")).not_to_be_checked()
-        page.locator("#security-settings .dialog-title [data-close]").click()
+        close_settings(page)
         log_out(page)
         expect(page).to_have_url(url + "auth.html")
         page.get_by_role("link", name="Back to HirzPass").click()
@@ -2471,7 +2478,7 @@ def totp_test(browser, url):
         page.locator("#passkey-form input").fill(MASTER)
         page.get_by_role("button", name="Enable passkey unlock").click()
         expect(page.locator("#passkey-form")).to_be_hidden(timeout=20000)
-        page.locator("#security-settings .close").click()
+        close_settings(page)
         account.click()
 
         # Hold the browser assertion until the test releases it, then use the virtual device.
@@ -2522,7 +2529,7 @@ def totp_test(browser, url):
         page.locator("#open-authenticator").click()
         page.locator("#totp-verification").uncheck()
         page.locator("#authenticator-settings [data-close]").click()
-        page.locator("#security-settings .close").click()
+        close_settings(page)
         account.click()
         page.evaluate("window.deferVerification = true")
         show.click()
@@ -2753,6 +2760,7 @@ def android_autofill_test(browser, url):
     page.locator("#autofill-settings [data-close]").click()
     page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
     expect(page.locator("#security-settings")).to_be_hidden()
+    go_home(page)
     page.locator("#add").click()
     page.locator("[data-create-item=password]").click()
     page.locator("#editor [name=title]").fill("فيسبوك")
@@ -2793,7 +2801,7 @@ def android_autofill_test(browser, url):
     page.locator("#authenticator-switch").uncheck()
     page.locator("#authenticator-settings [data-close]").click()
     expect(page.locator("#authenticator-state")).to_have_text("Not enabled")
-    page.locator("#security-settings [data-close]").first.click()
+    close_settings(page)
     page.locator("#records .record-open").click()
     expect(page.locator("#password-view-fields .totp-field")).to_have_count(0)
     page.locator("#note-edit").click()
@@ -2807,7 +2815,7 @@ def android_autofill_test(browser, url):
     page.locator("#authenticator-switch").check()
     page.locator("#totp-verification").uncheck()
     page.locator("#authenticator-settings [data-close]").click()
-    page.locator("#security-settings [data-close]").first.click()
+    close_settings(page)
     page.locator("#records .record-open").click()
     page.locator(".totp-field").get_by_role("button", name="Show", exact=True).click()
     expect(page.locator(".totp-value")).to_have_text(re.compile(r"^\d{8}$"))
@@ -2952,6 +2960,10 @@ with ExitStack() as stack:
 
 # Verify Settings modal nesting, unified import and compact overview layouts.
 runpy.run_path(str(ROOT / "web/tests/settings-ui.py"), run_name="__main__")
+
+# Back with every control: the web app and Android, then Windows with a signed-in account.
+subprocess.run([sys.executable, str(ROOT / "web/tests/navigation.py")], check=True)
+subprocess.run([sys.executable, str(ROOT / "web/tests/navigation.py"), "--windows"], check=True)
 
 subprocess.run([sys.executable, str(ROOT / "web/tests/settings-ui.py"), "--accounts"], check=True)
 

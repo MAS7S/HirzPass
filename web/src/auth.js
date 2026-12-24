@@ -3,9 +3,18 @@ import { firebaseOptions, useEmulators } from './config.js';
 import { firebaseConnection } from './sync/firebase.js';
 import { credentialFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
 import { applyLanguage, loadLanguage, t } from './i18n.js';
+import { bindBackControls } from './navigation.js';
 
 const desktop = isTauri();
-window.addEventListener('hirz-android-back', () => document.querySelector('[data-i18n="access.back"]')?.click());
+const backLink = document.querySelector('[data-i18n="access.back"]');
+backLink.onclick = event => {
+  // Return to the page before this one when it is the app, instead of adding a second copy of it.
+  const entries = window.navigation?.entries() ?? [];
+  if (entries[window.navigation?.currentEntry?.index - 1]?.url?.split('#')[0] !== backLink.href) return;
+  event.preventDefault();
+  history.back();
+};
+bindBackControls(() => { backLink.click(); return true; });
 loadLanguage();
 applyLanguage();
 const mode = localStorage.getItem('hirz-theme');
