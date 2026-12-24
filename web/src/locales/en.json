@@ -488,6 +488,7 @@
   "autofill.chromeDescription": "Set HirzPass as the default autofill service in your Chrome browser",
   "autofill.chrome": "Use HirzPass autofill in Chrome",
   "autofill.description": "Allow HirzPass to quickly fill in forms with your details",
+  "authenticator.title": "Authenticator",
   "authenticator.remaining": "{seconds} s left",
   "authenticator.invalidKey": "Enter a valid Base32 key or a supported otpauth link.",
   "authenticator.invalidQr": "This is not a supported two-factor QR code.",

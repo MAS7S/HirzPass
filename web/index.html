@@ -636,18 +636,13 @@
           </select>
         </label>
       </section>
-      <section class="setting-group">
-        <label class="check-setting">
-          <span class="icon icon-authenticator" aria-hidden="true"></span>
-          <span class="setting-copy"><span id="authenticator-setting-label" data-i18n="settings.authenticator"></span><small id="authenticator-setting-help" data-i18n="authenticator.description"></small></span>
-          <input id="authenticator-switch" type="checkbox" role="switch" aria-labelledby="authenticator-setting-label" aria-describedby="authenticator-setting-help">
-        </label>
+      <section class="setting-group feature-settings-group">
+        <button id="open-authenticator" type="button" class="plain"><span class="icon icon-authenticator" aria-hidden="true"></span><span data-i18n="authenticator.title">Authenticator</span><small id="authenticator-state"></small></button>
       </section>
       <section class="setting-group">
         <button type="button" id="change-master" class="plain"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="vault.changeMaster">Change master password</span></button>
         <button id="reset-recovery" type="button" class="plain"><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="recovery.reset">Reset recovery code</span></button>
         <button id="open-mfa-settings" type="button" class="plain"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="settings.mfa">Multi-factor authentication</span><small id="mfa-status-badge"></small></button>
-        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="totp.requireVerification">Require device verification for verification codes</span><input id="totp-verification" type="checkbox" role="switch" checked></label>
         <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
         <form id="passkey-form">
           <label><span data-i18n="vault.master">Master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
@@ -692,6 +687,23 @@
       </section>
       <section class="setting-group">
         <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="account.delete">Delete</span></button>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="authenticator-settings" class="feature-settings-dialog" aria-labelledby="authenticator-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
+        <h2 id="authenticator-title" data-i18n="authenticator.title"></h2>
+      </div>
+      <section class="setting-group feature-settings-group">
+        <label class="check-setting">
+          <span class="icon icon-authenticator" aria-hidden="true"></span>
+          <span class="setting-copy"><span id="authenticator-setting-label" data-i18n="settings.authenticator"></span><small id="authenticator-setting-help" data-i18n="authenticator.description"></small></span>
+          <input id="authenticator-switch" type="checkbox" role="switch" aria-labelledby="authenticator-setting-label" aria-describedby="authenticator-setting-help">
+        </label>
+        <label class="check-setting"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="totp.requireVerification">Require device verification for verification codes</span><input id="totp-verification" type="checkbox" role="switch" checked></label>
       </section>
     </div>
   </dialog>

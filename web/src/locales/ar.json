@@ -488,6 +488,7 @@
   "autofill.chromeDescription": "عيّن حرز خدمة التعبئة التلقائية الافتراضية في متصفح Chrome",
   "autofill.chrome": "استخدم التعبئة التلقائية من حرز في Chrome",
   "autofill.description": "اسمح لحرز بتعبئة النماذج بسرعة باستخدام بياناتك",
+  "authenticator.title": "المُصدّق",
   "authenticator.remaining": "{seconds} ث متبقية",
   "authenticator.invalidKey": "أدخل مفتاح Base32 صالحاً أو رابط otpauth مدعوماً.",
   "authenticator.invalidQr": "رمز QR هذا لا يحتوي على مفتاح تحقق ثنائي مدعوم.",

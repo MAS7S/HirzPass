@@ -165,6 +165,7 @@ def run(browser, url, android=False):
                             ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet'),
                             ('reset-recovery', 'recovery-reset-dialog'),
                             ('open-mfa-settings', 'mfa-dialog'), ('fill-settings', 'autofill-settings'),
+                            ('open-authenticator', 'authenticator-settings'),
                             ('settings-import', 'import-passwords-dialog')]:
         if not page.locator(f'#{trigger}').is_visible():
             continue
