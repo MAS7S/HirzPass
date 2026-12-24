@@ -740,13 +740,6 @@ dialog::backdrop { background: #152a3f84; backdrop-filter: blur(3px); }
   gap: 12px;
 }
 
-.device-backup {
-  display: grid;
-  gap: 8px;
-  border-block-start: 1px solid var(--line);
-  padding-block-start: 12px;
-}
-
 .collection-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
@@ -869,8 +862,7 @@ button.collection-card:hover,
 #item-content { display: grid; gap: 12px; }
 .item-view-header, .vault-header-bar { display: flex; align-items: center; gap: 12px; }
 .item-view-header > div { flex: 1; overflow-wrap: anywhere; }
-.sheet-group, .setting-group > label, .setting-group > button { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-.sheet-group { overflow: hidden; }
+.sheet-group { overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .sheet-group > button, .sheet-group > a, .sheet-group > select { display: block; width: 100%; text-align: start; padding: 12px 16px; color: var(--ink); text-decoration: none; }
 .sheet-group > * + * { border-block-start: 1px solid var(--line); }
 .sheet-group .destructive { color: var(--danger); }
@@ -878,7 +870,7 @@ button.collection-card:hover,
 .item-field p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .field-actions { display: flex; justify-content: flex-end; }
 .vault-photo { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
-.setting-group { display: grid; gap: 6px; }
+.setting-group { display: grid; overflow: hidden; }
 @media (max-width:760px) {
   dialog.action-sheet { margin: auto auto 0; width: 100%; max-width: 100%; border-radius: 24px 24px 0 0; padding-block-end: max(20px,env(safe-area-inset-bottom)); }
 }
@@ -894,7 +886,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   padding: 12px 15px;
   min-height: 48px;
 }
-.setting-group > :not([hidden]) + :not([hidden]) { border-block-start: 1px solid var(--line); }
+.setting-group > :not([hidden]) ~ :not([hidden]) { border-block-start: 1px solid var(--line); }
 .setting-group > :is(label, button, .setting-future), .settings-privacy summary {
   display: flex;
   align-items: center;
@@ -902,7 +894,8 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   text-align: start;
   color: var(--ink);
 }
-.setting-group > button { width: 100%; border-radius: 0; background: transparent; }
+.setting-group > button { width: 100%; border-radius: 0; background: transparent; font-size: .91rem; font-weight: 645; }
+.setting-group > :is(label, button) > .icon { width: 24px; height: 24px; }
 .setting-group > :is(label, button, .setting-future) > span:nth-child(2), .settings-privacy summary > span:nth-child(2) { flex: 1; min-width: 0; }
 .setting-group > :is(button, label:has(select))::after, .settings-privacy summary::after { content: '›'; font-size: 1.25rem; }
 [dir="rtl"] .setting-group > :is(button, label:has(select))::after, [dir="rtl"] .settings-privacy summary::after { content: '‹'; }
@@ -1167,13 +1160,9 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   #editor-app-picker { width: 100%; height: 100dvh; max-width: 100%; border-radius: 0; }
 }
 
-/* Keep the three native fill options aligned without affecting other settings. */
 section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
-.fill-settings-group > button { direction: ltr; text-align: start; gap: 12px; }
-.fill-settings-group > button > span:nth-child(2) { overflow-wrap: anywhere; }
-.fill-settings-group > button > small { flex: 0 0 auto; color: var(--muted); font-size: .75rem; }
-.fill-settings-group > button::after { content: '›' !important; flex: 0 0 12px; text-align: right; }
-[dir="rtl"] .fill-settings-group > button > span:nth-child(2) { direction: rtl; text-align: right; }
+.setting-group > button > span:nth-child(2) { overflow-wrap: anywhere; }
+.setting-group > button > small { flex: none; color: var(--muted); font-size: .75rem; }
 
 #note-view.passkey-view .note-view-hero { text-align: center; }
 #note-view.passkey-view #record-view-icon .item-icon { width: 72px; height: 72px; border-radius: 18px; }
@@ -1187,10 +1176,34 @@ section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .icon-info { --icon: url("./icon-info.svg"); }
 .icon-chrome { --icon: url("./icon-chrome.svg"); }
 .icon-brave { --icon: url("./icon-brave.svg"); }
+.icon-tabler-forms { --icon: url("./icon-tabler-forms.svg"); }
+.icon-tabler-language { --icon: url("./icon-tabler-language.svg"); }
+.icon-tabler-photo { --icon: url("./icon-tabler-photo.svg"); }
+.icon-tabler-device-desktop { --icon: url("./icon-tabler-device-desktop.svg"); }
+.icon-tabler-device-mobile { --icon: url("./icon-tabler-device-mobile.svg"); }
+.icon-tabler-shield-check { --icon: url("./icon-tabler-shield-check.svg"); }
+.icon-tabler-key { --icon: url("./icon-tabler-key.svg"); }
+.icon-tabler-square-key { --icon: url("./icon-tabler-square-key.svg"); }
+.icon-tabler-refresh { --icon: url("./icon-tabler-refresh.svg"); }
+.icon-tabler-shield-lock { --icon: url("./icon-tabler-shield-lock.svg"); }
+.icon-tabler-fingerprint { --icon: url("./icon-tabler-fingerprint.svg"); }
+.icon-tabler-fingerprint-off { --icon: url("./icon-tabler-fingerprint-off.svg"); }
+.icon-tabler-clock { --icon: url("./icon-tabler-clock.svg"); }
+.icon-tabler-lock { --icon: url("./icon-tabler-lock.svg"); }
+.icon-tabler-screenshot { --icon: url("./icon-tabler-screenshot.svg"); }
+.icon-tabler-users { --icon: url("./icon-tabler-users.svg"); }
+.icon-tabler-clipboard { --icon: url("./icon-tabler-clipboard.svg"); }
+.icon-tabler-clipboard-x { --icon: url("./icon-tabler-clipboard-x.svg"); }
+.icon-tabler-trash { --icon: url("./icon-tabler-trash.svg"); }
+.icon-tabler-download { --icon: url("./icon-tabler-download.svg"); }
+.icon-tabler-upload { --icon: url("./icon-tabler-upload.svg"); }
+.icon-tabler-folder { --icon: url("./icon-tabler-folder.svg"); }
+.icon-tabler-folder-open { --icon: url("./icon-tabler-folder-open.svg"); }
+.icon-tabler-edit { --icon: url("./icon-tabler-edit.svg"); }
+.icon-tabler-logout { --icon: url("./icon-tabler-logout.svg"); }
 
 dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); background: var(--canvas); }
-.feature-settings-group { gap: 0; overflow: hidden; }
-.feature-settings-group .icon, .setting-group .icon-authenticator { width: 26px; height: 26px; }
+.keyboard-navigation .setting-group > button:focus-visible { outline-offset: -2px; }
 .feature-settings-group .setting-copy small { margin-block-start: 4px; }
 .feature-settings-group > small#browser-autofill-preference { min-height: 0; padding: 9px 15px; }
 .domains-title h2 { flex: 1; }
@@ -1578,17 +1591,6 @@ dialog #notice { inset-block-end: 12px; }
   gap: 6px;
   margin-block: 10px;
 }
-#open-mfa-settings {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  text-align: start;
-}
-#open-mfa-settings > span:nth-child(2) {
-  flex: 1;
-}
 #item-view.action-sheet .sheet-group + .sheet-group {
   margin-block-start: 10px;
   padding-block-start: 10px;
@@ -1896,7 +1898,6 @@ dialog #notice { inset-block-end: 12px; }
 }
 
 /* The Browse and Tools overviews start with their title above the cards. */
-.icon-upload { --icon: url("./icon-download.png"); transform: rotate(180deg); }
 .shell[data-view="unlocked"].overview-layout :is(.app-bar, #backup-reminder) { display: none; }
 .overview-layout main, .overview-layout .accounts-view { background: #000; }
 .overview-layout .accounts-view { padding-block-start: max(16px, env(safe-area-inset-top)); }

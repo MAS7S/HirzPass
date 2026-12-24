@@ -1,6 +1,7 @@
 # HirzPass handoff
 
-- Active goal: none in progress. One recovery code per vault (#131) is merged and live since 2026-12-24: rules, web app and release v0.2.81. Branch `recovery-code-test-checks` only strengthens its browser test.
+- Active goal: Settings is regrouped into ten cards, on branch `settings-reorganization` (draft PR, not merged). Sub-pages: `authenticator-settings`, `password-recovery`, `device-backup`. Icons are Tabler outline files (`icon-tabler-*.svg`, stroke 1.7, 24px), one per option; `web/tests/settings-ui.py` checks order, icons and card layout. Follow the PR checks for `cloud_test` and `shared_recovery_test`; next model tier: 1.
+- One recovery code per vault (#131) is merged and live since 2026-12-24: rules, web app and release v0.2.81. Branch `recovery-code-test-checks` only strengthens its browser test.
 - Changed files: `crates/vault-core/src/recovery.rs`, `crates/vault-wasm`, `crates/hirz-desktop`, `firestore.rules`, `web/src/sync/firebase.js`, `web/src/crypto/vault-revision.js`, `web/` (dialogs, `recovery-code.js`, translations), `ci-release.yml`, tests, README.
 - Codes are 24 characters (120 bits) through Argon2id with a random salt. Version 2 wrappers bind the vault id, wrapper version and salt. Version 1 (64-digit) wrappers stay on their device until replaced and are never uploaded.
 - Synced vaults keep the wrapper in the header's optional `recovery` map. A new one is written with the rotated header in one transaction, only after "I saved it". `remoteVaultPatch` copies it to every device.

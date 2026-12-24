@@ -69,7 +69,32 @@ def open_settings(page):
     page.locator('#profile-settings').click()
 
 
+def open_settings_page(page, row, dialog):
+    """Open one of the pages that Settings links to."""
+    open_settings(page)
+    if not page.locator(f"#{dialog}").evaluate("dialog => dialog.open"):
+        page.locator(f"#{row}").click()
+    expect(page.locator(f"#{dialog}")).to_be_visible()
+
+
+def open_password_recovery(page):
+    open_settings_page(page, "open-password-recovery", "password-recovery")
+
+
+def open_device_backup(page):
+    open_settings_page(page, "open-device-backup", "device-backup")
+
+
+def close_settings_page(page):
+    """Go back from an open page to Settings."""
+    page.locator(".feature-settings-dialog[open] [data-close]").click()
+    expect(page.locator(".feature-settings-dialog[open]")).to_have_count(0)
+    expect(page.locator("#security-settings")).to_be_visible()
+
+
 def close_settings(page):
+    if page.locator(".feature-settings-dialog[open]").count():
+        close_settings_page(page)
     if page.locator('#security-settings').evaluate('(dialog) => dialog.open'):
         page.locator('#security-settings [data-close]').first.click()
 
@@ -413,7 +438,7 @@ def device_backup_test(browser, url):
         page.add_init_script("window.showDirectoryPicker = () => navigator.storage.getDirectory()")
         page.goto(url)
         open_vault(page, create=True)
-        open_settings(page)
+        open_device_backup(page)
         page.locator("#device-backup-choose").click()
         wait_until(page, """async () => {
           const request = indexedDB.open('password-vault', 1);
@@ -425,7 +450,7 @@ def device_backup_test(browser, url):
           db.close();
           return rows.some(row => row.deviceBackup?.savedAt);
         }""", timeout=20000)
-        page.locator("#security-settings .close").click()
+        close_settings(page)
         save_record(page, "Automatic backup fixture")
         wait_until(page, """async () => {
           const root = await navigator.storage.getDirectory();
@@ -448,7 +473,7 @@ def device_backup_test(browser, url):
         }""")
         assert len(json.loads(backup["old"])["records"]) == 0
         assert "Automatic backup fixture" not in backup["current"]
-        open_settings(page)
+        open_device_backup(page)
         expect(page.locator("#device-backup-choose")).to_be_visible()
 
     with browser.new_context() as restored:
@@ -632,7 +657,7 @@ def passkey_test(browser, url):
 
 
 def change_vault_password(page, new_password):
-    open_settings(page)
+    open_password_recovery(page)
     page.locator("#change-master").click()
     dialog = page.locator("#change-master-dialog")
     dialog.locator("[name=current]").fill(MASTER)
@@ -887,11 +912,12 @@ def windows_sign_in_test(browser, url, admin):
         expect(page.locator("#passkey-unlock")).to_be_visible()
         page.locator("#passkey-unlock").click()
         expect(page.locator("#unlocked")).to_be_visible()
-        open_settings(page)
+        open_device_backup(page)
         page.locator("#device-backup-choose").click()
         page.wait_for_function("() => JSON.parse(localStorage.getItem('fixture.deviceBackups') || '{}')['hirz-backup-1.json']", timeout=20000)
         assert json.loads(page.evaluate("localStorage.getItem('fixture.deviceBackups')"))["hirz-backup-1.json"]
         expect(page.locator("#device-backup-choose")).to_be_visible()
+        close_settings_page(page)
         page.evaluate("localStorage.setItem('fixture.cancelSaveBackup', 'true')")
         page.locator("#settings-export").click()
         expect(page.locator("#settings-export")).to_be_enabled(timeout=20000)
@@ -1822,7 +1848,7 @@ def workspace_test(browser, url):
     expect(page.locator("#verify-backup-result")).to_contain_text("Backup verified:")
     page.locator("#verify-backup-dialog button.close[data-close]").click()
 
-    open_settings(page)
+    open_password_recovery(page)
     page.locator("#reset-recovery").click()
     page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
@@ -1860,9 +1886,12 @@ def workspace_test(browser, url):
     close_recovery_status(page, "recovery.discarded")
     assert stored_vaults(page)[0]["recovery"] == first_wrapper
 
+    close_settings_page(page)
     page.locator("#clipboard-seconds").select_option("5")
     # Reset again in Arabic. The code stays left to right and the old one stops working.
     page.locator("#settings-language").select_option("ar")
+    open_password_recovery(page)
+    expect(page.locator("#password-recovery-title")).to_have_text(AR["settings.passwordRecovery"])
     page.locator("#reset-recovery").click()
     more = page.locator("#recovery-more")
     expect(more.locator("p").first).to_be_hidden()
@@ -1891,6 +1920,7 @@ def workspace_test(browser, url):
     wait_until(page, "async () => (await navigator.clipboard.readText()) === ''", timeout=15000)
     page.get_by_role("button", name=AR["recovery.confirm"], exact=True).click()
     expect(page.locator("#recovery-reset-dialog")).to_be_hidden(timeout=20000)
+    close_settings_page(page)
     page.locator("#settings-language").select_option("en")
     stored = page.evaluate("""async () => {
         const values = [...Object.values(localStorage), ...Object.values(sessionStorage)];
@@ -2113,7 +2143,7 @@ def shared_recovery_test(browser, url):
         return restart
 
     def reset_code(page):
-        open_settings(page)
+        open_password_recovery(page)
         page.locator("#reset-recovery").click()
         codes.append(new_recovery_code(page, first))
         return codes[-1]
@@ -2215,7 +2245,7 @@ def shared_recovery_test(browser, url):
         page = device("linked-code@example.test")
         page.locator("#sync [data-close]").click()
         open_vault(page, create=True)
-        open_settings(page)
+        open_password_recovery(page)
         page.locator("#reset-recovery").click()
         expect(page.locator("#recovery-keep")).to_have_text(EN["recovery.keep"])
         expect(page.locator("#recovery-relock")).to_be_hidden()
@@ -2318,7 +2348,7 @@ def shared_recovery_test(browser, url):
         unlock(a, first, asks=False)
 
         # When two devices create a code at once, only the first one counts.
-        open_settings(a)
+        open_password_recovery(a)
         a.locator("#reset-recovery").click()
         codes.append(new_recovery_code(a, first))
         a.context.set_offline(True)
@@ -2426,7 +2456,9 @@ def totp_test(browser, url):
         assert page.evaluate("navigator.clipboard.readText()") == "alice@example.test"
 
         open_settings(page)
+        page.locator("#open-authenticator").click()
         expect(page.locator("#totp-verification")).to_be_checked()
+        page.locator("#authenticator-settings [data-close]").click()
         page.locator("#biometric-switch").check()
         page.locator("#passkey-form input").fill(MASTER)
         page.get_by_role("button", name="Enable passkey unlock").click()
@@ -2479,7 +2511,9 @@ def totp_test(browser, url):
         account.click()
         expect(value).to_have_text("••••••")
         open_settings(page)
+        page.locator("#open-authenticator").click()
         page.locator("#totp-verification").uncheck()
+        page.locator("#authenticator-settings [data-close]").click()
         page.locator("#security-settings .close").click()
         account.click()
         page.evaluate("window.deferVerification = true")
@@ -2617,7 +2651,11 @@ def android_autofill_test(browser, url):
     expect(domain).not_to_be_checked()
     page.locator("#autofill-domains [data-close]").click()
     page.locator("#autofill-settings [data-close]").click()
+    expect(page.locator("#authenticator-state")).to_have_text("Enabled")
+    page.locator("#open-authenticator").click()
     page.locator("#authenticator-switch").uncheck()
+    page.locator("#authenticator-settings [data-close]").click()
+    expect(page.locator("#authenticator-state")).to_have_text("Not enabled")
     page.locator("#security-settings [data-close]").first.click()
     page.locator("#records .record-open").click()
     expect(page.locator("#password-view-fields .totp-field")).to_have_count(0)
@@ -2628,8 +2666,10 @@ def android_autofill_test(browser, url):
     expect(page.locator("#editor")).to_be_hidden()
     page.locator("#note-back").click()
     open_settings(page)
+    page.locator("#open-authenticator").click()
     page.locator("#authenticator-switch").check()
     page.locator("#totp-verification").uncheck()
+    page.locator("#authenticator-settings [data-close]").click()
     page.locator("#security-settings [data-close]").first.click()
     page.locator("#records .record-open").click()
     page.locator(".totp-field").get_by_role("button", name="Show", exact=True).click()

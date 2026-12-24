@@ -28,6 +28,103 @@ def close_settings(page):
     expect(page.locator('[data-tab=home]')).to_have_attribute('aria-current', 'page')
 
 
+PAGES = {'open-authenticator': 'authenticator-settings', 'open-password-recovery': 'password-recovery',
+         'open-device-backup': 'device-backup'}
+CARDS = [
+    [('fill-settings', 'forms')],
+    [('settings-language', 'language'), ('theme-picker', 'device-desktop')],
+    [('open-authenticator', None)],
+    [('open-password-recovery', 'shield-check'), ('open-mfa-settings', 'shield-lock'), ('biometric-switch', 'fingerprint')],
+    [('autolock-minutes', 'clock'), ('lock-on-hide', 'lock')],
+    [('allow-screenshots', 'screenshot'), ('hide-identifiers', 'users')],
+    [('site-icons', 'photo')],
+    [('clipboard-seconds', 'clipboard'), ('clear-clipboard-btn', 'clipboard-x')],
+    [('settings-import', 'download'), ('settings-export', 'upload'), ('open-device-backup', 'folder')],
+    [('rename-vault', 'edit'), ('settings-sign-out', 'logout'), ('settings-delete', 'trash')],
+]
+PAGE_ROWS = {
+    'authenticator-settings': [('authenticator-switch', 'square-key'), ('totp-verification', 'device-mobile')],
+    'password-recovery': [('change-master', 'key'), ('reset-recovery', 'refresh')],
+    'device-backup': [('device-backup-choose', 'folder-open')],
+}
+
+
+def check_cards(page, dialog, cards):
+    """Rows keep their order and icon, and every card clips them with one divider and no gaps."""
+    found = page.locator(f'#{dialog}').evaluate("""dialog => {
+        const visible = item => item.getClientRects().length > 0;
+        return [...dialog.querySelectorAll('.setting-group')].filter(visible).map(card => {
+            const style = getComputedStyle(card);
+            const edge = card.getBoundingClientRect();
+            const items = [...card.children].filter(visible);
+            return {
+                clips: style.overflow === 'hidden' && parseFloat(style.borderRadius) >= 12,
+                rows: items.filter(item => item.matches('label, button')).map(item => {
+                    const icon = item.querySelector('.icon');
+                    const mask = getComputedStyle(icon).maskImage;
+                    return { id: item.id || item.querySelector('input, select').id, width: icon.offsetWidth,
+                        height: icon.offsetHeight, icon: mask.match(/icon-(?:tabler-)?([a-z-]+)[.]svg/)?.[1] };
+                }),
+                // Icon first, arrow or switch last, in the reading direction of the page.
+                aligned: items.filter(item => item.matches('label, button')).every(item => {
+                    const row = item.getBoundingClientRect();
+                    const icon = item.querySelector('.icon').getBoundingClientRect();
+                    const rtl = document.documentElement.dir === 'rtl';
+                    return getComputedStyle(item).direction === (rtl ? 'rtl' : 'ltr')
+                        && Math.abs((rtl ? row.right - icon.right : icon.left - row.left) - 15) < 1;
+                }),
+                flat: items.every((item, index) => {
+                    const row = getComputedStyle(item);
+                    const box = item.getBoundingClientRect();
+                    const above = index ? items[index - 1].getBoundingClientRect().bottom : edge.top + card.clientTop;
+                    return row.borderTopWidth === (index ? '1px' : '0px') && row.borderBottomWidth === '0px'
+                        && row.borderLeftWidth === '0px' && row.borderRadius === '0px' && Math.abs(box.top - above) < 0.6
+                        && box.left >= edge.left && box.right <= edge.right;
+                }),
+            };
+        });
+    }""")
+    assert [[row['id'] for row in card['rows']] for card in found] == [[row for row, _ in card] for card in cards], found
+    for card, expected in zip(found, cards):
+        assert card['clips'] and card['flat'] and card['aligned'], card
+        for row, (_, icon) in zip(card['rows'], expected):
+            assert row['icon'] == (icon or 'authenticator') and row['width'] == row['height'] == 24, row
+
+
+def settings_layout(page, android):
+    icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
+        'items => items.map(item => getComputedStyle(item).maskImage)')
+    assert len(icons) == len(set(icons)) == 26, icons  # No icon stands for two options.
+    cards = CARDS if android else CARDS[1:]  # Autofill exists only on Android.
+    top = 'document.querySelector("#security-settings").scrollTop'
+    for theme in ('light', 'dark'):
+        page.locator('#theme-picker').select_option(theme)
+        for language in ('ar', 'en'):
+            page.locator('#settings-language').select_option(language)
+            expect(page.locator('html')).to_have_attribute('dir', 'rtl' if language == 'ar' else 'ltr')
+            for width, height in ((360, 640), (390, 844), (1280, 800)):
+                page.set_viewport_size({'width': width, 'height': height})
+                check_cards(page, 'security-settings', cards)
+                assert page.locator('#security-settings').evaluate('d => d.scrollWidth <= d.clientWidth')
+                for row, dialog in PAGES.items():
+                    page.locator(f'#{row}').scroll_into_view_if_needed()
+                    place = page.evaluate(top)
+                    page.locator(f'#{row}').click()
+                    expect(page.locator(f'#{dialog}')).to_be_visible()
+                    expect(page.locator(f'#{dialog} h2')).to_have_text(page.locator(f'#{row} > span').nth(1).text_content())
+                    check_cards(page, dialog, [PAGE_ROWS[dialog]])
+                    if android:
+                        page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
+                    else:
+                        page.locator(f'#{dialog} [data-close]').click()
+                    expect(page.locator(f'#{dialog}')).to_be_hidden()
+                    expect(page.locator('#security-settings')).to_be_visible()
+                    expect(page.locator(f'#{row}')).to_be_focused()
+                    assert page.evaluate(top) == place, (row, place)
+    page.locator('#theme-picker').select_option('system')
+    page.set_viewport_size({'width': 390, 'height': 844})
+
+
 def session_sheet(page, *, account):
     """Sign out and Delete share one sheet; it only hands off to the existing flows."""
     sheet = page.locator('#session-sheet')
@@ -154,17 +251,18 @@ def run(browser, url, android=False):
     expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
     settings(page)
     expect(page.locator('#settings-language')).to_have_count(1)
+    settings_layout(page, android)
     group = page.locator('#settings-import').locator('..')
-    assert group.locator('button').all_text_contents() == ['Import', 'Export']
+    assert group.locator('button').all_text_contents() == ['Import', 'Export', 'Automatic device backup']
     session_sheet(page, account=False)
-    card = page.locator('.device-backup')
+    card = page.locator('#device-backup .setting-group')
     expect(card.locator('p')).to_have_count(0)
     expect(card.locator('button')).to_have_count(1)
     expect(card.locator('button')).to_have_text('Choose folder')
-    for trigger, dialog in [('rename-vault', 'rename-vault-dialog'), ('change-master', 'change-master-dialog'),
+    for trigger, dialog in [('rename-vault', 'rename-vault-dialog'),
                             ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet'),
-                            ('reset-recovery', 'recovery-reset-dialog'),
                             ('open-mfa-settings', 'mfa-dialog'), ('fill-settings', 'autofill-settings'),
+                            *PAGES.items(),
                             ('settings-import', 'import-passwords-dialog')]:
         if not page.locator(f'#{trigger}').is_visible():
             continue
@@ -179,6 +277,21 @@ def run(browser, url, android=False):
             expect(page.locator(f'#{dialog}')).to_be_hidden()
             assert page.locator('#security-settings').evaluate('(d) => d.open')
             assert page.locator('#security-settings').evaluate('(d) => d.matches(":modal")')
+    # Each row of Password & recovery opens its own dialog and comes back to that page, then to Settings.
+    page.locator('#open-password-recovery').click()
+    for trigger, dialog in [('change-master', 'change-master-dialog'), ('reset-recovery', 'recovery-reset-dialog')]:
+        for system_back in ([False, True] if android else [False]):
+            page.locator(f'#{trigger}').click()
+            expect(page.locator(f'#{dialog}')).to_be_visible()
+            if system_back:
+                page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
+            else:
+                page.locator(f'#{dialog} [data-close]').first.click()
+            expect(page.locator(f'#{dialog}')).to_be_hidden()
+            assert page.locator('#password-recovery').evaluate('(d) => d.open && d.matches(":modal")')
+    page.locator('#password-recovery [data-close]').click()
+    expect(page.locator('#password-recovery')).to_be_hidden()
+    assert page.locator('#security-settings').evaluate('(d) => d.open && d.matches(":modal")')
     if android:
         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
         expect(page.locator('#security-settings')).to_be_hidden()

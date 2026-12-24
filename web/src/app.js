@@ -4772,11 +4772,17 @@ if (android) {
   }).catch(() => {});
 }
 
+function renderAuthenticatorState() {
+  const enabled = authenticatorEnabled();
+  el('authenticator-switch').checked = enabled;
+  el('authenticator-state').textContent = t(enabled ? 'mfa.enabled' : 'mfa.disabled');
+}
+
 function renderPreferences() {
   void refreshFillSettings().catch(() => {});
   if (session) renderPhoto(currentPhoto);
   el('site-icons').checked = preference('siteIcons', 'true') === 'true';
-  el('authenticator-switch').checked = authenticatorEnabled();
+  renderAuthenticatorState();
   for (const [id, key, choices, fallback, label] of [
     ['autolock-minutes', 'autolock', autolockChoices, 5, 'preference.minutes'],
     ['clipboard-seconds', 'clipboardDelay', clipboardChoices, 15, 'preference.seconds'],
@@ -4891,8 +4897,13 @@ el('editor-add-totp').onclick = () => {
   el('editor-add-totp').hidden = true;
   field.focus();
 };
+for (const [row, page] of [['open-authenticator', 'authenticator-settings'],
+  ['open-password-recovery', 'password-recovery'], ['open-device-backup', 'device-backup']]) {
+  el(row).onclick = () => el(page).showModal();
+}
 el('authenticator-switch').onchange = event => {
   savePreference('authenticator', String(event.target.checked));
+  renderAuthenticatorState();
   if (recordViewRow) void openRecordView(recordViewRow, false);
 };
 
