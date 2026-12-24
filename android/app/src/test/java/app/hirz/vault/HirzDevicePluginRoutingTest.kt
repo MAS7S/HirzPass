@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
 import org.junit.Assert.*
@@ -15,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class HirzDevicePluginRoutingTest {
@@ -132,6 +134,42 @@ class HirzDevicePluginRoutingTest {
         assertFalse(state("other.app/.Service"))
         assertFalse(state(own + "Other"))
         assertTrue(state("other.app/.Service:$own"))
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun loginDetectionSwitchNeedsThePermissionAndKeepsOtherServices() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = ComponentName(context, LoginFocusService::class.java).flattenToString()
+        val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        fun saved() = Settings.Secure.getString(context.contentResolver, key)
+        fun turnOn(): Boolean? {
+            var result: Boolean? = null
+            LoginDetectionSettings.set(context, true) { result = it }
+            shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+            return result
+        }
+        Settings.Secure.putString(context.contentResolver, key, "other.app/.Service")
+        assertEquals(false, turnOn())
+        assertEquals("other.app/.Service", saved())
+
+        // With the permission but a device that does not start the service, the setting is put back.
+        shadowOf(context).grantPermissions("android.permission.WRITE_SECURE_SETTINGS")
+        assertEquals(false, turnOn())
+        assertEquals("other.app/.Service", saved())
+
+        // Never while automatic switching is off.
+        KeyboardSwitch.setAutomatic(context, false)
+        assertEquals(false, turnOn())
+        KeyboardSwitch.setAutomatic(context, true)
+
+        val service = Robolectric.buildService(LoginFocusService::class.java).create()
+        LoginFocusService::class.java.getDeclaredMethod("onServiceConnected").apply { isAccessible = true }.invoke(service.get())
+        assertEquals(true, turnOn())
+        assertEquals("other.app/.Service:$own", saved())
+        assertEquals(true, turnOn())
+        assertEquals("other.app/.Service:$own", saved())
+        service.destroy()
     }
 
     @Test

@@ -1610,9 +1610,13 @@ def workspace_test(browser, url):
     page.mouse.click(20, 20)
     expect(page.locator("#collection-options")).to_be_hidden()
     page.locator("#records .more-item").click()
+    expect(page.locator("#trash-empty")).to_be_hidden()
     page.get_by_role("button", name="Restore", exact=True).click()
     expect(page.locator("#records")).not_to_contain_text("Private note")
+    expect(page.locator("#trash-empty h3")).to_have_text(EN["item.trashEmpty"])
+    expect(page.locator("#trash-empty p")).to_have_text(EN["item.trashHelp"])
     back.click()
+    expect(page.locator("#trash-empty")).to_be_hidden()
     page.get_by_role("button", name="Credit Cards", exact=True).click()
     expect(page.locator("#records")).to_contain_text("Travel card")
     expect(page.locator("#records")).not_to_contain_text("4111111111111111")
@@ -2533,7 +2537,7 @@ def android_autofill_test(browser, url):
         window.androidBridge = {};
         const methods = ['autofillStatus', 'installedAutofillApps', 'autofillSigner', 'autofillTarget', 'completeAutofill',
             'openAutofillSettings', 'keyboardSettings', 'setKeyboardSetting', 'configureKeyboard', 'openLoginFieldDetection',
-            'copyKeyboardCommand', 'grantKeyboardPermission', 'openShizuku', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
+            'copyKeyboardCommand', 'setLoginFieldDetection', 'disableAutofill', 'grantKeyboardPermission', 'openShizuku', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
             'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser', 'cardNfcStatus', 'openCardNfcSettings', 'readCardNfc', 'stopCardReader'];
         window.Capacitor = {
             PluginHeaders: [{ name: 'HirzDevice', methods: methods.map(name => ({ name, rtype: 'promise' })) }],
@@ -2575,6 +2579,12 @@ def android_autofill_test(browser, url):
                     window.keyboard.granted = window.shizuku === 'granted';
                     return { outcome: window.shizuku ?? 'notRunning' };
                 }
+                if (method === 'setLoginFieldDetection') {
+                    const changed = !window.refuseDetection;
+                    if (changed) window.keyboard.detection = options.enabled;
+                    return { changed };
+                }
+                if (method === 'disableAutofill') window.fillExtras = { ...window.fillExtras, enabled: false };
                 if (method === 'openShizuku') document.body.dataset.shizuku = options?.message ?? 'download';
                 if (method === 'configureSiteCredentials') window.openedPasskeys = true;
                 if (method === 'autofillDomains') {
@@ -2624,6 +2634,32 @@ def android_autofill_test(browser, url):
     assert page.evaluate("[keyboard.automatic, keyboard.returnAfterFill]") == [False, True]
     page.locator("#keyboard-automatic").check()
     expect(detection).to_be_enabled()
+    # The switch turns on only after the agreement, and only once Android confirms it.
+    agreement = page.locator("#keyboard-detection-dialog")
+    page.evaluate("keyboard.granted = true; window.dispatchEvent(new Event('focus'))")
+    expect(page.locator("#keyboard-permission-state")).to_have_text(EN["keyboard.granted"])
+    detection.click()
+    expect(agreement).to_contain_text(EN["keyboard.detectionNotice"])
+    agreement.locator("[data-close]").last.click()
+    expect(detection).not_to_be_checked()
+    assert page.evaluate("keyboard.detection") is False
+    detection.click()
+    agreement.get_by_role("button", name="Turn on", exact=True).click()
+    expect(agreement).to_be_hidden()
+    expect(detection).to_be_checked()
+    detection.click()
+    expect(detection).not_to_be_checked()
+    expect(agreement).to_be_hidden()
+    assert page.evaluate("window.keyboardCalls ?? []") == []
+    # If the device refuses, Android's own page opens and the switch stays off.
+    page.evaluate("window.refuseDetection = true")
+    detection.click()
+    agreement.get_by_role("button", name="Turn on", exact=True).click()
+    expect(agreement).to_be_hidden()
+    expect(detection).not_to_be_checked()
+    assert page.evaluate("keyboardCalls.splice(0)") == ["openLoginFieldDetection"]
+    page.evaluate("keyboard.granted = false; window.dispatchEvent(new Event('focus'))")
+    expect(page.locator("#keyboard-permission-state")).to_have_text(EN["keyboard.required"])
     page.evaluate("window.failKeyboard = true")
     page.locator("#keyboard-return").click()
     expect(page.locator("#notice")).to_have_text(EN["error.generic"])
@@ -2655,9 +2691,9 @@ def android_autofill_test(browser, url):
     # Once the permission is there, the two ways to get it are gone. They return if it is lost.
     for name in ("shizuku", "adb"):
         expect(page.locator(f"#keyboard-{name}")).to_be_hidden()
-    expect(page.locator("#keyboard-detection-state")).to_have_text("Disabled")
+    expect(detection).not_to_be_checked()
     page.evaluate("keyboard.detection = true; keyboard.granted = false; window.dispatchEvent(new Event('focus'))")
-    expect(page.locator("#keyboard-detection-state")).to_have_text("Enabled")
+    expect(detection).to_be_checked()
     for name in ("shizuku", "adb"):
         expect(page.locator(f"#keyboard-{name}")).to_be_visible()
     page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
@@ -2672,8 +2708,33 @@ def android_autofill_test(browser, url):
     page.evaluate("window.fillExtras = {keyboardEnabled: true, passkeyProviderEnabled: true}; window.dispatchEvent(new Event('focus'))")
     expect(page.locator("#keyboard-enabled-state")).to_have_text("Enabled")
     expect(page.locator("#passkey-enabled-state")).to_have_text("Enabled")
-    page.locator("#system-autofill").click()
+    # The text of a row opens it and never changes its switch. The switch alone turns it off.
+    system = page.locator("#system-autofill")
+    page.locator("#open-system-autofill").click()
     assert page.evaluate("window.openedSettings")
+    expect(system).to_be_checked()
+    page.evaluate("window.openedSettings = false")
+    system.click()
+    expect(system).not_to_be_checked()
+    assert page.evaluate("window.openedSettings") is False
+    system.click()
+    page.wait_for_timeout(100)
+    assert page.evaluate("window.openedSettings")
+    expect(system).not_to_be_checked()
+    page.evaluate("fillExtras.enabled = true; window.dispatchEvent(new Event('focus'))")
+    expect(system).to_be_checked()
+    for browser in ("chrome", "brave"):
+        switch = page.locator(f"#{browser}-autofill")
+        for checked in (False, True):
+            switch.set_checked(checked)
+            if page.locator("#autofill-guide").is_visible():
+                page.locator("#autofill-guide [data-close]").click()
+            page.locator(f"#open-{browser}-autofill .setting-copy small").click()
+            expect(page.locator("#autofill-guide h2")).to_have_text(EN[f"autofill.{browser}"])
+            page.locator("#autofill-guide [data-close]").click()
+            assert switch.is_checked() is checked
+        switch.uncheck()
+        expect(page.locator("#autofill-guide")).to_be_hidden()
     page.locator("#chrome-autofill").check()
     page.locator("#autofill-guide-open").click()
     assert page.evaluate("window.openedBrowser") == "chrome"

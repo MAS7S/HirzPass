@@ -642,6 +642,7 @@ function lock(reason = '') {
   el('shared-filters').hidden = true;
   el('shared-empty').hidden = true;
   el('documents-empty').hidden = true;
+  el('trash-empty').hidden = true;
   el('documents-reminders').hidden = true;
   el('documents-reminders').replaceChildren();
   el('old-emails-list').replaceChildren();
@@ -1537,13 +1538,15 @@ function renderRows() {
   const isSharedEmpty = tab === 'browse' && collection === 'shared' && view.length === 0;
   const isDocsEmpty = tab === 'browse' && collection === 'document' && !folder && view.length === 0;
   const isContactEmpty = tab === 'browse' && collection === 'contact' && view.length === 0;
+  const isTrashEmpty = tab === 'browse' && collection === 'trash' && view.length === 0;
   const cleanHeader = collection === 'shared' || isDocsEmpty || isContactEmpty;
   el('section-options').hidden = tab !== 'browse';
   el('add').hidden = tab === 'browse' && (cleanHeader || ['trash', 'passkey'].includes(collection));
   el('shared-empty').hidden = !isSharedEmpty;
   el('documents-empty').hidden = !isDocsEmpty;
   el('contact-empty').hidden = !isContactEmpty;
-  if (isSharedEmpty || isDocsEmpty || isContactEmpty) {
+  el('trash-empty').hidden = !isTrashEmpty;
+  if (isSharedEmpty || isDocsEmpty || isContactEmpty || isTrashEmpty) {
     el('records').replaceChildren();
     return;
   }
@@ -1552,8 +1555,8 @@ function renderRows() {
     const glyph = node('span', '', 'empty-icon');
     glyph.append(node('span', '', view.length ? 'icon icon-search' : 'icon icon-key'));
     glyph.setAttribute('aria-hidden', 'true');
-    empty.append(glyph, node('h3', view.length ? t('account.noMatch') : t(collection === 'trash' ? 'item.trashEmpty' : 'account.empty')),
-      node('p', view.length ? t('account.trySearch') : t(collection === 'trash' ? 'item.trashHelp' : 'account.first'), 'muted'));
+    empty.append(glyph, node('h3', view.length ? t('account.noMatch') : t('account.empty')),
+      node('p', view.length ? t('account.trySearch') : t('account.first'), 'muted'));
     el('records').replaceChildren(empty);
     return;
   }
@@ -4691,13 +4694,15 @@ async function refreshFillSettings() {
 }
 
 el('keyboard-automation').hidden = !android;
+let detectionPermission = false;
 async function refreshKeyboardSettings() {
   const { granted, automatic, detection, shizukuInstalled, returnAfterFill } = await devicePlugin.keyboardSettings();
   el('keyboard-automatic').checked = automatic;
   el('keyboard-return').checked = returnAfterFill;
   // Android lists the detection service only while automatic switching is on.
   el('keyboard-detection').disabled = !automatic;
-  el('keyboard-detection-state').textContent = t(detection ? 'fill.enabled' : 'fill.disabled');
+  el('keyboard-detection').checked = detection;
+  detectionPermission = granted;
   el('keyboard-permission-state').textContent = t(granted ? 'keyboard.granted' : 'keyboard.required');
   // Both rows only get the permission, so they are needed again only if it is lost.
   el('keyboard-shizuku').hidden = el('keyboard-adb').hidden = granted;
@@ -4721,7 +4726,25 @@ for (const [id, name] of [['keyboard-automatic', 'automatic'], ['keyboard-return
 }
 el('keyboard-enable').onclick = () => void action(null, () => devicePlugin.configureKeyboard({ select: false }));
 el('keyboard-select').onclick = () => void action(null, () => devicePlugin.configureKeyboard({ select: true }));
-el('keyboard-detection').onclick = () => void action(null, () => devicePlugin.openLoginFieldDetection());
+async function setLoginFieldDetection(enabled) {
+  const { changed } = await devicePlugin.setLoginFieldDetection({ enabled });
+  await refreshFillSettings();
+  if (!changed) await devicePlugin.openLoginFieldDetection();
+}
+el('keyboard-detection').onchange = event => {
+  const { checked } = event.target;
+  event.target.checked = !checked; // The switch moves only after Android confirms the change.
+  // Without the permission, Android's own page asks for the agreement.
+  if (checked && detectionPermission) el('keyboard-detection-dialog').showModal();
+  else void action(null, () => setLoginFieldDetection(checked));
+};
+el('keyboard-detection-dialog').querySelector('form').onsubmit = event => {
+  event.preventDefault();
+  void action(event.currentTarget, async () => {
+    await setLoginFieldDetection(true);
+    el('keyboard-detection-dialog').close();
+  }, event.submitter);
+};
 el('keyboard-adb').onclick = () => void action(null, async () => {
   await devicePlugin.copyKeyboardCommand();
   message('item.copied');
@@ -4743,8 +4766,16 @@ el('fill-settings').onclick = () => {
 };
 el('system-autofill').onchange = event => {
   event.target.checked = autofillActive;
-  void action(null, () => devicePlugin.openAutofillSettings({ manage: autofillActive }));
+  void action(null, async () => {
+    if (autofillActive) {
+      await devicePlugin.disableAutofill();
+      await refreshFillSettings();
+      if (!autofillActive) return;
+    }
+    await devicePlugin.openAutofillSettings({ manage: autofillActive });
+  });
 };
+el('open-system-autofill').onclick = () => void action(null, () => devicePlugin.openAutofillSettings({ manage: autofillActive }));
 
 const GUIDE_ICONS = {
   'autofill.guideAndroid': 'icon-tabler-settings', 'autofill.guide.chrome': 'icon-chrome', 'autofill.guide.brave': 'icon-brave',
@@ -4771,10 +4802,12 @@ function autofillGuide(title, steps, browser) {
 }
 
 for (const browser of ['chrome', 'brave']) {
+  const openGuide = () => autofillGuide(`autofill.${browser}`, ['autofill.guideAndroid', `autofill.guide.${browser}`], browser);
+  el(`open-${browser}-autofill`).onclick = openGuide;
   el(`${browser}-autofill`).onchange = event => {
     const { checked } = event.target;
     savePreference(`browserAutofill.${browser}`, String(checked));
-    if (checked) autofillGuide(`autofill.${browser}`, ['autofill.guideAndroid', `autofill.guide.${browser}`], browser);
+    if (checked) openGuide();
   };
 }
 el('open-autofill-help').onclick = () => autofillGuide('autofill.trouble', [

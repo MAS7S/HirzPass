@@ -929,6 +929,30 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .setting-group .check-setting input:checked { background: #198d74; }
 .setting-group .check-setting input:checked::before { margin-inline-start: auto; }
 #mfa-switch:disabled { opacity: .5; }
+/* The text opens the option. Only the switch beside it turns the option on or off. */
+.setting-group > .split-setting { gap: 0; padding: 0; }
+.split-setting > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  align-self: stretch;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 15px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: .91rem;
+  font-weight: 645;
+  text-align: start;
+}
+.split-setting > button > .icon { width: 24px; height: 24px; }
+.split-setting > button > .setting-copy { flex: 1; min-width: 0; }
+.split-setting > button:is(:hover, :focus-visible) { background: var(--tint); }
+.keyboard-navigation .split-setting > button:focus-visible { outline-offset: -2px; }
+.split-setting > label { position: relative; display: grid; place-items: center; align-self: stretch; padding: 0 15px; }
+.split-setting > label::before { content: ''; position: absolute; inset-block: 25%; inset-inline-start: 0; border-inline-start: 1px solid var(--line); }
+.check-setting:has(#keyboard-detection:disabled) { opacity: .65; }
 .setting-group > button.danger { color: var(--danger); }
 .setting-group > button:is(:hover,:focus-visible), .settings-privacy summary:hover { background: var(--tint); }
 .setting-group > .muted { margin: 0; min-height: auto; }
