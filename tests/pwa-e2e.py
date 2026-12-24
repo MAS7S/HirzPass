@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from base64 import b64encode
 from contextlib import ExitStack, contextmanager
 from functools import partial
@@ -159,6 +160,15 @@ def sync_now(page):
     expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
 
 
+def wait_until(page, script, *, arg=None, timeout=5000):
+    """Poll an async check. wait_for_function accepts its pending promise as success without waiting."""
+    deadline = time.monotonic() + timeout / 1000
+    while not page.evaluate(script, arg):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Condition not met within {timeout} ms: {script.strip()[:200]}")
+        page.wait_for_timeout(50)
+
+
 def hold(locator):
     locator.click(delay=600)
 
@@ -200,11 +210,11 @@ def local_test(browser, url):
     hold(account)
     expect(page.locator("#notice")).to_contain_text("Password copied")
     page.clock.fast_forward(15_100)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     hold(account)
     expect(page.locator("#notice")).to_contain_text("Password copied")
     lock_app(page)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     open_vault(page)
     page.locator("#search").fill("missing")
     expect(page.get_by_text("No matching accounts")).to_be_visible()
@@ -338,7 +348,7 @@ def device_backup_test(browser, url):
         open_vault(page, create=True)
         open_settings(page)
         page.locator("#device-backup-choose").click()
-        page.wait_for_function("""async () => {
+        wait_until(page, """async () => {
           const request = indexedDB.open('password-vault', 1);
           const db = await new Promise(resolve => request.onsuccess = () => resolve(request.result));
           const rows = await new Promise(resolve => {
@@ -350,7 +360,7 @@ def device_backup_test(browser, url):
         }""", timeout=20000)
         page.locator("#security-settings .close").click()
         save_record(page, "Automatic backup fixture")
-        page.wait_for_function("""async () => {
+        wait_until(page, """async () => {
           const root = await navigator.storage.getDirectory();
           for await (const directory of root.values()) {
             try {
@@ -1371,7 +1381,7 @@ def workspace_test(browser, url):
     pin.get_by_role("button", name="Hide", exact=True).click()
     expect(pin).not_to_contain_text("0391")
     hold(pin.locator("p"))
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === '0391'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === '0391'")
     page.locator("#note-back").click()
     card.locator(".more-item").click()
     expect(page.locator("#item-view-title")).to_have_text("Travel card")
@@ -1406,9 +1416,9 @@ def workspace_test(browser, url):
     for label, value in zip(card_actions, ["Example Cardholder", "4111111111111111", "11/29", "123", "0391", "03103"]):
         card.locator(".more-item").click()
         page.get_by_role("button", name=label, exact=True).click()
-        page.wait_for_function("async value => (await navigator.clipboard.readText()) === value", arg=value)
+        wait_until(page, "async value => (await navigator.clipboard.readText()) === value", arg=value)
     page.clock.fast_forward(15_100)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     add_item("Weak site one", "password", password="password123", totp="JBSWY3DPEHPK3PXP", url="www.amazon.com", extra_website="https://extra.example.test/")
     add_item("Weak site two", "password", password="password123")
     account = page.locator("#records article").filter(has_text="Weak site one")
@@ -1427,7 +1437,7 @@ def workspace_test(browser, url):
     expect(fields.locator(".totp-value")).to_have_text("••••••")
     expect(fields.get_by_role("button", name="Copy Verification code")).to_have_count(0)
     hold(amazon)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'www.amazon.com'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'https://www.amazon.com'")
     assert len(context.pages) == 1
     expect(page.locator("#password-view-fields")).to_contain_text("Weak")
     page.locator("#note-more").click()
@@ -1442,7 +1452,7 @@ def workspace_test(browser, url):
     hold(note.locator(".record-open"))
     expect(page.locator("#note-view")).to_be_hidden()
     expect(page.locator("#notice")).to_have_text("Copied to clipboard")
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
     note.locator(".record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("Private note")
     expect(page.locator("#note-view-text")).to_have_text("the fixture note body")
@@ -1715,7 +1725,7 @@ def workspace_test(browser, url):
     imported_row = page.locator("#records article").filter(has_text="Imported App")
     imported_row.locator(".more-item").click()
     page.locator("#item-view").get_by_role("button", name="Copy Note", exact=True).click()
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'ملاحظة استيراد'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'ملاحظة استيراد'")
     page.locator("#records article").filter(has_text="Weak site two").first.locator(".more-item").click()
     page.locator("#item-view").get_by_role("button", name="Copy Note", exact=True).click()
     expect(page.locator("#notice")).to_have_text("This item has no note to copy.")
@@ -1790,7 +1800,7 @@ def workspace_test(browser, url):
     expect(code).to_have_text(code_format, timeout=20000)
     old_secret = code.text_content()
     hold(code)
-    page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=old_secret)
+    wait_until(page, "async expected => (await navigator.clipboard.readText()) === expected", arg=old_secret)
     page.locator("#recovery-reset-dialog [data-close]").click()
     expect(code).to_have_text("")
 
@@ -1831,9 +1841,9 @@ def workspace_test(browser, url):
     copy.click()
     expect(copy).to_have_text(AR["recovery.copied"])
     expect(hint).to_have_text(AR["recovery.copyHint.few"].replace("{seconds}", "5"))
-    page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
+    wait_until(page, "async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
     expect(copy).to_have_text(AR["recovery.copy"])
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''", timeout=15000)
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''", timeout=15000)
     page.get_by_role("button", name=AR["recovery.confirm"], exact=True).click()
     expect(page.locator("#recovery-reset-dialog")).to_be_hidden()
     page.locator("#settings-language").select_option("en")
@@ -2020,13 +2030,13 @@ def totp_test(browser, url):
         ]})
         page.clock.run_for(600)
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-        page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'a strong account secret'")
+        wait_until(page, "async () => (await navigator.clipboard.readText()) === 'a strong account secret'")
         expect(page.locator("#note-view")).to_be_hidden()
         account.click()
         username = page.locator("#password-view-fields .item-field").filter(has_text="alice@example.test")
         username.focus()
         username.press("Control+C")
-        page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'alice@example.test'")
+        wait_until(page, "async () => (await navigator.clipboard.readText()) === 'alice@example.test'")
         card = page.locator(".totp-field")
         value = card.locator(".totp-value")
         show = card.get_by_role("button", name="Show", exact=True)
@@ -2082,7 +2092,7 @@ def totp_test(browser, url):
         assert page.evaluate("navigator.clipboard.readText()") == ""
         expect(value).to_have_text("••••••")
         page.evaluate("window.approveVerification()")
-        page.wait_for_function("async () => /^[0-9]{6}$/.test(await navigator.clipboard.readText())")
+        wait_until(page, "async () => /^[0-9]{6}$/.test(await navigator.clipboard.readText())")
         expect(value).to_have_text("••••••")
 
         page.evaluate("window.deferVerification = false")
