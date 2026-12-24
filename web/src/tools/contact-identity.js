@@ -1,4 +1,5 @@
-import { generateMaskedEmail } from './email-masking.js';
+const firstNames = ['Amber', 'Cedar', 'Coral', 'Frost', 'Jade', 'Lunar', 'Mist', 'Olive', 'River', 'Sage', 'Solar', 'Swift'];
+const lastNames = ['Brook', 'Cloud', 'Crest', 'Field', 'Grove', 'Harbor', 'Leaf', 'Orbit', 'Peak', 'Spark', 'Stone', 'Trail'];
 
 // ISO 3166-1 region codes. Store English names to retain compatibility with text entries.
 const countryCodes = `
@@ -29,9 +30,10 @@ export function contactCountryOptions(locale, savedCountry) {
 }
 
 export function generateContactIdentity(randomBytes = crypto.getRandomValues(new Uint8Array(8))) {
-  const email = generateMaskedEmail({ domain: 'example.invalid', randomBytes });
-  const fullName = email.split('.').slice(0, 2)
-    .map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
+  const fullName = firstNames[randomBytes[0] % firstNames.length] + ' ' + lastNames[randomBytes[1] % lastNames.length];
+  const suffix = Array.from(randomBytes.subarray(2, 6), byte => byte.toString(16).padStart(2, '0')).join('');
+  // The reserved .invalid domain can never receive mail.
+  const email = fullName.toLowerCase().replace(' ', '.') + '.' + suffix + '@example.invalid';
   return {
     fullName,
     email,

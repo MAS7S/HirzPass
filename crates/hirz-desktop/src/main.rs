@@ -439,7 +439,6 @@ impl Hirz {
         }
         ui.horizontal_wrapped(|ui| {
             for label in [
-                "Email masking",
                 "Data breach scanner",
                 "Password health",
                 "Emergency access",

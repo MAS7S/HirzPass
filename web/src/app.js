@@ -38,7 +38,7 @@ import {
 } from './crypto/attachments.js';
 import { deleteGeneratorHistory, readGeneratorHistory } from './tools/generator-history.js';
 import { createPasswordGenerator } from './tools/password-generator.js';
-import { DEFAULT_MASK_DOMAINS, generateMaskedEmail, sanitizeEmailMaskRecord } from './tools/email-masking.js';
+import { usesUndeliveredEmail } from './tools/undelivered-email.js';
 import { contactCountryOptions, generateContactIdentity } from './tools/contact-identity.js';
 import {
   computeEmergencyGrantState, createEmergencyKit, initiateEmergencyGrantRequest, openEmergencyKit,
@@ -616,7 +616,7 @@ function lock(reason = '') {
   el('documents-empty').hidden = true;
   el('documents-reminders').hidden = true;
   el('documents-reminders').replaceChildren();
-  el('masking-list').replaceChildren();
+  el('old-emails-list').replaceChildren();
   el('emergency-contacts-list').replaceChildren();
   el('emergency-kit-results').replaceChildren();
   el('manage-share-list').replaceChildren();
@@ -1825,6 +1825,7 @@ async function openRecordView(row, focus = true) {
     el('note-view-card').hidden = !note;
     el('password-view-fields').hidden = note;
     el('note-view-text').textContent = note ? item.notes : '';
+    el('note-view-email-warning').hidden = !usesUndeliveredEmail(item);
     if (!note) renderCredentialView(item, row, worker, ticket);
     renderWorkspace();
     if (focus) {
@@ -2258,6 +2259,7 @@ async function showItem(row, menu) {
     }
     header.append(headerIcon, caption, close);
     content.replaceChildren(header);
+    if (!menu && usesUndeliveredEmail(item)) content.append(node('p', t('oldEmail.warning'), 'undelivered-email'));
     function group(...controls) {
       const group = node('div', '', 'sheet-group');
       group.append(...controls.filter(Boolean));
@@ -4396,11 +4398,12 @@ function renderWorkspace() {
   if (tab === 'browse') renderWorkspaceCards(el('browse-panel'), browseSections.map(([kind, label, icon, tone]) =>
     [label, icon, () => openCollection(kind), undefined, tone]));
   if (tab === 'tools') renderWorkspaceCards(el('tools-panel'), [
-    ['tool.masking', 'tool-email-mask', () => openEmailMasking(), undefined, undefined, 'tool'],
     ['tool.breach', 'tool-breach-target', () => void openBreachScanner(), undefined, undefined, 'tool'],
     ['tool.health', 'tool-health-heart', () => void inspectPasswords(), undefined, undefined, 'tool'],
     ['tool.generator', 'tool-generator', () => passwordGenerator.open(), undefined, undefined, 'tool'],
     ['tool.emergency', 'tool-emergency-lifebuoy', () => openEmergencyAccess(), undefined, undefined, 'tool'],
+    // Only vaults that already hold these addresses need a way to read them.
+    ...(savedEmailAliases().length ? [['tool.oldEmails', 'tool-old-email', openOldEmails, undefined, undefined, 'tool']] : []),
   ]);
   renderBackupReminder();
 }
@@ -5822,7 +5825,7 @@ editor.elements.cardNumber.addEventListener('change', () => {
   }
 });
 
-el('editor-generate-mask').onclick = () => {
+el('editor-generate-identity').onclick = () => {
   for (const [field, value] of Object.entries(generateContactIdentity())) editor.elements[field].value = value;
   message('editor.identityGenerated');
 };
@@ -6307,91 +6310,30 @@ el('attachment-file-input').onchange = async event => {
   }
 };
 
-// --- Email Masking Tool ---
-function renderEmailMasksList() {
-  const listEl = el('masking-list');
-  const masks = rows.filter(r => r.info?.type === 'emailMask' && !r.info.trashed);
-  if (!masks.length) {
-    listEl.replaceChildren(node('p', t('mask.empty'), 'muted'));
-    return;
-  }
-  listEl.replaceChildren(...masks.map(row => {
-    const info = row.info;
-    const rowEl = node('div', '', 'tool-row');
-    const infoCol = node('div', '', 'tool-row-info');
-    infoCol.append(
-      node('strong', info.alias),
-      node('small', `${t(info.active ? 'mask.active' : 'mask.paused')}${info.website ? ' · ' + info.website : ''}`, 'muted'),
-    );
-    const actionsCol = node('div', '', 'tool-row-actions');
-    actionsCol.append(
-      button(t('mask.copy'), () => void copySecret(session, Promise.resolve(info.alias), 'item.copied'), 'plain'),
-      button(t('mask.useLogin'), () => {
-        el('tool-masking').close();
-        void openEditor(undefined, 'password').then(() => {
-          if (el('editor').open) {
-            editor.elements.username.value = info.alias;
-            if (info.website) editor.elements.url.value = info.website;
-          }
-        });
-      }, 'plain'),
-      button(t(info.active ? 'mask.pause' : 'mask.resume'), () => void action(null, () => changeItem(row, { active: !info.active }).then(renderEmailMasksList)), 'plain'),
-      button(t('account.delete'), () => void action(null, async () => {
-        const worker = session;
-        const env = await worker.call('remove', row.id, row.envelope.revision + 1);
-        if (session !== worker) return;
-        await store.commit(profile.id, row.id, row.envelope, env);
-        await refresh();
-        renderEmailMasksList();
-        void runSync();
-      }), 'danger'),
-    );
-    rowEl.append(infoCol, actionsCol);
-    return rowEl;
+// --- Saved Undelivered Addresses ---
+const savedEmailAliases = () => rows.filter(row => row.info?.type === 'emailMask' && !row.info.trashed);
+
+function renderOldEmails() {
+  el('old-emails-list').replaceChildren(...savedEmailAliases().map(row => {
+    const { alias, website, forwardTo } = row.info;
+    const entry = node('div', '', 'tool-row');
+    const details = node('div', '', 'tool-row-info');
+    const address = node('strong', alias);
+    address.dir = 'ltr';
+    details.append(address);
+    for (const text of [website, forwardTo]) if (text) details.append(node('small', text, 'muted'));
+    const actions = node('div', '', 'tool-row-actions');
+    actions.append(button(t('oldEmail.copy'), () => void copySecret(session, Promise.resolve(alias), 'item.copied'), 'plain'));
+    entry.append(details, actions);
+    return entry;
   }));
 }
 
-function openEmailMasking() {
+function openOldEmails() {
   if (!session) return;
-  const form = el('masking-form');
-  form.reset();
-  form.querySelector('.form-message').textContent = '';
-  if (!form.elements.domain.value) form.elements.domain.value = DEFAULT_MASK_DOMAINS[0];
-  renderEmailMasksList();
-  el('tool-masking').showModal();
+  renderOldEmails();
+  el('tool-old-emails').showModal();
 }
-
-el('masking-form').onsubmit = event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  void action(form, async () => {
-    const worker = session;
-    const item = profile;
-    if (!worker || !item) return;
-    const alias = generateMaskedEmail({
-      prefix: form.elements.prefix.value,
-      domain: form.elements.domain.value,
-    });
-    const record = sanitizeEmailMaskRecord({
-      title: alias,
-      alias,
-      forwardTo: form.elements.forwardTo.value || user?.email || '',
-      website: form.elements.website.value,
-      active: true,
-    });
-    const id = await worker.call('id');
-    const now = Date.now();
-    const envelope = await worker.call('seal', id, 1, { ...record, createdAt: now, modifiedAt: now });
-    if (session !== worker) return;
-    await store.append(item.id, [{ id, envelope }]);
-    form.elements.prefix.value = '';
-    form.elements.website.value = '';
-    message('mask.created');
-    await refresh();
-    renderEmailMasksList();
-    void runSync();
-  }, form.querySelector('button[type=submit]'));
-};
 
 // --- Emergency Access Tool ---
 function renderEmergencyContactsList() {

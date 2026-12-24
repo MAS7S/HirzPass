@@ -139,6 +139,7 @@
             <button id="note-more" type="button"><span class="note-more-icon" aria-hidden="true">•••</span><span data-i18n="item.more">More</span></button>
           </div>
           <div class="note-view-body">
+            <p id="note-view-email-warning" class="undelivered-email" data-i18n="oldEmail.warning" hidden></p>
             <div class="note-view-card" id="note-view-card">
               <h3 data-i18n="item.note">Secure note</h3>
               <p id="note-view-text" dir="auto"></p>
@@ -461,7 +462,7 @@
           <label class="editor-float"><span data-i18n="card.postal">ZIP or Post Code</span><input name="cardPostal" placeholder=" " maxlength="20" dir="auto" autocomplete="off"></label>
         </section>
         <section data-editor-kind="contact">
-          <button id="editor-generate-mask" type="button" class="editor-option" aria-describedby="editor-identity-help"><span data-i18n="editor.identity">Generate Identity Masking</span></button>
+          <button id="editor-generate-identity" type="button" class="editor-option" aria-describedby="editor-identity-help"><span data-i18n="editor.identity">Fill with fictional details</span></button>
           <p id="editor-identity-help" class="field-hint" data-i18n="editor.identityHelp"></p>
           <h3 data-i18n="editor.contactDetails">Contact Details</h3>
           <label class="editor-float"><span data-i18n="contact.nameRequired">Full Name*</span><input placeholder=" " name="fullName" maxlength="200" dir="auto" autocomplete="off" aria-describedby="full-name-required" required></label>
@@ -914,24 +915,14 @@
     </form>
   </dialog>
 
-  <dialog id="tool-masking" aria-labelledby="masking-heading">
+  <dialog id="tool-old-emails" aria-labelledby="old-emails-heading">
     <div class="dialog-content">
       <div class="dialog-title">
-        <h2 id="masking-heading" data-i18n="tool.masking">Email Masking</h2>
+        <h2 id="old-emails-heading" data-i18n="tool.oldEmails">Old email addresses</h2>
         <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
       </div>
-      <p class="muted" data-i18n="mask.help">Generate disposable masked email aliases linked to websites and accounts inside your vault.</p>
-      <form id="masking-form">
-        <label><span data-i18n="mask.prefix">Prefix (optional)</span><input name="prefix" maxlength="40" dir="ltr" autocomplete="off"></label>
-        <label><span data-i18n="mask.domain">Relay domain</span><input name="domain" value="hirzmask.app" maxlength="80" dir="ltr" required autocomplete="off"></label>
-        <label><span data-i18n="mask.forwardTo">Forward to (optional)</span><input name="forwardTo" type="email" maxlength="254" dir="ltr" autocomplete="off"></label>
-        <label><span data-i18n="mask.website">Website (optional)</span><input name="website" maxlength="512" dir="ltr" placeholder="https://" autocomplete="off"></label>
-        <p class="form-message" role="status"></p>
-        <div class="dialog-actions">
-          <button type="submit" class="primary" data-i18n="mask.generate">Generate &amp; save alias</button>
-        </div>
-      </form>
-      <div id="masking-list" class="tool-list"></div>
+      <p class="undelivered-email" data-i18n="oldEmail.warning"></p>
+      <div id="old-emails-list" class="tool-list"></div>
     </div>
   </dialog>
 

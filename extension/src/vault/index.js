@@ -667,6 +667,7 @@ async function openDetail(item) {
   $('detail-fav').hidden = !item.favorite;
   const isPassword = !item.type || item.type === 'password';
   $('detail-trashed').hidden = !item.trashed;
+  $('detail-email-warning').hidden = !item.undeliveredEmail;
   $('btn-detail-edit').hidden = Boolean(item.trashed) || !isPassword;
   $('detail-row-username').hidden = !isPassword;
   $('detail-row-password').hidden = !isPassword;
