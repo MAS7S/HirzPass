@@ -8,6 +8,7 @@ import { sanitizeAttachmentsMetadata } from './attachments.js';
 import { nativeSiteKey, signSiteKey } from './site-passkey.js';
 import { parseRangeResponse, sha1Hex, splitSha1Hash } from './hibp.js';
 import { sanitizePasswordHistory, trimRecordToSizeLimit } from './password-history.js';
+import { isWeakPassword } from './password-strength.js';
 import init, { VaultSession, generatePassword, newRecordId } from '../../wasm/vault.js';
 
 const ready = init();
@@ -406,7 +407,8 @@ const operations = {
     }
     return compromised;
   },
-  health: (rows, now) => {
+  // With `only`, the other rows just show whether that one password is reused.
+  health: (rows, now, only) => {
     const uses = new Map();
     const accounts = [];
     for (const row of rows) {
@@ -416,10 +418,10 @@ const operations = {
       uses.set(item.password, (uses.get(item.password) ?? 0) + 1);
     }
     const maxAge = 180 * 24 * 60 * 60 * 1000;
-    return accounts.map(({ id, title, password, passwordChangedAt }) => ({
+    const checked = only ? accounts.filter(({ id }) => id === only) : accounts;
+    return checked.map(({ id, title, username, url, password, passwordChangedAt }) => ({
       id, title,
-      weak: password.length < 12 || new Set(password).size < 5 ||
-        /^(password|qwerty|letmein|admin|123456)/i.test(password),
+      weak: isWeakPassword(password, [title, username, url]),
       reused: uses.get(password) > 1,
       old: passwordChangedAt > 0 && now - passwordChangedAt > maxAge,
       unknownAge: !passwordChangedAt,

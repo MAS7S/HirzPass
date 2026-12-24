@@ -2,7 +2,10 @@
 
 - Active goal: the page behind an open dialog or menu stays still. Next model tier: 1.
 - `holdPage` in `web/src/app.js` runs from the dialog observer in `web/src/navigation.js`, so every dialog is covered without calls. It stops the root from scrolling and keeps the room of the scroll bar on Windows. Test: `page_stays_still` in `web/tests/navigation.py`; use real touch events there, `synthesizeScrollGesture` does nothing. Not tried on a phone.
-- Previous goal: the device prompt can be tried again on the unlock screen (Android, Windows Hello, web passkey). Next model tier: 1.
+- Previous goal: Password Health finds passwords that are easy to guess, not only short ones. Next model tier: 1.
+- `isWeakPassword` in `web/src/crypto/password-strength.js` is the only weak check, for the app and the browser extension. It uses `@zxcvbn-ts` with common passwords and first names (English and Arabic) plus the item's title, username and address, all on the device. Under ten billion guesses is weak; under 12 characters always is. It adds about 0.25 MB compressed to the worker. Tests: `tests/password-strength.test.mjs`, `password_health` in `web/tests/navigation.py`.
+- Bitwarden JSON imports keep the date a password was last changed. CSV files have no dates, so those passwords still count from the import day. Items imported before this change are not corrected.
+- Previous goal: the device prompt can be tried again on the unlock screen (Android, Windows Hello, web passkey).
 - `quickUnlockError` in `web/src/crypto/quick-unlock.js` decides what the end of a prompt means: closed or timed out is silent, a system lockout has its own message. The password field and the device button are always both on the unlock screen. Nothing reopens the prompt by itself. Tests: `web/tests/biometric-unlock.py`, `VaultUnlockCallbackTest.kt`, `windows_consent.rs`.
 - Not tried on devices: a real fingerprint timeout and lockout on a phone, and Windows Hello on a PC.
 - Previous goal: one Back for web, Android and Windows, in `web/src/navigation.js`. Next model tier: 1.

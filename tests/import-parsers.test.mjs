@@ -126,6 +126,21 @@ test('parseBitwardenJson maps folders, logins, notes, cards, and rejects encrypt
   assert.throws(() => parseBitwardenJson(JSON.stringify({ encrypted: true, items: [] })), /encryptedUnsupported/);
 });
 
+test('parseBitwardenJson keeps the date a password was last changed', () => {
+  const day = date => `${date}T10:00:00.000Z`;
+  const changed = entry => parseBitwardenJson(JSON.stringify({
+    items: [{ type: 1, name: 'Site', login: { password: 'x' }, ...entry }],
+  })).items[0].passwordChangedAt;
+  assert.equal(changed({}), 0);
+  assert.equal(changed({ revisionDate: 'soon', passwordHistory: [null, { lastUsedDate: 5 }] }), 0);
+  assert.equal(changed({ revisionDate: day('2024-03-01') }), Date.parse(day('2024-03-01')));
+  // A later edit of the item, such as its name, does not make the password newer.
+  assert.equal(changed({
+    revisionDate: day('2026-01-01'),
+    passwordHistory: [{ lastUsedDate: day('2021-02-01') }, { lastUsedDate: day('2023-02-01') }],
+  }), Date.parse(day('2023-02-01')));
+});
+
 test('detectImportFormat identifies Chrome CSV, Bitwarden CSV, and Bitwarden JSON', () => {
   assert.equal(detectImportFormat('passwords.csv', 'name,url,username,password\na,https://a.test,u,p'), 'chrome-csv');
   assert.equal(detectImportFormat('bw.csv', 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n'), 'bitwarden-csv');
