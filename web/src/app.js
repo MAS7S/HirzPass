@@ -5226,6 +5226,7 @@ const passwordGenerator = createPasswordGenerator({
   },
 });
 el('password-health').addEventListener('close', () => {
+  if (el('password-health').open) return; // Back opened it again before this event arrived.
   lastHealthFindings = [];
   el('health-filters').hidden = true;
   el('health-results').replaceChildren();

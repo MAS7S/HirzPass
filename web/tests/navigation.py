@@ -86,10 +86,10 @@ def back(page, control):
 
 def scroll(page, selector, top):
     target = 'document.scrollingElement' if selector is None else f"document.querySelector('{selector}')"
-    page.evaluate(f'top => {{ {target}.scrollTop = top; }}', top)
-    found = page.evaluate(f'{target}.scrollTop')
-    assert found > 0, f'{selector or "page"} does not scroll'
-    return lambda: page.wait_for_function(f'top => Math.abs({target}.scrollTop - top) < 2', arg=found, timeout=5000)
+    at = f'Math.abs({target}.scrollTop - top) < 2'
+    # A list may still be on its way, and a page can only scroll as far as its content.
+    page.wait_for_function(f'top => {{ {target}.scrollTop = top; return {at}; }}', arg=top)
+    return lambda: page.wait_for_function(f'top => {at}', arg=top, timeout=5000)
 
 
 def tab(page, name):
@@ -286,6 +286,49 @@ def tools_path(page, control):
     shows(page, 'home')
 
 
+def late_close(page):
+    """The browser reports a closed dialog a moment later. By then a quick Back may have opened it again."""
+    page.evaluate('''() => { window.lateClose = [];
+        for (const id of ['password-health', 'breach-scanner']) {
+            const dialog = document.getElementById(id);
+            dialog.parentElement.addEventListener('close', event => {
+                if (event.target !== dialog || !event.isTrusted) return;
+                event.stopImmediatePropagation();
+                window.lateClose.push(() => dialog.dispatchEvent(new Event('close')));
+            }, { capture: true });
+        }
+    }''')
+    def late():
+        page.wait_for_function('window.lateClose.length === 1')
+        page.evaluate('window.lateClose.pop()()')
+
+    tab(page, 'tools')
+    page.get_by_role('button', name='Password Health', exact=True).click()
+    health = scroll(page, '#password-health', 300)
+    page.locator('#health-results button').nth(20).evaluate('button => button.click()')
+    shows(page, 'record')
+    back(page, 'alt-left')
+    expect(page.locator('#health-results button').first).to_be_visible()
+    late()
+    health()
+    expect(page.locator('#health-filters')).to_be_visible()
+    back(page, 'alt-left')
+    shows(page, 'tools')
+    late()
+    assert page.locator('#health-results').text_content() == ''
+    page.get_by_role('button', name='Data breach scanner').click()
+    page.locator('#breach-scan-btn').click()
+    page.locator('#breach-results button').nth(5).click()
+    shows(page, 'record')
+    back(page, 'alt-left')
+    shows(page, 'tools > breach-scanner')
+    late()
+    expect(page.locator('#breach-results button').first).to_be_visible()
+    back(page, 'alt-left')
+    back(page, 'alt-left')
+    shows(page, 'home')
+
+
 def notifications_path(page, control, title):
     page.locator('#notifications-open').click()
     shows(page, 'notifications')
@@ -401,6 +444,7 @@ def run(page, platform):
         lock_clears(page, control)
         print(f'Back on {platform} with {control}: passed', flush=True)
     other_cases(page)
+    late_close(page)
     assert not errors, errors
 
 
