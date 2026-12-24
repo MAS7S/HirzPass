@@ -2,6 +2,7 @@ import { dispatchCommand, installMenus } from './commands.js';
 import { passkeyPorts } from './passkey-ports.js';
 import { credentialFeedback, isRevokedSession, secondStepFeedback } from '../../../web/src/auth-feedback.js';
 import { appendPasswordHistory } from '../../../web/src/crypto/password-history.js';
+import { isWeakPassword } from '../../../web/src/crypto/password-strength.js';
 import { VaultUiError } from '../../../web/src/errors.js';
 import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.js';
 import { parseTotp } from '../../../web/src/totp.js';
@@ -863,14 +864,19 @@ export function createBackgroundController({
       const password = typeof item.password === 'string' ? item.password : '';
       if (!password) continue;
       uses.set(password, (uses.get(password) ?? 0) + 1);
-      if (row.id === id) target = { password, changedAt: Number(item.passwordChangedAt) || 0 };
+      if (row.id === id) {
+        target = {
+          password,
+          context: [item.title, item.username, item.url],
+          changedAt: Number(item.passwordChangedAt) || 0,
+        };
+      }
     }
     if (!target) return null;
     const maxAge = 180 * 24 * 60 * 60 * 1000;
-    const { password, changedAt } = target;
+    const { password, context, changedAt } = target;
     const result = {
-      weak: password.length < 12 || new Set(password).size < 5 ||
-        /^(password|qwerty|letmein|admin|123456)/i.test(password),
+      weak: isWeakPassword(password, context),
       reused: uses.get(password) > 1,
       old: changedAt > 0 && now() - changedAt > maxAge,
       unknownAge: !changedAt,
