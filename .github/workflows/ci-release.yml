@@ -385,8 +385,8 @@ jobs:
       - name: Install, start and uninstall HirzPass
         shell: pwsh
         run: |
-          $setup = Get-ChildItem target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
-          if (-not $setup) { throw 'HirzPass installer was not built' }
+          # The restored build cache can hold installers of older versions, so name the exact one.
+          $setup = Get-Item "target/release/bundle/nsis/HirzPass_${env:HIRZ_VERSION}_x64-setup.exe"
           ./scripts/verify-windows-installer.ps1 -Setup $setup.FullName -Version $env:HIRZ_VERSION
           Copy-Item $setup.FullName HirzPass-Setup-x64.exe
           Get-FileHash HirzPass-Setup-x64.exe -Algorithm SHA256 |

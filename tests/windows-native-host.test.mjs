@@ -363,6 +363,8 @@ test('installer keeps the names released versions registered under', async () =>
   assert.equal(config.bundle.publisher, undefined, 'a publisher would move Software\\hirz\\HirzPass');
   const workflow = await read('.github/workflows/ci-release.yml');
   assert.match(workflow, /tauri build --ci --bundles nsis --config version\.json/, 'releases need a rising version');
+  assert.ok(workflow.includes('nsis/HirzPass_${env:HIRZ_VERSION}_x64-setup.exe'), 'release the installer just built');
+  assert.ok(!/bundle\/nsis -Filter '\*\.exe'/.test(workflow), 'the build cache can hold older installers');
 });
 
 test('Windows icon has every size, fully opaque and navy', async () => {

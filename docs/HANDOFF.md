@@ -1,7 +1,9 @@
 # HirzPass handoff
 
-- Active goal: Windows installer registration, and clean upgrades, branch `windows-installer-registration-icons`, draft PR against `main`.
-- Changed files: `src-tauri/nsis/installer-hooks.nsh`, `scripts/verify-windows-installer.ps1` (new, CI only), `tests/windows-native-host.test.mjs`, `.github/workflows/ci-release.yml`, this handoff.
+- Active goal: unblock the release after #127, branch `release-installer-selection`.
+- Changed files: `.github/workflows/ci-release.yml`, `tests/windows-native-host.test.mjs`, this handoff.
+- Status: #127 is merged and the web app deployed, but `build_windows` failed, so v0.2.78 was not published. The restored `target` cache held an old `HirzPass_0.1.0` installer and the job picked the first `.exe`. It now names the exact version it built.
+- `build_windows` only runs on `main`, so follow that run after merging and confirm the new release and its Windows installer.
 - Cause: the pre-release `Hirz.exe` app and an early Tauri package both used the uninstall key `Hirz`; removing one deleted the other's entry. The orphaned `Hirz.exe` has no icon, hence the blank sheet. Setup now removes that app but keeps vault data in `%LOCALAPPDATA%\Hirz`.
 - Every release was stamped `0.1.0`. `build_windows` now stamps the next release number, and Setup preselects replacing files in place, because Tauri's default upgrade runs the old uninstaller, which offers to delete app data.
 - `productName`, `identifier`, `currentUser` and the `hirz` publisher are unchanged on purpose: they name the keys and folders released versions use.
