@@ -5,7 +5,7 @@ import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../w
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
 import {
   completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, needsNewRecoveryCode, remoteVaultPatch,
-  sameUnlockState,
+  sameUnlockState, shownCodeStatus,
 } from '../web/src/crypto/vault-revision.js';
 import {
   findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
@@ -180,6 +180,35 @@ test('a recovery code that disappears or is swapped on the server is never lost 
     assert.deepEqual(repaired.recovery, nextWrapper);
     assert.equal(needsNewRecoveryCode(repaired), false);
   }
+});
+
+test('a recovery wrapper whose salt alone changed is not trusted', () => {
+  const profile = { header: vaultHeader, cloud: 'account', recovery: wrapper };
+  const damaged = follow(profile, { header: vaultHeader, recovery: { ...wrapper, salt: 'otherSalt' } });
+  assert.equal(damaged.recoveryNotice, 'lost');
+  assert.deepEqual(damaged.recovery, wrapper);
+});
+
+test('a code that was shown is reported as on, off or unsure, never wrongly', () => {
+  const shown = state => ({
+    header: vaultHeader, cloud: 'account', recovery: wrapper, shownCode: { nonce: nextWrapper.nonce, state },
+  });
+  assert.equal(shownCodeStatus({ recovery: wrapper }), undefined);
+  assert.equal(shownCodeStatus(shown('shown')), 'inactive');
+  assert.equal(shownCodeStatus(shown('told')), undefined);
+  assert.equal(shownCodeStatus(shown('saving')), 'unsure');
+  assert.equal(shownCodeStatus({ ...shown('saving'), cloud: undefined }), 'inactive');
+
+  // Only the server settles an interrupted save.
+  const unchanged = { header: vaultHeader, recovery: wrapper };
+  const other = { header: nextHeader, recovery: { ...nextWrapper, nonce: 'thirdNonce' } };
+  const accepted = { header: nextHeader, recovery: nextWrapper };
+  assert.equal(shownCodeStatus(follow(shown('saving'), unchanged)), 'inactive');
+  assert.equal(shownCodeStatus(follow(shown('saving'), other)), 'inactive');
+  assert.equal(shownCodeStatus(follow({ ...shown('saving'), recovery: oldWrapper }, { header: vaultHeader })), 'inactive');
+  for (const state of ['shown', 'saving', 'told']) assert.equal(shownCodeStatus(follow(shown(state), accepted)), 'active');
+  const confirmed = { ...shown('saving'), ...completedRotationPatch(nextHeader, nextWrapper) };
+  assert.equal(shownCodeStatus(confirmed), undefined);
 });
 
 test('a device that never knew a code asks once and adopts one that appears', () => {

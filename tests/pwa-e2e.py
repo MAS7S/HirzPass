@@ -113,6 +113,30 @@ def new_recovery_code(page, password):
     return page.locator("#recovery-code").text_content()
 
 
+def hide_app(page):
+    """Hide the page as switching to another app does."""
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    expect(page.locator("#unlocked")).to_be_hidden()
+
+
+def leave_app(page):
+    """Switch away, then start the app again."""
+    hide_app(page)
+    page.reload()
+    expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
+
+
+def close_recovery_status(page, key):
+    """The answer about a code stays on screen until the user closes it."""
+    expect(page.locator("#recovery-status")).to_have_text(EN[key], timeout=20000)
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name=EN["recovery.understood"], exact=True).click()
+    expect(page.locator("#recovery-status-dialog")).to_be_hidden()
+
+
 def confirm_recovery_code(page):
     page.locator("#recovery-confirm").click()
     expect(page.locator("#recovery-reset-dialog")).to_be_hidden(timeout=20000)
@@ -1811,13 +1835,21 @@ def workspace_test(browser, url):
         IDBObjectStore.prototype.put = () => { throw new DOMException('fixture', 'QuotaExceededError'); };
     }""")
     page.locator("#reset-recovery").click()
+    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    page.locator("#recovery-reset-submit").click()
+    expect(page.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
+    expect(code).to_have_text("")
+    page.evaluate("() => { IDBObjectStore.prototype.put = window.savedPut; }")
     unsaved = new_recovery_code(page, MASTER)
+    page.evaluate("""() => {
+        IDBObjectStore.prototype.put = () => { throw new DOMException('fixture', 'QuotaExceededError'); };
+    }""")
     page.locator("#recovery-confirm").click()
     expect(page.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
     expect(code).to_have_text(unsaved)
     page.evaluate("() => { IDBObjectStore.prototype.put = window.savedPut; }")
     page.locator("#recovery-later").click()
-    expect(page.locator("#notice")).to_have_text(EN["recovery.notActive"])
+    close_recovery_status(page, "recovery.discarded")
     assert stored_vaults(page)[0]["recovery"] == first_wrapper
 
     page.locator("#clipboard-seconds").select_option("5")
@@ -1963,19 +1995,27 @@ def old_recovery_code_test(browser, url):
         # A code that was never confirmed opens nothing, and the old one keeps working.
         unconfirmed = new_recovery_code(page, password)
         dialog.get_by_role("button", name="Later").click()
-        expect(page.locator("#notice")).to_have_text(EN["recovery.notActive"])
+        close_recovery_status(page, "recovery.discarded")
         assert stored_vaults(page)[0]["recovery"] == fixture["envelope"]
         lock_app(page)
         recover_vault(page, unconfirmed, MASTER, works=False)
         second = recover_vault(page, fixture["code"], MASTER)
         expect(page.locator("#records")).to_contain_text("Old code fixture")
         dialog.get_by_role("button", name="Later").click()
+        close_recovery_status(page, "recovery.discarded")
         assert stored_vaults(page)[0]["recovery"] == fixture["envelope"]
         lock_app(page)
 
-        # Confirming removes the old wrapper, so only the new code works from now on.
+        # Leaving the app before confirming also discards the code, and the next unlock says so.
         unlock(MASTER)
-        expect(dialog).to_be_visible()
+        expect(page.locator("#recovery-reason")).to_have_text(EN["recovery.used"])
+        abandoned = new_recovery_code(page, MASTER)
+        leave_app(page)
+        recover_vault(page, abandoned, MASTER, works=False)
+        unlock(MASTER)
+        expect(page.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+
+        # Confirming removes the old wrapper, so only the new code works from now on.
         final = new_recovery_code(page, MASTER)
         confirm_recovery_code(page)
         saved, = stored_vaults(page)
@@ -1983,12 +2023,16 @@ def old_recovery_code_test(browser, url):
         assert fixture["envelope"]["ciphertext"] not in json.dumps(saved)
         lock_app(page)
         # The app slows down after a few wrong codes, so the rest follow a successful recovery.
-        for dead in (fixture["code"], unconfirmed):
-            recover_vault(page, dead, password, works=False)
-        recover_vault(page, final, password)
+        recover_vault(page, fixture["code"], password, works=False)
+        replacement = recover_vault(page, final, password)
         confirm_recovery_code(page)
         lock_app(page)
-        for dead in (final, second):
+        for dead in (final, unconfirmed):
+            recover_vault(page, dead, MASTER, works=False)
+        recover_vault(page, replacement, password)
+        confirm_recovery_code(page)
+        lock_app(page)
+        for dead in (second, replacement):
             recover_vault(page, dead, MASTER, works=False)
         unlock(password)
         expect(page.locator("#records")).to_contain_text("Old code fixture")
@@ -2035,6 +2079,122 @@ def shared_recovery_test(browser, url):
         expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
         expect(page.locator("#recovery-reset-dialog")).to_be_visible(visible=asks)
 
+    def cut_off(page, *, deliver):
+        """Go offline at the moment of saving. The save can still arrive, but its reply never does."""
+        waiting = [deliver]
+
+        def handle(route):
+            page.context.set_offline(True)
+            if waiting[0]:
+                waiting[0] = False
+                route.fetch()
+            route.abort()
+
+        def restart():
+            # Saves stay blocked until the old page is gone, so it cannot finish one late.
+            page.context.set_offline(False)
+            page.reload()
+            expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
+            page.unroute("**/documents:commit*")
+
+        page.route("**/documents:commit*", handle)
+        return restart
+
+    def reset_code(page):
+        open_settings(page)
+        page.locator("#reset-recovery").click()
+        codes.append(new_recovery_code(page, first))
+        return codes[-1]
+
+    def lost_reply_cases(a, b):
+        # The save arrives but its reply is lost and the server cannot be reached to ask.
+        before = server(uid)["recovery"]
+        code = reset_code(a)
+        restart = cut_off(a, deliver=True)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-reset-form .form-message")).to_have_text(EN["recovery.unsure"], timeout=60000)
+        assert server(uid)["recovery"] != before
+        a.locator("#recovery-later").click()
+        close_recovery_status(a, "recovery.unsure")
+        restart()
+        unlock(a, first, asks=False)
+        close_recovery_status(a, "recovery.nowActive")
+        unlock(b, first, asks=False)
+        assert stored_vaults(a)[0]["recovery"] == stored_vaults(b)[0]["recovery"]
+        lock_app(b)
+        lock_app(a)
+        unlock(a, first, asks=False)
+        expect(a.locator("#recovery-status-dialog")).to_be_hidden()
+
+        # The same loss is settled at once when the server still answers.
+        code = reset_code(a)
+        delivered = []
+
+        def lose_reply(route):
+            if not delivered:
+                delivered.append(True)
+                route.fetch()
+            route.abort()
+        a.route("**/documents:commit*", lose_reply)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-reset-dialog")).to_be_hidden(timeout=60000)
+        expect(a.locator("#notice")).to_have_text(EN["recovery.retired"])
+        assert delivered
+        a.unroute("**/documents:commit*")
+
+        # The server accepts the code but this device cannot store it.
+        code = reset_code(a)
+        a.evaluate("""() => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (value, ...rest) {
+                if (value.recovery?.nonce === value.shownCode?.nonce || value.header && !value.shownCode) {
+                    IDBObjectStore.prototype.put = put;
+                    throw new DOMException('fixture', 'QuotaExceededError');
+                }
+                return put.call(this, value, ...rest);
+            };
+        }""")
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#locked")).to_be_visible(timeout=20000)
+        expect(a.locator("#notice")).to_have_text(EN["recovery.retired"])
+        unlock(a, first, asks=False)
+        close_recovery_status(a, "recovery.nowActive")
+
+        # The app locks while a save fails. The code is off, and the next unlock says so.
+        before = server(uid)
+        code = reset_code(a)
+        restart = cut_off(a, deliver=False)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-confirm")).to_be_disabled()
+        hide_app(a)
+        restart()
+        assert server(uid) == before
+        recover_vault(a, code, second, works=False)
+        unlock(a, first, asks=True)
+        expect(a.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+        a.locator("#recovery-later").click()
+
+        # The app locks while a save succeeds. The code is on, whatever the user saw.
+        code = reset_code(a)
+        restart = cut_off(a, deliver=True)
+        with a.expect_request("**/documents:commit*"):
+            a.locator("#recovery-confirm").click()
+        wait_for_server(before)
+        hide_app(a)
+        restart()
+        unlock(a, first, asks=False)
+        close_recovery_status(a, "recovery.nowActive")
+        lock_app(a)
+        codes.append(recover_vault(b, code, first))
+        confirm_recovery_code(b)
+        unlock(a, first, asks=False)
+
+    def wait_for_server(before):
+        deadline = time.monotonic() + 20
+        while server(uid)["recovery"] == before["recovery"]:
+            assert time.monotonic() < deadline, "The save never reached the server"
+            a.wait_for_timeout(50)
+
     sent, codes = [], []
     first, second = "Second shared vault password", "Third shared vault password"
     with ExitStack() as stack:
@@ -2072,9 +2232,22 @@ def shared_recovery_test(browser, url):
         expect(b.locator("#recover-vault")).to_be_hidden()
         unlock(b, MASTER, asks=True)
         expect(b.locator("#recovery-reason")).to_have_text(EN["recovery.lost"])
+
+        # Leaving the app is not an answer. The code that was on screen never worked, and the vault still has none.
+        codes.append(new_recovery_code(b, MASTER))
+        leave_app(b)
+        for _ in range(2):
+            unlock(b, MASTER, asks=True)
+            expect(b.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+            leave_app(b)
+        assert "recovery" not in server(uid)
+        unlock(b, MASTER, asks=True)
+        codes.append(new_recovery_code(b, MASTER))
         b.locator("#recovery-later").click()
+        close_recovery_status(b, "recovery.discardedNone")
         lock_app(b)
         unlock(b, MASTER, asks=False)
+        expect(b.locator("#recovery-status-dialog")).to_be_hidden()
 
         # Nothing changes before the confirmation, nor when the connection drops during it.
         lock_app(a)
@@ -2093,7 +2266,7 @@ def shared_recovery_test(browser, url):
             "error": {"code": 403, "message": "fixture", "status": "PERMISSION_DENIED"}}))
         a.locator("#recovery-confirm").click()
         expect(a.locator("#recovery-confirm")).to_be_enabled(timeout=20000)
-        expect(a.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
+        expect(a.locator("#recovery-reset-form .form-message")).to_have_text(EN["recovery.notSaved"])
         assert server(uid) == before
         assert stored_vaults(a)[0]["recovery"]["version"] == 1
         a.unroute("**/documents:commit*")
@@ -2125,6 +2298,7 @@ def shared_recovery_test(browser, url):
         # The replacement works on another device. Postponing its successor asks again at the next unlock.
         codes.append(recover_vault(b, codes[-1], first))
         b.locator("#recovery-later").click()
+        close_recovery_status(b, "recovery.discarded")
         lock_app(b)
         unlock(b, first, asks=True)
         unlock(a, first, asks=False)
@@ -2146,8 +2320,15 @@ def shared_recovery_test(browser, url):
         a.reload()
         expect(a.locator("#recover-vault")).to_be_visible(timeout=20000)
         recover_vault(a, codes[-2], second, works=False)
+        # The code this device showed never worked, so it says so once.
+        unlock(a, first, asks=True)
+        expect(a.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+        a.locator("#recovery-later").click()
+        lock_app(a)
         unlock(a, first, asks=False)
         assert stored_vaults(a)[0]["recovery"] == stored_vaults(b)[0]["recovery"]
+
+        lost_reply_cases(a, b)
 
         # An earlier release that recreates the header drops the code, and a swapped one is not trusted.
         fields = server(uid)
@@ -2173,8 +2354,8 @@ def shared_recovery_test(browser, url):
         # The readable codes never left a device or reached its storage.
         saved = json.dumps([stored_vaults(page) for page in (a, b, c)])
     traffic = b"\n".join(sent).upper()
-    assert b"RECOVERY" in traffic and len(set(codes)) == len(codes)
-    for code in codes:
+    assert b"RECOVERY" in traffic
+    for code in set(codes):
         plain = code.replace("-", "")
         for form in (code, plain, b64encode(code.encode()).decode(), b64encode(plain.encode()).decode()):
             assert form.upper().encode() not in traffic

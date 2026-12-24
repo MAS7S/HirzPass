@@ -22,7 +22,7 @@ import { siteAlgorithm, siteClient, siteResponse } from './crypto/site-passkey.j
 import { vaultAttempts } from './crypto/attempts.js';
 import {
   completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, needsNewRecoveryCode, remoteVaultPatch,
-  sameUnlockState,
+  sameUnlockState, shownCodeStatus,
 } from './crypto/vault-revision.js';
 import { bindRecoveryInput } from './recovery-code.js';
 import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
@@ -168,7 +168,7 @@ let showPasswordFallback = false;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
 const notice = el('notice');
 const noticeHome = notice.parentElement;
-let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode, inactiveCodeVault;
+let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode;
 let cloudRepair, cloudLinkActive = false;
 let watchedAccount, stopVaultWatch;
 const credentialChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-credentials') : undefined;
@@ -587,9 +587,12 @@ function activate(worker, item) {
   activity();
   setTab('home');
   renderConnection();
-  if (needsNewRecoveryCode(item)) openRecoveryReset();
-  else if (inactiveCodeVault === item.id) message('recovery.notActive');
-  inactiveCodeVault = undefined;
+  const shown = shownCodeStatus(item);
+  if (shown === 'active') {
+    void updateShownCode(item.id, () => undefined).catch(() => {});
+    showRecoveryStatus('recovery.nowActive');
+  } else if (shown === 'unsure') showRecoveryStatus('recovery.unsure');
+  else if (shown === 'inactive' || needsNewRecoveryCode(item)) openRecoveryReset();
 }
 
 function lock(reason = '') {
@@ -599,7 +602,6 @@ function lock(reason = '') {
   } else if (android && !['vault.locked', 'vault.idle', 'pagehide'].includes(reason)) {
     void devicePlugin.autofillSuggestions({ clear: true }).catch(() => {});
   }
-  if (replacementCode && !savingRecovery) inactiveCodeVault = profile?.id;
   const old = session;
   passkeyRequest?.abort();
   totpRequest?.abort();
@@ -5134,9 +5136,24 @@ function clearRecoveryCode() {
   el('recovery-reset-submit').hidden = false;
 }
 
-// The new code opens nothing until the user confirms that it is saved.
-function showRecoveryCode(replacement, code) {
+async function updateShownCode(id, change) {
+  const { shownCode } = await store.updateProfile(id, current => ({ shownCode: change(current.shownCode) }));
+  if (profile?.id === id) profile = { ...profile, shownCode };
+}
+
+function showRecoveryStatus(key) {
+  setRecoveryText('recovery-status', key);
+  if (!el('recovery-status-dialog').open) el('recovery-status-dialog').showModal();
+}
+
+// The new code opens nothing until the user confirms that it is saved. The device remembers that it was
+// shown first, so a lock or restart can never leave the user trusting it.
+async function showRecoveryCode(replacement, code) {
+  const { worker, item, envelope } = replacement;
+  await updateShownCode(item.id, () => ({ nonce: envelope.nonce, state: 'shown' }));
+  if (session !== worker || !el('recovery-reset-dialog').open) return;
   replacementCode = replacement;
+  if (el('recovery-reason').dataset.i18n !== 'recovery.used') el('recovery-reason').hidden = true;
   el('recovery-code').textContent = code;
   el('recovery-password').hidden = true;
   el('recovery-reset-submit').hidden = true;
@@ -5174,8 +5191,9 @@ function openRecoveryReset() {
   if (!session || maintenance || el('recovery-reset-dialog').open) return;
   el('recovery-reset-form').reset();
   clearRecoveryCode();
-  const { id, cloud, recoveryNotice: notice, passkey } = profile;
-  setRecoveryText('recovery-reason', notice === 'used' ? 'recovery.used'
+  const { cloud, recoveryNotice: notice, passkey } = profile;
+  setRecoveryText('recovery-reason', shownCodeStatus(profile) === 'inactive' ? 'recovery.inactive'
+    : notice === 'used' ? 'recovery.used'
     : cloud && ['lost', 'missing'].includes(notice) ? 'recovery.lost' : '');
   setRecoveryText('recovery-keep', cloud ? 'recovery.keepShared' : 'recovery.keep');
   setRecoveryText('recovery-explain', cloud ? 'recovery.explainShared' : 'recovery.explain');
@@ -5183,12 +5201,16 @@ function openRecoveryReset() {
   el('recovery-retire').hidden = !hasOldRecoveryCode(profile);
   el('recovery-more').open = false;
   el('recovery-reset-dialog').showModal();
-  if (notice === 'missing') {
+}
+
+// Only the user closing the screen counts as an answer. A lock or restart asks again.
+async function acknowledgeRecovery(id) {
+  const saved = await store.updateProfile(id, current => ({
     // A vault that never had a code asks once on each device. One that lost its code keeps asking.
-    profile = { ...profile, recoveryNotice: 'dismissed' };
-    void store.updateProfile(id, current => current.recoveryNotice === notice ? { recoveryNotice: 'dismissed' } : {})
-      .catch(() => {});
-  }
+    ...(current.recoveryNotice === 'missing' && { recoveryNotice: 'dismissed' }),
+    ...(current.shownCode?.state === 'shown' && { shownCode: { ...current.shownCode, state: 'told' } }),
+  }));
+  if (profile?.id === id) profile = { ...profile, recoveryNotice: saved.recoveryNotice, shownCode: saved.shownCode };
 }
 el('reset-recovery').onclick = openRecoveryReset;
 el('recovery-later').onclick = () => el('recovery-reset-dialog').close();
@@ -5196,10 +5218,15 @@ el('recovery-reset-dialog').addEventListener('cancel', event => {
   if (savingRecovery) event.preventDefault();
 });
 el('recovery-reset-dialog').addEventListener('close', () => {
-  const unsaved = replacementCode && replacementCode.worker === session;
+  const shown = replacementCode;
   el('recovery-reset-form').reset();
   clearRecoveryCode();
-  if (unsaved) message('recovery.notActive');
+  if (!session) return;
+  if (shown?.unsure) return showRecoveryStatus('recovery.unsure');
+  void acknowledgeRecovery(profile.id).catch(() => {});
+  if (shown) {
+    showRecoveryStatus(profile.recovery && profile.recoveryNotice !== 'lost' ? 'recovery.discarded' : 'recovery.discardedNone');
+  }
 });
 
 async function issueRecoveryCode(worker, item, password) {
@@ -5230,27 +5257,57 @@ el('recovery-reset-form').onsubmit = event => {
     const password = encoder.encode(form.elements.password.value);
     form.elements.password.value = '';
     const { code, replacement } = await issueRecoveryCode(worker, item, password);
-    if (session === worker && el('recovery-reset-dialog').open) showRecoveryCode(replacement, code);
+    if (session === worker && el('recovery-reset-dialog').open) await showRecoveryCode(replacement, code);
   }, event.submitter);
 };
+
+// A cut connection can leave a request without any answer, so waiting has a limit.
+const answerWithin = (request, ms) => Promise.race([request, new Promise((_, reject) => {
+  setTimeout(() => reject(new VaultUiError('recovery.unsure')), ms);
+})]);
+
+// Returns only when the server has the new code. Otherwise the error says what is known about it.
+async function turnOnSharedCode(account, { item, header, envelope }) {
+  try {
+    await answerWithin(connection.rotateHeader(account.uid, item.header, header, envelope), 20_000);
+  } catch (error) {
+    // The server answered that another device changed the vault first.
+    if (error.key === 'error.cloudMismatch') throw new VaultUiError('recovery.conflict');
+    // The change may have arrived even though the reply did not.
+    const remote = await answerWithin(connection.getVault(account.uid), 10_000).catch(() => undefined);
+    if (sameHeader(remote?.header, header)) return;
+    const unchanged = sameHeader(remote?.header, item.header);
+    // A save that is still running can arrive after this check.
+    if (!remote || unchanged && error.key === 'recovery.unsure') throw new VaultUiError('recovery.unsure');
+    throw new VaultUiError(unchanged ? 'recovery.notSaved' : 'recovery.conflict');
+  }
+}
 
 el('recovery-confirm').onclick = () => void action(el('recovery-reset-form'), async () => {
   const account = user;
   if (!session || maintenance || replacementCode?.worker !== session) return;
-  const { worker, item, envelope, header } = replacementCode;
+  const replacement = replacementCode;
+  const { worker, item, envelope, header } = replacement;
   if (item.cloud) requireCloudAccount(item, account);
   maintenance = worker;
   setSavingRecovery(true);
   try {
-    // The server swaps the code and the header in one write. If it fails, the old code still works.
-    if (item.cloud) await connection.rotateHeader(account.uid, item.header, header, envelope);
+    if (item.cloud) {
+      await updateShownCode(item.id, () => ({ nonce: envelope.nonce, state: 'saving' }));
+      await turnOnSharedCode(account, replacement);
+    }
     const updated = await store.updateProfile(item.id, current => {
       if (sameHeader(current.header, header)) return {};
       if (!sameUnlockState(current, item) || current.cloud !== item.cloud || current.linking) {
         throw new VaultUiError('error.cloudMismatch');
       }
       return completedRotationPatch(header, envelope);
+    }).catch(error => {
+      if (!item.cloud) throw error;
+      // The server already uses the new code, so this device follows it at the next unlock.
+      if (session === worker) lock('recovery.retired');
     });
+    if (!updated) return;
     void removeVaultPasskey(item.passkey, item.id).catch(() => {});
     credentialChanges?.postMessage(item.id);
     if (session !== worker) return;
@@ -5260,10 +5317,13 @@ el('recovery-confirm').onclick = () => void action(el('recovery-reset-form'), as
     el('recovery-reset-dialog').close();
     message('recovery.retired');
   } catch (error) {
+    replacement.unsure = error.key === 'recovery.unsure';
+    if (error.key === 'recovery.notSaved') {
+      await updateShownCode(item.id, shown => shown && { ...shown, state: 'shown' }).catch(() => {});
+    }
     // Another device changed the vault first, so this code was never turned on.
-    if (error.key !== 'error.cloudMismatch' || session !== worker) throw error;
-    lock('recovery.conflict');
-    throw new VaultUiError('recovery.conflict');
+    if (error.key === 'recovery.conflict' && session === worker) lock(error.key);
+    throw error;
   } finally {
     if (maintenance === worker) maintenance = undefined;
     setSavingRecovery(false);
@@ -5308,7 +5368,7 @@ el('recover-form').onsubmit = event => {
       let next = await store.updateProfile(item.id, current => {
         if (!sameUnlockState(current, item)) throw new VaultUiError('error.cloudMismatch');
         // The used code works until its replacement is saved, so keep asking for one.
-        return { recoveryNotice: 'used', ...(item.cloud ? { rotation: header } : { header, passkey: undefined }) };
+        return { recoveryNotice: 'used', shownCode: undefined, ...(item.cloud ? { rotation: header } : { header, passkey: undefined }) };
       });
       if (next.rotation) next = await completeRotation(next, user);
       else credentialChanges?.postMessage(item.id);
@@ -5321,7 +5381,7 @@ el('recover-form').onsubmit = event => {
       el('recover-dialog').close();
       lastActivity = 0;
       activate(worker, next);
-      showRecoveryCode(replacement, replacementText);
+      await showRecoveryCode(replacement, replacementText);
       await refresh();
       void runSync();
     } finally {

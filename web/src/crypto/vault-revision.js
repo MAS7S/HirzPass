@@ -15,23 +15,36 @@ export function remoteVaultPatch(profile, { header, recovery }, cloud) {
   if (!profile || profile.cloud !== cloud || profile.rotation ||
       !header || profile.header.vaultId !== header.vaultId) return {};
   const rotated = !sameHeader(profile.header, header);
-  const { recovery: known, recoveryNotice: notice } = profile;
+  const { recovery: known, recoveryNotice: notice, shownCode } = profile;
+  // The server answers whether an interrupted save turned the shown code on.
+  const settled = shownCode?.state === 'saving' && shownCode.nonce !== recovery?.nonce
+    ? { shownCode: { ...shownCode, state: 'shown' } } : {};
   // An old code created after the last change stays until the user replaces it.
-  if (!rotated && hasOldRecoveryCode(profile)) return {};
+  if (!rotated && hasOldRecoveryCode(profile)) return settled;
   const same = sameEnvelope(known, recovery);
   // The wrapper only ever changes together with the header.
   const valid = recovery && (rotated || !known || same);
   const next = valid ? { recovery, recoveryNotice: same && notice === 'used' ? notice : undefined }
     : { recovery: rotated ? undefined : known, recoveryNotice: known || notice === 'lost' ? 'lost' : notice ?? 'missing' };
-  if (rotated) return { header, passkey: undefined, ...next };
-  return (same || next.recovery === known) && next.recoveryNotice === notice ? {} : next;
+  if (rotated) return { header, passkey: undefined, ...next, ...settled };
+  return (same || next.recovery === known) && next.recoveryNotice === notice ? settled : { ...next, ...settled };
+}
+
+// shownCode remembers the last code on screen by its wrapper's nonce, never the code itself:
+// "shown" until the user confirms it, "saving" while the server may have it, "told" once the user knows it is off.
+export function shownCodeStatus(profile) {
+  const shown = profile?.shownCode;
+  if (!shown) return undefined;
+  if (profile.recovery?.nonce === shown.nonce) return 'active';
+  if (shown.state === 'told') return undefined;
+  return shown.state === 'saving' && profile.cloud ? 'unsure' : 'inactive';
 }
 
 // Changing the password keeps the recovery code. A new code arrives together with its header.
 export function completedRotationPatch(rotation, recovery) {
   return {
     header: rotation, rotation: undefined, resetRecovery: undefined, passkey: undefined,
-    ...(recovery && { recovery, recoveryNotice: undefined }),
+    ...(recovery && { recovery, recoveryNotice: undefined, shownCode: undefined }),
   };
 }
 

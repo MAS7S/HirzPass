@@ -391,6 +391,11 @@
       <p class="muted" data-i18n="recovery.backupWarning">Backups from this app open with your master password, not this code. Files exported by the older HirzPass desktop app can still be opened with the old code, so delete those you no longer need and export a new backup.</p>
     </details>
   </form></dialog>
+  <dialog id="recovery-status-dialog" aria-labelledby="recovery-status-title"><form method="dialog">
+    <h2 id="recovery-status-title" data-i18n="recovery.label">Recovery code</h2>
+    <p id="recovery-status" role="alert"></p>
+    <button type="submit" class="primary" data-i18n="recovery.understood">Got it</button>
+  </form></dialog>
   <dialog id="recover-dialog" aria-labelledby="recover-title"><form id="recover-form">
     <div class="dialog-title"><h2 id="recover-title" data-i18n="recovery.use">Use recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
     <label><span data-i18n="recovery.label">Recovery code</span><input name="code" required maxlength="256" dir="ltr" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"></label>
