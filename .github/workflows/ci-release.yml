@@ -145,7 +145,7 @@ jobs:
             echo "android=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          pattern='^(src-tauri/|crates/(hirz-native-host|hirz-desktop|vault-desktop-store|vault-core)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/register-native-host\.ps1$|tests/windows-native-host\.test\.mjs$|extension/manifest\.json$|extension/src/background/|package(-lock)?\.json$|\.github/workflows/ci-release\.yml$)'
+          pattern='^(src-tauri/|crates/(hirz-native-host|hirz-desktop|vault-desktop-store|vault-core)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/(register-native-host|verify-windows-installer)\.ps1$|tests/windows-native-host\.test\.mjs$|extension/manifest\.json$|extension/src/background/|package(-lock)?\.json$|\.github/workflows/ci-release\.yml$)'
           if printf '%s\n' "$files" | grep -qE "$pattern"; then
             windows=true
           else
@@ -237,6 +237,22 @@ jobs:
             exit 1
           }
           Write-Host 'No real native messaging registration, test registry keys, or app data were left behind.'
+      # Runs last because it changes the runner's real registry and app data.
+      - name: Build the installer and check upgrade, registration, icon and uninstall
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          '{"version":"99.0.0"}' | Set-Content -Encoding ascii version.json
+          npx tauri build --ci --bundles nsis --config version.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release download --pattern HirzPass-Setup-x64.exe --dir published
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem target/release/bundle/nsis -Filter '*_99.0.0_*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'HirzPass installer was not built' }
+          ./scripts/verify-windows-installer.ps1 -Setup $setup.FullName -Version 99.0.0 -PreviousSetup (Resolve-Path published/HirzPass-Setup-x64.exe)
 
   deploy_web:
     needs: [verify, audit]
@@ -350,26 +366,28 @@ jobs:
       - name: Build the Tauri installer
         env:
           HIRZ_WINDOWS_GOOGLE_CLIENT_JSON: ${{ secrets.HIRZ_WINDOWS_GOOGLE_CLIENT_JSON }}
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
+          # Same rule as the release job: one patch above the latest vX.Y.Z release.
+          # Windows shows it in Installed Apps, and Setup needs it to recognise an upgrade.
+          $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list releases to choose the installer version' }
+          $latest = @($tags) -match '^v\d+\.\d+\.\d+$' | ForEach-Object { [version]$_.Substring(1) } | Sort-Object | Select-Object -Last 1
+          $version = if ($latest) { "$($latest.Major).$($latest.Minor).$($latest.Build + 1)" } else { '0.2.0' }
+          "HIRZ_VERSION=$version" | Add-Content $env:GITHUB_ENV
+          "{`"version`":`"$version`"}" | Set-Content -Encoding ascii version.json
           if ([string]::IsNullOrWhiteSpace($env:HIRZ_WINDOWS_GOOGLE_CLIENT_JSON)) {
             Write-Host '::notice::The Windows Google Desktop OAuth client is unconfigured. This build supports email and password.'
           }
-          npx tauri build --ci --bundles nsis
-      - name: Install and start HirzPass
+          npx tauri build --ci --bundles nsis --config version.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, start and uninstall HirzPass
         shell: pwsh
         run: |
           $setup = Get-ChildItem target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
           if (-not $setup) { throw 'HirzPass installer was not built' }
-          $installed = Join-Path $env:LOCALAPPDATA 'Programs\HirzPass-Tauri-Test'
-          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$installed" -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw "Installation exited with code $($process.ExitCode)" }
-          $binary = Join-Path $installed 'hirz-windows.exe'
-          if (-not (Test-Path $binary)) { throw 'HirzPass executable was not installed' }
-          $app = Start-Process -FilePath $binary -PassThru
-          Start-Sleep -Seconds 8
-          if ($app.HasExited) { throw "HirzPass exited with code $($app.ExitCode)" }
-          Stop-Process -Id $app.Id
+          ./scripts/verify-windows-installer.ps1 -Setup $setup.FullName -Version $env:HIRZ_VERSION
           Copy-Item $setup.FullName HirzPass-Setup-x64.exe
           Get-FileHash HirzPass-Setup-x64.exe -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLowerInvariant())  HirzPass-Setup-x64.exe" } |

@@ -263,6 +263,12 @@ function compileNsis(makensis, script, dir) {
 
 const makensis = findMakensis();
 
+// The hooks clean up the old Hirz.exe app; tests must never reach the real one.
+const legacySandbox = (dir, regKey) => `!define HIRZ_LEGACY_DIR "${join(dir, 'legacy')}"
+!define HIRZ_LEGACY_SHORTCUTS "${join(dir, 'legacy-menu')}"
+!define HIRZ_LEGACY_UNINSTKEY "${regKey}\\Uninstall\\Hirz"
+!include "${join(repoRoot, 'src-tauri', 'nsis', 'installer-hooks.nsh')}"`;
+
 test('installer hook: succeeds on exit 0 and fails visibly on 1, 2 or any other error', { skip: !makensis && 'makensis not available (set MAKENSIS)' }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'hirz-nm-nsis-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -299,7 +305,7 @@ OutFile "${installer}"
 RequestExecutionLevel user
 SilentInstall silent
 InstallDir "${instDir}"
-!include "${join(repoRoot, 'src-tauri', 'nsis', 'installer-hooks.nsh')}"
+${legacySandbox(dir, `Software\\HirzPassTest-${process.pid}-hook`)}
 Section Install
   SetOutPath $INSTDIR
   StrCpy $0 "kept"
@@ -347,4 +353,129 @@ SectionEnd
     assert.equal(install(null), 0);
     assert.ok(existsSync(completed));
   });
+});
+
+test('installer keeps the names released versions registered under', async () => {
+  const config = JSON.parse(await read('src-tauri/tauri.conf.json'));
+  // Both name the uninstall key, install folder and shortcuts; changing one orphans old installs.
+  assert.equal(config.productName, 'HirzPass');
+  assert.equal(config.identifier, HOST_NAME);
+  assert.equal(config.bundle.publisher, undefined, 'a publisher would move Software\\hirz\\HirzPass');
+  const workflow = await read('.github/workflows/ci-release.yml');
+  assert.match(workflow, /tauri build --ci --bundles nsis --config version\.json/, 'releases need a rising version');
+});
+
+test('Windows icon has every size, fully opaque and purple', async () => {
+  const ico = readFileSync(new URL('../src-tauri/icons/icon.ico', import.meta.url));
+  const sizes = [];
+  for (let i = 0; i < ico.readUInt16LE(4); i += 1) {
+    const entry = 6 + 16 * i;
+    const size = ico[entry] || 256;
+    const offset = ico.readUInt32LE(entry + 12);
+    sizes.push(size);
+    if (size === 256) continue; // stored as PNG
+    for (let pixel = 0; pixel < size * size; pixel += 1) {
+      assert.equal(ico[offset + 40 + pixel * 4 + 3], 255, `${size}px layer has a transparent pixel`);
+    }
+    const [blue, green, red] = ico.subarray(offset + 40, offset + 43);
+    assert.ok(blue > 120 && blue > red && red > green, `${size}px layer background is not purple`);
+  }
+  assert.deepEqual(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256]);
+});
+
+test('installer hook: removes the old Hirz.exe app and only its own uninstall entry', { skip: !makensis && 'makensis not available (set MAKENSIS)' }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hirz-legacy-nsis-'));
+  const regKey = `Software\\HirzPassTest-${process.pid}-${Date.now()}-legacy`;
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    spawnSync('reg.exe', ['delete', `HKCU\\${regKey}`, '/f'], { stdio: 'ignore' });
+  });
+  const legacy = join(dir, 'legacy');
+  const menu = join(dir, 'legacy-menu');
+  const installer = join(dir, 'legacy-test.exe');
+  const uninstallKey = `HKCU\\${regKey}\\Uninstall\\Hirz`;
+  compileNsis(makensis, `Unicode true
+Name "legacy-test"
+OutFile "${installer}"
+RequestExecutionLevel user
+SilentInstall silent
+InstallDir "${join(dir, 'install')}"
+${legacySandbox(dir, regKey)}
+Section Install
+  SetOutPath $INSTDIR
+  !insertmacro HIRZ_REMOVE_LEGACY_APP
+SectionEnd
+`, dir);
+
+  const prepare = () => {
+    for (const file of ['Hirz.exe', 'Uninstall.exe']) writeFile(join(legacy, file), 'old');
+    writeFile(join(menu, 'Hirz.lnk'), 'old');
+    assert.equal(spawnSync('reg.exe', ['add', uninstallKey, '/f']).status, 0);
+  };
+  const hasEntry = () => spawnSync('reg.exe', ['query', uninstallKey]).status === 0;
+  const run = (...args) => assert.equal(spawnSync(installer, ['/S', ...args]).status, 0);
+  const setEntry = value => {
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Set-ItemProperty -LiteralPath 'HKCU:\\${regKey}\\Uninstall\\Hirz' -Name UninstallString -Value '"${value}"'`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+
+  await t.test('files, shortcut and own entry are removed', () => {
+    prepare();
+    setEntry(join(legacy, 'Uninstall.exe'));
+    run();
+    assert.deepEqual([existsSync(legacy), existsSync(menu), hasEntry()], [false, false, false]);
+  });
+
+  await t.test('an entry owned by another install and unknown files are kept', () => {
+    prepare();
+    setEntry('C:\\Elsewhere\\uninstall.exe');
+    writeFile(join(legacy, 'mine.txt'), 'keep');
+    run();
+    assert.equal(hasEntry(), true);
+    assert.ok(existsSync(join(legacy, 'mine.txt')));
+    assert.ok(!existsSync(join(legacy, 'Hirz.exe')));
+  });
+
+  await t.test('nothing is removed when installing into that folder', () => {
+    prepare();
+    run(`/D=${legacy}`);
+    assert.ok(existsSync(join(legacy, 'Uninstall.exe')));
+  });
+});
+
+test('installer hook: preselects an in-place upgrade only when the version differs', { skip: !makensis && 'makensis not available (set MAKENSIS)' }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hirz-upgrade-nsis-'));
+  const regKey = `Software\\HirzPassTest-${process.pid}-${Date.now()}-upgrade`;
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    spawnSync('reg.exe', ['delete', `HKCU\\${regKey}`, '/f'], { stdio: 'ignore' });
+  });
+  const installer = join(dir, 'upgrade-test.exe');
+  const result = join(dir, 'choice.txt');
+  compileNsis(makensis, `Unicode true
+Name "upgrade-test"
+OutFile "${installer}"
+RequestExecutionLevel user
+SilentInstall silent
+${legacySandbox(dir, regKey)}
+!define UNINSTKEY "${regKey}"
+!define VERSION "0.2.78"
+Var ExistingVersion
+Var ReinstallPageCheck
+!insertmacro NSIS_HOOK_PREFINISHPAGE
+Section
+  Call \${MUI_CUSTOMFUNCTION_GUIINIT}
+  FileOpen $0 "${result}" w
+  FileWrite $0 "choice=$ReinstallPageCheck"
+  FileClose $0
+SectionEnd
+`, dir);
+  for (const [installed, choice] of [[null, ''], ['0.2.78', ''], ['0.1.0', '2'], ['0.2.77', '2']]) {
+    if (installed) {
+      assert.equal(spawnSync('reg.exe', ['add', `HKCU\\${regKey}`, '/v', 'DisplayVersion', '/d', installed, '/f']).status, 0);
+    }
+    assert.equal(spawnSync(installer, ['/S']).status, 0);
+    assert.equal(readFileSync(result, 'utf8'), `choice=${choice}`, `installed version ${installed}`);
+  }
 });

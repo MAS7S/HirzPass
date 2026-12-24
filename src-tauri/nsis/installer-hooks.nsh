@@ -1,3 +1,54 @@
+; The pre-release desktop app ("Hirz.exe", desktop/windows/installer.nsi) lived in its own
+; folder and shared the uninstall key "Hirz" with an early package of this app. Removing one
+; deleted the other's Installed Apps entry and left an icon-less Start menu shortcut behind.
+; These locations are defines so tests can point them at a sandbox.
+!ifndef HIRZ_LEGACY_DIR
+  !define HIRZ_LEGACY_DIR "$LOCALAPPDATA\Programs\Hirz"
+!endif
+!ifndef HIRZ_LEGACY_SHORTCUTS
+  !define HIRZ_LEGACY_SHORTCUTS "$SMPROGRAMS\Hirz"
+!endif
+!ifndef HIRZ_LEGACY_UNINSTKEY
+  !define HIRZ_LEGACY_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Hirz"
+!endif
+
+; Removes only the files that installer created. Vault data (%LOCALAPPDATA%\Hirz) is never
+; touched: the app still imports it. If the old app is running, everything stays for next time.
+!macro HIRZ_REMOVE_LEGACY_APP
+  StrCmp "$INSTDIR" "${HIRZ_LEGACY_DIR}" hirz_legacy_done
+  IfFileExists "${HIRZ_LEGACY_DIR}\Hirz.exe" 0 hirz_legacy_done
+    Delete "${HIRZ_LEGACY_DIR}\Hirz.exe"
+    IfFileExists "${HIRZ_LEGACY_DIR}\Hirz.exe" hirz_legacy_done
+    Delete "${HIRZ_LEGACY_DIR}\Uninstall.exe"
+    RMDir "${HIRZ_LEGACY_DIR}"
+    Delete "${HIRZ_LEGACY_SHORTCUTS}\Hirz.lnk"
+    Delete "${HIRZ_LEGACY_SHORTCUTS}\HirzPass.lnk"
+    RMDir "${HIRZ_LEGACY_SHORTCUTS}"
+    Push $0
+    ReadRegStr $0 HKCU "${HIRZ_LEGACY_UNINSTKEY}" "UninstallString"
+    StrCmp $0 '"${HIRZ_LEGACY_DIR}\Uninstall.exe"' 0 +2
+      DeleteRegKey HKCU "${HIRZ_LEGACY_UNINSTKEY}"
+    Pop $0
+    DetailPrint "Removed the previous Hirz desktop app."
+  hirz_legacy_done:
+  ClearErrors
+!macroend
+
+; When another version is installed, preselect "Do not uninstall" so an upgrade replaces the
+; files in place. Tauri's default runs the old uninstaller first, which offers to delete the
+; vault data and drops pinned shortcuts. Same-version installs keep Tauri's default.
+!define MUI_CUSTOMFUNCTION_GUIINIT HirzPreferInPlaceUpgrade
+!macro NSIS_HOOK_PREFINISHPAGE
+  Function HirzPreferInPlaceUpgrade
+    ReadRegStr $ExistingVersion SHCTX "${UNINSTKEY}" "DisplayVersion"
+    StrCmp $ExistingVersion "" hirz_upgrade_done
+    StrCmp $ExistingVersion "${VERSION}" hirz_upgrade_done
+      StrCpy $ReinstallPageCheck 2
+    hirz_upgrade_done:
+    ClearErrors
+  FunctionEnd
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; `hirz-native-host.exe --register` exit codes (crates/hirz-native-host/src/registration.rs):
   ;   0 = registered, or pending until a valid extension ID is known (clean outcome)
@@ -29,6 +80,9 @@
     DetailPrint "HirzPass browser integration registered (or pending until the extension ID is known)."
     Pop $0
   hirz_nm_done:
+  !insertmacro HIRZ_REMOVE_LEGACY_APP
+  ; SHCNE_ASSOCCHANGED: make Explorer reload shortcut icons cached from older versions.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
