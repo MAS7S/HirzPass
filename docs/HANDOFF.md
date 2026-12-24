@@ -1,7 +1,9 @@
 # HirzPass handoff
 
-- Active goal: the Tools page shows Email Masking as a disabled "Coming soon" card, on branch `email-masking-coming-soon` (draft PR, not merged). It creates no addresses; the real feature needs a relay domain the project owns. To enable it, give the card an action in `renderWorkspace`.
-- Settings regrouped into ten cards (#133) is merged and released as v0.2.82. Sub-pages: `authenticator-settings`, `password-recovery`, `device-backup`. `web/tests/settings-ui.py` checks order, icons and card layout.
+- Active goal: The Android keyboard switching screen and the autofill help are in-app pages (`keyboard-settings`, `autofill-guide`) (#135). `HirzKeyboardSettingsActivity` is gone: its preferences live in `KeyboardSwitch`, the Shizuku request in `KeyboardPermission`, and `HirzDevicePlugin` exposes them. Not tried on a phone yet: check the Shizuku grant. Next model tier: 1.
+- Full screens opened from Settings, Tools or Profile share the `feature-settings-dialog` page with a back arrow; short forms stay small windows with full-width buttons.
+- Tools shows Email Masking as a disabled "Coming soon" card (#134). It creates no addresses; the real feature needs a relay domain the project owns. To enable it, give the card an action in `renderWorkspace`.
+- Settings in ten cards (#133) is live since v0.2.82. Icons are Tabler outline files (`icon-tabler-*.svg`, stroke 1.7, 24px), one per option; `web/tests/settings-ui.py` checks order, icons and card layout.
 - One recovery code per vault (#131) is merged and live since 2026-12-24: rules, web app and release v0.2.81. Branch `recovery-code-test-checks` only strengthens its browser test.
 - Changed files: `crates/vault-core/src/recovery.rs`, `crates/vault-wasm`, `crates/hirz-desktop`, `firestore.rules`, `web/src/sync/firebase.js`, `web/src/crypto/vault-revision.js`, `web/` (dialogs, `recovery-code.js`, translations), `ci-release.yml`, tests, README.
 - Codes are 24 characters (120 bits) through Argon2id with a random salt. Version 2 wrappers bind the vault id, wrapper version and salt. Version 1 (64-digit) wrappers stay on their device until replaced and are never uploaded.

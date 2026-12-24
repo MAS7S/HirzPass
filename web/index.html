@@ -363,8 +363,8 @@
       </div>
     </div>
   </dialog>
-  <dialog id="password-health" aria-labelledby="health-heading"><div class="dialog-content">
-    <div class="dialog-title"><h2 id="health-heading" data-i18n="tool.health">Password Health</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+  <dialog id="password-health" class="feature-settings-dialog" aria-labelledby="health-heading"><div class="dialog-content settings-content">
+    <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="health-heading" data-i18n="tool.health">Password Health</h2></div>
     <p class="muted" data-i18n="health.local">Passwords are checked on this device.</p>
     <div id="health-filters" class="health-filters" hidden></div>
     <div id="health-results" role="status"></div>
@@ -405,7 +405,7 @@
   </form></dialog>
   <dialog id="delete-account-dialog" aria-labelledby="delete-account-heading"><form id="delete-account-form">
     <div class="dialog-title"><h2 id="delete-account-heading" data-i18n="profile.delete">Delete account</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
-    <p data-i18n="profile.deleteHelp">Delete any linked cloud vault first. This removes your sign-in account. Local encrypted copies remain on this device.</p>
+    <p class="muted" data-i18n="profile.deleteHelp">Delete any linked cloud vault first. This removes your sign-in account. Local encrypted copies remain on this device.</p>
     <label class="check-setting"><input type="checkbox" name="confirm" required><span data-i18n="profile.deleteConfirm">I want to permanently delete my sign-in account.</span></label>
     <p class="form-message" role="status"></p><button type="submit" class="danger" data-i18n="profile.delete">Delete account</button>
   </form></dialog>
@@ -583,10 +583,7 @@
 
   <dialog id="editor-app-picker" aria-labelledby="editor-app-picker-title">
     <header>
-      <div class="dialog-title">
-        <h2 id="editor-app-picker-title" data-i18n="editor.addApp"></h2>
-        <button type="button" class="close" data-close data-i18n-label="action.close" aria-label="Close">×</button>
-      </div>
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="editor-app-picker-title" data-i18n="editor.addApp"></h2></div>
       <input id="editor-app-search" type="search" autocomplete="off" autofocus data-i18n-label="editor.searchApps" data-i18n-placeholder="editor.searchApps">
     </header>
     <div id="editor-app-choices"></div>
@@ -594,7 +591,7 @@
       <label for="editor-app-package" data-i18n="editor.packageName"></label>
       <div class="input-group">
         <input id="editor-app-package" name="pkg" dir="ltr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="com.example.app" required>
-        <button type="submit" data-i18n="editor.linkPackage"></button>
+        <button type="submit" class="plain" data-i18n="editor.linkPackage"></button>
       </div>
       <p class="form-message" role="status"></p>
     </form>
@@ -679,6 +676,28 @@
     </div>
   </dialog>
 
+  <dialog id="keyboard-settings" class="feature-settings-dialog" aria-labelledby="keyboard-settings-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
+        <h2 id="keyboard-settings-title" data-i18n="settings.keyboardAutomation"></h2>
+      </div>
+      <section class="setting-group">
+        <label class="check-setting"><span class="icon icon-tabler-switch-horizontal" aria-hidden="true"></span><span data-i18n="keyboard.automatic"></span><input id="keyboard-automatic" type="checkbox" role="switch"></label>
+        <label class="check-setting"><span class="icon icon-tabler-arrow-back-up" aria-hidden="true"></span><span data-i18n="keyboard.return"></span><input id="keyboard-return" type="checkbox" role="switch"></label>
+      </section>
+      <section class="setting-group">
+        <button id="keyboard-enable" type="button"><span class="icon icon-tabler-keyboard-show" aria-hidden="true"></span><span data-i18n="keyboard.enable"></span></button>
+        <button id="keyboard-select" type="button"><span class="icon icon-tabler-list-check" aria-hidden="true"></span><span data-i18n="keyboard.select"></span></button>
+        <button id="keyboard-detection" type="button"><span class="icon icon-tabler-input-search" aria-hidden="true"></span><span data-i18n="keyboard.detection"></span></button>
+      </section>
+      <section class="setting-group">
+        <div class="setting-row"><span class="icon icon-tabler-circle-key" aria-hidden="true"></span><span data-i18n="keyboard.permission"></span><small id="keyboard-permission-state"></small></div>
+        <button id="keyboard-shizuku" type="button"><span class="icon icon-tabler-plug-connected" aria-hidden="true"></span><span data-i18n="keyboard.shizuku"></span></button>
+        <button id="keyboard-adb" type="button"><span class="icon icon-tabler-terminal-2" aria-hidden="true"></span><span data-i18n="keyboard.adb"></span></button>
+      </section>
+    </div>
+  </dialog>
   <dialog id="authenticator-settings" class="feature-settings-dialog" aria-labelledby="authenticator-title">
     <div class="dialog-content settings-content">
       <div class="dialog-title settings-title">
@@ -743,8 +762,8 @@
         <small id="browser-autofill-preference" class="muted" data-i18n="autofill.browserPreference"></small>
       </section>
       <section class="setting-group fill-settings-group">
-        <button id="keyboard-automation" type="button" hidden><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="settings.keyboardAutomation"></span><small id="keyboard-enabled-state"></small></button>
-        <button id="site-credentials" type="button" hidden><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="settings.siteCredentials"></span><small id="passkey-enabled-state"></small></button>
+        <button id="keyboard-automation" type="button" hidden><span class="icon icon-tabler-keyboard" aria-hidden="true"></span><span data-i18n="settings.keyboardAutomation"></span><small id="keyboard-enabled-state"></small></button>
+        <button id="site-credentials" type="button" hidden><span class="icon icon-tabler-user-key" aria-hidden="true"></span><span data-i18n="settings.siteCredentials"></span><small id="passkey-enabled-state"></small></button>
       </section>
       <section class="setting-group feature-settings-group">
         <button id="open-autofill-domains" type="button"><span class="icon icon-domain" aria-hidden="true"></span>
@@ -760,7 +779,7 @@
   <dialog id="autofill-domains" class="feature-settings-dialog" aria-labelledby="autofill-domains-title">
     <div class="dialog-content settings-content">
       <div class="dialog-title settings-title domains-title">
-        <button class="close" type="button" data-close data-i18n-label="action.close">×</button>
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
         <h2 id="autofill-domains-title" data-i18n="autofill.subdomain"></h2>
         <button class="close" id="autofill-domains-info" type="button" data-i18n-label="autofill.subdomainInfo"><span class="icon icon-info" aria-hidden="true"></span></button>
       </div>
@@ -769,10 +788,13 @@
     </div>
   </dialog>
 
-  <dialog id="autofill-guide" aria-labelledby="autofill-guide-title">
-    <div class="dialog-content">
-      <div class="dialog-title"><h2 id="autofill-guide-title"></h2><button class="close" type="button" data-close data-i18n-label="action.close">×</button></div>
-      <ol id="autofill-guide-steps" class="feature-guide"></ol>
+  <dialog id="autofill-guide" class="feature-settings-dialog" aria-labelledby="autofill-guide-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
+        <h2 id="autofill-guide-title"></h2>
+      </div>
+      <ol id="autofill-guide-steps" class="setting-group feature-guide"></ol>
       <p id="autofill-guide-status" class="muted" role="status"></p>
       <button id="autofill-guide-open" type="button" class="primary" hidden data-i18n="autofill.openBrowser"></button>
     </div>
@@ -791,7 +813,7 @@
       <div class="dialog-title"><h2 id="rename-vault-title" data-i18n="vault.rename">Rename vault</h2><button class="close" type="button" data-close aria-label="Close" data-i18n-label="action.close">×</button></div>
       <label><span data-i18n="vault.name">Vault name</span><input name="name" maxlength="60" required dir="auto"></label>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button class="primary" data-i18n="account.save">Save</button></div>
+      <div class="dialog-actions"><button class="primary" data-i18n="action.save">Save</button></div>
     </form>
   </dialog>
 
@@ -824,7 +846,7 @@
       <p id="forget-vault-name" dir="auto"></p>
       <p class="muted" data-i18n="vault.forgetNotice">This removes the vault and its quick unlock setup from this device only. Any synced cloud copy remains available.</p>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button><button type="submit" class="danger" data-i18n="vault.forget">Sign out of vault</button></div>
+      <div class="dialog-actions"><button type="submit" class="danger" data-i18n="vault.forget">Sign out of vault</button><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button></div>
     </form>
   </dialog>
 
@@ -838,15 +860,15 @@
         <option value="both" data-i18n="vault.deleteBoth">This device and cloud</option>
       </select></label>
       <label><span data-i18n="vault.currentMaster">Current master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
-      <label class="check"><input name="confirm" type="checkbox" required><span data-i18n="vault.deleteConfirm">I understand that the selected copies will be deleted.</span></label>
+      <label class="check-setting"><input name="confirm" type="checkbox" required><span data-i18n="vault.deleteConfirm">I understand that the selected copies will be deleted.</span></label>
       <p class="form-message" role="status"></p>
       <div class="dialog-actions"><button class="danger" data-i18n="vault.deleteVault">Delete vault</button></div>
     </form>
   </dialog>
 
-  <dialog id="sync" aria-labelledby="sync-title">
-    <form id="sync-form">
-      <div class="dialog-title"><h2 id="sync-title" data-i18n="sync.title">Cloud sync</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
+  <dialog id="sync" class="feature-settings-dialog" aria-labelledby="sync-title">
+    <form id="sync-form" class="settings-content">
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="sync-title" data-i18n="sync.title">Cloud sync</h2></div>
       <p id="sync-status" class="muted"></p>
       <p id="sync-help" class="muted" data-i18n="sync.storageHelp" hidden>Your vault is encrypted in this browser. Link it to sync an encrypted copy across devices. Unlock it on each device with the same master password.</p>
       <p class="form-message" role="status"></p>
@@ -861,9 +883,9 @@
     </form>
   </dialog>
 
-  <dialog id="manage-access" aria-labelledby="manage-title">
-    <form id="manage-form">
-      <div class="dialog-title"><h2 id="manage-title" data-i18n="admin.title">Manage access</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
+  <dialog id="manage-access" class="feature-settings-dialog" aria-labelledby="manage-title">
+    <form id="manage-form" class="settings-content">
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="manage-title" data-i18n="admin.title">Manage access</h2></div>
       <label><span data-i18n="admin.email">Email address</span><input name="email" type="email" dir="ltr" required maxlength="254"></label>
       <div class="dialog-actions"><button class="primary" data-i18n="admin.approve">Approve email</button><button type="button" class="plain" id="access-refresh" data-i18n="admin.refresh">Refresh statuses</button></div>
       <p class="form-message" role="status"></p>
@@ -886,16 +908,13 @@
       <div class="dialog-title"><h2 id="remove-title" data-i18n="account.removeTitle">Delete account</h2><button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button></div>
       <p id="remove-caption"></p>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button class="danger" data-i18n="account.removeTitle">Delete account</button><button class="link" data-close type="button" data-i18n="action.cancel">Cancel</button></div>
+      <div class="dialog-actions"><button class="danger" data-i18n="account.removeTitle">Delete account</button><button class="plain" data-close type="button" data-i18n="action.cancel">Cancel</button></div>
     </form>
   </dialog>
 
-  <dialog id="import-passwords-dialog" aria-labelledby="import-passwords-title">
-    <form id="import-passwords-form">
-      <div class="dialog-title">
-        <h2 id="import-passwords-title" data-i18n="settings.import">Import</h2>
-        <button class="close" data-close type="button" data-i18n-label="action.close" aria-label="Close">×</button>
-      </div>
+  <dialog id="import-passwords-dialog" class="feature-settings-dialog" aria-labelledby="import-passwords-title">
+    <form id="import-passwords-form" class="settings-content">
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="import-passwords-title" data-i18n="settings.import">Import</h2></div>
       <p class="muted" data-i18n="import.externalHelp">Import Chrome CSV, Bitwarden JSON/CSV, or an encrypted HirzPass backup. The file format is detected automatically.</p>
       <label><span data-i18n="import.file">Import file (.csv or .json)</span><input id="import-passwords-file" name="file" type="file" accept=".csv,.json,text/csv,text/comma-separated-values,application/csv,application/vnd.ms-excel,text/plain,application/json"></label>
       <label id="import-backup-password-field" hidden><span data-i18n="vault.master">Master password</span><input id="import-backup-password" type="password" autocomplete="current-password" maxlength="1024" disabled></label>
@@ -926,12 +945,9 @@
     </form>
   </dialog>
 
-  <dialog id="breach-scanner" aria-labelledby="breach-heading">
-    <div class="dialog-content">
-      <div class="dialog-title">
-        <h2 id="breach-heading" data-i18n="breach.title">Data breach scanner</h2>
-        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
-      </div>
+  <dialog id="breach-scanner" class="feature-settings-dialog" aria-labelledby="breach-heading">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="breach-heading" data-i18n="breach.title">Data breach scanner</h2></div>
       <p class="muted" data-i18n="breach.privacyNotice">Uses k-anonymity: only the first 5 characters of each password’s SHA-1 hash are sent to Have I Been Pwned. Your passwords and full hashes never leave this device.</p>
       <div class="dialog-actions">
         <button id="breach-scan-btn" type="button" class="primary" data-i18n="breach.scan">Scan passwords</button>
@@ -959,23 +975,17 @@
     </form>
   </dialog>
 
-  <dialog id="tool-old-emails" aria-labelledby="old-emails-heading">
-    <div class="dialog-content">
-      <div class="dialog-title">
-        <h2 id="old-emails-heading" data-i18n="tool.oldEmails">Old email addresses</h2>
-        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
-      </div>
+  <dialog id="tool-old-emails" class="feature-settings-dialog" aria-labelledby="old-emails-heading">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="old-emails-heading" data-i18n="tool.oldEmails">Old email addresses</h2></div>
       <p class="undelivered-email" data-i18n="oldEmail.warning"></p>
       <div id="old-emails-list" class="tool-list"></div>
     </div>
   </dialog>
 
-  <dialog id="tool-emergency" aria-labelledby="emergency-heading">
-    <div class="dialog-content">
-      <div class="dialog-title">
-        <h2 id="emergency-heading" data-i18n="tool.emergency">Emergency Access</h2>
-        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
-      </div>
+  <dialog id="tool-emergency" class="feature-settings-dialog" aria-labelledby="emergency-heading">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="emergency-heading" data-i18n="tool.emergency">Emergency Access</h2></div>
       <p class="muted" data-i18n="emergency.help">Designate trusted contacts with a waiting period and export encrypted Emergency Kits.</p>
       <form id="emergency-form">
         <label><span data-i18n="emergency.contactName">Contact name</span><input name="title" maxlength="200" dir="auto" required autocomplete="off"></label>
@@ -1056,12 +1066,9 @@
     </form>
   </dialog>
 
-  <dialog id="share-import-dialog" aria-labelledby="share-import-title">
-    <form id="share-import-form">
-      <div class="dialog-title">
-        <h2 id="share-import-title" data-i18n="shared.importTitle">Receive shared item</h2>
-        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
-      </div>
+  <dialog id="share-import-dialog" class="feature-settings-dialog" aria-labelledby="share-import-title">
+    <form id="share-import-form" class="settings-content">
+      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="share-import-title" data-i18n="shared.importTitle">Receive shared item</h2></div>
       <p class="muted" data-i18n="shared.importHelp">Paste the encrypted share package and its key or passcode to decrypt locally.</p>
       <label><span data-i18n="shared.packageLabel">Encrypted share package</span><textarea name="packageText" required rows="3" dir="ltr" autocomplete="off"></textarea></label>
       <label><span data-i18n="shared.secretLabel">Share key or passcode</span><input name="secret" type="password" required maxlength="256" dir="ltr" autocomplete="off"></label>

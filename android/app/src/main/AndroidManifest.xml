@@ -63,7 +63,6 @@
             <meta-data android:name="android.view.im" android:resource="@xml/method" />
         </service>
         <activity android:name=".KeyboardUnlockActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="app.hirz.vault.imeauth" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
-        <activity android:name=".HirzKeyboardSettingsActivity" android:exported="false" android:theme="@style/HirzAutofillPicker" />
         <activity android:name=".AutofillAuthActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@style/HirzAutofillPicker"/>
         <activity android:name=".AutofillTestActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".FillAuthentication" android:exported="false"

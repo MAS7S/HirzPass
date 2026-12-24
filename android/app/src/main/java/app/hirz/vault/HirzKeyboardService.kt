@@ -524,8 +524,7 @@ class HirzKeyboardService : InputMethodService() {
         }
 
     private fun returnAfterFill() {
-        val preferences = getSharedPreferences(HirzKeyboardSettingsActivity.PREFERENCES, MODE_PRIVATE)
-        if (!preferences.getBoolean(HirzKeyboardSettingsActivity.RETURN_AFTER_FILL, false)) return
+        if (!KeyboardSwitch.returnsAfterFill(this)) return
         val editor = currentInputEditorInfo ?: return
         val connection = currentInputConnection ?: return
         val generation = insertionGeneration
