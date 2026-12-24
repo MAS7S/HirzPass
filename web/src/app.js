@@ -152,8 +152,21 @@ const navigation = createNavigation({
   dialogs,
   current: currentPage,
   show: showPage,
-  dialogsChanged: top => { if (top !== el('editor')) cardReader?.stop(); },
+  dialogsChanged: top => {
+    if (top !== el('editor')) cardReader?.stop();
+    holdPage(Boolean(top));
+  },
 });
+
+/** Keep the page still while a dialog or menu is open over it. */
+function holdPage(hold) {
+  const { classList, clientWidth } = document.documentElement;
+  if (hold === classList.contains('page-held')) return;
+  // Where the scroll bar takes up room, leave that room so the page does not shift sideways.
+  classList.toggle('scrollbar-space', hold && innerWidth > clientWidth);
+  classList.toggle('page-held', hold);
+}
+
 let store, storeOpening, connection, authUser, user, session, profile, draft, removal;
 function ensureStore() {
   if (store) return Promise.resolve(store);

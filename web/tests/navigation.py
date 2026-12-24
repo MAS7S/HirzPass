@@ -428,6 +428,52 @@ def other_cases(page):
     assert steps_match(page) == 0
 
 
+def page_stays_still(page):
+    """Dragging or scrolling over an open menu moves nothing behind it."""
+    devtools = page.context.new_cdp_session(page)
+    top = lambda: page.evaluate('scrollY')
+    size = page.viewport_size
+    x = size['width'] // 2
+
+    def swipe(start, distance):
+        touch = lambda kind, *points: devtools.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': list(points)})
+        touch('touchStart', {'x': x, 'y': start})
+        for part in range(1, 11):
+            touch('touchMove', {'x': x, 'y': start + distance * part / 10})
+        touch('touchEnd')
+
+    def drag_everywhere():
+        for y in (20, size['height'] // 2, size['height'] - 20):  # Beside the menu and on it.
+            swipe(y, 250 if y < 300 else -250)
+            page.mouse.move(x, y)
+            page.mouse.wheel(0, 300)
+            page.wait_for_timeout(150)  # A swipe goes on for a moment after the finger is lifted.
+
+    if page.evaluate(STATE) != 'home':
+        tab(page, 'home')
+    tab(page, 'browse')
+    page.get_by_role('button', name='Passwords', exact=True).click()
+    scroll(page, None, 500)()
+    width = page.evaluate('document.body.clientWidth')
+    page.locator('#records .more-item').nth(15).evaluate('button => button.click()')
+    shows(page, 'Passwords > item-view')
+    assert page.evaluate('document.body.clientWidth') == width
+    drag_everywhere()
+    assert top() == 500, top()
+    # The same when another window takes the place of the menu.
+    page.locator('#item-view').get_by_role('button', name='Edit', exact=True).click()
+    shows(page, 'Passwords > editor')
+    drag_everywhere()
+    assert top() == 500, top()
+    back(page, 'alt-left')
+    shows(page, 'Passwords')
+    assert top() == 500 and page.evaluate('document.body.clientWidth') == width
+    # The page itself scrolls again.
+    swipe(size['height'] // 2, -200)
+    page.wait_for_function('scrollY > 600')
+    devtools.detach()
+
+
 def password_health(page):
     """Not about Back: the seeded vault is also used to check Password Health in the same three versions."""
     login = lambda name, password, **more: {'type': 1, 'name': name, 'login': {'username': 'sara', 'password': password}, **more}
@@ -482,6 +528,8 @@ def run(page, platform):
         print(f'Back on {platform} with {control}: passed', flush=True)
     other_cases(page)
     late_close(page)
+    page_stays_still(page)
+    print(f'Page behind a menu on {platform}: passed', flush=True)
     password_health(page)
     print(f'Password Health on {platform}: passed', flush=True)
     assert not errors, errors
@@ -537,7 +585,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=direc
     address = f'http://127.0.0.1:{server.server_port}/'
     try:
         with sync_playwright() as runner:
-            chromium = runner.chromium.launch(executable_path=os.getenv('HIRZ_CHROMIUM'))
+            # Windows has a scroll bar that takes up room.
+            chromium = runner.chromium.launch(executable_path=os.getenv('HIRZ_CHROMIUM'),
+                                              ignore_default_args=['--hide-scrollbars'] if windows else None)
             if windows:
                 run(open_windows(chromium, address), 'windows')
             else:
