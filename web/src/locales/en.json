@@ -287,7 +287,7 @@
   "passkey.enable": "Enable passkey unlock",
   "passkey.remove": "Remove passkey unlock",
   "passkey.unlock": "Unlock with passkey",
-  "passkey.usePassword": "Use master password",
+  "passkey.lockout": "Too many tries. Use your master password or try again later.",
   "passkey.unlockWindows": "Unlock with Windows Hello",
   "passkey.unlockAndroid": "Unlock with biometrics",
   "passkey.unlockWeb": "Unlock with passkey",

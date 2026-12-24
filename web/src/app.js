@@ -14,7 +14,7 @@ import { VaultUiError } from './errors.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import {
-  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
+  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, quickUnlockError,
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
 } from './crypto/quick-unlock.js';
 import { CryptoSession } from './crypto/session.js';
@@ -172,7 +172,6 @@ let accessPending = false;
 let accessAdmin = false;
 let profiles = [], rows = [];
 let selectedId = '', filter = '', generation = 0, renderVersion = 0;
-let showPasswordFallback = false;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
 const notice = el('notice');
 const noticeHome = notice.parentElement;
@@ -382,13 +381,9 @@ async function reloadProfiles(selectLatest = false) {
     .sort((a, b) => b.created - a.created);
   const nextId = profiles[0]?.id ?? '';
   if (selectLatest && !(passkeyRequest && profiles.some(item => item.id === selectedId))) {
-    if (selectedId !== nextId) {
-      selectedId = nextId;
-      showPasswordFallback = false;
-    }
+    selectedId = nextId;
   } else if (selectedId && !profiles.some(item => item.id === selectedId)) {
     selectedId = '';
-    showPasswordFallback = false;
   }
   renderLocked();
 }
@@ -509,8 +504,8 @@ function renderLocked() {
   el('access-sign-in').disabled = !connection || (desktop && accessPending);
   el('desktop-check-access').hidden = !(desktop && blocked && authUser && !accessPending);
   const authPanel = el('locked').querySelector('.auth-panel');
-  if (authPanel) authPanel.dataset.quickUnlock = quickUnlock && !showPasswordFallback ? 'true' : 'false';
-  el('unlock-form').hidden = blocked || (quickUnlock && !showPasswordFallback);
+  if (authPanel) authPanel.dataset.quickUnlock = quickUnlock ? 'true' : 'false';
+  el('unlock-form').hidden = blocked;
   const unlockKey = desktop ? 'passkey.unlockWindows' : android ? 'passkey.unlockAndroid' : 'passkey.unlockWeb';
   const unlockLabel = el('passkey-unlock-label');
   if (unlockLabel) {
@@ -521,7 +516,6 @@ function renderLocked() {
     el('passkey-unlock').textContent = t(unlockKey);
   }
   el('passkey-unlock').hidden = !quickUnlock;
-  if (el('unlock-password-toggle')) el('unlock-password-toggle').hidden = !quickUnlock || showPasswordFallback;
   el('import').hidden = blocked;
   el('recover-vault').hidden = blocked || !recoveryProfile?.recovery || Boolean(recoveryProfile.rotation);
   void lockedPhoto(recoveryProfile, blocked);
@@ -584,7 +578,6 @@ function activate(worker, item) {
     lastUsed = {};
   }
   selectedId = item.id;
-  showPasswordFallback = false;
   ++generation;
   el('locked').hidden = true;
   el('unlocked').hidden = false;
@@ -698,7 +691,6 @@ function lock(reason = '') {
   for (const id of ['records', 'categories', 'comparison']) el(id).replaceChildren();
   for (const dialog of dialogs) if (dialog.open) dialog.close();
   for (const form of document.forms) form.reset();
-  showPasswordFallback = false;
   el('locked').hidden = false;
   el('unlocked').hidden = true;
   el('sidebar').hidden = true;
@@ -818,7 +810,6 @@ window.addEventListener('pagehide', () => { if (session) lock('vault.locked'); }
 el('profile-lock').onclick = () => lock('vault.locked');
 function selectVault(id) {
   selectedId = id;
-  showPasswordFallback = false;
   el('profile-field').open = false;
   el('unlock-form').reset();
   renderLocked();
@@ -838,18 +829,10 @@ function selectVault(id) {
 }
 el('new-vault').onclick = () => {
   selectedId = '';
-  showPasswordFallback = false;
   el('unlock-form').reset();
   renderLocked();
   el('master').focus();
 };
-if (el('unlock-password-toggle')) {
-  el('unlock-password-toggle').onclick = () => {
-    showPasswordFallback = true;
-    renderLocked();
-    el('master').focus();
-  };
-}
 
 el('unlock-form').onsubmit = event => {
   event.preventDefault();
@@ -1063,10 +1046,7 @@ const unlockWithDevice = ({ automatic = false, earlyItem = null } = {}) => actio
   const selected = earlyItem ?? profiles.find(value => value.id === selectedId);
   if (!selected?.passkey || passkeyRequest) return;
   let controller;
-  let attempted = false;
-  let gestureBlocked = false;
   try {
-    attempted = true;
     const item = earlyItem
       ? ((await store.profiles()).find(value => value.id === selected.id) ?? selected)
       : await freshUnlockProfile(selected.id);
@@ -1103,23 +1083,15 @@ const unlockWithDevice = ({ automatic = false, earlyItem = null } = {}) => actio
       await refresh();
       void runSync();
     } catch (error) {
-      if (isWebQuickUnlockGestureBlock(error, { automatic: isAutomatic, desktop, android })) {
-        gestureBlocked = true;
-        return;
-      }
-      if (!controller.signal.aborted) {
-        throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
-      }
+      const key = quickUnlockError(error, { automatic: isAutomatic, desktop, android });
+      if (key && !controller.signal.aborted) throw new VaultUiError(key);
     } finally {
       if (secret?.byteLength) secret.fill(0);
       if (session !== worker) void worker.close();
       passkeyRequest = undefined;
     }
   } finally {
-    if (attempted && !session && !controller?.signal.aborted && !gestureBlocked) {
-      showPasswordFallback = true;
-      renderLocked();
-    }
+    if (!session && !controller?.signal.aborted) renderLocked();
   }
 }, el('passkey-unlock'));
 el('passkey-unlock').onclick = () => void unlockWithDevice();

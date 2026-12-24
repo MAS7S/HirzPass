@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { VaultUiError } from '../web/src/errors.js';
 import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
 import {
@@ -8,7 +9,7 @@ import {
   sameUnlockState, shownCodeStatus,
 } from '../web/src/crypto/vault-revision.js';
 import {
-  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
+  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, quickUnlockError,
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
 } from '../web/src/crypto/quick-unlock.js';
 
@@ -237,17 +238,29 @@ test('cloud recovery requires the exact confirmed header and no pending rotation
   assert.equal(isRecoveryHeaderCurrent({ header, rotation: updated }, header), false);
 });
 
-test('web quick unlock silently handles browser user-gesture blocks only during automatic attempts', () => {
-  const notAllowed = Object.assign(new Error('NotAllowed'), { name: 'NotAllowedError' });
-  const securityErr = Object.assign(new Error('Security'), { name: 'SecurityError' });
-  const otherErr = Object.assign(new Error('Failed'), { name: 'UnknownError' });
+test('a device prompt that timed out or was closed needs no message on any platform', () => {
+  const browser = name => Object.assign(new Error(name), { name });
+  const windows = key => new VaultUiError(key);
+  const device = code => Object.assign(new Error('Device authentication cancelled or unavailable'), { code });
+  const web = {}, desktop = { desktop: true }, android = { android: true };
 
-  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: true, desktop: false, android: false }), true);
-  assert.equal(isWebQuickUnlockGestureBlock(securityErr, { automatic: true, desktop: false, android: false }), true);
-  assert.equal(isWebQuickUnlockGestureBlock(otherErr, { automatic: true, desktop: false, android: false }), false);
-  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: false, desktop: false, android: false }), false);
-  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: true, desktop: true, android: false }), false);
-  assert.equal(isWebQuickUnlockGestureBlock(notAllowed, { automatic: true, desktop: false, android: true }), false);
+  assert.equal(quickUnlockError(browser('NotAllowedError'), web), undefined);
+  assert.equal(quickUnlockError(windows('passkey.windowsCanceled'), desktop), undefined);
+  assert.equal(quickUnlockError(device('closed'), android), undefined);
+
+  assert.equal(quickUnlockError(windows('passkey.lockout'), desktop), 'passkey.lockout');
+  assert.equal(quickUnlockError(device('lockout'), android), 'passkey.lockout');
+
+  // A browser may refuse a prompt that no click asked for.
+  assert.equal(quickUnlockError(browser('SecurityError'), { automatic: true }), undefined);
+  assert.equal(quickUnlockError(browser('SecurityError'), web), 'passkey.failed');
+
+  assert.equal(quickUnlockError(windows('passkey.windowsBusy'), desktop), 'passkey.windowsBusy');
+  for (const platform of [web, desktop, android]) {
+    assert.equal(quickUnlockError(browser('UnknownError'), platform), 'passkey.failed');
+    assert.equal(quickUnlockError(windows('vault.credentialsChanged'), platform), 'vault.credentialsChanged');
+  }
+  assert.equal(quickUnlockError(browser('NotAllowedError'), android), 'passkey.failed');
 });
 
 test('auto quick unlock respects visibility, windows session lock, and active requests', () => {

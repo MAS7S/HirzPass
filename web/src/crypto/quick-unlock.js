@@ -1,8 +1,18 @@
-export function isWebQuickUnlockGestureBlock(error, { automatic = false, desktop = false, android = false } = {}) {
-  return Boolean(
-    automatic && !desktop && !android
-    && (error?.name === 'NotAllowedError' || error?.name === 'SecurityError'),
-  );
+/**
+ * The message for a device prompt that ended without unlocking, or undefined when it only timed out or was
+ * closed. The unlock screen then stays as it is, with its button to open the prompt again.
+ */
+export function quickUnlockError(error, { automatic = false, desktop = false, android = false } = {}) {
+  if (desktop) {
+    if (error?.key === 'passkey.windowsCanceled') return undefined;
+  } else if (android) {
+    if (error?.code === 'closed') return undefined;
+    if (error?.code === 'lockout') return 'passkey.lockout';
+  } else if (error?.name === 'NotAllowedError' || (automatic && error?.name === 'SecurityError')) {
+    // Browsers report a timeout, a closed prompt and a missing click in the same way.
+    return undefined;
+  }
+  return error?.key ?? 'passkey.failed';
 }
 
 export function shouldAutoQuickUnlock({
