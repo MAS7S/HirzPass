@@ -35,6 +35,19 @@ test('recovery reset rotates the header and replaces the code without reencrypti
   unlocked.free();
 });
 
+test('a recovery wrapper cannot be moved to another vault or relabelled', () => {
+  const [one, two] = [VaultSession.create(master()), VaultSession.create(master())];
+  const [header, other] = [one.headerJson(), two.headerJson()];
+  one.free();
+  two.free();
+  const { code, envelope } = JSON.parse(VaultSession.issueRecovery(master(), header));
+  const recover = (target, wrapper) => VaultSession.recoverHeader(encode(code), master(), target, JSON.stringify(wrapper));
+  assert.ok(recover(header, envelope));
+  assert.throws(() => recover(other, envelope), /authentication failed/);
+  assert.throws(() => recover(header, { ...envelope, version: 1 }));
+  assert.throws(() => recover(header, { ...envelope, version: 3 }), /version/);
+});
+
 test('a recovery code from an earlier release works until it is reset', async () => {
   const fixture = JSON.parse(await readFile(new URL('./fixtures/recovery-code-v1.json', import.meta.url), 'utf8'));
   const header = JSON.stringify(fixture.header);

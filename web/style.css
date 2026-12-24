@@ -804,9 +804,9 @@ button.collection-card:hover,
 .health-list li { display: grid; gap: 3px; padding-block: 8px; border-block-end: 1px solid var(--line); }
 #recovery-result { display: grid; gap: 12px; }
 #recovery-result p { margin: 0; text-align: center; }
+#recovery-reason, #recovery-keep { margin: 0; }
 #recovery-result p:empty { display: none; }
-#recovery-synced, #recovery-more { font-size: .875rem; }
-#recovery-synced { margin: 0; }
+#recovery-relock, #recovery-more { font-size: .875rem; }
 #recovery-more p { margin-block: 8px 0; }
 #recovery-more summary { width: fit-content; cursor: pointer; text-decoration: underline; }
 #recovery-code {

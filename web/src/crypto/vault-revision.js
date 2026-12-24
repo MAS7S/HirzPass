@@ -5,29 +5,39 @@ export function sameUnlockState(a, b) {
     (a.recovery === b.recovery || sameEnvelope(a.recovery, b.recovery));
 }
 
-export function rotatedHeaderPatch(profile, header, cloud) {
-  if (!profile || profile.cloud !== cloud || profile.rotation ||
-      !header || profile.header.vaultId !== header.vaultId || sameHeader(profile.header, header)) return {};
-  return { header, recovery: undefined, pendingRecovery: undefined, passkey: undefined };
-}
-
-// The recovery wrapper does not depend on the header, so the old code stays until a new one replaces it.
-export function completedRotationPatch(rotation, recovery) {
-  return { header: rotation, rotation: undefined, resetRecovery: undefined, passkey: undefined, ...(recovery && { recovery }) };
-}
-
-// Version 1 wrappers belong to the original 64-character codes.
+// Version 1 wrappers belong to the original 64-character codes, which never leave their device.
 export const hasOldRecoveryCode = profile => profile?.recovery?.version === 1;
 
-// Until the user confirms the replacement, both codes work and each opens its own wrapper.
-export function recoveryWrapper(profile, code) {
-  const old = code.replace(/[\s-]/g, '').length === 64;
-  return old ? profile.recovery : profile.pendingRecovery ?? profile.recovery;
+// A synced vault has one recovery code, so every device follows the wrapper stored with the cloud header.
+// recoveryNotice records why the user must be asked for a new code: "lost" when a known wrapper is gone or
+// was swapped, "missing" when the vault never had one here, and "used" after a recovery.
+export function remoteVaultPatch(profile, { header, recovery }, cloud) {
+  if (!profile || profile.cloud !== cloud || profile.rotation ||
+      !header || profile.header.vaultId !== header.vaultId) return {};
+  const rotated = !sameHeader(profile.header, header);
+  const { recovery: known, recoveryNotice: notice } = profile;
+  // An old code created after the last change stays until the user replaces it.
+  if (!rotated && hasOldRecoveryCode(profile)) return {};
+  const same = sameEnvelope(known, recovery);
+  // The wrapper only ever changes together with the header.
+  const valid = recovery && (rotated || !known || same);
+  const next = valid ? { recovery, recoveryNotice: same && notice === 'used' ? notice : undefined }
+    : { recovery: rotated ? undefined : known, recoveryNotice: known || notice === 'lost' ? 'lost' : notice ?? 'missing' };
+  if (rotated) return { header, passkey: undefined, ...next };
+  return (same || next.recovery === known) && next.recoveryNotice === notice ? {} : next;
 }
 
-// Dropping the old wrapper and queueing the new header together lets sync clear other devices too.
-export function retiredRecoveryPatch(profile, rotation) {
-  return { recovery: profile.pendingRecovery, pendingRecovery: undefined, ...(rotation && { rotation }) };
+// Changing the password keeps the recovery code. A new code arrives together with its header.
+export function completedRotationPatch(rotation, recovery) {
+  return {
+    header: rotation, rotation: undefined, resetRecovery: undefined, passkey: undefined,
+    ...(recovery && { recovery, recoveryNotice: undefined }),
+  };
+}
+
+export function needsNewRecoveryCode(profile) {
+  return hasOldRecoveryCode(profile) || profile?.recoveryNotice === 'used' ||
+    Boolean(profile?.cloud) && ['lost', 'missing'].includes(profile.recoveryNotice);
 }
 
 export function isRecoveryHeaderCurrent(profile, header) {

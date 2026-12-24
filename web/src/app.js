@@ -21,8 +21,8 @@ import { CryptoSession } from './crypto/session.js';
 import { siteAlgorithm, siteClient, siteResponse } from './crypto/site-passkey.js';
 import { vaultAttempts } from './crypto/attempts.js';
 import {
-  completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, recoveryWrapper, retiredRecoveryPatch,
-  rotatedHeaderPatch, sameUnlockState,
+  completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, needsNewRecoveryCode, remoteVaultPatch,
+  sameUnlockState,
 } from './crypto/vault-revision.js';
 import { bindRecoveryInput } from './recovery-code.js';
 import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
@@ -168,7 +168,7 @@ let showPasswordFallback = false;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
 const notice = el('notice');
 const noticeHome = notice.parentElement;
-let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode;
+let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode, inactiveCodeVault;
 let cloudRepair, cloudLinkActive = false;
 let watchedAccount, stopVaultWatch;
 const credentialChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-credentials') : undefined;
@@ -394,19 +394,22 @@ function watchVault(account) {
   });
 }
 
-async function applyRemoteHeader(item, header, account) {
+async function applyRemoteVault(item, remote, account) {
   const cloud = connection.identity(account);
   if (user !== account || (maintenance && profile?.id === item.id)) return item;
-  if (!rotatedHeaderPatch(item, header, cloud).header) {
-    if (profile?.id === item.id && sameHeader(item.header, header) && !sameUnlockState(profile, item)) {
+  const expected = remoteVaultPatch(item, remote, cloud);
+  if (!expected.header) {
+    const open = profile?.id === item.id;
+    if (open && sameHeader(item.header, remote.header) && !sameUnlockState(profile, item)) {
       lock('vault.credentialsChanged');
     }
-    return item;
+    // An open vault picks up a change to the recovery code alone at its next unlock.
+    if (open || !Object.keys(expected).length) return item;
   }
   let rotated;
   const updated = await store.updateProfile(item.id, current => {
     if (user !== account || (maintenance && profile?.id === item.id) || !sameHeader(item.header, current.header)) return {};
-    const patch = rotatedHeaderPatch(current, header, cloud);
+    const patch = remoteVaultPatch(current, remote, cloud);
     if (patch.header) rotated = current;
     return patch;
   });
@@ -426,8 +429,8 @@ async function reconcileVaultHeaders(account) {
   const cloud = connection.identity(account);
   const linked = (await store.profiles()).filter(item => item.cloud === cloud && !item.rotation);
   if (!linked.length || account !== user) return;
-  const header = await connection.getHeader(account.uid);
-  for (const item of linked) await applyRemoteHeader(item, header, account);
+  const remote = await connection.getVault(account.uid);
+  for (const item of linked) await applyRemoteVault(item, remote, account);
   if (account === user) await reloadProfiles();
 }
 
@@ -441,9 +444,9 @@ async function freshUnlockProfile(id, requireServerHeader = false) {
   }
   if (!item.rotation && navigator.onLine && account && item.cloud === connection.identity(account)) {
     try {
-      const header = await connection.getHeader(account.uid);
-      const updated = await applyRemoteHeader(item, header, account);
-      if (requireServerHeader && (account !== user || !isRecoveryHeaderCurrent(updated, header))) {
+      const remote = await connection.getVault(account.uid);
+      const updated = await applyRemoteVault(item, remote, account);
+      if (requireServerHeader && (account !== user || !isRecoveryHeaderCurrent(updated, remote.header))) {
         throw new VaultUiError('vault.credentialsChanged');
       }
       return updated;
@@ -453,6 +456,19 @@ async function freshUnlockProfile(id, requireServerHeader = false) {
     }
   }
   return item;
+}
+
+async function prepareOpenedVault(worker, item, owner, ticket) {
+  await verifyUnlockState(item);
+  const named = await readLocalName(worker, item);
+  if (!sameUnlockState(item, named)) throw new VaultUiError('vault.credentialsChanged');
+  if (ticket !== generation || !owner || named.owner) return named;
+  return store.updateProfile(item.id, current => {
+    if ((current.owner || current.cloud) && (current.owner || current.cloud) !== owner) {
+      throw new VaultUiError('access.required');
+    }
+    return { owner };
+  });
 }
 
 async function verifyUnlockState(item) {
@@ -571,7 +587,9 @@ function activate(worker, item) {
   activity();
   setTab('home');
   renderConnection();
-  if (hasOldRecoveryCode(item)) openRecoveryReset();
+  if (needsNewRecoveryCode(item)) openRecoveryReset();
+  else if (inactiveCodeVault === item.id) message('recovery.notActive');
+  inactiveCodeVault = undefined;
 }
 
 function lock(reason = '') {
@@ -581,6 +599,7 @@ function lock(reason = '') {
   } else if (android && !['vault.locked', 'vault.idle', 'pagehide'].includes(reason)) {
     void devicePlugin.autofillSuggestions({ clear: true }).catch(() => {});
   }
+  if (replacementCode && !savingRecovery) inactiveCodeVault = profile?.id;
   const old = session;
   passkeyRequest?.abort();
   totpRequest?.abort();
@@ -871,18 +890,7 @@ el('unlock-form').onsubmit = event => {
         item = await freshUnlockProfile(item.id);
         if (item.rotation) item = await completeRotation(item, user);
         await attemptUnlock(item.header.vaultId, 'master', () => worker.call('unlock', password, item.header));
-        await verifyUnlockState(item);
-        const named = await readLocalName(worker, item);
-        if (!sameUnlockState(item, named)) throw new VaultUiError('vault.credentialsChanged');
-        item = named;
-        if (ticket === generation && owner && !item.owner) {
-          item = await store.updateProfile(item.id, current => {
-            if ((current.owner || current.cloud) && (current.owner || current.cloud) !== owner) {
-              throw new VaultUiError('access.required');
-            }
-            return { owner };
-          });
-        }
+        item = await prepareOpenedVault(worker, item, owner, ticket);
       }
     } catch (error) {
       if (password.byteLength) password.fill(0);
@@ -1104,7 +1112,7 @@ function requireCloudAccount(item, account) {
   }
 }
 
-async function completeRotation(item, account, newRecovery = () => undefined) {
+async function completeRotation(item, account) {
   requireCloudAccount(item, account);
   try {
     await connection.rotateHeader(account.uid, item.header, item.rotation);
@@ -1121,7 +1129,7 @@ async function completeRotation(item, account, newRecovery = () => undefined) {
     if (!sameHeader(current.header, item.header) || !sameHeader(current.rotation, item.rotation)) {
       throw new VaultUiError('error.cloudMismatch');
     }
-    return completedRotationPatch(item.rotation, newRecovery());
+    return completedRotationPatch(item.rotation);
   });
   void removeVaultPasskey(item.passkey, item.id).catch(() => {});
   credentialChanges?.postMessage(item.id);
@@ -3949,14 +3957,16 @@ async function attach(trigger, replace = false) {
       return { linking: cloud };
     });
     if (!isCurrent()) return;
+    // Only a code in the shared format works on every device. An older one stays here until it is replaced.
+    const recovery = hasOldRecoveryCode(candidate) ? undefined : candidate.recovery;
     const nameEnvelope = candidate.name
       ? await session.call('sealName', candidate.header.vaultId, 1, candidate.name) : undefined;
     if (!isCurrent()) return;
     let attached;
     try {
       attached = replace
-        ? await connection.replaceBrokenVault(current.uid, candidate.header, isCurrent, nameEnvelope)
-        : await connection.attach(current.uid, candidate.header, nameEnvelope);
+        ? await connection.replaceBrokenVault(current.uid, candidate.header, isCurrent, nameEnvelope, recovery)
+        : await connection.attach(current.uid, candidate.header, nameEnvelope, recovery);
     } catch (error) {
       if (isCurrent() && error instanceof VaultUiError) {
         if (error.key === 'error.cloudSyncFormat') {
@@ -3996,7 +4006,7 @@ async function downloadVault() {
   const ticket = generation;
   await action(authForm, async () => {
     if (!current || !navigator.onLine) throw new VaultUiError('error.syncOffline');
-    const { header, nameEnvelope } = await connection.getVault(current.uid);
+    const { header, nameEnvelope, recovery } = await connection.getVault(current.uid);
     if (!header) throw new VaultUiError('error.noCloudVault');
     const isCurrent = () => ticket === generation && current === user && !session;
     if (!isCurrent()) return;
@@ -4013,7 +4023,9 @@ async function downloadVault() {
       }
       if (!sameHeader(await connection.getHeader(current.uid), header)) throw new VaultUiError('error.cloudMismatch');
       if (!isCurrent()) return;
-      local = await store.installCloud({ id: crypto.randomUUID(), header, nameEnvelope, created: Date.now(), cloud }, records);
+      local = await store.installCloud({
+        id: crypto.randomUUID(), header, nameEnvelope, recovery, created: Date.now(), cloud,
+      }, records);
     } else {
       const previous = local.header;
       let rotated;
@@ -4023,11 +4035,9 @@ async function downloadVault() {
         }
         const metadata = !stored.nameEdit && nameEnvelope ? { nameEnvelope } : {};
         const binding = { cloud, linking: undefined, rotation: undefined, ...metadata };
-        if (sameHeader(stored.header, header)) return binding;
-        rotated = stored;
-        return {
-          ...binding, header, recovery: undefined, pendingRecovery: undefined, passkey: undefined, resetRecovery: undefined,
-        };
+        const patch = remoteVaultPatch({ ...stored, ...binding }, { header, recovery }, cloud);
+        if (patch.header) rotated = stored;
+        return { ...binding, ...patch, ...(rotated && { resetRecovery: undefined }) };
       });
       if (rotated) invalidateLocalUnlock(rotated);
     }
@@ -5124,7 +5134,9 @@ function clearRecoveryCode() {
   el('recovery-reset-submit').hidden = false;
 }
 
-function showRecoveryCode(code) {
+// The new code opens nothing until the user confirms that it is saved.
+function showRecoveryCode(replacement, code) {
+  replacementCode = replacement;
   el('recovery-code').textContent = code;
   el('recovery-password').hidden = true;
   el('recovery-reset-submit').hidden = true;
@@ -5151,18 +5163,32 @@ function setSavingRecovery(saving) {
   el('recovery-later').disabled = saving;
 }
 
+function setRecoveryText(id, key) {
+  el(id).hidden = !key;
+  if (!key) return;
+  el(id).dataset.i18n = key;
+  el(id).textContent = t(key);
+}
+
 function openRecoveryReset() {
   if (!session || maintenance || el('recovery-reset-dialog').open) return;
   el('recovery-reset-form').reset();
   clearRecoveryCode();
-  const retiring = hasOldRecoveryCode(profile);
-  const explain = el('recovery-explain');
-  explain.dataset.i18n = retiring ? 'recovery.retireExplain' : 'recovery.explain';
-  explain.textContent = t(explain.dataset.i18n);
+  const { id, cloud, recoveryNotice: notice, passkey } = profile;
+  setRecoveryText('recovery-reason', notice === 'used' ? 'recovery.used'
+    : cloud && ['lost', 'missing'].includes(notice) ? 'recovery.lost' : '');
+  setRecoveryText('recovery-keep', cloud ? 'recovery.keepShared' : 'recovery.keep');
+  setRecoveryText('recovery-explain', cloud ? 'recovery.explainShared' : 'recovery.explain');
+  setRecoveryText('recovery-relock', cloud ? 'recovery.relockShared' : passkey ? 'recovery.relock' : '');
+  el('recovery-retire').hidden = !hasOldRecoveryCode(profile);
   el('recovery-more').open = false;
-  el('recovery-synced').hidden = !profile.cloud;
-  el('recovery-later').hidden = !retiring;
   el('recovery-reset-dialog').showModal();
+  if (notice === 'missing') {
+    // A vault that never had a code asks once on each device. One that lost its code keeps asking.
+    profile = { ...profile, recoveryNotice: 'dismissed' };
+    void store.updateProfile(id, current => current.recoveryNotice === notice ? { recoveryNotice: 'dismissed' } : {})
+      .catch(() => {});
+  }
 }
 el('reset-recovery').onclick = openRecoveryReset;
 el('recovery-later').onclick = () => el('recovery-reset-dialog').close();
@@ -5170,123 +5196,79 @@ el('recovery-reset-dialog').addEventListener('cancel', event => {
   if (savingRecovery) event.preventDefault();
 });
 el('recovery-reset-dialog').addEventListener('close', () => {
+  const unsaved = replacementCode && replacementCode.worker === session;
   el('recovery-reset-form').reset();
   clearRecoveryCode();
+  if (unsaved) message('recovery.notActive');
 });
+
+async function issueRecoveryCode(worker, item, password) {
+  const check = password.slice();
+  try {
+    const { code, envelope, header } = await worker.call('prepareRecoveryReset', password, item.header);
+    // Prove that the password opens the new header before anything can depend on it.
+    await worker.call('verifyPassword', check, header);
+    return { code, replacement: { worker, item, envelope, header } };
+  } finally {
+    if (password.byteLength) password.fill(0);
+    if (check.byteLength) check.fill(0);
+  }
+}
+
 el('recovery-reset-form').onsubmit = event => {
   event.preventDefault();
   const form = event.currentTarget;
   void action(form, async () => {
     const worker = session;
     const item = profile;
-    if (!worker || !item || maintenance) return;
-    const account = user;
-    if (item.cloud || item.linking) requireCloudAccount(item, account);
+    if (!worker || !item || maintenance || replacementCode) return;
+    if (item.cloud || item.linking) requireCloudAccount(item, user);
     if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
     const fresh = await freshUnlockProfile(item.id, true);
-    if (session !== worker || maintenance || !el('recovery-reset-dialog').open) return;
+    if (session !== worker || !el('recovery-reset-dialog').open) return;
     if (!sameUnlockState(item, fresh)) throw new VaultUiError('vault.credentialsChanged');
     const password = encoder.encode(form.elements.password.value);
-    const reopenPassword = password.slice();
     form.elements.password.value = '';
-    maintenance = worker;
-    let lockOnError = false;
-    setSavingRecovery(true);
-    // Replace the old code only while the new one can still be shown.
-    const canShow = () => session === worker && el('recovery-reset-dialog').open;
-    try {
-      const issued = await worker.call('prepareRecoveryReset', password, item.header);
-      if (!canShow()) return;
-      if (hasOldRecoveryCode(item)) {
-        if (item.cloud) {
-          // Confirming rotates the header, so reopen with it while the password is still available.
-          lockOnError = true;
-          await worker.call('unlock', reopenPassword, issued.header);
-          lockOnError = false;
-        }
-        const saved = await store.updateProfile(item.id, current => {
-          if (!sameUnlockState(current, item) || current.cloud !== item.cloud || current.linking) {
-            throw new VaultUiError('error.cloudMismatch');
-          }
-          if (!canShow()) throw new VaultUiError('error.locked');
-          return { pendingRecovery: issued.envelope };
-        });
-        if (session !== worker) return;
-        profile = saved;
-        showRecoveryCode(issued.code);
-        replacementCode = { worker, header: issued.header, envelope: issued.envelope };
-        await reloadProfiles();
-        return;
-      }
-      let updated = await store.updateProfile(item.id, current => {
-        if (!sameUnlockState(current, item) || current.cloud !== item.cloud || current.linking) {
-          throw new VaultUiError('error.cloudMismatch');
-        }
-        if (!canShow()) throw new VaultUiError('error.locked');
-        return item.cloud ? { rotation: issued.header } :
-          { header: issued.header, recovery: issued.envelope, passkey: undefined };
-      });
-      lockOnError = true;
-      if (updated.rotation) updated = await completeRotation(updated, account,
-        () => canShow() ? issued.envelope : undefined);
-      else {
-        void removeVaultPasskey(item.passkey, item.id).catch(() => {});
-        credentialChanges?.postMessage(item.id);
-      }
-      if (session !== worker) return;
-      if (!sameEnvelope(updated.recovery, issued.envelope)) throw new VaultUiError('vault.credentialsChanged');
-      if (canShow()) showRecoveryCode(issued.code);
-      await worker.call('unlock', reopenPassword, updated.header);
-      if (session !== worker) return;
-      profile = updated;
-      await reloadProfiles();
-    } catch (error) {
-      if (lockOnError && session === worker) lock('vault.credentialsChanged');
-      throw error;
-    } finally {
-      if (password.byteLength) password.fill(0);
-      if (reopenPassword.byteLength) reopenPassword.fill(0);
-      if (maintenance === worker) maintenance = undefined;
-      setSavingRecovery(false);
-      void runSync();
-    }
+    const { code, replacement } = await issueRecoveryCode(worker, item, password);
+    if (session === worker && el('recovery-reset-dialog').open) showRecoveryCode(replacement, code);
   }, event.submitter);
 };
 
 el('recovery-confirm').onclick = () => void action(el('recovery-reset-form'), async () => {
-  const worker = session;
-  const item = profile;
   const account = user;
-  const replacement = replacementCode;
-  if (!worker || maintenance) return;
-  // Without an old code to remove, the new code is already in use.
-  if (!replacement) return el('recovery-reset-dialog').close();
-  if (replacement.worker !== worker) return;
+  if (!session || maintenance || replacementCode?.worker !== session) return;
+  const { worker, item, envelope, header } = replacementCode;
   if (item.cloud) requireCloudAccount(item, account);
   maintenance = worker;
   setSavingRecovery(true);
-  let retired = false;
   try {
-    let updated = await store.updateProfile(item.id, current => {
-      if (!sameUnlockState(current, item) || current.cloud !== item.cloud || current.linking ||
-        !sameEnvelope(current.pendingRecovery, replacement.envelope)) throw new VaultUiError('error.cloudMismatch');
-      return retiredRecoveryPatch(current, item.cloud && replacement.header);
+    // The server swaps the code and the header in one write. If it fails, the old code still works.
+    if (item.cloud) await connection.rotateHeader(account.uid, item.header, header, envelope);
+    const updated = await store.updateProfile(item.id, current => {
+      if (sameHeader(current.header, header)) return {};
+      if (!sameUnlockState(current, item) || current.cloud !== item.cloud || current.linking) {
+        throw new VaultUiError('error.cloudMismatch');
+      }
+      return completedRotationPatch(header, envelope);
     });
-    retired = true;
-    if (updated.rotation) updated = await completeRotation(updated, account);
-    else credentialChanges?.postMessage(item.id);
+    void removeVaultPasskey(item.passkey, item.id).catch(() => {});
+    credentialChanges?.postMessage(item.id);
     if (session !== worker) return;
     profile = updated;
+    replacementCode = undefined;
     await reloadProfiles();
     el('recovery-reset-dialog').close();
     message('recovery.retired');
   } catch (error) {
-    if (retired && session === worker) lock(errorKey(error, 'error.rotationPending'));
-    throw error;
+    // Another device changed the vault first, so this code was never turned on.
+    if (error.key !== 'error.cloudMismatch' || session !== worker) throw error;
+    lock('recovery.conflict');
+    throw new VaultUiError('recovery.conflict');
   } finally {
     if (maintenance === worker) maintenance = undefined;
     setSavingRecovery(false);
-    void runSync();
+    if (session === worker) void runSync();
+    else void reconcileVaultHeaders(account).catch(() => {});
   }
 }, el('recovery-confirm'));
 
@@ -5303,6 +5285,7 @@ el('recover-form').onsubmit = event => {
     const id = selectedId;
     const ticket = generation;
     if (!id) return;
+    const owner = requireAccess();
     const item = await freshUnlockProfile(id, true);
     if (ticket !== generation || id !== selectedId || !el('recover-dialog').open) return;
     if (!item.recovery || item.rotation) {
@@ -5313,30 +5296,37 @@ el('recover-form').onsubmit = event => {
     if (form.elements.password.value !== form.elements.confirm.value) throw new VaultUiError('error.masterMismatch');
     if (item.cloud || item.linking) requireCloudAccount(item, user);
     if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
-    const wrapper = recoveryWrapper(item, form.elements.code.value);
     const code = encoder.encode(form.elements.code.value);
     const password = encoder.encode(form.elements.password.value);
+    const copies = [password.slice(), password.slice()];
     form.reset();
     const worker = new CryptoSession();
     try {
       const header = await attemptUnlock(item.header.vaultId, 'recovery',
-        () => worker.call('recoverHeader', code, password, item.header, wrapper));
+        () => worker.call('recoverHeader', code, password, item.header, item.recovery));
       if (ticket !== generation || !el('recover-dialog').open) return;
-      const next = await store.updateProfile(item.id, current => {
-        if (current.rotation || !sameHeader(item.header, current.header) ||
-          ![current.recovery, current.pendingRecovery].some(value => sameEnvelope(value, wrapper))) throw new VaultUiError('error.cloudMismatch');
-        return item.cloud ? { rotation: header } : { header, passkey: undefined };
+      let next = await store.updateProfile(item.id, current => {
+        if (!sameUnlockState(current, item)) throw new VaultUiError('error.cloudMismatch');
+        // The used code works until its replacement is saved, so keep asking for one.
+        return { recoveryNotice: 'used', ...(item.cloud ? { rotation: header } : { header, passkey: undefined }) };
       });
-      if (next.rotation) await completeRotation(next, user);
+      if (next.rotation) next = await completeRotation(next, user);
       else credentialChanges?.postMessage(item.id);
       await removeVaultPasskey(item.passkey, item.id).catch(() => {});
       await reloadProfiles();
+      await worker.call('unlock', copies[0], next.header);
+      next = await prepareOpenedVault(worker, next, owner, ticket);
+      const { code: replacementText, replacement } = await issueRecoveryCode(worker, next, copies[1]);
+      if (ticket !== generation || session) return;
       el('recover-dialog').close();
-      message('vault.masterChanged');
+      lastActivity = 0;
+      activate(worker, next);
+      showRecoveryCode(replacement, replacementText);
+      await refresh();
+      void runSync();
     } finally {
-      if (password.byteLength) password.fill(0);
-      if (code.byteLength) code.fill(0);
-      await worker.close();
+      for (const bytes of [password, code, ...copies]) if (bytes.byteLength) bytes.fill(0);
+      if (session !== worker) await worker.close();
     }
   }, event.submitter);
 };

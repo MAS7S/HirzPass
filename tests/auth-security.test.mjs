@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
 import {
-  completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, recoveryWrapper, retiredRecoveryPatch,
-  rotatedHeaderPatch, sameUnlockState,
+  completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, needsNewRecoveryCode, remoteVaultPatch,
+  sameUnlockState,
 } from '../web/src/crypto/vault-revision.js';
 import {
   findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
@@ -104,63 +104,98 @@ test('without Web Locks only one verification per vault and method runs at a tim
   assert.equal(await attempt('vault', 'recovery', () => true), true);
 });
 
+const vaultHeader = { version: 1, vaultId: 'vault', salt: 'salt', nonce: 'nonce', ciphertext: 'wrapped' };
+const nextHeader = { ...vaultHeader, salt: 'nextSalt', nonce: 'nextNonce', ciphertext: 'nextWrapped' };
+const oldWrapper = { version: 1, nonce: 'oldNonce', ciphertext: 'old' };
+const wrapper = { version: 2, salt: 'salt', nonce: 'firstNonce', ciphertext: 'first' };
+const nextWrapper = { version: 2, salt: 'nextSalt', nonce: 'secondNonce', ciphertext: 'second' };
+const follow = (profile, remote) => ({ ...profile, ...remoteVaultPatch(profile, remote, 'account') });
+
 test('synced header rotation invalidates the active session and local unlock wrappers', () => {
-  const header = { version: 1, vaultId: 'vault', salt: 'salt', nonce: 'nonce', ciphertext: 'wrapped' };
-  const recovery = { version: 1, nonce: 'recoveryNonce', ciphertext: 'recovery' };
-  const profile = { header, cloud: 'account', passkey: {}, recovery };
-  const nextHeader = { ...header, salt: 'nextSalt', nonce: 'nextNonce', ciphertext: 'nextWrapped' };
+  const profile = { header: vaultHeader, cloud: 'account', passkey: {}, recovery: wrapper };
+  const remote = { header: nextHeader, recovery: nextWrapper };
   assert.ok(sameUnlockState(profile, structuredClone(profile)));
-  const rotated = { ...profile, ...rotatedHeaderPatch(profile, nextHeader, 'account') };
+  const rotated = follow(profile, remote);
   assert.deepEqual(rotated.header, nextHeader);
-  assert.equal(rotated.recovery, undefined);
+  assert.deepEqual(rotated.recovery, nextWrapper);
   assert.equal(rotated.passkey, undefined);
   assert.equal(sameUnlockState(profile, rotated), false);
-  assert.deepEqual(rotatedHeaderPatch(profile, nextHeader, 'other'), {});
-  assert.deepEqual(rotatedHeaderPatch(profile, { ...nextHeader, vaultId: 'other' }, 'account'), {});
-  assert.deepEqual(rotatedHeaderPatch({ ...profile, rotation: nextHeader }, nextHeader, 'account'), {});
+  assert.deepEqual(remoteVaultPatch(rotated, remote, 'account'), {});
+  assert.deepEqual(remoteVaultPatch(profile, remote, 'other'), {});
+  assert.deepEqual(remoteVaultPatch(profile, { header: null }, 'account'), {});
+  assert.deepEqual(remoteVaultPatch(profile, { ...remote, header: { ...nextHeader, vaultId: 'other' } }, 'account'), {});
+  assert.deepEqual(remoteVaultPatch({ ...profile, rotation: nextHeader }, remote, 'account'), {});
 });
 
-test('an interrupted cloud reset keeps the old recovery code until a new one is saved', () => {
-  const recovery = { version: 1, nonce: 'oldNonce', ciphertext: 'old' };
-  const replacement = { version: 2, salt: 'salt', nonce: 'newNonce', ciphertext: 'new' };
-  const pending = { header: { nonce: 'before' }, rotation: { nonce: 'after' }, resetRecovery: true, passkey: {}, recovery };
-  const resumed = { ...pending, ...completedRotationPatch(pending.rotation) };
-  assert.deepEqual(resumed.header, pending.rotation);
+test('a password change keeps the recovery code and a new code arrives with its header', () => {
+  const pending = {
+    header: vaultHeader, rotation: nextHeader, resetRecovery: true, passkey: {}, recovery: wrapper, recoveryNotice: 'used',
+  };
+  const resumed = { ...pending, ...completedRotationPatch(nextHeader) };
+  assert.deepEqual(resumed.header, nextHeader);
   assert.equal(resumed.rotation, undefined);
   assert.equal(resumed.passkey, undefined);
-  assert.deepEqual(resumed.recovery, recovery);
-  assert.deepEqual({ ...pending, ...completedRotationPatch(pending.rotation, replacement) }.recovery, replacement);
+  assert.deepEqual(resumed.recovery, wrapper);
+  assert.equal(needsNewRecoveryCode(resumed), true);
+  const replaced = { ...pending, ...completedRotationPatch(nextHeader, nextWrapper) };
+  assert.deepEqual(replaced.recovery, nextWrapper);
+  assert.equal(needsNewRecoveryCode(replaced), false);
 });
 
-test('an old recovery code is removed only on confirmation and sync cannot restore it', () => {
-  const header = { version: 1, vaultId: 'vault', salt: 'salt', nonce: 'nonce', ciphertext: 'wrapped' };
-  const next = { ...header, nonce: 'nextNonce', ciphertext: 'nextWrapped' };
-  const old = { version: 1, nonce: 'oldNonce', ciphertext: 'old' };
-  const replacement = { version: 2, salt: 'salt', nonce: 'newNonce', ciphertext: 'new' };
-  const oldCode = 'ab'.repeat(32), newCode = 'hsgf-shsg 9gk8KHGSHSG6WHSG';
-  const device = { header, cloud: 'account', recovery: old };
+test('one new code retires the old codes on every device and sync cannot restore them', () => {
+  const device = { header: vaultHeader, cloud: 'account', recovery: oldWrapper };
   assert.equal(hasOldRecoveryCode(device), true);
-  assert.equal(hasOldRecoveryCode({ header }), false);
-  assert.equal(recoveryWrapper(device, newCode), old);
+  assert.equal(needsNewRecoveryCode(device), true);
+  // Until then the old code stays, even beside a shared code made earlier.
+  assert.deepEqual(remoteVaultPatch(device, { header: vaultHeader }, 'account'), {});
+  assert.deepEqual(remoteVaultPatch(device, { header: vaultHeader, recovery: wrapper }, 'account'), {});
 
-  const unconfirmed = { ...device, pendingRecovery: replacement };
-  assert.equal(hasOldRecoveryCode(unconfirmed), true);
-  assert.equal(recoveryWrapper(unconfirmed, oldCode), old);
-  assert.equal(recoveryWrapper(unconfirmed, newCode), replacement);
+  const remote = { header: nextHeader, recovery: wrapper };
+  const creator = { ...device, ...completedRotationPatch(nextHeader, wrapper) };
+  for (const profile of [creator, follow(device, remote), follow(creator, remote)]) {
+    assert.deepEqual(profile.recovery, wrapper);
+    assert.equal(needsNewRecoveryCode(profile), false);
+    assert.equal(JSON.stringify(profile).includes('oldNonce'), false);
+  }
+});
 
-  const confirmed = { ...unconfirmed, ...retiredRecoveryPatch(unconfirmed, next) };
-  assert.equal(hasOldRecoveryCode(confirmed), false);
-  assert.equal(JSON.stringify(confirmed).includes('oldNonce'), false);
-  const synced = { ...confirmed, ...completedRotationPatch(confirmed.rotation) };
-  assert.deepEqual(synced.header, next);
-  assert.deepEqual(synced.recovery, replacement);
-  assert.equal(recoveryWrapper(synced, oldCode), replacement);
+test('a recovery code that disappears or is swapped on the server is never lost silently', () => {
+  const profile = { header: vaultHeader, cloud: 'account', recovery: wrapper };
+  const gone = follow(profile, { header: vaultHeader });
+  assert.equal(gone.recoveryNotice, 'lost');
+  assert.deepEqual(gone.recovery, wrapper);
+  assert.equal(needsNewRecoveryCode(gone), true);
+  assert.deepEqual(remoteVaultPatch(gone, { header: vaultHeader }, 'account'), {});
 
-  // Every other device drops its old wrapper, and none of them can send one back with a header.
-  const other = { ...unconfirmed, ...rotatedHeaderPatch(unconfirmed, next, 'account') };
-  assert.equal(other.recovery, undefined);
-  assert.equal(other.pendingRecovery, undefined);
-  assert.deepEqual({ ...synced, ...rotatedHeaderPatch(synced, next, 'account') }, synced);
+  const swapped = follow(profile, { header: vaultHeader, recovery: nextWrapper });
+  assert.equal(swapped.recoveryNotice, 'lost');
+  assert.deepEqual(swapped.recovery, wrapper);
+
+  for (const recovery of [wrapper, oldWrapper]) {
+    const rotated = follow({ ...profile, recovery }, { header: nextHeader });
+    assert.equal(rotated.recovery, undefined);
+    assert.equal(rotated.recoveryNotice, 'lost');
+    assert.equal(follow(rotated, { header: nextHeader }).recoveryNotice, 'lost');
+    const repaired = follow(rotated, { header: nextHeader, recovery: nextWrapper });
+    assert.deepEqual(repaired.recovery, nextWrapper);
+    assert.equal(needsNewRecoveryCode(repaired), false);
+  }
+});
+
+test('a device that never knew a code asks once and adopts one that appears', () => {
+  const profile = { header: vaultHeader, cloud: 'account' };
+  const asked = follow(profile, { header: vaultHeader });
+  assert.equal(asked.recoveryNotice, 'missing');
+  assert.equal(needsNewRecoveryCode(asked), true);
+  assert.equal(needsNewRecoveryCode({ ...asked, cloud: undefined }), false);
+  const dismissed = { ...asked, recoveryNotice: 'dismissed' };
+  assert.equal(needsNewRecoveryCode(dismissed), false);
+  assert.deepEqual(remoteVaultPatch(dismissed, { header: vaultHeader }, 'account'), {});
+  assert.deepEqual(follow(dismissed, { header: vaultHeader, recovery: wrapper }).recovery, wrapper);
+  // A used code keeps asking for its replacement until the wrapper changes.
+  const used = { ...profile, recovery: wrapper, recoveryNotice: 'used' };
+  assert.equal(needsNewRecoveryCode(follow(used, { header: nextHeader, recovery: wrapper })), true);
+  assert.equal(needsNewRecoveryCode(follow(used, { header: nextHeader, recovery: nextWrapper })), false);
 });
 
 test('cloud recovery requires the exact confirmed header and no pending rotation', () => {

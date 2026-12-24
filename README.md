@@ -33,7 +33,7 @@
 
 - Unlock with your master password (at least 15 characters).
 - Unlock faster with Android biometrics, Windows Hello, or a passkey in browsers that support the WebAuthn PRF extension.
-- Create a recovery code in Settings, in case you forget your master password. It works on the device where you created it.
+- Create a recovery code in Settings, in case you forget your master password. For a synced vault it works on any device after you sign in. Otherwise it works on the device where you created it.
 
 ### Autofill
 
@@ -69,7 +69,7 @@ Other parts of the app use these algorithms:
 | Part | Algorithms |
 | --- | --- |
 | Shared items and emergency kits | AES-256-GCM. A passcode or passphrase is turned into a key with PBKDF2-HMAC-SHA-256 (600,000 rounds). |
-| Recovery code | 120-bit random code, turned into a key with Argon2id (same settings as the master password) and its own random salt |
+| Recovery code | 120-bit random code, turned into a key with Argon2id (same settings as the master password) and its own random salt. Synced vaults store only the vault key encrypted with it, never the code |
 | Android biometric unlock | AES-256-GCM key in secure hardware through Android Keystore. It uses StrongBox when available. |
 | Android autofill data | AES-256-GCM and RSA-2048 (OAEP) keys in Android Keystore |
 | Windows Hello unlock | RSA-2048 key held by Windows Hello or the TPM |

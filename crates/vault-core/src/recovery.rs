@@ -19,6 +19,14 @@ const ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const CODE_CHARS: usize = 24;
 const GROUP_CHARS: usize = 4;
 
+/// Binds a grouped wrapper to its vault, its own version and its salt, so none can be exchanged.
+fn grouped_data(id: &[u8; ID_BYTES], salt: &[u8; SALT_BYTES]) -> Vec<u8> {
+    let mut context = [0; 4 + SALT_BYTES];
+    context[..4].copy_from_slice(&GROUPED_VERSION.to_be_bytes());
+    context[4..].copy_from_slice(salt);
+    associated_data(GROUPED_DOMAIN, id, &context)
+}
+
 /// Creates a 120-bit code and wraps the data key with the key derived from it.
 pub(crate) fn issue(
     id: &[u8; ID_BYTES],
@@ -34,7 +42,7 @@ pub(crate) fn issue(
     let key = derive_key(&symbols[..], &salt)?;
     let mut body = empty_key();
     body.copy_from_slice(data_key);
-    let aad = associated_data(GROUPED_DOMAIN, id, &salt);
+    let aad = grouped_data(id, &salt);
     let (nonce, ciphertext) = seal(&key, &aad, &mut body[..])?;
 
     // Reserve the full length so the secret is never left behind by a reallocation.
@@ -78,10 +86,7 @@ pub(crate) fn unwrap(
             if symbols.len() != CODE_CHARS || !symbols.iter().all(|byte| ALPHABET.contains(byte)) {
                 return Err(VaultError::AuthenticationFailed);
             }
-            (
-                derive_key(&symbols, &salt)?,
-                associated_data(GROUPED_DOMAIN, id, &salt),
-            )
+            (derive_key(&symbols, &salt)?, grouped_data(id, &salt))
         }
         (HEX_VERSION | GROUPED_VERSION, _) => return Err(VaultError::InvalidEncoding),
         (version, _) => return Err(VaultError::UnsupportedVersion(version)),
@@ -187,6 +192,28 @@ mod tests {
             unwrap(&code, &ID, &changed).err(),
             Some(VaultError::UnsupportedVersion(3))
         );
+    }
+
+    #[test]
+    fn grouped_wrappers_are_bound_to_vault_and_version() {
+        let (code, envelope) = issue(&ID, &DATA_KEY).unwrap();
+        let salt = decode_fixed::<SALT_BYTES>(envelope.salt.as_deref().unwrap()).unwrap();
+        let nonce = decode_fixed::<NONCE_BYTES>(&envelope.nonce).unwrap();
+        let size = KEY_BYTES + TAG_BYTES;
+        let sealed = || decode_ciphertext(&envelope.ciphertext, size..=size).unwrap();
+        let key = derive_key(&normalize(&code), &salt).unwrap();
+        let context = |version: u32| [&version.to_be_bytes()[..], &salt[..]].concat();
+
+        let bound = associated_data(GROUPED_DOMAIN, &ID, &context(2));
+        assert_eq!(&open(&key, &bound, nonce, sealed()).unwrap()[..], DATA_KEY);
+        for other in [
+            associated_data(GROUPED_DOMAIN, &ID, &context(3)),
+            associated_data(GROUPED_DOMAIN, &ID, &salt),
+            associated_data(GROUPED_DOMAIN, &[8; ID_BYTES], &context(2)),
+            associated_data(HEX_DOMAIN, &ID, &context(2)),
+        ] {
+            assert!(open(&key, &other, nonce, sealed()).is_err());
+        }
     }
 
     #[test]
