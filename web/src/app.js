@@ -2042,7 +2042,7 @@ function renderCredentialView(item, row, worker, ticket) {
     }
     const { value: health } = section('tool.health', t('health.checking'));
     void worker.call('health', rows.filter(entry => entry.info?.type === 'password')
-      .map(({ id, envelope }) => ({ id, envelope })), Date.now()).then(findings => {
+      .map(({ id, envelope }) => ({ id, envelope })), Date.now(), row.id).then(findings => {
       if (session !== worker || recordViewRequest !== ticket) return;
       const result = findings.find(finding => finding.id === row.id);
       const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result?.[key]).map(key => t('health.' + key));
@@ -5745,7 +5745,7 @@ el('import-passwords-form').onsubmit = event => {
                 url: incoming.url || existing.url || '',
                 websites: incoming.websites?.length ? incoming.websites : (existing.websites ?? []),
                 totp: totp || existing.totp || '',
-                passwordChangedAt: passwordChanged ? now : existing.passwordChangedAt,
+                passwordChangedAt: passwordChanged ? Math.min(incoming.passwordChangedAt || now, now) : existing.passwordChangedAt,
                 lastUpdatedByEmail: passwordChanged ? (user?.email || '') : (existing.lastUpdatedByEmail || user?.email || ''),
                 passwordHistory: appendPasswordHistory(
                   existing.password,
@@ -5787,7 +5787,7 @@ el('import-passwords-form').onsubmit = event => {
             url: incoming.url || '',
             websites: incoming.websites ?? [],
             totp,
-            passwordChangedAt: incoming.password ? now : 0,
+            passwordChangedAt: incoming.password ? Math.min(incoming.passwordChangedAt || now, now) : 0,
             passwordHistory: [],
           } : {}),
           ...(incoming.type === 'card' ? {

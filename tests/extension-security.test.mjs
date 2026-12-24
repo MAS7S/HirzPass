@@ -1338,7 +1338,15 @@ test('privilege separation, frameId:0 fillTab isolation, auto-save/update with h
   const healthRes = await controller.handleMessage({ action: 'hirz:getItemHealth', id: offlineSave.id });
   assert.equal(healthRes.ok, true);
   assert.deepEqual(Object.keys(healthRes.health).sort(), ['old', 'reused', 'unknownAge', 'weak']);
+  assert.equal(healthRes.health.weak, false);
   assert.doesNotMatch(JSON.stringify(healthRes), /offline-password-123/);
+  // The same check as the app: twelve characters are not enough when they are easy to guess.
+  const guessable = await controller.handleMessage({
+    action: 'hirz:saveItem', title: 'Guessable', username: '', password: 'iloveyou2024',
+    url: '', websites: [], totp: '', notes: '', favorite: false,
+  });
+  assert.equal(guessable.ok, true);
+  assert.equal((await controller.handleMessage({ action: 'hirz:getItemHealth', id: guessable.id })).health.weak, true);
   for (const action of ['hirz:moveItem', 'hirz:createFolder', 'hirz:getItemHealth']) {
     assert.equal((await controller.handleMessage({ action, id: offlineSave.id, title: 'x' }, sender)).ok, false);
   }

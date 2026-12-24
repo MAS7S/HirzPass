@@ -428,6 +428,43 @@ def other_cases(page):
     assert steps_match(page) == 0
 
 
+def password_health(page):
+    """Not about Back: the seeded vault is also used to check Password Health in the same three versions."""
+    login = lambda name, password, **more: {'type': 1, 'name': name, 'login': {'username': 'sara', 'password': password}, **more}
+    items = [
+        login('Words', 'iloveyou2024'), login('Name', 'Mohammed1990'), login('Swapped letters', 'P@ssword1234'),
+        login('Streaming', 'Streaming@2023!'),
+        login('Long ago', 'kV8#rT2!mQ9zLw', revisionDate='2020-05-01T10:00:00.000Z'),
+        login('Solid', 'velvet-crane-piano-orbit'),
+    ]
+    if page.evaluate(STATE) != 'home':
+        tab(page, 'home')
+    tab(page, 'profile')
+    page.locator('#profile-settings').click()
+    page.locator('#settings-import').click()
+    page.locator('#import-passwords-file').set_input_files({'name': 'bitwarden.json', 'mimeType': 'application/json',
+        'buffer': json.dumps({'encrypted': False, 'items': items}).encode()})
+    page.locator('#import-confirm-btn').click()
+    expect(page.locator('#import-passwords-dialog')).to_be_hidden(timeout=20000)
+    page.locator('#security-settings [data-close]').click()
+    tab(page, 'tools')
+    page.get_by_role('button', name='Password Health', exact=True).click()
+    results = page.locator('#health-results')
+    entry = lambda name: results.locator('li').filter(has=page.get_by_text(name, exact=True)).locator('small')
+    for name in ('Words', 'Name', 'Swapped letters', 'Streaming'):
+        expect(entry(name)).to_have_text('Weak')
+    expect(entry('Long ago')).to_have_text('Over 180 days old')
+    expect(entry('Solid')).to_have_count(0)
+    page.locator('#password-health [data-close]').click()
+    # The page of one item says the same.
+    tab(page, 'browse')
+    page.get_by_role('button', name='Passwords', exact=True).click()
+    for name, text in (('Words', 'Weak'), ('Solid', 'Strong password'), ('Account 03', 'Weak · Reused')):
+        record(page, name).click()
+        expect(page.locator('#note-view').get_by_text(text, exact=True)).to_be_visible()
+        page.locator('#note-back').click()
+
+
 def run(page, platform):
     errors = []
     page.set_default_timeout(10000)
@@ -445,6 +482,8 @@ def run(page, platform):
         print(f'Back on {platform} with {control}: passed', flush=True)
     other_cases(page)
     late_close(page)
+    password_health(page)
+    print(f'Password Health on {platform}: passed', flush=True)
     assert not errors, errors
 
 

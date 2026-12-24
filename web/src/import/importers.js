@@ -201,10 +201,11 @@ function splitUris(raw) {
 }
 
 function normalizePasswordItem({
-  title, url, websites = [], username, password, totp, notes, folderName, favorite = false,
+  title, url, websites = [], username, password, totp, notes, folderName, favorite = false, passwordChangedAt = 0,
 }) {
   return {
     type: 'password',
+    passwordChangedAt,
     title: deriveTitle(title, url, username),
     url: clamp(String(url || '').trim(), LIMITS.url),
     websites: websites.slice(0, 6).map(value => clamp(String(value || '').trim(), LIMITS.url)).filter(Boolean),
@@ -402,6 +403,16 @@ function formatBitwardenExpiry(expMonth, expYear) {
   return `${month}/${year}`;
 }
 
+/**
+ * When a Bitwarden password was last changed: the day it replaced an older one,
+ * or else the last edit of the item, which is never earlier than the change.
+ */
+function bitwardenPasswordDate(entry) {
+  const replaced = (Array.isArray(entry.passwordHistory) ? entry.passwordHistory : []).map(old => old?.lastUsedDate);
+  const dates = values => values.map(value => (typeof value === 'string' ? Date.parse(value) : 0)).filter(time => time > 0);
+  return Math.max(0, ...dates(replaced)) || dates([entry.revisionDate])[0] || 0;
+}
+
 export function parseBitwardenJson(text) {
   let data;
   try {
@@ -445,6 +456,7 @@ export function parseBitwardenJson(text) {
         notes,
         folderName,
         favorite,
+        passwordChangedAt: bitwardenPasswordDate(entry),
       }));
     } else if (entry.type === 2) {
       items.push(normalizeNoteItem({ title, notes, folderName, favorite }));
