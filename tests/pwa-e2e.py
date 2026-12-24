@@ -2640,7 +2640,7 @@ def android_autofill_test(browser, url):
     expect(page.locator("#keyboard-permission-state")).to_have_text(EN["keyboard.granted"])
     detection.click()
     expect(agreement).to_contain_text(EN["keyboard.detectionNotice"])
-    agreement.locator("[data-close]").last.click()
+    agreement.get_by_role("button", name="Cancel", exact=True).click()
     expect(detection).not_to_be_checked()
     assert page.evaluate("keyboard.detection") is False
     detection.click()

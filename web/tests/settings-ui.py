@@ -28,6 +28,8 @@ def close_settings(page):
     expect(page.locator('[data-tab=home]')).to_have_attribute('aria-current', 'page')
 
 
+# Every window dims the page behind it with the same black, without blur.
+BACKDROP = "(d) => { const s = getComputedStyle(d, '::backdrop'); return [s.backgroundColor, s.backdropFilter]; }"
 PAGES = {'open-authenticator': 'authenticator-settings', 'open-password-recovery': 'password-recovery',
          'open-device-backup': 'device-backup'}
 CARDS = [
@@ -277,6 +279,7 @@ def run(browser, url, android=False):
         for system_back in ([False, True] if android else [False]):
             page.locator(f'#{trigger}').click()
             expect(page.locator(f'#{dialog}')).to_be_visible()
+            assert page.locator(f'#{dialog}').evaluate(BACKDROP) == ['rgba(0, 0, 0, 0.667)', 'none']
             if system_back:
                 # A native back event must work even when no control has focus.
                 page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
@@ -291,6 +294,7 @@ def run(browser, url, android=False):
         for system_back in ([False, True] if android else [False]):
             page.locator(f'#{trigger}').click()
             expect(page.locator(f'#{dialog}')).to_be_visible()
+            assert page.locator(f'#{dialog}').evaluate(BACKDROP) == ['rgba(0, 0, 0, 0.667)', 'none']
             if system_back:
                 page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
             else:
