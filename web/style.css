@@ -877,7 +877,7 @@ button.collection-card:hover,
 dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(safe-area-inset-bottom)); }
 
 #security-settings { width: min(640px, calc(100% - 24px)); background: var(--canvas); }
-.settings-content { gap: 12px; }
+.settings-content { display: grid; gap: 12px; }
 .settings-title { justify-content: start; gap: 8px; }
 .settings-title .close { background: transparent; color: var(--ink); }
 [dir="rtl"] .settings-title .close > span { display: inline-block; transform: scaleX(-1); }
@@ -887,7 +887,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   min-height: 48px;
 }
 .setting-group > :not([hidden]) ~ :not([hidden]) { border-block-start: 1px solid var(--line); }
-.setting-group > :is(label, button, .setting-future), .settings-privacy summary {
+.setting-group > :is(label, button, .setting-row, .setting-future), .settings-privacy summary {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -895,8 +895,8 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   color: var(--ink);
 }
 .setting-group > button { width: 100%; border-radius: 0; background: transparent; font-size: .91rem; font-weight: 645; }
-.setting-group > :is(label, button) > .icon { width: 24px; height: 24px; }
-.setting-group > :is(label, button, .setting-future) > span:nth-child(2), .settings-privacy summary > span:nth-child(2) { flex: 1; min-width: 0; }
+.setting-group > :is(label, button, .setting-row) > .icon { width: 24px; height: 24px; }
+.setting-group > :is(label, button, .setting-row, .setting-future) > span:nth-child(2), .settings-privacy summary > span:nth-child(2) { flex: 1; min-width: 0; }
 .setting-group > :is(button, label:has(select))::after, .settings-privacy summary::after { content: '›'; font-size: 1.25rem; }
 [dir="rtl"] .setting-group > :is(button, label:has(select))::after, [dir="rtl"] .settings-privacy summary::after { content: '‹'; }
 .settings-privacy[open] summary::after { transform: rotate(90deg); }
@@ -1162,7 +1162,8 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 
 section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .setting-group > button > span:nth-child(2) { overflow-wrap: anywhere; }
-.setting-group > button > small { flex: none; color: var(--muted); font-size: .75rem; }
+.setting-row { font-size: .91rem; font-weight: 645; }
+.setting-group > :is(button, .setting-row) > small { flex: none; color: var(--muted); font-size: .75rem; font-weight: 400; }
 
 #note-view.passkey-view .note-view-hero { text-align: center; }
 #note-view.passkey-view #record-view-icon .item-icon { width: 72px; height: 72px; border-radius: 18px; }
@@ -1201,6 +1202,16 @@ section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .icon-tabler-folder-open { --icon: url("./icon-tabler-folder-open.svg"); }
 .icon-tabler-edit { --icon: url("./icon-tabler-edit.svg"); }
 .icon-tabler-logout { --icon: url("./icon-tabler-logout.svg"); }
+.icon-tabler-switch-horizontal { --icon: url("./icon-tabler-switch-horizontal.svg"); }
+.icon-tabler-arrow-back-up { --icon: url("./icon-tabler-arrow-back-up.svg"); }
+.icon-tabler-keyboard { --icon: url("./icon-tabler-keyboard.svg"); }
+.icon-tabler-list-check { --icon: url("./icon-tabler-list-check.svg"); }
+.icon-tabler-input-search { --icon: url("./icon-tabler-input-search.svg"); }
+.icon-tabler-circle-key { --icon: url("./icon-tabler-circle-key.svg"); }
+.icon-tabler-plug-connected { --icon: url("./icon-tabler-plug-connected.svg"); }
+.icon-tabler-settings { --icon: url("./icon-tabler-settings.svg"); }
+.icon-tabler-world { --icon: url("./icon-tabler-world.svg"); }
+.icon-tabler-terminal-2 { --icon: url("./icon-tabler-terminal-2.svg"); }
 
 dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); background: var(--canvas); }
 .keyboard-navigation .setting-group > button:focus-visible { outline-offset: -2px; }
@@ -1209,8 +1220,8 @@ dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); backgroun
 .domains-title h2 { flex: 1; }
 #autofill-domain-list { gap: 0; }
 #autofill-domain-list label { justify-content: space-between; min-height: 56px; }
-.feature-guide { padding-inline-start: 24px; margin: 0; color: var(--ink); }
-.feature-guide li + li { margin-block-start: 10px; }
+.feature-guide { margin: 0; padding: 0; list-style: none; }
+.feature-guide .setting-row { font-weight: 400; line-height: 1.6; }
 .feature-guide:empty, #autofill-guide-status:empty, #autofill-domain-status:empty, #autofill-domain-list:empty { display: none; }
 #editor-totp-section { display: grid; gap: 6px; }
 #totp-camera { display: block; width: 100%; max-height: 52dvh; border-radius: 12px; background: #111; object-fit: contain; }

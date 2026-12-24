@@ -2528,7 +2528,8 @@ def android_autofill_test(browser, url):
     context.add_init_script("""(() => {
         window.androidBridge = {};
         const methods = ['autofillStatus', 'installedAutofillApps', 'autofillSigner', 'autofillTarget', 'completeAutofill',
-            'openAutofillSettings', 'keyboardAutomation', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
+            'openAutofillSettings', 'keyboardSettings', 'setKeyboardSetting', 'configureKeyboard', 'openLoginFieldDetection',
+            'copyKeyboardCommand', 'grantKeyboardPermission', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
             'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser', 'cardNfcStatus', 'openCardNfcSettings', 'readCardNfc', 'stopCardReader'];
         window.Capacitor = {
             PluginHeaders: [{ name: 'HirzDevice', methods: methods.map(name => ({ name, rtype: 'promise' })) }],
@@ -2557,7 +2558,19 @@ def android_autofill_test(browser, url):
                     document.body.dataset.delivered = 'yes';
                 }
                 if (method === 'openAutofillSettings') window.openedSettings = true;
-                if (method === 'keyboardAutomation') window.openedKeyboard = true;
+                window.keyboard ??= { granted: false, automatic: true, returnAfterFill: false };
+                if (method === 'keyboardSettings') return window.keyboard;
+                if (method === 'setKeyboardSetting') {
+                    if (window.failKeyboard) throw Error('fixture');
+                    window.keyboard[options.name] = options.enabled;
+                }
+                if (['configureKeyboard', 'openLoginFieldDetection', 'copyKeyboardCommand'].includes(method)) {
+                    (window.keyboardCalls ??= []).push(method + (options?.select ? ':select' : ''));
+                }
+                if (method === 'grantKeyboardPermission') {
+                    window.keyboard.granted = window.shizuku === 'granted';
+                    return { outcome: window.shizuku ?? 'notRunning' };
+                }
                 if (method === 'configureSiteCredentials') window.openedPasskeys = true;
                 if (method === 'autofillDomains') {
                     window.requestedHosts = options.hosts;
@@ -2594,7 +2607,34 @@ def android_autofill_test(browser, url):
     expect(keyboard).to_be_visible()
     expect(page.locator("#keyboard-enabled-state")).to_have_text("Disabled")
     keyboard.click()
-    assert page.evaluate("window.openedKeyboard")
+    keyboard_page = page.locator("#keyboard-settings")
+    expect(keyboard_page.locator("h2")).to_have_text(EN["settings.keyboardAutomation"])
+    icons = keyboard_page.locator(".setting-group .icon").evaluate_all("items => items.map(item => getComputedStyle(item).maskImage)")
+    assert len(icons) == len(set(icons)) == 8, icons
+    expect(page.locator("#keyboard-automatic")).to_be_checked()
+    page.locator("#keyboard-automatic").uncheck()
+    page.locator("#keyboard-return").check()
+    assert page.evaluate("[keyboard.automatic, keyboard.returnAfterFill]") == [False, True]
+    page.evaluate("window.failKeyboard = true")
+    page.locator("#keyboard-return").click()
+    expect(page.locator("#notice")).to_have_text(EN["error.generic"])
+    expect(page.locator("#keyboard-return")).to_be_checked()
+    page.evaluate("window.failKeyboard = false")
+    for name in ("enable", "select", "detection", "adb"):
+        page.locator(f"#keyboard-{name}").click()
+    expect(page.locator("#notice")).to_have_text(EN["item.copied"])
+    assert page.evaluate("keyboardCalls") == [
+        "configureKeyboard", "configureKeyboard:select", "openLoginFieldDetection", "copyKeyboardCommand"]
+    state = page.locator("#keyboard-permission-state")
+    expect(state).to_have_text(EN["keyboard.required"])
+    for outcome, notice in (("notRunning", "startShizuku"), ("unavailable", "permissionUnavailable"), ("granted", "permissionGranted")):
+        page.evaluate("value => { window.shizuku = value; }", outcome)
+        page.locator("#keyboard-shizuku").click()
+        expect(page.locator("#notice")).to_have_text(EN[f"keyboard.{notice}"])
+        expect(state).to_have_text(EN["keyboard.granted" if outcome == "granted" else "keyboard.required"])
+    page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
+    expect(keyboard_page).to_be_hidden()
+    expect(page.locator("#autofill-settings")).to_be_visible()
     passkeys = page.locator("#autofill-settings #site-credentials")
     expect(passkeys).to_be_visible()
     expect(page.locator("#passkey-enabled-state")).to_have_text("Disabled")
@@ -2610,6 +2650,17 @@ def android_autofill_test(browser, url):
     page.locator("#autofill-guide-open").click()
     assert page.evaluate("window.openedBrowser") == "chrome"
     page.locator("#autofill-guide [data-close]").click()
+    # The help opens as its own page and returns to Autofill.
+    page.locator("#open-autofill-help").click()
+    guide = page.locator("#autofill-guide")
+    expect(guide.locator("h2")).to_have_text(EN["autofill.trouble"])
+    expect(guide.locator("li")).to_have_text([EN[f"autofill.{key}"] for key in ("guideAndroid", "guide.chrome", "guide.brave", "guideSamsung")])
+    icons = guide.locator("li .icon").evaluate_all("items => items.map(item => getComputedStyle(item).maskImage)")
+    assert len(set(icons)) == 4 and "none" not in icons, icons
+    expect(page.locator("#autofill-guide-open")).to_be_hidden()
+    page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
+    expect(guide).to_be_hidden()
+    expect(page.locator("#autofill-settings")).to_be_visible()
     page.locator("#open-autofill-domains").click()
     expect(page.locator("#autofill-domain-status")).to_contain_text("Add a website")
     page.locator("#autofill-domains [data-close]").click()

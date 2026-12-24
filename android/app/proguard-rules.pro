@@ -14,7 +14,6 @@
 -keep,allowoptimization class app.hirz.vault.HirzAutofillService { public <init>(); }
 -keep,allowoptimization class app.hirz.vault.SiteCredentialService { public <init>(); }
 -keep,allowoptimization class app.hirz.vault.KeyboardPermissionService { public <init>(); }
--keep,allowoptimization class app.hirz.vault.HirzKeyboardSettingsActivity { public <init>(); }
 -keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
 
 # Strip Android Log calls from release builds.

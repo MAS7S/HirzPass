@@ -679,6 +679,28 @@
     </div>
   </dialog>
 
+  <dialog id="keyboard-settings" class="feature-settings-dialog" aria-labelledby="keyboard-settings-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
+        <h2 id="keyboard-settings-title" data-i18n="settings.keyboardAutomation"></h2>
+      </div>
+      <section class="setting-group">
+        <label class="check-setting"><span class="icon icon-tabler-switch-horizontal" aria-hidden="true"></span><span data-i18n="keyboard.automatic"></span><input id="keyboard-automatic" type="checkbox" role="switch"></label>
+        <label class="check-setting"><span class="icon icon-tabler-arrow-back-up" aria-hidden="true"></span><span data-i18n="keyboard.return"></span><input id="keyboard-return" type="checkbox" role="switch"></label>
+      </section>
+      <section class="setting-group">
+        <button id="keyboard-enable" type="button"><span class="icon icon-tabler-keyboard" aria-hidden="true"></span><span data-i18n="keyboard.enable"></span></button>
+        <button id="keyboard-select" type="button"><span class="icon icon-tabler-list-check" aria-hidden="true"></span><span data-i18n="keyboard.select"></span></button>
+        <button id="keyboard-detection" type="button"><span class="icon icon-tabler-input-search" aria-hidden="true"></span><span data-i18n="keyboard.detection"></span></button>
+      </section>
+      <section class="setting-group">
+        <div class="setting-row"><span class="icon icon-tabler-circle-key" aria-hidden="true"></span><span data-i18n="keyboard.permission"></span><small id="keyboard-permission-state"></small></div>
+        <button id="keyboard-shizuku" type="button"><span class="icon icon-tabler-plug-connected" aria-hidden="true"></span><span data-i18n="keyboard.shizuku"></span></button>
+        <button id="keyboard-adb" type="button"><span class="icon icon-tabler-terminal-2" aria-hidden="true"></span><span data-i18n="keyboard.adb"></span></button>
+      </section>
+    </div>
+  </dialog>
   <dialog id="authenticator-settings" class="feature-settings-dialog" aria-labelledby="authenticator-title">
     <div class="dialog-content settings-content">
       <div class="dialog-title settings-title">
@@ -769,10 +791,13 @@
     </div>
   </dialog>
 
-  <dialog id="autofill-guide" aria-labelledby="autofill-guide-title">
-    <div class="dialog-content">
-      <div class="dialog-title"><h2 id="autofill-guide-title"></h2><button class="close" type="button" data-close data-i18n-label="action.close">×</button></div>
-      <ol id="autofill-guide-steps" class="feature-guide"></ol>
+  <dialog id="autofill-guide" class="feature-settings-dialog" aria-labelledby="autofill-guide-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
+        <h2 id="autofill-guide-title"></h2>
+      </div>
+      <ol id="autofill-guide-steps" class="setting-group feature-guide"></ol>
       <p id="autofill-guide-status" class="muted" role="status"></p>
       <button id="autofill-guide-open" type="button" class="primary" hidden data-i18n="autofill.openBrowser"></button>
     </div>
