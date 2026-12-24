@@ -25,11 +25,13 @@ pub struct PasskeyEnvelope {
     pub ciphertext: String,
 }
 
-/// A portable, independently generated recovery-key wrapper.
+/// A portable, independently generated recovery-key wrapper. Version 2 adds the Argon2id salt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryEnvelope {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<String>,
     pub nonce: String,
     pub ciphertext: String,
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { openRecordSummary } from '../extension/src/core/crypto.js';
+import { formatRecoveryCode } from '../web/src/recovery-code.js';
 import { usesUndeliveredEmail } from '../web/src/tools/undelivered-email.js';
 import { test } from 'node:test';
 import init, { VaultSession, generatePassword, newRecordId } from '../web/wasm/vault.js';
@@ -23,7 +24,8 @@ test('recovery reset rotates the header and replaces the code without reencrypti
   const next = JSON.parse(VaultSession.prepareRecoveryReset(master(), header));
   const rotated = JSON.stringify(next.header);
   const envelope = JSON.stringify(next.envelope);
-  assert.match(next.code, /^[0-9a-f]{64}$/);
+  assert.match(next.code, /^[2-9A-HJ-NP-Z]{4}(-[2-9A-HJ-NP-Z]{4}){5}$/);
+  assert.ok(!JSON.stringify(next.envelope).includes(next.code));
   assert.equal(next.header.vaultId, JSON.parse(header).vaultId);
   assert.notEqual(rotated, header);
   assert.throws(() => VaultSession.recoverHeader(encode(previous.code), master(), rotated, envelope), /authentication failed/);
@@ -31,6 +33,53 @@ test('recovery reset rotates the header and replaces the code without reencrypti
   const unlocked = VaultSession.unlock(master(), recovered);
   assert.equal(decode(unlocked.openRecord(id, record)), '{"title":"Recovery fixture"}');
   unlocked.free();
+});
+
+test('a recovery wrapper cannot be moved to another vault or relabelled', () => {
+  const [one, two] = [VaultSession.create(master()), VaultSession.create(master())];
+  const [header, other] = [one.headerJson(), two.headerJson()];
+  one.free();
+  two.free();
+  const { code, envelope } = JSON.parse(VaultSession.issueRecovery(master(), header));
+  const recover = (target, wrapper) => VaultSession.recoverHeader(encode(code), master(), target, JSON.stringify(wrapper));
+  assert.ok(recover(header, envelope));
+  assert.throws(() => recover(other, envelope), /authentication failed/);
+  assert.throws(() => recover(header, { ...envelope, version: 1 }));
+  assert.throws(() => recover(header, { ...envelope, version: 3 }), /version/);
+});
+
+test('a recovery code from an earlier release works until it is reset', async () => {
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/recovery-code-v1.json', import.meta.url), 'utf8'));
+  const header = JSON.stringify(fixture.header);
+  const typed = formatRecoveryCode(fixture.code).value;
+  assert.equal(typed.length, 79);
+  for (const code of [fixture.code, typed]) {
+    const recovered = VaultSession.recoverHeader(encode(code), master(), header, JSON.stringify(fixture.envelope));
+    const unlocked = VaultSession.unlock(master(), recovered);
+    assert.equal(decode(unlocked.openRecord(fixture.record.id, JSON.stringify(fixture.record.envelope))),
+      '{"title":"Old code fixture"}');
+    unlocked.free();
+  }
+  const recovered = VaultSession.recoverHeader(encode(fixture.code), master(), header, JSON.stringify(fixture.envelope));
+  const reset = JSON.parse(VaultSession.prepareRecoveryReset(master(), recovered));
+  const recover = code => VaultSession.recoverHeader(encode(code), master(), JSON.stringify(reset.header),
+    JSON.stringify(reset.envelope));
+  assert.throws(() => recover(fixture.code), /authentication failed/);
+  assert.ok(recover(reset.code.replaceAll('-', ' ').toLowerCase()));
+});
+
+test('typed recovery codes gain capitals and dashes and keep the caret in place', () => {
+  const format = (text, caret) => {
+    const next = formatRecoveryCode(text, caret);
+    return `${next.value.slice(0, next.caret)}|${next.value.slice(next.caret)}`;
+  };
+  assert.equal(format('hsgf'), 'HSGF|');
+  assert.equal(format('hsgfs'), 'HSGF-S|');
+  assert.equal(format(' hsgf shsg–9gk8 '), 'HSGF-SHSG-9GK8|');
+  assert.equal(format('HSGFSHSG', 4), 'HSGF|-SHSG');
+  assert.equal(format('HSxGF-SHSG', 3), 'HSX|G-FSHS-G');
+  assert.equal(format(''), '|');
+  assert.equal(formatRecoveryCode('a'.repeat(200)).value.length, 79);
 });
 
 test('browser-target WASM creates, reopens and locks a vault', () => {

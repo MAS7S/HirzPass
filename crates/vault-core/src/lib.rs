@@ -7,6 +7,7 @@ mod backup;
 mod crypto;
 mod password;
 pub mod passkey_credential;
+mod recovery;
 mod vault;
 mod webauthn;
 pub use webauthn::{PasskeyAssertion, PasskeyRegistration};

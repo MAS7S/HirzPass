@@ -1,0 +1,24 @@
+{
+  "code": "1ae7795016be0eb3481d00ca19f791155ac604ef1af05b39a62480f61374cf79",
+  "header": {
+    "version": 1,
+    "vaultId": "b1c99052391e4df4c0e9920aa9ad01d6",
+    "salt": "Q3OOOZeX4iTd8VBbwGbd7g",
+    "nonce": "ySKBZ6a1gK27vjH6gvC0nCWg_tYdtxfj",
+    "ciphertext": "DC9qjRWrtlNUV0J-NSYmxTQEaZE8rq83DGpTZYfFDiAiBbSgnkjyCcvNKFmPqRX2"
+  },
+  "envelope": {
+    "version": 1,
+    "nonce": "XDzDJVjsMB0wSm-jiX1PxyOP-GQ3anme",
+    "ciphertext": "qwpJcljX7uym14GXfkp2EVKvEbUTRioGWU-zNky7vlrUw_3hzCU05bN9mrP-sKIs"
+  },
+  "record": {
+    "id": "59886e210845ec6e841eea42613a0939",
+    "envelope": {
+      "version": 1,
+      "revision": 1,
+      "nonce": "T-LMg4itNFD1klMOqaKRsIIC6MSPnEnS",
+      "ciphertext": "H_Y_B2sCBS31YFpAMeqph256UyOgSxAVrbD3CHKGalJRixJ_6xveZNfETph2"
+    }
+  }
+}

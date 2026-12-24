@@ -3,6 +3,9 @@ rules_version = '2';
 // /invitations/{email}: Verified email allowlist with active (bool), updatedAt (timestamp), and optional firstAccessAt (timestamp).
 // /approvedUsers/{uid}: legacy approvals with active (bool).
 // /users/{uid}/vault/header: one header per approved owner, with immutable identity.
+// Optional recovery map: version (int 2), salt (16 bytes), nonce (24 bytes), ciphertext (48 bytes).
+// It is the vault key encrypted with a recovery code that only the user holds. It changes only
+// together with the password wrapper and is never dropped by an update.
 // Password changes replace the wrapper. Deleting and repairing markers freeze record writes.
 // version (int 1), vaultId (32 lowercase hex characters), salt (16 bytes),
 // nonce (24 bytes), ciphertext (48 bytes), createdAt (server timestamp).
@@ -93,14 +96,31 @@ service cloud.firestore {
 
     function validHeader(data) {
       let fields = ['version', 'vaultId', 'salt', 'nonce', 'ciphertext', 'createdAt'];
-      return data.keys().hasAll(fields) && data.keys().hasOnly(fields.concat(['nameEnvelope']))
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields.concat(['nameEnvelope', 'recovery']))
         && data.version is int && data.version == 1
         && isOpaqueId(data.vaultId)
         && data.salt is bytes && data.salt.size() == 16
         && data.nonce is bytes && data.nonce.size() == 24
         && data.ciphertext is bytes && data.ciphertext.size() == 48
         && data.createdAt is timestamp
-        && (!('nameEnvelope' in data) || validNameEnvelope(data.nameEnvelope));
+        && (!('nameEnvelope' in data) || validNameEnvelope(data.nameEnvelope))
+        && (!('recovery' in data) || validRecovery(data.recovery));
+    }
+
+    function validRecovery(data) {
+      let fields = ['version', 'salt', 'nonce', 'ciphertext'];
+      return data is map && data.keys().hasAll(fields) && data.keys().hasOnly(fields)
+        && data.version is int && data.version == 2
+        && data.salt is bytes && data.salt.size() == 16
+        && data.nonce is bytes && data.nonce.size() == 24
+        && data.ciphertext is bytes && data.ciphertext.size() == 48;
+    }
+
+    // A recovery wrapper stays as it is or is replaced whole with fresh random values.
+    function keepsOrReplacesRecovery(old, next) {
+      return !('recovery' in old)
+        || ('recovery' in next && (next.recovery == old.recovery
+          || (next.recovery.salt != old.recovery.salt && next.recovery.nonce != old.recovery.nonce)));
     }
 
     function validNameEnvelope(data) {
@@ -190,7 +210,9 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting']))
         || updatesName(resource.data, request.resource.data)
         || (validHeader(request.resource.data)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['salt', 'nonce', 'ciphertext'])
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['salt', 'nonce', 'ciphertext', 'recovery'])
+          && keepsOrReplacesRecovery(resource.data, request.resource.data)
           && request.resource.data.salt != resource.data.salt
           && request.resource.data.nonce != resource.data.nonce)
       );

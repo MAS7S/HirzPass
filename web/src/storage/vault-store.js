@@ -11,7 +11,7 @@ function request(result) {
 }
 
 export const sameEnvelope = (a, b) => Boolean(a && b && a.version === b.version &&
-  a.revision === b.revision && a.nonce === b.nonce && a.ciphertext === b.ciphertext);
+  a.revision === b.revision && a.salt === b.salt && a.nonce === b.nonce && a.ciphertext === b.ciphertext);
 
 export const sameHeader = (a, b) => Boolean(a && b && ['version', 'vaultId', 'salt', 'nonce', 'ciphertext']
   .every(key => a[key] === b[key]));

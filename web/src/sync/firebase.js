@@ -68,6 +68,28 @@ function packName({ revision, nonce, ciphertext }) {
   return { revision, nonce: pack(nonce, 24), ciphertext: pack(ciphertext, 17, 512) };
 }
 
+// An unreadable wrapper counts as missing, so the app can ask for a new recovery code.
+function readRecovery(data) {
+  if (data?.version !== 2) return undefined;
+  try {
+    return { version: 2, salt: unpack(data.salt, 16), nonce: unpack(data.nonce, 24), ciphertext: unpack(data.ciphertext, 48) };
+  } catch {
+    return undefined;
+  }
+}
+
+function packRecovery({ version, salt, nonce, ciphertext }) {
+  // Wrappers for the old 64-character codes stay on the device that made them.
+  if (version !== 2) throw new VaultUiError('error.localSyncFormat');
+  return { version, salt: pack(salt, 16), nonce: pack(nonce, 24), ciphertext: pack(ciphertext, 48) };
+}
+
+const newVault = (candidate, nameEnvelope, recovery) => ({
+  version: candidate.version, vaultId: candidate.vaultId, ...packHeader(candidate), createdAt: serverTimestamp(),
+  ...(nameEnvelope && { nameEnvelope: packName(nameEnvelope) }),
+  ...(recovery && { recovery: packRecovery(recovery) }),
+});
+
 export function firebaseConnection(options, emulators) {
   const app = initializeApp(options);
   const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
@@ -82,7 +104,9 @@ export function firebaseConnection(options, emulators) {
     const snapshot = await getDocFromServer(headerRef(uid));
     const data = snapshot.data();
     if (data?.deleting) throw new VaultUiError('error.vaultDeleting');
-    return { header: readHeader(snapshot), nameEnvelope: readName(data?.nameEnvelope) };
+    return {
+      header: readHeader(snapshot), nameEnvelope: readName(data?.nameEnvelope), recovery: readRecovery(data?.recovery),
+    };
   }
   async function clearVaultRecords(ref, canRemove) {
     // Keep rule lookups and transaction sizes bounded for large vaults.
@@ -178,13 +202,14 @@ export function firebaseConnection(options, emulators) {
       return true;
     }),
 
-    rotateHeader: (uid, previous, next) => runTransaction(db, async transaction => {
+    // A new recovery wrapper replaces the old one in the same write as the header, or not at all.
+    rotateHeader: (uid, previous, next, recovery) => runTransaction(db, async transaction => {
       const ref = headerRef(uid);
       const snapshot = await transaction.get(ref);
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       if (sameHeader(readHeader(snapshot), next)) return;
       if (!sameHeader(readHeader(snapshot), previous)) throw new VaultUiError('error.cloudMismatch');
-      transaction.update(ref, packHeader(next));
+      transaction.update(ref, { ...packHeader(next), ...(recovery && { recovery: packRecovery(recovery) }) });
     }),
 
     removeVault: async (uid, header, permanent = false) => {
@@ -215,23 +240,20 @@ export function firebaseConnection(options, emulators) {
       });
     },
 
-    attach: (uid, candidate, nameEnvelope) => runTransaction(db, async tx => {
-      const wrapped = packHeader(candidate);
+    attach: (uid, candidate, nameEnvelope, recovery) => runTransaction(db, async tx => {
+      const vault = newVault(candidate, nameEnvelope, recovery);
       const ref = headerRef(uid);
       const snapshot = await tx.get(ref);
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       const header = readHeader(snapshot);
       if (header) return sameHeader(header, candidate);
       if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
-      tx.set(ref, {
-        version: candidate.version, vaultId: candidate.vaultId, ...wrapped, createdAt: serverTimestamp(),
-        ...(nameEnvelope && { nameEnvelope: packName(nameEnvelope) }),
-      });
+      tx.set(ref, vault);
       return true;
     }),
 
-    replaceBrokenVault: async (uid, candidate, isCurrent, nameEnvelope) => {
-      const wrapped = packHeader(candidate);
+    replaceBrokenVault: async (uid, candidate, isCurrent, nameEnvelope, recovery) => {
+      const vault = newVault(candidate, nameEnvelope, recovery);
       const ref = headerRef(uid);
       const repairing = await runTransaction(db, async tx => {
         const snapshot = await tx.get(ref);
@@ -260,10 +282,7 @@ export function firebaseConnection(options, emulators) {
           throw new VaultUiError('error.cloudRepairChanged');
         }
         if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
-        tx.set(ref, {
-          version: candidate.version, vaultId: candidate.vaultId, ...wrapped, createdAt: serverTimestamp(),
-          ...(nameEnvelope && { nameEnvelope: packName(nameEnvelope) }),
-        });
+        tx.set(ref, vault);
       });
       return true;
     },

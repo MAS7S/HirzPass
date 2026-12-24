@@ -802,7 +802,23 @@ button.collection-card:hover,
 .check-setting { display: flex; align-items: center; gap: 9px; }
 .health-list { padding: 0; list-style: none; }
 .health-list li { display: grid; gap: 3px; padding-block: 8px; border-block-end: 1px solid var(--line); }
-#recovery-code { user-select: all; overflow-wrap: anywhere; font-family: monospace; }
+#recovery-result { display: grid; gap: 12px; }
+#recovery-result p { margin: 0; text-align: center; }
+#recovery-reason, #recovery-keep { margin: 0; }
+#recovery-result p:empty { display: none; }
+#recovery-relock, #recovery-more { font-size: .875rem; }
+#recovery-more p { margin-block: 8px 0; }
+#recovery-more summary { width: fit-content; cursor: pointer; text-decoration: underline; }
+#recovery-code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  user-select: all;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-family: monospace;
+  font-weight: 700;
+}
+#recover-form [name="code"] { direction: ltr; text-align: left; font-family: monospace; }
 :root[data-theme="dark"] .link { color: #9bcbf8; }
 
 @media (max-width: 760px) {

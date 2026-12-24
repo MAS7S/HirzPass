@@ -178,6 +178,56 @@ test('vault names are encrypted and deleted vault IDs cannot be restored by stal
   await assertSucceeds(setDoc(vault, { ...headerFields(), vaultId: 'f'.repeat(32) }));
 });
 
+const recoveryFields = (fill = 1) => ({
+  version: 2, salt: bytes(16, fill), nonce: bytes(24, fill), ciphertext: bytes(48, fill),
+});
+const nextWrapper = (fill = 2) => ({ salt: bytes(16, fill), nonce: bytes(24, fill), ciphertext: bytes(48, fill) });
+
+test('a recovery wrapper is optional, exactly shaped and readable only by the verified owner', async () => {
+  const db = as('alice');
+  const vault = header(db);
+  const { salt, ...withoutSalt } = recoveryFields();
+  assert.ok(salt);
+  for (const recovery of [
+    { ...recoveryFields(), version: 1 }, { ...recoveryFields(), version: '2' }, { ...recoveryFields(), salt: bytes(15) },
+    { ...recoveryFields(), nonce: bytes(25) }, { ...recoveryFields(), ciphertext: bytes(49) },
+    { ...recoveryFields(), code: 'HSGF-SHSG-9GK8-KHGS-HSG6-WHSG' }, withoutSalt, 'text', null, {},
+  ]) {
+    await assertFails(setDoc(vault, { ...headerFields(), recovery }));
+  }
+  await assertSucceeds(setDoc(vault, { ...headerFields(), recovery: recoveryFields() }));
+  await assertSucceeds(getDoc(vault));
+  const unverified = environment.authenticatedContext('alice', {
+    ...googleClaims('alice@example.test'), email_verified: false,
+  }).firestore();
+  for (const other of [as('bob'), unverified, environment.unauthenticatedContext().firestore()]) {
+    await assertFails(getDoc(header(other)));
+    await assertFails(updateDoc(header(other), { ...nextWrapper(), recovery: recoveryFields(2) }));
+  }
+});
+
+test('a recovery wrapper changes only with the password wrapper and is never dropped', async () => {
+  const db = as('alice');
+  const vault = header(db);
+  await setDoc(vault, headerFields());
+  await assertFails(updateDoc(vault, { recovery: recoveryFields() }));
+  await assertSucceeds(updateDoc(vault, { ...nextWrapper(2), recovery: recoveryFields() }));
+
+  await assertFails(updateDoc(vault, { recovery: recoveryFields(2) }));
+  await assertFails(updateDoc(vault, { recovery: deleteField() }));
+  await assertFails(updateDoc(vault, { ...nextWrapper(3), recovery: deleteField() }));
+  await assertFails(updateDoc(vault, { ...nextWrapper(3), 'recovery.ciphertext': bytes(48, 2) }));
+  await assertFails(updateDoc(vault, { ...nextWrapper(3), recovery: { ...recoveryFields(2), nonce: bytes(24, 1) } }));
+  await assertSucceeds(updateDoc(vault, { ...nextWrapper(3), recovery: recoveryFields(2) }));
+
+  // Earlier releases rewrite only the password wrapper and the name, so the recovery wrapper survives them.
+  await assertSucceeds(updateDoc(vault, nextWrapper(4)));
+  await assertSucceeds(updateDoc(vault, { nameEnvelope: { revision: 1, nonce: bytes(24, 4), ciphertext: bytes(20) } }));
+  const { recovery, ciphertext } = (await getDoc(vault)).data();
+  assert.ok(recovery.ciphertext.isEqual(bytes(48, 2)) && ciphertext.isEqual(bytes(48, 4)));
+  await assertSucceeds(updateDoc(vault, { deleting: true }));
+});
+
 test('updates validate the full document and require a new nonce and the next revision', async () => {
   const db = as('alice');
   await setDoc(header(db), headerFields());

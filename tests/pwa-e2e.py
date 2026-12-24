@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from base64 import b64encode
 from contextlib import ExitStack, contextmanager
 from functools import partial
@@ -25,6 +26,7 @@ EMAIL = "session@example.test"
 PASSWORD_EMAIL = "password@example.test"
 OWNER_EMAIL = "owner@example.test"
 AR = json.loads((ROOT / "web" / "src" / "locales" / "ar.json").read_text())
+EN = json.loads((ROOT / "web" / "src" / "locales" / "en.json").read_text())
 HEADERS = json.loads((ROOT / "firebase.json").read_text())["hosting"]["headers"]
 CSP = HEADERS[0]["headers"][0]["value"]
 AUTH_CSP = HEADERS[1]["headers"][0]["value"]
@@ -95,6 +97,64 @@ def open_vault(page, *, create=False):
         page.locator("#master-confirm").fill(MASTER)
     page.locator("#unlock-submit").click()
     expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+    postpone_recovery_code(page)
+
+
+def postpone_recovery_code(page):
+    # A synced vault without a recovery code asks for one the first time it opens on a device.
+    if page.locator("#recovery-later").is_visible():
+        page.locator("#recovery-later").click()
+
+
+def new_recovery_code(page, password):
+    page.locator("#recovery-reset-form [name=password]").fill(password)
+    page.locator("#recovery-reset-submit").click()
+    expect(page.locator("#recovery-confirm")).to_be_visible(timeout=20000)
+    return page.locator("#recovery-code").text_content()
+
+
+def hide_app(page):
+    """Hide the page as switching to another app does."""
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    expect(page.locator("#unlocked")).to_be_hidden()
+
+
+def leave_app(page):
+    """Switch away, then start the app again."""
+    hide_app(page)
+    page.reload()
+    expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
+
+
+def close_recovery_status(page, key):
+    """The answer about a code stays on screen until the user closes it."""
+    expect(page.locator("#recovery-status")).to_have_text(EN[key], timeout=20000)
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name=EN["recovery.understood"], exact=True).click()
+    expect(page.locator("#recovery-status-dialog")).to_be_hidden()
+
+
+def confirm_recovery_code(page):
+    page.locator("#recovery-confirm").click()
+    expect(page.locator("#recovery-reset-dialog")).to_be_hidden(timeout=20000)
+
+
+def recover_vault(page, code, next_password, *, works=True):
+    page.locator("#recover-vault").click()
+    page.locator("#recover-form [name=code]").fill(code)
+    page.locator("#recover-form [name=password]").fill(next_password)
+    page.locator("#recover-form [name=confirm]").fill(next_password)
+    page.locator("#recover-form button[type=submit]").click()
+    if works:
+        # A recovery opens the vault and offers the replacement code straight away.
+        expect(page.locator("#recovery-confirm")).to_be_visible(timeout=25000)
+        return page.locator("#recovery-code").text_content()
+    expect(page.locator("#recover-form .form-message")).to_have_text(EN["error.wrongMaster"], timeout=20000)
+    expect(page.locator("#locked")).to_be_visible()
+    page.locator("#recover-dialog [data-close]").click()
 
 
 def save_record(page, title, *, username="", editing=False, generate=False):
@@ -159,6 +219,15 @@ def sync_now(page):
     expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
 
 
+def wait_until(page, script, *, arg=None, timeout=5000):
+    """Poll an async check. wait_for_function accepts its pending promise as success without waiting."""
+    deadline = time.monotonic() + timeout / 1000
+    while not page.evaluate(script, arg):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Condition not met within {timeout} ms: {script.strip()[:200]}")
+        page.wait_for_timeout(50)
+
+
 def hold(locator):
     locator.click(delay=600)
 
@@ -200,11 +269,11 @@ def local_test(browser, url):
     hold(account)
     expect(page.locator("#notice")).to_contain_text("Password copied")
     page.clock.fast_forward(15_100)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     hold(account)
     expect(page.locator("#notice")).to_contain_text("Password copied")
     lock_app(page)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     open_vault(page)
     page.locator("#search").fill("missing")
     expect(page.get_by_text("No matching accounts")).to_be_visible()
@@ -338,7 +407,7 @@ def device_backup_test(browser, url):
         open_vault(page, create=True)
         open_settings(page)
         page.locator("#device-backup-choose").click()
-        page.wait_for_function("""async () => {
+        wait_until(page, """async () => {
           const request = indexedDB.open('password-vault', 1);
           const db = await new Promise(resolve => request.onsuccess = () => resolve(request.result));
           const rows = await new Promise(resolve => {
@@ -350,7 +419,7 @@ def device_backup_test(browser, url):
         }""", timeout=20000)
         page.locator("#security-settings .close").click()
         save_record(page, "Automatic backup fixture")
-        page.wait_for_function("""async () => {
+        wait_until(page, """async () => {
           const root = await navigator.storage.getDirectory();
           for await (const directory of root.values()) {
             try {
@@ -569,6 +638,7 @@ def change_vault_password(page, new_password):
     page.locator("#master").fill(new_password)
     page.locator("#unlock-submit").click()
     expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+    postpone_recovery_code(page)
 
 
 def delete_vault_copy(page, scope, password):
@@ -653,6 +723,7 @@ def password_test(browser, url, admin):
         page.locator("#master").fill(new_password)
         page.locator("#unlock-submit").click()
         expect(page.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible(timeout=20000)
+        postpone_recovery_code(page)
         with browser.new_context(storage_state=context.storage_state(indexed_db=True)) as revoked:
             other = revoked.new_page()
             other.goto(url)
@@ -971,23 +1042,6 @@ def cloud_test(browser, url):
     open_vault(b)
     expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق")
 
-    open_settings(b)
-    b.locator("#reset-recovery").click()
-    b.locator("#recovery-reset-form [name=password]").fill(MASTER)
-    b.locator("#recovery-reset-submit").click()
-    expect(b.locator("#recovery-code")).not_to_have_text("", timeout=20000)
-    b.locator("#recovery-reset-dialog [data-close]").click()
-    expect(a.locator("#unlocked")).to_be_hidden(timeout=20000)
-    open_vault(a)
-    open_settings(a)
-    a.locator("#reset-recovery").click()
-    a.locator("#recovery-reset-form [name=password]").fill(MASTER)
-    a.locator("#recovery-reset-submit").click()
-    expect(a.locator("#recovery-code")).not_to_have_text("", timeout=20000)
-    a.locator("#recovery-reset-dialog [data-close]").click()
-    expect(b.locator("#unlocked")).to_be_hidden(timeout=20000)
-    expect(b.locator("#recover-vault")).to_be_hidden()
-    open_vault(b)
     rotated_password = "Updated master password for both devices"
     change_vault_password(a, rotated_password)
     expect(b.locator("#unlocked")).to_be_hidden(timeout=20000)
@@ -1350,7 +1404,7 @@ def workspace_test(browser, url):
     pin.get_by_role("button", name="Hide", exact=True).click()
     expect(pin).not_to_contain_text("0391")
     hold(pin.locator("p"))
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === '0391'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === '0391'")
     page.locator("#note-back").click()
     card.locator(".more-item").click()
     expect(page.locator("#item-view-title")).to_have_text("Travel card")
@@ -1385,9 +1439,9 @@ def workspace_test(browser, url):
     for label, value in zip(card_actions, ["Example Cardholder", "4111111111111111", "11/29", "123", "0391", "03103"]):
         card.locator(".more-item").click()
         page.get_by_role("button", name=label, exact=True).click()
-        page.wait_for_function("async value => (await navigator.clipboard.readText()) === value", arg=value)
+        wait_until(page, "async value => (await navigator.clipboard.readText()) === value", arg=value)
     page.clock.fast_forward(15_100)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     add_item("Weak site one", "password", password="password123", totp="JBSWY3DPEHPK3PXP", url="www.amazon.com", extra_website="https://extra.example.test/")
     add_item("Weak site two", "password", password="password123")
     account = page.locator("#records article").filter(has_text="Weak site one")
@@ -1406,7 +1460,7 @@ def workspace_test(browser, url):
     expect(fields.locator(".totp-value")).to_have_text("••••••")
     expect(fields.get_by_role("button", name="Copy Verification code")).to_have_count(0)
     hold(amazon)
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'www.amazon.com'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'https://www.amazon.com'")
     assert len(context.pages) == 1
     expect(page.locator("#password-view-fields")).to_contain_text("Weak")
     page.locator("#note-more").click()
@@ -1421,7 +1475,7 @@ def workspace_test(browser, url):
     hold(note.locator(".record-open"))
     expect(page.locator("#note-view")).to_be_hidden()
     expect(page.locator("#notice")).to_have_text("Copied to clipboard")
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
     note.locator(".record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("Private note")
     expect(page.locator("#note-view-text")).to_have_text("the fixture note body")
@@ -1694,7 +1748,7 @@ def workspace_test(browser, url):
     imported_row = page.locator("#records article").filter(has_text="Imported App")
     imported_row.locator(".more-item").click()
     page.locator("#item-view").get_by_role("button", name="Copy Note", exact=True).click()
-    page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'ملاحظة استيراد'")
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'ملاحظة استيراد'")
     page.locator("#records article").filter(has_text="Weak site two").first.locator(".more-item").click()
     page.locator("#item-view").get_by_role("button", name="Copy Note", exact=True).click()
     expect(page.locator("#notice")).to_have_text("This item has no note to copy.")
@@ -1765,26 +1819,548 @@ def workspace_test(browser, url):
     page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
     code = page.locator("#recovery-code")
-    expect(code).not_to_have_text("")
-    secret = code.text_content()
+    code_format = re.compile(r"^[2-9A-HJ-NP-Z]{4}(-[2-9A-HJ-NP-Z]{4}){5}$")
+    expect(code).to_have_text(code_format, timeout=20000)
+    old_secret = code.text_content()
     hold(code)
-    page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
-    page.locator("#recovery-reset-dialog [data-close]").click()
+    wait_until(page, "async expected => (await navigator.clipboard.readText()) === expected", arg=old_secret)
+    expect(page.locator("#recovery-keep")).to_have_text(EN["recovery.keep"])
+    confirm_recovery_code(page)
+    expect(code).to_have_text("")
+    first_wrapper = stored_vaults(page)[0]["recovery"]
+
+    # A new code that cannot be saved stays on screen, and the old one keeps working.
+    page.evaluate("""() => {
+        window.savedPut = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = () => { throw new DOMException('fixture', 'QuotaExceededError'); };
+    }""")
+    page.locator("#reset-recovery").click()
+    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    page.locator("#recovery-reset-submit").click()
+    expect(page.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
+    expect(code).to_have_text("")
+    page.evaluate("() => { IDBObjectStore.prototype.put = window.savedPut; }")
+    unsaved = new_recovery_code(page, MASTER)
+    page.evaluate("""() => {
+        IDBObjectStore.prototype.put = () => { throw new DOMException('fixture', 'QuotaExceededError'); };
+    }""")
+    page.locator("#recovery-confirm").click()
+    expect(page.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
+    expect(code).to_have_text(unsaved)
+    page.evaluate("() => { IDBObjectStore.prototype.put = window.savedPut; }")
+    page.locator("#recovery-later").click()
+    close_recovery_status(page, "recovery.discarded")
+    assert stored_vaults(page)[0]["recovery"] == first_wrapper
+
+    page.locator("#clipboard-seconds").select_option("5")
+    # Reset again in Arabic. The code stays left to right and the old one stops working.
+    page.locator("#settings-language").select_option("ar")
+    page.locator("#reset-recovery").click()
+    more = page.locator("#recovery-more")
+    expect(more.locator("p").first).to_be_hidden()
+    more.locator("summary").click()
+    for key in ("explain", "backupWarning"):
+        expect(more.get_by_text(AR[f"recovery.{key}"], exact=True)).to_be_visible()
+    for hidden in ("reason", "relock", "retire"):
+        expect(page.locator(f"#recovery-{hidden}")).to_be_hidden()
+    expect(page.locator("#recovery-keep")).to_have_text(AR["recovery.keep"])
+    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    page.locator("#recovery-reset-submit").click()
+    expect(code).to_have_text(code_format, timeout=20000)
+    secret = code.text_content()
+    assert secret != old_secret
+    assert code.evaluate("e => getComputedStyle(e).direction") == "ltr"
+    assert page.locator("html").get_attribute("dir") == "rtl"
+    hint = page.locator("#recovery-copy-hint")
+    expect(hint).to_have_text("")
+    copy = page.locator("#recovery-copy")
+    expect(copy).to_have_text(AR["recovery.copy"])
+    copy.click()
+    expect(copy).to_have_text(AR["recovery.copied"])
+    expect(hint).to_have_text(AR["recovery.copyHint.few"].replace("{seconds}", "5"))
+    wait_until(page, "async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
+    expect(copy).to_have_text(AR["recovery.copy"])
+    wait_until(page, "async () => (await navigator.clipboard.readText()) === ''", timeout=15000)
+    page.get_by_role("button", name=AR["recovery.confirm"], exact=True).click()
+    expect(page.locator("#recovery-reset-dialog")).to_be_hidden(timeout=20000)
+    page.locator("#settings-language").select_option("en")
+    stored = page.evaluate("""async () => {
+        const values = [...Object.values(localStorage), ...Object.values(sessionStorage)];
+        for (const { name } of await indexedDB.databases()) {
+            const db = await new Promise(done => { indexedDB.open(name).onsuccess = e => done(e.target.result); });
+            for (const store of db.objectStoreNames) {
+                values.push(...await new Promise(done => {
+                    db.transaction(store).objectStore(store).getAll().onsuccess = e => done(e.target.result);
+                }));
+            }
+            db.close();
+        }
+        return JSON.stringify(values);
+    }""")
+    assert '"recovery"' in stored
+    for value in (old_secret, secret):
+        assert value not in stored and value.replace("-", "") not in stored
     close_settings(page)
     lock_app(page)
     page.locator("#recover-vault").click()
     recovered_password = "A different local vault passphrase"
-    page.locator("#recover-form [name=code]").fill(secret)
+    page.locator("#recover-form [name=code]").fill(old_secret)
     page.locator("#recover-form [name=password]").fill(recovered_password)
     page.locator("#recover-form [name=confirm]").fill(recovered_password)
     page.locator("#recover-form button[type=submit]").click()
-    expect(page.locator("#recover-dialog")).to_be_hidden(timeout=20000)
+    expect(page.locator("#recover-form .form-message")).not_to_have_text("", timeout=20000)
+    expect(page.locator("#recover-dialog")).to_be_visible()
+    page.locator("#recover-form [name=code]").fill("")
+    page.locator("#recover-form [name=code]").press_sequentially(secret.replace("-", "").lower())
+    expect(page.locator("#recover-form [name=code]")).to_have_value(secret)
+    page.locator("#recover-form [name=password]").fill(recovered_password)
+    page.locator("#recover-form [name=confirm]").fill(recovered_password)
+    page.locator("#recover-form button[type=submit]").click()
+    expect(page.locator("#recovery-confirm")).to_be_visible(timeout=25000)
+    expect(page.locator("#recover-dialog")).to_be_hidden()
+    expect(page.locator("#recovery-reason")).to_have_text(EN["recovery.used"])
+    assert page.locator("#recovery-code").text_content() != secret
+    confirm_recovery_code(page)
+    lock_app(page)
     page.locator("#master").fill(recovered_password)
     page.locator("#unlock-submit").click()
     expect(page.locator("#records")).to_contain_text("Travel card")
     assert not errors, errors
     context.close()
     print("Workspace: typed items, custom fields, reminders, folders, trash, local password health, settings, import and recovery passed")
+
+
+def set_old_recovery(page, envelope=None):
+    """Give every local vault the kind of recovery wrapper that earlier releases stored."""
+    page.evaluate("""async envelope => {
+        const db = await new Promise(done => { indexedDB.open('password-vault').onsuccess = e => done(e.target.result); });
+        const store = db.transaction('vaults', 'readwrite').objectStore('vaults');
+        const vaults = await new Promise(done => { store.getAll().onsuccess = e => done(e.target.result); });
+        for (const vault of vaults) store.put({ ...vault, recovery: envelope });
+        await new Promise(done => { store.transaction.oncomplete = done; });
+        db.close();
+    }""", envelope or {"version": 1, "nonce": "A" * 32, "ciphertext": "A" * 64})
+
+
+def stored_vaults(page):
+    return page.evaluate("""async () => {
+        const db = await new Promise(done => { indexedDB.open('password-vault').onsuccess = e => done(e.target.result); });
+        const vaults = await new Promise(done => {
+            db.transaction('vaults').objectStore('vaults').getAll().onsuccess = e => done(e.target.result);
+        });
+        db.close();
+        return vaults;
+    }""")
+
+
+def old_recovery_code_test(browser, url):
+    fixture = json.loads((ROOT / "tests/fixtures/recovery-code-v1.json").read_text())
+    password = "original recovery fixture password"
+    with browser.new_context(viewport={"width": 390, "height": 844}) as context:
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("#unlock-form")).to_be_visible()
+        page.evaluate("""async ({ header, envelope, record }) => {
+            const db = await new Promise(done => { indexedDB.open('password-vault').onsuccess = e => done(e.target.result); });
+            const change = db.transaction(['vaults', 'records'], 'readwrite');
+            change.objectStore('vaults').add({ id: crypto.randomUUID(), header, recovery: envelope, created: Date.now() });
+            const { id: profile } = await new Promise(done => {
+                change.objectStore('vaults').getAll().onsuccess = e => done(e.target.result[0]);
+            });
+            change.objectStore('records').add({ profile, ...record });
+            await new Promise(done => { change.oncomplete = done; });
+            db.close();
+        }""", fixture)
+        page.reload()
+        dialog = page.locator("#recovery-reset-dialog")
+
+        def unlock(secret):
+            page.locator("#master").fill(secret)
+            page.locator("#unlock-submit").click()
+            expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+
+        # "Later" changes nothing, and the next unlock asks again.
+        unlock(password)
+        expect(dialog.get_by_role("heading", name="New recovery code")).to_be_visible()
+        expect(page.locator("#recovery-retire")).to_be_hidden()
+        dialog.get_by_text("Learn more", exact=True).click()
+        expect(page.locator("#recovery-retire")).to_have_text(EN["recovery.retireExplain"])
+        expect(page.locator("#recovery-retire")).to_be_visible()
+        dialog.get_by_role("button", name="Later").click()
+        expect(dialog).to_be_hidden()
+        lock_app(page)
+        unlock(password)
+        expect(dialog).to_be_visible()
+
+        # A code that was never confirmed opens nothing, and the old one keeps working.
+        unconfirmed = new_recovery_code(page, password)
+        dialog.get_by_role("button", name="Later").click()
+        close_recovery_status(page, "recovery.discarded")
+        assert stored_vaults(page)[0]["recovery"] == fixture["envelope"]
+        lock_app(page)
+        recover_vault(page, unconfirmed, MASTER, works=False)
+        second = recover_vault(page, fixture["code"], MASTER)
+        expect(page.locator("#records")).to_contain_text("Old code fixture")
+        dialog.get_by_role("button", name="Later").click()
+        close_recovery_status(page, "recovery.discarded")
+        assert stored_vaults(page)[0]["recovery"] == fixture["envelope"]
+        lock_app(page)
+
+        # Leaving the app before confirming also discards the code, and the next unlock says so.
+        unlock(MASTER)
+        expect(page.locator("#recovery-reason")).to_have_text(EN["recovery.used"])
+        abandoned = new_recovery_code(page, MASTER)
+        leave_app(page)
+        recover_vault(page, abandoned, MASTER, works=False)
+        unlock(MASTER)
+        expect(page.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+
+        # Confirming removes the old wrapper, so only the new code works from now on.
+        final = new_recovery_code(page, MASTER)
+        confirm_recovery_code(page)
+        saved, = stored_vaults(page)
+        assert saved["recovery"]["version"] == 2 and not saved.get("recoveryNotice")
+        assert fixture["envelope"]["ciphertext"] not in json.dumps(saved)
+        lock_app(page)
+        # The app slows down after a few wrong codes, so the rest follow a successful recovery.
+        recover_vault(page, fixture["code"], password, works=False)
+        replacement = recover_vault(page, final, password)
+        confirm_recovery_code(page)
+        lock_app(page)
+        for dead in (final, unconfirmed):
+            recover_vault(page, dead, MASTER, works=False)
+        recover_vault(page, replacement, password)
+        confirm_recovery_code(page)
+        lock_app(page)
+        for dead in (second, replacement):
+            recover_vault(page, dead, MASTER, works=False)
+        unlock(password)
+        expect(page.locator("#records")).to_contain_text("Old code fixture")
+        expect(dialog).to_be_hidden()
+    print("Old recovery code: reminder, confirmation and removal passed")
+
+
+def shared_recovery_test(browser, url):
+    """One code opens a synced vault on any device, and a new one retires it everywhere."""
+    def approve(email, subject):
+        uid = create_google_fixture(email, subject)
+        fields = {"active": {"booleanValue": True}, "updatedAt": {"timestampValue": "2026-01-01T00:00:00Z"}}
+        with urlopen(Request(
+            f"http://127.0.0.1:8187/v1/projects/demo-password-vault/databases/(default)/documents/invitations/{email}",
+            json.dumps({"fields": fields}).encode(),
+            headers={"Authorization": "Bearer owner", "Content-Type": "application/json"}, method="PATCH",
+        ), timeout=10):
+            return uid
+
+    def server(uid):
+        return cloud_header_fixture(uid, "GET")["fields"]
+
+    def link(page):
+        page.locator("#cloud").click()
+        page.get_by_role("button", name="Link current vault").click()
+        expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+
+    def device(email):
+        context = stack.enter_context(browser.new_context(viewport={"width": 390, "height": 844}))
+        # Every byte that leaves the device is checked for the readable codes at the end.
+        context.on("request", lambda request: sent.append(request.url.encode() + (request.post_data_buffer or b"")))
+        page = context.new_page()
+        google_login(page, url, email)
+        expect(page.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
+        return page
+
+    def download(page):
+        page.get_by_role("button", name="Download cloud vault").click()
+        expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+
+    def unlock(page, secret, *, asks):
+        page.locator("#master").fill(secret)
+        page.locator("#unlock-submit").click()
+        expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+        expect(page.locator("#recovery-reset-dialog")).to_be_visible(visible=asks)
+
+    def cut_off(page, *, deliver):
+        """Go offline at the moment of saving. The save can still arrive, but its reply never does."""
+        waiting = [deliver]
+
+        def handle(route):
+            page.context.set_offline(True)
+            if waiting[0]:
+                waiting[0] = False
+                route.fetch()
+            route.abort()
+
+        def restart():
+            # Saves stay blocked until the old page is gone, so it cannot finish one late.
+            page.context.set_offline(False)
+            page.reload()
+            expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
+            page.unroute("**/documents:commit*")
+
+        page.route("**/documents:commit*", handle)
+        return restart
+
+    def reset_code(page):
+        open_settings(page)
+        page.locator("#reset-recovery").click()
+        codes.append(new_recovery_code(page, first))
+        return codes[-1]
+
+    def lost_reply_cases(a, b):
+        # The save arrives but its reply is lost and the server cannot be reached to ask.
+        before = server(uid)["recovery"]
+        code = reset_code(a)
+        restart = cut_off(a, deliver=True)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-reset-form .form-message")).to_have_text(EN["recovery.unsure"], timeout=60000)
+        assert server(uid)["recovery"] != before
+        a.locator("#recovery-later").click()
+        close_recovery_status(a, "recovery.unsure")
+        restart()
+        unlock(a, first, asks=False)
+        close_recovery_status(a, "recovery.nowActive")
+        unlock(b, first, asks=False)
+        assert stored_vaults(a)[0]["recovery"] == stored_vaults(b)[0]["recovery"]
+        lock_app(b)
+        lock_app(a)
+        unlock(a, first, asks=False)
+        expect(a.locator("#recovery-status-dialog")).to_be_hidden()
+
+        # The same loss is settled at once when the server still answers.
+        code = reset_code(a)
+        delivered = []
+
+        def lose_reply(route):
+            if not delivered:
+                delivered.append(True)
+                route.fetch()
+            route.abort()
+        a.route("**/documents:commit*", lose_reply)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-reset-dialog")).to_be_hidden(timeout=60000)
+        expect(a.locator("#notice")).to_have_text(EN["recovery.retired"])
+        assert delivered
+        a.unroute("**/documents:commit*")
+
+        # The server accepts the code but this device cannot store it.
+        code = reset_code(a)
+        a.evaluate("""() => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (value, ...rest) {
+                if (value.recovery?.nonce === value.shownCode?.nonce || value.header && !value.shownCode) {
+                    IDBObjectStore.prototype.put = put;
+                    throw new DOMException('fixture', 'QuotaExceededError');
+                }
+                return put.call(this, value, ...rest);
+            };
+        }""")
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#locked")).to_be_visible(timeout=20000)
+        expect(a.locator("#notice")).to_have_text(EN["recovery.retired"])
+        unlock(a, first, asks=False)
+        close_recovery_status(a, "recovery.nowActive")
+
+        # The app locks while a save fails. The code is off, and the next unlock says so.
+        before = server(uid)
+        code = reset_code(a)
+        restart = cut_off(a, deliver=False)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-confirm")).to_be_disabled()
+        hide_app(a)
+        restart()
+        assert server(uid) == before
+        recover_vault(a, code, second, works=False)
+        unlock(a, first, asks=True)
+        expect(a.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+        a.locator("#recovery-later").click()
+
+        # The app locks while a save succeeds. The code is on, whatever the user saw.
+        code = reset_code(a)
+        restart = cut_off(a, deliver=True)
+        with a.expect_request("**/documents:commit*"):
+            a.locator("#recovery-confirm").click()
+        wait_for_server(before)
+        hide_app(a)
+        restart()
+        unlock(a, first, asks=False)
+        close_recovery_status(a, "recovery.nowActive")
+        lock_app(a)
+        codes.append(recover_vault(b, code, first))
+        confirm_recovery_code(b)
+        unlock(a, first, asks=False)
+
+    def wait_for_server(before):
+        deadline = time.monotonic() + 20
+        while server(uid)["recovery"] == before["recovery"]:
+            assert time.monotonic() < deadline, "The save never reached the server"
+            a.wait_for_timeout(50)
+
+    sent, codes = [], []
+    first, second = "Second shared vault password", "Third shared vault password"
+    with ExitStack() as stack:
+        # A device-only code in the shared format starts working everywhere once the vault is linked.
+        local_uid = approve("linked-code@example.test", "hirz-linked-code-fixture")
+        page = device("linked-code@example.test")
+        page.locator("#sync [data-close]").click()
+        open_vault(page, create=True)
+        open_settings(page)
+        page.locator("#reset-recovery").click()
+        expect(page.locator("#recovery-keep")).to_have_text(EN["recovery.keep"])
+        expect(page.locator("#recovery-relock")).to_be_hidden()
+        codes.append(new_recovery_code(page, MASTER))
+        confirm_recovery_code(page)
+        close_settings(page)
+        link(page)
+        stored = server(local_uid)["recovery"]["mapValue"]["fields"]
+        assert set(stored) == {"version", "salt", "nonce", "ciphertext"}
+        page.context.close()
+
+        # An old code never reaches the server, and a vault without a shared code asks once per device.
+        email = "shared-code@example.test"
+        uid = approve(email, "hirz-shared-code-fixture")
+        a = device(email)
+        a.locator("#sync [data-close]").click()
+        open_vault(a, create=True)
+        save_record(a, "Shared code fixture")
+        set_old_recovery(a)
+        lock_app(a)
+        open_vault(a)
+        link(a)
+        assert "recovery" not in server(uid)
+        b = device(email)
+        download(b)
+        expect(b.locator("#recover-vault")).to_be_hidden()
+        unlock(b, MASTER, asks=True)
+        expect(b.locator("#recovery-reason")).to_have_text(EN["recovery.lost"])
+
+        # Leaving the app is not an answer. The code that was on screen never worked, and the vault still has none.
+        codes.append(new_recovery_code(b, MASTER))
+        leave_app(b)
+        for _ in range(2):
+            unlock(b, MASTER, asks=True)
+            expect(b.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+            leave_app(b)
+        assert "recovery" not in server(uid)
+        unlock(b, MASTER, asks=True)
+        codes.append(new_recovery_code(b, MASTER))
+        b.locator("#recovery-later").click()
+        close_recovery_status(b, "recovery.discardedNone")
+        lock_app(b)
+        unlock(b, MASTER, asks=False)
+        expect(b.locator("#recovery-status-dialog")).to_be_hidden()
+
+        # Nothing changes before the confirmation, nor when the connection drops during it.
+        lock_app(a)
+        unlock(a, MASTER, asks=True)
+        expect(a.locator("#recovery-keep")).to_have_text(EN["recovery.keepShared"])
+        codes.append(new_recovery_code(a, MASTER))
+        expect(a.locator("#recovery-relock")).to_have_text(EN["recovery.relockShared"])
+        expect(a.locator("#recovery-relock")).to_be_visible()
+        before = server(uid)
+        a.context.set_offline(True)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
+        expect(a.locator("#recovery-code")).to_have_text(codes[-1])
+        a.context.set_offline(False)
+        a.route("**/documents:commit*", lambda route: route.fulfill(status=403, json={
+            "error": {"code": 403, "message": "fixture", "status": "PERMISSION_DENIED"}}))
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#recovery-confirm")).to_be_enabled(timeout=20000)
+        expect(a.locator("#recovery-reset-form .form-message")).to_have_text(EN["recovery.notSaved"])
+        assert server(uid) == before
+        assert stored_vaults(a)[0]["recovery"]["version"] == 1
+        a.unroute("**/documents:commit*")
+
+        # The confirmation replaces the header and the code together and locks the other device once.
+        confirm_recovery_code(a)
+        after = server(uid)
+        assert after["recovery"] and after["salt"] != before["salt"]
+        expect(b.locator("#locked")).to_be_visible(timeout=20000)
+        unlock(b, MASTER, asks=False)
+        shared = stored_vaults(b)[0]["recovery"]
+        assert shared["version"] == 2 and shared == stored_vaults(a)[0]["recovery"]
+
+        # A password change keeps the code. It then opens the vault on a device that never saw it before.
+        change_vault_password(a, first)
+        assert server(uid)["recovery"] == after["recovery"]
+        c = device(email)
+        download(c)
+        codes.append(recover_vault(c, codes[-1].replace("-", " ").lower(), second))
+        expect(c.locator("#records")).to_contain_text("Shared code fixture")
+        expect(c.locator("#recovery-reason")).to_have_text(EN["recovery.used"])
+        assert server(uid)["recovery"] == after["recovery"]
+        confirm_recovery_code(c)
+        assert server(uid)["recovery"] != after["recovery"]
+        for page in (a, b):
+            expect(page.locator("#locked")).to_be_visible(timeout=20000)
+            recover_vault(page, codes[-2], first, works=False)
+
+        # The replacement works on another device. Postponing its successor asks again at the next unlock.
+        codes.append(recover_vault(b, codes[-1], first))
+        b.locator("#recovery-later").click()
+        close_recovery_status(b, "recovery.discarded")
+        lock_app(b)
+        unlock(b, first, asks=True)
+        unlock(a, first, asks=False)
+
+        # When two devices create a code at once, only the first one counts.
+        open_settings(a)
+        a.locator("#reset-recovery").click()
+        codes.append(new_recovery_code(a, first))
+        a.context.set_offline(True)
+        codes.append(new_recovery_code(b, first))
+        confirm_recovery_code(b)
+        a.route("**/Listen/**", lambda route: route.abort())
+        a.context.set_offline(False)
+        a.locator("#recovery-confirm").click()
+        expect(a.locator("#locked")).to_be_visible(timeout=20000)
+        expect(a.locator("#notice")).to_have_text(re.compile(
+            "|".join(re.escape(EN[key]) for key in ("recovery.conflict", "vault.credentialsChanged"))))
+        a.unroute("**/Listen/**")
+        a.reload()
+        expect(a.locator("#recover-vault")).to_be_visible(timeout=20000)
+        recover_vault(a, codes[-2], second, works=False)
+        # The code this device showed never worked, so it says so once.
+        unlock(a, first, asks=True)
+        expect(a.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
+        a.locator("#recovery-later").click()
+        lock_app(a)
+        unlock(a, first, asks=False)
+        assert stored_vaults(a)[0]["recovery"] == stored_vaults(b)[0]["recovery"]
+
+        lost_reply_cases(a, b)
+
+        # An earlier release that recreates the header drops the code, and a swapped one is not trusted.
+        fields = server(uid)
+        random = {key: {"bytesValue": b64encode(bytes([7]) * size).decode()}
+                  for key, size in (("salt", 16), ("nonce", 24), ("ciphertext", 48))}
+        swapped = {"mapValue": {"fields": {"version": {"integerValue": "2"}, **random}}}
+        for changed in ({key: value for key, value in fields.items() if key != "recovery"},
+                        {**fields, "recovery": swapped}):
+            cloud_header_fixture(uid, "PATCH", changed)
+            for _ in range(2):
+                lock_app(a)
+                unlock(a, first, asks=True)
+                expect(a.locator("#recovery-reason")).to_have_text(EN["recovery.lost"])
+                a.locator("#recovery-later").click()
+        lock_app(a)
+        unlock(a, first, asks=True)
+        codes.append(new_recovery_code(a, first))
+        confirm_recovery_code(a)
+        assert server(uid)["recovery"] != swapped
+        lock_app(a)
+        unlock(a, first, asks=False)
+
+        # The readable codes never left a device or reached its storage.
+        saved = json.dumps([stored_vaults(page) for page in (a, b, c)])
+    traffic = b"\n".join(sent).upper()
+    assert b"RECOVERY" in traffic
+    for code in set(codes):
+        plain = code.replace("-", "")
+        for form in (code, plain, b64encode(code.encode()).decode(), b64encode(plain.encode()).decode()):
+            assert form.upper().encode() not in traffic
+            assert form not in saved
+    print("Shared recovery code: any device, replacement, conflicts, lost codes and privacy passed")
 
 
 def totp_test(browser, url):
@@ -1817,13 +2393,13 @@ def totp_test(browser, url):
         ]})
         page.clock.run_for(600)
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-        page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'a strong account secret'")
+        wait_until(page, "async () => (await navigator.clipboard.readText()) === 'a strong account secret'")
         expect(page.locator("#note-view")).to_be_hidden()
         account.click()
         username = page.locator("#password-view-fields .item-field").filter(has_text="alice@example.test")
         username.focus()
         username.press("Control+C")
-        page.wait_for_function("async () => (await navigator.clipboard.readText()) === 'alice@example.test'")
+        wait_until(page, "async () => (await navigator.clipboard.readText()) === 'alice@example.test'")
         card = page.locator(".totp-field")
         value = card.locator(".totp-value")
         show = card.get_by_role("button", name="Show", exact=True)
@@ -1879,7 +2455,7 @@ def totp_test(browser, url):
         assert page.evaluate("navigator.clipboard.readText()") == ""
         expect(value).to_have_text("••••••")
         page.evaluate("window.approveVerification()")
-        page.wait_for_function("async () => /^[0-9]{6}$/.test(await navigator.clipboard.readText())")
+        wait_until(page, "async () => /^[0-9]{6}$/.test(await navigator.clipboard.readText())")
         expect(value).to_have_text("••••••")
 
         page.evaluate("window.deferVerification = false")
@@ -2172,6 +2748,7 @@ with ExitStack() as stack:
     browser = runner.chromium.launch(executable_path=os.getenv("HIRZ_CHROMIUM"))
     local_test(browser, local_url)
     workspace_test(browser, local_url)
+    old_recovery_code_test(browser, local_url)
     android_autofill_test(browser, local_url)
     totp_test(browser, local_url)
     language_test(browser, local_url)
@@ -2179,6 +2756,7 @@ with ExitStack() as stack:
     device_backup_test(browser, local_url)
     update_test(browser)
     cloud_test(browser, sync_url)
+    shared_recovery_test(browser, sync_url)
     browser.close()
 
 # Verify Settings modal nesting, unified import and compact overview layouts.
