@@ -3461,7 +3461,7 @@ function renderTotp(card, value, row, active) {
   bindCopy(card, () => {
     if (!current()) return;
     const valid = () => current() && card.isConnected;
-    const secret = authenticatedTotp(worker, valid).then(() => readTotp(worker)).then(code => {
+    const secret = authenticatedTotp(worker, valid).then(() => readTotp(worker, row)).then(code => {
       if (!valid()) throw new VaultUiError('error.locked');
       return code;
     });
