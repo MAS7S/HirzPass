@@ -7,7 +7,7 @@
 - `recoveryNotice` on the local profile asks for a new code: `lost`, `used` (every unlock) and `missing` (until the user closes the screen, once per device).
 - `shownCode` on the local profile holds the nonce of the last code on screen, never the code. It lets the next unlock say whether that code is on, off or still unknown after a lock, restart or lost reply.
 - Open from the review (4, low): devices do not notice when the server returns an older header and wrapper together.
-- `shared_recovery_test` waits with `wait_for_sign_in` after a restart: the unlock form can appear from a remembered approval before sign-in finishes. A recovery tried in that moment can show the generic error instead of asking to sign in (low, open).
+- `shared_recovery_test` failed at random because its `cut_off` helper went offline again when the old page retried a save during the restart. Fixed in the helper. If the network drops while the browser still reports online, using a recovery code shows the generic error instead of a connection message (low, open).
 - Pull requests that touch the core now build the Android debug app, and the Windows installer check carries the real web app instead of a placeholder.
 - Copying a verification code after device verification was broken since the first release (missing record argument). Fixed here.
 - Web, Windows and Android app backups do not contain the recovery wrapper. Only files exported by the older native desktop app (`crates/hirz-desktop`) open with a recovery code.

@@ -130,7 +130,7 @@ def leave_app(page):
 
 
 def wait_for_sign_in(page, email):
-    """After a restart the unlock form can appear from a remembered approval, before sign-in finishes."""
+    """After a restart, wait until the app shows the signed-in account again."""
     page.locator("#cloud").click()
     expect(page.locator("#sync-status")).to_contain_text(email, timeout=20000)
     page.locator("#sync [data-close]").click()
@@ -2090,9 +2090,12 @@ def shared_recovery_test(browser, url):
     def cut_off(page, *, deliver):
         """Go offline at the moment of saving. The save can still arrive, but its reply never does."""
         waiting = [deliver]
+        restarting = []
 
         def handle(route):
-            page.context.set_offline(True)
+            # The old page retries its save. A late retry must not cut the restarted app off again.
+            if not restarting:
+                page.context.set_offline(True)
             if waiting[0]:
                 waiting[0] = False
                 route.fetch()
@@ -2100,6 +2103,7 @@ def shared_recovery_test(browser, url):
 
         def restart():
             # Saves stay blocked until the old page is gone, so it cannot finish one late.
+            restarting.append(True)
             page.context.set_offline(False)
             page.reload()
             wait_for_sign_in(page, email)
