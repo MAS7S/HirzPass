@@ -145,7 +145,7 @@ jobs:
             echo "android=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          pattern='^(src-tauri/|crates/(hirz-native-host|hirz-desktop|vault-desktop-store|vault-core)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/(register-native-host|verify-windows-installer)\.ps1$|tests/windows-native-host\.test\.mjs$|extension/manifest\.json$|extension/src/background/|package(-lock)?\.json$|\.github/workflows/ci-release\.yml$)'
+          pattern='^(src-tauri/|crates/(hirz-native-host|hirz-desktop|vault-desktop-store|vault-core|vault-wasm)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/(register-native-host|verify-windows-installer)\.ps1$|tests/windows-native-host\.test\.mjs$|extension/manifest\.json$|extension/src/background/|package(-lock)?\.json$|\.github/workflows/ci-release\.yml$)'
           if printf '%s\n' "$files" | grep -qE "$pattern"; then
             windows=true
           else
@@ -153,7 +153,7 @@ jobs:
           fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "Windows desktop and native host tests needed: $windows"
-          android_pattern='^(android/|capacitor\.config\.json$|package(-lock)?\.json$|scripts/android-csp\.mjs$|\.github/workflows/ci-release\.yml$)'
+          android_pattern='^(android/|crates/(vault-core|vault-wasm)/|capacitor\.config\.json$|package(-lock)?\.json$|scripts/android-csp\.mjs$|\.github/workflows/ci-release\.yml$)'
           if printf '%s\n' "$files" | grep -qE "$android_pattern"; then
             android=true
           else
@@ -163,7 +163,7 @@ jobs:
           echo "Android debug build and unit tests needed: $android"
 
   test_windows:
-    needs: changes
+    needs: [verify, changes]
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2022
     timeout-minutes: 30
@@ -237,6 +237,10 @@ jobs:
             exit 1
           }
           Write-Host 'No real native messaging registration, test registry keys, or app data were left behind.'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-wasm
+          path: web/wasm/
       # Runs last because it changes the runner's real registry and app data.
       - name: Build the installer and check upgrade, registration, icon and uninstall
         shell: pwsh
@@ -245,6 +249,10 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Replace the unit test placeholder, so the installer carries the real app.
+          npm run build -- --production
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path dist/index.html -Pattern 'recovery-reset-dialog' -Quiet)) { throw 'The web app was not built' }
           '{"version":"99.0.0"}' | Set-Content -Encoding ascii version.json
           npx tauri build --ci --bundles nsis --config version.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
