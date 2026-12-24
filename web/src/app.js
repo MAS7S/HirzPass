@@ -4677,14 +4677,14 @@ el('fill-picker').addEventListener('cancel', () => void devicePlugin.cancelAutof
 let autofillActive = false;
 async function refreshFillSettings() {
   if (!android) return;
-  const { supported, enabled, siteCredentials, keyboardAutomatic, passkeyProviderEnabled } = await devicePlugin.autofillStatus();
+  const { supported, enabled, siteCredentials, keyboardEnabled, passkeyProviderEnabled } = await devicePlugin.autofillStatus();
   el('fill-settings').hidden = false;
   autofillActive = Boolean(enabled);
   el('system-autofill').checked = autofillActive;
   el('system-autofill').disabled = !supported;
   el('site-credentials').hidden = !siteCredentials;
-  for (const [id, state] of [['autofill-enabled-state', enabled],
-    ['keyboard-enabled-state', keyboardAutomatic], ['passkey-enabled-state', passkeyProviderEnabled]]) {
+  el('keyboard-enabled-state').textContent = t(keyboardEnabled ? 'keyboard.on' : 'keyboard.off');
+  for (const [id, state] of [['autofill-enabled-state', enabled], ['passkey-enabled-state', passkeyProviderEnabled]]) {
     el(id).textContent = t(state ? 'fill.enabled' : 'fill.disabled');
   }
   if (el('keyboard-settings').open) await refreshKeyboardSettings();
@@ -4692,7 +4692,7 @@ async function refreshFillSettings() {
 
 el('keyboard-automation').hidden = !android;
 async function refreshKeyboardSettings() {
-  const { granted, automatic, detection, returnAfterFill } = await devicePlugin.keyboardSettings();
+  const { granted, automatic, detection, shizukuInstalled, returnAfterFill } = await devicePlugin.keyboardSettings();
   el('keyboard-automatic').checked = automatic;
   el('keyboard-return').checked = returnAfterFill;
   // Android lists the detection service only while automatic switching is on.
@@ -4701,6 +4701,7 @@ async function refreshKeyboardSettings() {
   el('keyboard-permission-state').textContent = t(granted ? 'keyboard.granted' : 'keyboard.required');
   // Both rows only get the permission, so they are needed again only if it is lost.
   el('keyboard-shizuku').hidden = el('keyboard-adb').hidden = granted;
+  el('keyboard-shizuku-state').textContent = shizukuInstalled ? '' : t('keyboard.notInstalled');
 }
 el('keyboard-automation').onclick = () => void action(null, async () => {
   await refreshKeyboardSettings();
@@ -4727,7 +4728,9 @@ el('keyboard-adb').onclick = () => void action(null, async () => {
 });
 el('keyboard-shizuku').onclick = event => void action(null, async () => {
   const { outcome } = await devicePlugin.grantKeyboardPermission();
-  message({ granted: 'keyboard.permissionGranted', notRunning: 'keyboard.startShizuku' }[outcome] ?? 'keyboard.permissionUnavailable');
+  if (outcome === 'notInstalled') return devicePlugin.openShizuku();
+  if (outcome === 'notRunning') return devicePlugin.openShizuku({ message: t('keyboard.startShizuku') });
+  message(outcome === 'granted' ? 'keyboard.permissionGranted' : 'keyboard.permissionUnavailable');
   await refreshFillSettings();
 }, event.currentTarget);
 el('site-credentials').onclick = () => void action(null, () => devicePlugin.configureSiteCredentials());

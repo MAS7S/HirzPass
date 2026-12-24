@@ -229,6 +229,7 @@ public final class HirzDevicePlugin extends Plugin {
         call.resolve(new JSObject().put("granted", KeyboardSwitch.INSTANCE.granted(getContext()))
             .put("automatic", KeyboardSwitch.INSTANCE.automaticEnabled(getContext()))
             .put("detection", LoginDetectionSettings.enabled(getContext()))
+            .put("shizukuInstalled", KeyboardPermission.installed(getContext()))
             .put("returnAfterFill", KeyboardSwitch.INSTANCE.returnsAfterFill(getContext())));
     }
 
@@ -266,6 +267,17 @@ public final class HirzDevicePlugin extends Plugin {
                 call.resolve(new JSObject().put("outcome", outcome));
                 return kotlin.Unit.INSTANCE;
             });
+        });
+    }
+
+    @PluginMethod
+    public void openShizuku(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (!KeyboardPermission.openShizuku(getActivity())) { call.reject("Shizuku unavailable"); return; }
+            // The next step is shown over the app that has just opened.
+            String message = call.getString("message", "");
+            if (!message.isEmpty()) android.widget.Toast.makeText(getContext(), message, android.widget.Toast.LENGTH_LONG).show();
+            call.resolve();
         });
     }
 
@@ -314,8 +326,7 @@ public final class HirzDevicePlugin extends Plugin {
         if (manager != null) for (var keyboard : manager.getEnabledInputMethodList()) {
             if (keyboardId.equals(keyboard.getId())) keyboardEnabled = true;
         }
-        boolean focusEnabled = LoginDetectionSettings.enabled(getContext());
-        state.put("keyboardAutomatic", keyboardEnabled && focusEnabled && KeyboardSwitch.INSTANCE.granted(getContext()) && KeyboardSwitch.INSTANCE.automaticEnabled(getContext()));
+        state.put("keyboardEnabled", keyboardEnabled);
         boolean passkeyEnabled = false;
         if (Build.VERSION.SDK_INT >= 34) {
             try {

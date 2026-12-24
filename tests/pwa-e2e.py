@@ -2533,7 +2533,7 @@ def android_autofill_test(browser, url):
         window.androidBridge = {};
         const methods = ['autofillStatus', 'installedAutofillApps', 'autofillSigner', 'autofillTarget', 'completeAutofill',
             'openAutofillSettings', 'keyboardSettings', 'setKeyboardSetting', 'configureKeyboard', 'openLoginFieldDetection',
-            'copyKeyboardCommand', 'grantKeyboardPermission', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
+            'copyKeyboardCommand', 'grantKeyboardPermission', 'openShizuku', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
             'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser', 'cardNfcStatus', 'openCardNfcSettings', 'readCardNfc', 'stopCardReader'];
         window.Capacitor = {
             PluginHeaders: [{ name: 'HirzDevice', methods: methods.map(name => ({ name, rtype: 'promise' })) }],
@@ -2562,7 +2562,7 @@ def android_autofill_test(browser, url):
                     document.body.dataset.delivered = 'yes';
                 }
                 if (method === 'openAutofillSettings') window.openedSettings = true;
-                window.keyboard ??= { granted: false, automatic: true, detection: false, returnAfterFill: false };
+                window.keyboard ??= { granted: false, automatic: true, detection: false, shizukuInstalled: false, returnAfterFill: false };
                 if (method === 'keyboardSettings') return window.keyboard;
                 if (method === 'setKeyboardSetting') {
                     if (window.failKeyboard) throw Error('fixture');
@@ -2575,6 +2575,7 @@ def android_autofill_test(browser, url):
                     window.keyboard.granted = window.shizuku === 'granted';
                     return { outcome: window.shizuku ?? 'notRunning' };
                 }
+                if (method === 'openShizuku') document.body.dataset.shizuku = options?.message ?? 'download';
                 if (method === 'configureSiteCredentials') window.openedPasskeys = true;
                 if (method === 'autofillDomains') {
                     window.requestedHosts = options.hosts;
@@ -2635,9 +2636,20 @@ def android_autofill_test(browser, url):
         "configureKeyboard", "configureKeyboard:select", "openLoginFieldDetection", "copyKeyboardCommand"]
     state = page.locator("#keyboard-permission-state")
     expect(state).to_have_text(EN["keyboard.required"])
-    for outcome, notice in (("notRunning", "startShizuku"), ("unavailable", "permissionUnavailable"), ("granted", "permissionGranted")):
+    # Without the app, the row says so and opens the download page. An app that is not connected is opened with the next step.
+    shizuku = page.locator("#keyboard-shizuku")
+    expect(page.locator("#keyboard-shizuku-state")).to_have_text(EN["keyboard.notInstalled"])
+    page.evaluate("window.shizuku = 'notInstalled'")
+    shizuku.click()
+    expect(page.locator("body")).to_have_attribute("data-shizuku", "download")
+    page.evaluate("window.shizuku = 'notRunning'; keyboard.shizukuInstalled = true; window.dispatchEvent(new Event('focus'))")
+    expect(page.locator("#keyboard-shizuku-state")).to_have_text("")
+    shizuku.click()
+    expect(page.locator("body")).to_have_attribute("data-shizuku", EN["keyboard.startShizuku"])
+    expect(state).to_have_text(EN["keyboard.required"])
+    for outcome, notice in (("unavailable", "permissionUnavailable"), ("granted", "permissionGranted")):
         page.evaluate("value => { window.shizuku = value; }", outcome)
-        page.locator("#keyboard-shizuku").click()
+        shizuku.click()
         expect(page.locator("#notice")).to_have_text(EN[f"keyboard.{notice}"])
         expect(state).to_have_text(EN["keyboard.granted" if outcome == "granted" else "keyboard.required"])
     # Once the permission is there, the two ways to get it are gone. They return if it is lost.
@@ -2657,7 +2669,7 @@ def android_autofill_test(browser, url):
     passkeys.click()
     assert page.evaluate("window.openedPasskeys")
     # Returning from Android settings refreshes the labels while the screen stays open.
-    page.evaluate("window.fillExtras = {keyboardAutomatic: true, passkeyProviderEnabled: true}; window.dispatchEvent(new Event('focus'))")
+    page.evaluate("window.fillExtras = {keyboardEnabled: true, passkeyProviderEnabled: true}; window.dispatchEvent(new Event('focus'))")
     expect(page.locator("#keyboard-enabled-state")).to_have_text("Enabled")
     expect(page.locator("#passkey-enabled-state")).to_have_text("Enabled")
     page.locator("#system-autofill").click()
