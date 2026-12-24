@@ -4802,13 +4802,9 @@ function autofillGuide(title, steps, browser) {
 }
 
 for (const browser of ['chrome', 'brave']) {
-  const openGuide = () => autofillGuide(`autofill.${browser}`, ['autofill.guideAndroid', `autofill.guide.${browser}`], browser);
-  el(`open-${browser}-autofill`).onclick = openGuide;
-  el(`${browser}-autofill`).onchange = event => {
-    const { checked } = event.target;
-    savePreference(`browserAutofill.${browser}`, String(checked));
-    if (checked) openGuide();
-  };
+  el(`open-${browser}-autofill`).onclick = () =>
+    autofillGuide(`autofill.${browser}`, ['autofill.guideAndroid', `autofill.guide.${browser}`], browser);
+  el(`${browser}-autofill`).onchange = event => savePreference(`browserAutofill.${browser}`, String(event.target.checked));
 }
 el('open-autofill-help').onclick = () => autofillGuide('autofill.trouble', [
   'autofill.guideAndroid', 'autofill.guide.chrome', 'autofill.guide.brave', 'autofill.guideSamsung',

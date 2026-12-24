@@ -2727,15 +2727,12 @@ def android_autofill_test(browser, url):
         switch = page.locator(f"#{browser}-autofill")
         for checked in (False, True):
             switch.set_checked(checked)
-            if page.locator("#autofill-guide").is_visible():
-                page.locator("#autofill-guide [data-close]").click()
+            expect(page.locator("#autofill-guide")).to_be_hidden()
             page.locator(f"#open-{browser}-autofill .setting-copy small").click()
             expect(page.locator("#autofill-guide h2")).to_have_text(EN[f"autofill.{browser}"])
             page.locator("#autofill-guide [data-close]").click()
             assert switch.is_checked() is checked
-        switch.uncheck()
-        expect(page.locator("#autofill-guide")).to_be_hidden()
-    page.locator("#chrome-autofill").check()
+    page.locator("#open-chrome-autofill").click()
     page.locator("#autofill-guide-open").click()
     assert page.evaluate("window.openedBrowser") == "chrome"
     page.locator("#autofill-guide [data-close]").click()
