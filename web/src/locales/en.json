@@ -440,6 +440,8 @@
   "card.code": "CVV",
   "tool.generator": "Password Generator",
   "tool.health": "Password Health",
+  "tool.masking": "Email Masking",
+  "tool.soon": "Coming soon",
   "tool.breach": "Data Breach Scanner",
   "tool.oldEmails": "Old email addresses",
   "tool.emergency": "Emergency Access",
