@@ -4,6 +4,7 @@ import { firebaseConnection } from './sync/firebase.js';
 import { credentialFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
 import { applyLanguage, loadLanguage, t } from './i18n.js';
 import { bindBackControls } from './navigation.js';
+import { bindPressEffect } from './press-effect.js';
 
 const desktop = isTauri();
 const backLink = document.querySelector('[data-i18n="access.back"]');
@@ -15,6 +16,7 @@ backLink.onclick = event => {
   history.back();
 };
 bindBackControls(() => { backLink.click(); return true; });
+bindPressEffect();
 loadLanguage();
 applyLanguage();
 const mode = localStorage.getItem('hirz-theme');

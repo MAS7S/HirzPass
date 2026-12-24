@@ -13,11 +13,13 @@
   --surface-elevated: #f3f6f9;
   --canvas: #f6f9fb;
   --accent: #125799;
-  --accent-hover: #0b4380;
   --tint: #edf6ff;
   --danger: #d93848;
   --success: #22c55e;
   --shadow: 0 18px 58px #22374c16;
+  --press: #0000000f;
+  --hover: #0000000a;
+  -webkit-tap-highlight-color: transparent;
 }
 
 :root[data-theme="dark"] {
@@ -33,8 +35,17 @@
   --tint: #1f242c;
   --shadow: 0 20px 60px #000000b3;
   --accent: #2f81f7;
-  --accent-hover: #1f6feb;
   --danger: #f87171;
+  --press: #ffffff14;
+  --hover: #ffffff0f;
+}
+
+/* Screens that stay dark in the light theme set their own color-scheme. */
+@supports (color: light-dark(#000, #fff)) {
+  :root, :root[data-theme="dark"] {
+    --press: light-dark(#0000000f, #ffffff14);
+    --hover: light-dark(#0000000a, #ffffff0f);
+  }
 }
 
 :root[data-theme="dark"] body {
@@ -82,10 +93,6 @@ button:disabled { cursor: wait; opacity: .65; }
   outline-offset: 3px;
 }
 
-:is(button, a, summary, select, input[type="checkbox"], input[type="radio"]) {
-  -webkit-tap-highlight-color: transparent;
-}
-
 :is(button, a, summary, select, input[type="checkbox"], input[type="radio"]):focus {
   outline: none;
 }
@@ -93,6 +100,36 @@ button:disabled { cursor: wait; opacity: .65; }
 .keyboard-navigation :is(button, a, summary, select, input[type="checkbox"], input[type="radio"]):focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
+}
+/* These cards clip their rows. */
+.keyboard-navigation :is(.setting-group, .sheet-group, .field-sheet-options, .split-setting, .settings-privacy) > :is(button, a, summary, select):focus-visible { outline-offset: -2px; }
+
+/* The one press effect and mouse hover for every row, card, menu item and button: press-effect.js adds the
+   layer for a moment. Hover needs a mouse, because a touch leaves :hover on the row it touched. */
+:where(:has(> .press-effect)) { position: relative; }
+:where(button, summary, label) { border-radius: 10px; }
+:where(.setting-group, .sheet-group, .field-sheet-options, .settings-privacy) > :where(button, summary, label), :where(.notification-entry) { border-radius: 0; }
+:is(.bottom-bar, .overview-layout main, .profile-menu, .notifications-view) { color-scheme: dark; }
+:is(.empty-add, .sheet-close, .field-sheet .close) { color-scheme: light; }
+.item-action-menu .item-view-header .sheet-close { color-scheme: dark; }
+.press-effect {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.press-effect > span {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--press);
+  opacity: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  :root:not(.touch-input) :is(button:not(.link):enabled, summary, .sheet-group > a, .sheet-group > select, .setting-group > label:not(:has(:disabled)), .record-select):hover {
+    background-image: linear-gradient(var(--hover), var(--hover)) !important; /* Over any row color. */
+  }
+  :root:not(.touch-input) .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
 
 h1 {
@@ -144,7 +181,6 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
 .icon-users { --icon: url("./icon-users.svg"); }
 .icon-plus { --icon: url("./icon-plus.png"); }
 .icon-settings { --icon: url("./icon-settings.svg"); }
-.icon-tools { --icon: url("./icon-tools.svg"); }
 
 .shell { min-height: 100dvh; }
 
@@ -210,7 +246,6 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
 }
 
 .header-button, .language-control { width: 40px; justify-content: center; padding: 0; }
-.header-button:hover, .language-control:hover { background: var(--tint); color: var(--accent); }
 .header-button .icon, .language-control .icon { width: 17px; height: 17px; }
 .language-control { position: relative; }
 .language-control:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -467,13 +502,9 @@ textarea { resize: vertical; }
 }
 
 .primary { color: #fff; background: var(--accent); box-shadow: 0 2px 5px #3e78b62b; }
-.primary:hover { background: var(--accent-hover); }
 .plain { border: 1px solid #d9e3ed; background: #fff; color: #384859; }
-.plain:hover { background: var(--tint); }
 .danger { background: var(--danger); color: white; }
-.danger:hover { background: #822038; }
 .link { color: var(--accent); min-height: 40px; text-align: start; padding: 4px 0; font-weight: 650; }
-.link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .toolbar .plain { flex: none; }
 
 .list-heading {
@@ -523,7 +554,6 @@ textarea { resize: vertical; }
   background: #f3f6f9;
 }
 
-.row-actions button:hover { background: #e6effa; }
 .row-actions .copy { color: #2a65a6; }
 .row-actions .delete { color: var(--danger); }
 
@@ -678,7 +708,6 @@ input[type="file"]::file-selector-button {
   color: #1f1f1f;
   font-weight: 650;
 }
-.google-button:hover { background: #f7f8f8; }
 .google-button img { flex: none; object-fit: contain; }
 .auth-entry { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 .auth-entry-panel {
@@ -746,7 +775,6 @@ input[type="file"]::file-selector-button {
   font-weight: 680;
 }
 
-button.collection-card:hover,
 .collection-card[aria-pressed="true"] {
   border-color: var(--accent);
   background-color: var(--tint);
@@ -810,7 +838,9 @@ button.collection-card:hover,
 }
 .icon-note { --icon: url("./icon-note.png"); }
 .icon-trash { --icon: url("./icon-trash.png"); }
-.icon-home { --icon: url("./icon-home.png"); }
+.icon-nav-home { --icon: url("./icon-nav-home.svg"); }
+.icon-nav-browse { --icon: url("./icon-nav-browse.svg"); }
+.icon-nav-tools { --icon: url("./icon-nav-tools.svg"); }
 .icon-card { --icon: url("./icon-card.png"); }
 .list-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
 .list-meta h2 { font-size: .92rem; padding: 13px 17px 10px; }
@@ -921,13 +951,10 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 }
 .split-setting > button > .icon { width: 24px; height: 24px; }
 .split-setting > button > .setting-copy { flex: 1; min-width: 0; }
-.split-setting > button:is(:hover, :focus-visible) { background: var(--tint); }
-.keyboard-navigation .split-setting > button:focus-visible { outline-offset: -2px; }
 .split-setting > label { position: relative; display: grid; place-items: center; align-self: stretch; padding: 0 15px; }
 .split-setting > label::before { content: ''; position: absolute; inset-block: 25%; inset-inline-start: 0; border-inline-start: 1px solid var(--line); }
 .check-setting:has(#keyboard-detection:disabled) { opacity: .65; }
 .setting-group > button.danger { color: var(--danger); }
-.setting-group > button:is(:hover,:focus-visible), .settings-privacy summary:hover { background: var(--tint); }
 .setting-group > .muted { margin: 0; min-height: auto; }
 @media (max-width: 760px) {
   #security-settings { width: 100%; max-width: 100%; max-height: 100dvh; height: 100dvh; margin: 0; padding: 0; border: 0; border-radius: 0; }
@@ -1001,15 +1028,17 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .profile-camera { position: absolute; inset-block-end: -2px; inset-inline-end: -5px; padding: 7px; width: 30px; height: 30px; color: white; background: #125799; mask: none; border-radius: 10px; }
 .profile-camera::before { content: ''; display: block; width: 100%; height: 100%; border-radius: 4px; background: radial-gradient(circle, #125799 32%, white 35%); }
 .profile-camera::after { content: ''; position: absolute; inset-block-start: 5px; inset-inline-start: 11px; width: 8px; height: 3px; border-radius: 2px; background: white; }
-.profile-tab-photo { display: inline-grid; place-items: center; width: 24px; height: 24px; }
-#profile-avatar img, .profile-tab-photo img {
+/* The ring is part of the 28px circle, so this tab is as tall as the other three. */
+.profile-tab-photo { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid currentColor; border-radius: 50%; }
+.profile-tab-photo img { display: block; width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+.workspace-nav .profile-tab-photo .icon { width: 16px; height: 16px; }
+#profile-avatar img {
   display: block;
   object-fit: cover;
   border-radius: 50%;
   outline: 1px solid var(--line);
   outline-offset: -1px;
 }
-.profile-tab-photo img { width: 24px; height: 24px; }
 #active-account { font-size: 1.15rem; text-align: center; margin: 0; }
 .profile-menu { display: grid; gap: 8px; background: var(--surface); padding: 14px; border: 1px solid var(--line); border-radius: 18px; }
 .profile-menu button { display: flex; align-items: center; gap: 12px; padding: 13px; min-height: 54px; color: var(--ink); background: var(--tint); border-radius: 12px; text-align: start; }
@@ -1024,10 +1053,80 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .sheet-action > span:nth-child(2) { flex: 1; }
 .sheet-soon { color: var(--muted); font-size: .76rem; }
 #item-view .item-view-header small { display: block; overflow-wrap: anywhere; }
-#create-item { background: var(--surface); }
-#create-item .dialog-content { display: grid; gap: 15px; }
-#create-item .sheet-group { background: var(--surface-elevated); }
-#create-item .sheet-action { display: flex; align-items: center; gap: 12px; min-height: 55px; }
+/* Create new and its document types: bottom sheets. The handle only shows that they are. */
+dialog.create-sheet {
+  padding: 10px 16px max(20px, env(safe-area-inset-bottom));
+  border-width: 1px 0 0;
+  border-radius: 28px 28px 0 0;
+  background: var(--surface);
+}
+.create-sheet::before {
+  content: '';
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 8px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 24%, transparent);
+}
+/* One sheet sinks and fades while the next one rises in its place. Opening never waits for it. */
+.create-sheet {
+  opacity: 0;
+  translate: 0 80px;
+  pointer-events: none;
+  transition: opacity .2s ease-in, translate .2s ease-in, display .2s allow-discrete, overlay .2s allow-discrete;
+}
+.create-sheet[open] {
+  opacity: 1;
+  translate: none;
+  pointer-events: auto;
+  transition: opacity .3s ease-out, translate .3s cubic-bezier(.2, 0, 0, 1);
+}
+@starting-style { .create-sheet[open] { opacity: 0; translate: 0 80px; } }
+@media (prefers-reduced-motion: no-preference) { .create-sheet::backdrop { transition: opacity .2s; } }
+.create-sheet:not([open])::backdrop { opacity: 0; }
+/* The next sheet already dims the page. */
+:root:has(dialog[open]) .create-sheet:not([open])::backdrop { transition: none; }
+.create-sheet .dialog-content { display: grid; gap: 12px; }
+.create-sheet .dialog-title { padding-inline-start: 4px; }
+.create-sheet .close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--surface-elevated);
+}
+.create-sheet .sheet-group { border: 0; border-radius: 20px; background: var(--surface-elevated); }
+.create-sheet .sheet-action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 10px 14px;
+  border: 0;
+}
+/* The divider starts where the name does, after the icon. */
+.create-sheet .sheet-action + .sheet-action::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 66px 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.sheet-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.sheet-tile .icon { width: 22px; height: 22px; }
 
 #note-view { display: grid; gap: 16px; scroll-margin-block-start: 70px; }
 .note-view-nav { display: flex; justify-content: space-between; align-items: center; }
@@ -1063,10 +1162,6 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .editor-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
 .editor-option { display: flex; align-items: center; gap: 9px; padding: 12px; min-height: 50px; border: 1px dashed var(--muted); color: var(--ink); border-radius: 12px; text-align: start; }
 .editor-option small { margin-inline-start: auto; color: var(--muted); }
-#choose-document { background: var(--surface); }
-#choose-document .dialog-content { display: grid; gap: 14px; }
-#choose-document .sheet-group { background: var(--surface-elevated); }
-#choose-document .sheet-action { display: flex; align-items: center; gap: 12px; min-height: 55px; }
 @media (max-width: 760px) {
   #editor { margin: 0; width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
 }
@@ -1090,7 +1185,6 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   border-radius: 10px;
   color: var(--ink);
 }
-#editor-reveal:hover { background: var(--tint); }
 
 #editor .editor-generator { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .editor-generator #generate { width: 100%; }
@@ -1230,10 +1324,14 @@ section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .icon-tabler-world { --icon: url("./icon-tabler-world.svg"); }
 .icon-tabler-keyboard-show { --icon: url("./icon-tabler-keyboard-show.svg"); }
 .icon-tabler-user-key { --icon: url("./icon-tabler-user-key.svg"); }
+.icon-tabler-note { --icon: url("./icon-tabler-note.svg"); }
+.icon-tabler-credit-card { --icon: url("./icon-tabler-credit-card.svg"); }
+.icon-tabler-address-book { --icon: url("./icon-tabler-address-book.svg"); }
+.icon-tabler-file-text { --icon: url("./icon-tabler-file-text.svg"); }
+.icon-tabler-x { --icon: url("./icon-tabler-x.svg"); }
 .icon-tabler-terminal-2 { --icon: url("./icon-tabler-terminal-2.svg"); }
 
 dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); background: var(--canvas); }
-.keyboard-navigation .setting-group > button:focus-visible { outline-offset: -2px; }
 .feature-settings-group .setting-copy small { margin-block-start: 4px; }
 .feature-settings-group > small#browser-autofill-preference { min-height: 0; padding: 9px 15px; }
 .domains-title h2 { flex: 1; }
@@ -1316,7 +1414,6 @@ dialog #notice { inset-block-end: 12px; }
   border-radius: 10px;
   color: var(--ink);
 }
-.breach-item-btn:hover { background: var(--tint); }
 .breach-count-badge { color: var(--danger); font-size: .82rem; font-weight: 650; flex-shrink: 0; }
 
 .import-preview { display: grid; gap: 10px; }
@@ -1391,11 +1488,6 @@ dialog #notice { inset-block-end: 12px; }
 }
 #tools-panel .tool-card:disabled { cursor: default; }
 #tools-panel .tool-card small { background: #2a303b; color: #c3cad6; }
-#tools-panel .tool-card:enabled:hover,
-#tools-panel .tool-card:focus-visible {
-  background: #1c2026;
-  border-color: #14b8a6;
-}
 .tool-artwork {
   width: 44px;
   height: 44px;
@@ -1656,7 +1748,7 @@ dialog #notice { inset-block-end: 12px; }
 .icon-paperclip { --icon: url("./icon-paperclip.svg"); }
 
 .shell[data-view="unlocked"] {
-  --bottom-bar-height: calc(58px + env(safe-area-inset-bottom));
+  --bottom-bar-height: calc(62px + env(safe-area-inset-bottom));
 }
 .shell[data-view="unlocked"] main { min-height: 100dvh; padding-block-end: var(--bottom-bar-height); }
 .shell[data-view="unlocked"] #notice { inset-block-end: calc(12px + var(--bottom-bar-height)); }
@@ -1682,12 +1774,14 @@ dialog #notice { inset-block-end: 12px; }
   align-items: center;
   justify-content: center;
   gap: 3px;
-  min-height: 51px;
+  height: 55px;
   padding: 3px;
+  border-radius: 14px;
   color: #a2a2aa;
   font-size: .78rem;
+  line-height: 1.4;
 }
-.workspace-nav button:hover,
+.workspace-nav .icon { width: 28px; height: 28px; }
 .workspace-nav button[aria-current="page"] { color: #fff; }
 .keyboard-navigation .workspace-nav button:focus-visible { outline: none; }
 .keyboard-navigation .workspace-nav button:focus-visible::after {
@@ -1828,7 +1922,6 @@ dialog #notice { inset-block-end: 12px; }
   border-radius: 10px;
   overflow-wrap: anywhere;
 }
-.section-filters button:hover,
 .section-filters button[aria-pressed="true"] { background: #2d2d31; }
 .sheet-close {
   display: grid;
@@ -1941,10 +2034,8 @@ dialog #notice { inset-block-end: 12px; }
 /* Profile keeps account actions together in a single dark menu. */
 .profile-menu { background: #101012; border-color: #29292e; padding: 10px; gap: 8px; }
 .profile-menu button { background: #1b1b20; color: #f4f4f6; border: 1px solid #29292e; }
-.profile-menu button:hover, .profile-menu button:focus-visible { background: #27272e; border-color: #52525e; }
 .profile-menu button .icon { width: 23px; height: 23px; flex: 0 0 23px; }
 .profile-menu .profile-logout { color: #ff8585; }
-.profile-menu .profile-logout:hover, .profile-menu .profile-logout:focus-visible { background: #351d23; border-color: #9b4c58; }
 .profile-menu button:disabled { opacity: .6; }
 
 /* Browse fills the space between its black title area and the fixed navigation. */
@@ -1986,8 +2077,6 @@ dialog #notice { inset-block-end: 12px; }
   color: #fff;
   text-align: left;
 }
-.browse-overview #browse-panel .collection-card:hover,
-.browse-overview #browse-panel .collection-card:focus-visible { background: #2c2c34; border-color: #575763; }
 .browse-overview #browse-panel .collection-icon {
   width: clamp(30px, 5dvh, 44px);
   height: clamp(30px, 5dvh, 44px);
@@ -2056,7 +2145,6 @@ dialog.field-sheet {
 .field-sheet-options { display: grid; border-radius: 14px; background: #2b2b2b; overflow: hidden; }
 .field-sheet-options button { display: flex; gap: 12px; align-items: center; padding: 13px 16px; min-height: 48px; text-align: start; color: inherit; }
 .field-sheet-options button + button { border-block-start: 1px solid #3d3d3d; }
-.field-sheet-options button:is(:hover, :focus-visible) { background: #393939; }
 .field-name-dialog { width: min(calc(100% - 32px), 420px); padding: 24px; border-radius: 18px; background: #2c2c2c; }
 #custom-field-form { padding: 0; gap: 18px; }
 .field-name-input { position: relative; }
@@ -2086,7 +2174,6 @@ dialog.field-sheet {
 .calendar-day[aria-current=date] { color: #44e3ce; }
 .calendar-day[aria-pressed=true] { background: #44e3ce; color: #102422; }
 .calendar-day:disabled, .calendar-navigation button:disabled { color: #858585; }
-.calendar-day:enabled:hover { box-shadow: inset 0 0 0 1px #44e3ce; }
 .reminder-calendar .dialog-actions { margin-block-start: 14px; }
 .reminder-calendar .link { color: #44e3ce; text-transform: uppercase; }
 
@@ -2235,7 +2322,6 @@ dialog.vault-menu, #item-view.folder-menu {
   font-size: 1.03rem;
 }
 .vault-menu .sheet-group > button + button { border-block-start: 1px solid #353535; }
-.vault-menu .sheet-group :is(button:hover,button:focus-visible), #item-view.folder-menu .sheet-action:hover { background: #363636; }
 .vault-menu .sheet-group button:disabled { opacity: .5; }
 .vault-menu .sheet-action .icon, .vault-menu .sheet-letter-icon {
   width: 25px;
