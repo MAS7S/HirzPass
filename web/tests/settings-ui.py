@@ -135,6 +135,40 @@ def settings_layout(page, android):
 MENU_ICONS = {'password': 'key', 'note': 'note', 'card': 'credit-card', 'contact': 'address-book', 'document': 'file-text'}
 
 
+def still(page):
+    page.wait_for_function('document.getAnimations().every(item => item.playState === "finished")')
+
+
+def sheet_motion(page):
+    """The menu sinks and fades while the document types rise in its place, open from the first moment."""
+    page.locator('#add').click()
+    still(page)
+    state = page.evaluate("""() => {
+        document.querySelector('[data-create-item=document]').click();
+        const [menu, types] = ['#create-item', '#choose-document'].map(name => document.querySelector(name));
+        const seen = () => [menu, types].map(item => { const style = getComputedStyle(item);
+            return [style.display, Number(style.opacity), parseFloat(style.translate.split(' ')[1] ?? 0), getComputedStyle(item, '::backdrop').opacity]; });
+        const open = [menu.open, types.open];
+        seen();
+        for (const item of document.getAnimations()) { item.pause(); item.currentTime = 100; }
+        const middle = seen();
+        for (const item of document.getAnimations()) item.finish();
+        return { open, middle };
+    }""")
+    assert state['open'] == [False, True], state
+    (menu, types) = state['middle']
+    assert menu[0] == types[0] == 'block' and 0 < menu[1] < 1 and 0 < types[1] < 1 and menu[2] > 0 and types[2] > 0, state
+    assert [menu[3], types[3]] == ['0', '1'], state  # The page is dimmed once, not twice.
+    expect(page.locator('#create-item')).to_be_hidden()
+    page.locator('#choose-document [data-close]').click()
+    expect(page.locator('#choose-document')).to_be_hidden()
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#add').click()
+    assert page.evaluate('document.getAnimations().filter(item => item.transitionProperty).length') == 0
+    page.locator('#create-item [data-close]').click()
+    page.emulate_media(reduced_motion='no-preference')
+
+
 def menu_and_bar(page):
     """Create new and the bottom bar have the same shape in every theme, language and size."""
     mask = "getComputedStyle(item).maskImage.match(/icon-([a-z-]+)[.]svg/)?.[1]"
@@ -166,6 +200,7 @@ def menu_and_bar(page):
                     assert (bar[0]['left'] > bar[3]['left']) == rtl
                 page.locator('[data-tab=home]').click()
                 page.locator('#add').click()
+                still(page)
                 sheet = page.locator('#create-item').evaluate("""(sheet) => {
                     const box = item => { const { left, right, top, bottom, width, height } = item.getBoundingClientRect();
                         return { left, right, top, bottom, width, height }; };
@@ -306,6 +341,8 @@ def run(browser, url, android=False):
                 nav = page.locator('#sidebar').bounding_box()
                 assert box['y'] + box['height'] <= nav['y'], (size, box, nav)
     menu_and_bar(page)
+    page.locator('[data-tab=home]').click()
+    sheet_motion(page)
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('[data-tab=profile]').click()
     assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']

@@ -2,7 +2,7 @@
 
 - Active goal: new look of the "Create new" menu and the bottom bar, and no highlight left on a row after coming back. Next model tier: 1.
 - The left-over highlight was `:hover` with `--tint`, which a touch leaves on the row. `web/src/press-effect.js` is the only press effect (a 400 ms ripple without a pressed state) and one shared rule in `web/style.css` is the only mouse hover. Do not add `:hover`, `:active` or `:focus` backgrounds: `web/tests/press-effect.py` fails on them. A surface that stays dark in the light theme needs `color-scheme: dark`, so that both use the right shade.
-- The bottom bar icons are `icon-nav-*.svg`, 28px; the Profile ring is part of its 28px. The handle of the menu is only a picture. Test: `menu_and_bar` in `web/tests/settings-ui.py`.
+- The bottom bar icons are `icon-nav-*.svg`, 28px; the Profile ring is part of its 28px. The handle of the menu is only a picture. The menu and its document types share `.create-sheet`, whose change from one to the other is only CSS. Tests: `menu_and_bar` and `sheet_motion` in `web/tests/settings-ui.py`.
 - Previous goal: the page behind an open dialog or menu stays still. Next model tier: 1.
 - `holdPage` in `web/src/app.js` runs from the dialog observer in `web/src/navigation.js`, so every dialog is covered without calls. It stops the root from scrolling and keeps the room of the scroll bar on Windows. Test: `page_stays_still` in `web/tests/navigation.py`; use real touch events there, `synthesizeScrollGesture` does nothing. Not tried on a phone.
 - Previous goal: Password Health finds passwords that are easy to guess, not only short ones. Next model tier: 1.
