@@ -7,14 +7,13 @@ use crate::crypto::{
 use crate::wire::{ID_BYTES, check_version, decode_id};
 use crate::{
     FORMAT_VERSION, MAX_RECORD_BYTES, PasskeyEnvelope, RecordEnvelope, RecoveryEnvelope, Result,
-    VaultError, VaultHeader,
+    VaultError, VaultHeader, recovery,
 };
 
 pub const MAX_MASTER_PASSWORD_BYTES: usize = 1024;
 pub const MIN_MASTER_PASSWORD_CHARS: usize = 15;
 const HEADER_DOMAIN: &[u8] = b"password-vault/header";
 const PASSKEY_DOMAIN: &[u8] = b"password-vault/webauthn-prf";
-const RECOVERY_DOMAIN: &[u8] = b"password-vault/recovery";
 const RECORD_DOMAIN: &[u8] = b"password-vault/record";
 const ACTIVE: u8 = 1;
 const DELETED: u8 = 0;
@@ -73,27 +72,9 @@ impl Vault {
         wrap_with_password(password, &self.id, self.key()?)
     }
 
-    /// Issues a new recovery secret. The caller must keep it out of persistent application storage.
+    /// Issues a new 120-bit recovery code. The caller must keep it out of persistent application storage.
     pub fn issue_recovery_key(&self) -> Result<(Zeroizing<String>, RecoveryEnvelope)> {
-        let mut secret = empty_key();
-        randomize(&mut secret[..])?;
-        let mut data_key = empty_key();
-        data_key.copy_from_slice(self.key()?);
-        let aad = associated_data(RECOVERY_DOMAIN, &self.id, &[]);
-        let (nonce, ciphertext) = seal(&secret, &aad, &mut data_key[..])?;
-        let mut code = Zeroizing::new(String::new());
-        for byte in secret.iter() {
-            use std::fmt::Write as _;
-            write!(&mut *code, "{byte:02x}").map_err(|_| VaultError::Cryptography)?;
-        }
-        Ok((
-            code,
-            RecoveryEnvelope {
-                version: FORMAT_VERSION,
-                nonce,
-                ciphertext,
-            },
-        ))
+        recovery::issue(&self.id, self.key()?)
     }
 
     /// Opens the vault data key using its device recovery envelope.
@@ -103,18 +84,8 @@ impl Vault {
         envelope: &RecoveryEnvelope,
     ) -> Result<Self> {
         check_version(header.version)?;
-        check_version(envelope.version)?;
         let id = decode_id(&header.vault_id)?;
-        let mut secret = empty_key();
-        hex::decode_to_slice(code.trim(), &mut secret[..])
-            .map_err(|_| VaultError::AuthenticationFailed)?;
-        let aad = associated_data(RECOVERY_DOMAIN, &id, &[]);
-        let nonce = decode_fixed(&envelope.nonce)?;
-        let size = KEY_BYTES + TAG_BYTES;
-        let ciphertext = decode_ciphertext(&envelope.ciphertext, size..=size)?;
-        let opened = open(&secret, &aad, nonce, ciphertext)?;
-        let mut data_key = empty_key();
-        data_key.copy_from_slice(&opened);
+        let data_key = recovery::unwrap(code, &id, envelope)?;
         Ok(Self {
             id,
             header,

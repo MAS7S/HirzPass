@@ -100,7 +100,7 @@ fn recovery_key_resets_password_locally_and_on_a_new_device() {
 
     assert!(local.issue_recovery_key(b"wrong password").is_err());
     let code = local.issue_recovery_key(PASSWORD).unwrap();
-    assert_eq!(code.len(), 64);
+    assert_eq!(code.len(), 29);
     local.export(&backup).unwrap();
     assert!(local.export(&backup).is_err());
     assert!(!fs::read_to_string(&backup).unwrap().contains(code.as_str()));
@@ -116,7 +116,11 @@ fn recovery_key_resets_password_locally_and_on_a_new_device() {
     assert_eq!(local.records().len(), 1);
     drop(local);
     assert!(DesktopVault::open(&storage.0, PASSWORD).is_err());
-    drop(DesktopVault::open(&storage.0, replacement).unwrap());
+    let mut local = DesktopVault::open(&storage.0, replacement).unwrap();
+    let next = local.issue_recovery_key(replacement).unwrap();
+    drop(local);
+    assert!(DesktopVault::recover(&storage.0, &code, PASSWORD, None).is_err());
+    drop(DesktopVault::recover(&storage.0, &next.to_lowercase(), PASSWORD, None).unwrap());
 
     let portable = vault_desktop_store::PortableVault::read(&backup).unwrap();
     let recovered = DesktopVault::recover(&migrated.0, &code, replacement, Some(portable)).unwrap();

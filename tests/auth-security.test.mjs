@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
-import { isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
+import { completedRotationPatch, isRecoveryHeaderCurrent, rotatedHeaderPatch, sameUnlockState } from '../web/src/crypto/vault-revision.js';
 import {
   findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, isWebQuickUnlockGestureBlock,
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
@@ -115,6 +115,18 @@ test('synced header rotation invalidates the active session and local unlock wra
   assert.deepEqual(rotatedHeaderPatch(profile, nextHeader, 'other'), {});
   assert.deepEqual(rotatedHeaderPatch(profile, { ...nextHeader, vaultId: 'other' }, 'account'), {});
   assert.deepEqual(rotatedHeaderPatch({ ...profile, rotation: nextHeader }, nextHeader, 'account'), {});
+});
+
+test('an interrupted cloud reset keeps the old recovery code until a new one is saved', () => {
+  const recovery = { version: 1, nonce: 'oldNonce', ciphertext: 'old' };
+  const replacement = { version: 2, salt: 'salt', nonce: 'newNonce', ciphertext: 'new' };
+  const pending = { header: { nonce: 'before' }, rotation: { nonce: 'after' }, resetRecovery: true, passkey: {}, recovery };
+  const resumed = { ...pending, ...completedRotationPatch(pending.rotation) };
+  assert.deepEqual(resumed.header, pending.rotation);
+  assert.equal(resumed.rotation, undefined);
+  assert.equal(resumed.passkey, undefined);
+  assert.deepEqual(resumed.recovery, recovery);
+  assert.deepEqual({ ...pending, ...completedRotationPatch(pending.rotation, replacement) }.recovery, replacement);
 });
 
 test('cloud recovery requires the exact confirmed header and no pending rotation', () => {

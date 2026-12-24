@@ -69,6 +69,7 @@ Other parts of the app use these algorithms:
 | Part | Algorithms |
 | --- | --- |
 | Shared items and emergency kits | AES-256-GCM. A passcode or passphrase is turned into a key with PBKDF2-HMAC-SHA-256 (600,000 rounds). |
+| Recovery code | 120-bit random code, turned into a key with Argon2id (same settings as the master password) and its own random salt |
 | Android biometric unlock | AES-256-GCM key in secure hardware through Android Keystore. It uses StrongBox when available. |
 | Android autofill data | AES-256-GCM and RSA-2048 (OAEP) keys in Android Keystore |
 | Windows Hello unlock | RSA-2048 key held by Windows Hello or the TPM |

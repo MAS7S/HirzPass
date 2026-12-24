@@ -10,6 +10,9 @@ use vault_core::{
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
 
+/// Room for the longest code typed with separators.
+const MAX_RECOVERY_INPUT_BYTES: usize = 256;
+
 /// Run the session inside a dedicated Web Worker to keep Argon2 off the UI thread.
 #[wasm_bindgen]
 pub struct VaultSession {
@@ -89,7 +92,7 @@ impl VaultSession {
         header_json: &str,
         envelope_json: &str,
     ) -> Result<String, JsError> {
-        let code = take_secret(code, 80);
+        let code = take_secret(code, MAX_RECOVERY_INPUT_BYTES);
         let password = take_secret(password, MAX_MASTER_PASSWORD_BYTES)?;
         let code = code?;
         let code = std::str::from_utf8(&code).map_err(|_| JsError::new("invalid recovery code"))?;

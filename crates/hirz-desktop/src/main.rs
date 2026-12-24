@@ -24,8 +24,10 @@ use vault_core::{BackupRecord, PasswordOptions, RecordPayload, Vault, generate_p
 use vault_desktop_store::{DesktopVault, PortableVault};
 use zeroize::{Zeroize, Zeroizing};
 
+const PASSWORD_COPIED: &str = "Password copied for 15 seconds.";
 const IDLE: Duration = Duration::from_secs(300);
 const COPY: Duration = Duration::from_secs(15);
+const COPIED: Duration = Duration::from_secs(2);
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -276,14 +278,14 @@ impl Hirz {
         }
     }
 
-    fn copy(&mut self, secret: &str) {
+    fn copy(&mut self, secret: &str, copied: &str) {
         self.clear_clipboard();
         match arboard::Clipboard::new()
             .and_then(|mut clipboard| copy_secret(&mut clipboard, secret))
         {
             Ok(()) => {
                 self.clipboard = Some((Instant::now(), Zeroizing::new(secret.to_owned())));
-                self.status = "Password copied for 15 seconds.".into();
+                self.status = copied.into();
             }
             Err(_) => self.status = "Clipboard access was unavailable.".into(),
         }
@@ -434,7 +436,7 @@ impl Hirz {
             ui.monospace(self.generated.as_str());
             if ui.button("Copy generated password").clicked() {
                 let generated = Zeroizing::new(self.generated.to_string());
-                self.copy(&generated);
+                self.copy(&generated, PASSWORD_COPIED);
             }
         }
         ui.horizontal_wrapped(|ui| {
@@ -771,7 +773,7 @@ impl Hirz {
             }
         });
         if let Some(secret) = copied {
-            self.copy(&secret);
+            self.copy(&secret, PASSWORD_COPIED);
         }
         if let Some(id) = selected
             && let Some(vault) = &self.session
@@ -1220,9 +1222,24 @@ impl Hirz {
                 Err(error) => self.status = error.to_string(),
             }
         }
-        if let Some(code) = &self.shown_recovery {
+        if configured {
+            ui.label("Backup files exported before the reset can still be opened with the old code. Delete old backups you no longer need and export a new one.");
+        }
+        if let Some(code) = self.shown_recovery.clone() {
             ui.label("Write this key down and keep it separate from the backup. It is shown once.");
             ui.monospace(code.as_str());
+            let just_copied = self.clipboard.as_ref().is_some_and(|(since, copied)| {
+                since.elapsed() < COPIED && copied.as_str() == code.as_str()
+            });
+            if ui
+                .button(if just_copied { "Copied" } else { "Copy code" })
+                .clicked()
+            {
+                self.copy(
+                    &code,
+                    "Recovery code copied for 15 seconds. Save it somewhere safe now.",
+                );
+            }
             if ui.button("I saved my recovery key").clicked() {
                 self.shown_recovery = None;
             }

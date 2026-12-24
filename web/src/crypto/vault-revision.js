@@ -11,6 +11,11 @@ export function rotatedHeaderPatch(profile, header, cloud) {
   return { header, recovery: undefined, passkey: undefined };
 }
 
+// The recovery wrapper does not depend on the header, so the old code stays until a new one replaces it.
+export function completedRotationPatch(rotation, recovery) {
+  return { header: rotation, rotation: undefined, resetRecovery: undefined, passkey: undefined, ...(recovery && { recovery }) };
+}
+
 export function isRecoveryHeaderCurrent(profile, header) {
   return !profile.rotation && sameHeader(profile.header, header);
 }

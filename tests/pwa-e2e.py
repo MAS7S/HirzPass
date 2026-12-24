@@ -1765,16 +1765,78 @@ def workspace_test(browser, url):
     page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
     code = page.locator("#recovery-code")
-    expect(code).not_to_have_text("")
-    secret = code.text_content()
+    code_format = re.compile(r"^[2-9A-HJ-NP-Z]{4}(-[2-9A-HJ-NP-Z]{4}){5}$")
+    expect(code).to_have_text(code_format, timeout=20000)
+    old_secret = code.text_content()
     hold(code)
-    page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
+    page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=old_secret)
     page.locator("#recovery-reset-dialog [data-close]").click()
+    expect(code).to_have_text("")
+
+    # A reset that cannot be saved shows no code and leaves the old one in place.
+    page.evaluate("""() => {
+        window.savedPut = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = () => { throw new DOMException('fixture', 'QuotaExceededError'); };
+    }""")
+    page.locator("#reset-recovery").click()
+    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    page.locator("#recovery-reset-submit").click()
+    expect(page.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
+    expect(code).to_have_text("")
+    page.evaluate("() => { IDBObjectStore.prototype.put = window.savedPut; }")
+    page.locator("#recovery-reset-dialog [data-close]").click()
+
+    page.locator("#clipboard-seconds").select_option("5")
+    # Reset again in Arabic. The code stays left to right and the old one stops working.
+    page.locator("#settings-language").select_option("ar")
+    page.locator("#reset-recovery").click()
+    expect(page.locator("#recovery-reset-dialog")).to_contain_text(AR["recovery.backupWarning"])
+    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
+    page.locator("#recovery-reset-submit").click()
+    expect(code).to_have_text(code_format, timeout=20000)
+    secret = code.text_content()
+    assert secret != old_secret
+    assert code.evaluate("e => getComputedStyle(e).direction") == "ltr"
+    assert page.locator("html").get_attribute("dir") == "rtl"
+    expect(page.locator("#recovery-copy-hint")).to_have_text(AR["recovery.copyHint"].replace("{seconds}", "5"))
+    copy = page.locator("#recovery-copy")
+    expect(copy).to_have_text(AR["recovery.copy"])
+    copy.click()
+    expect(copy).to_have_text(AR["recovery.copied"])
+    page.wait_for_function("async expected => (await navigator.clipboard.readText()) === expected", arg=secret)
+    expect(copy).to_have_text(AR["recovery.copy"])
+    page.wait_for_function("async () => (await navigator.clipboard.readText()) === ''", timeout=15000)
+    page.locator("#recovery-reset-dialog [data-close]").click()
+    page.locator("#settings-language").select_option("en")
+    stored = page.evaluate("""async () => {
+        const values = [...Object.values(localStorage), ...Object.values(sessionStorage)];
+        for (const { name } of await indexedDB.databases()) {
+            const db = await new Promise(done => { indexedDB.open(name).onsuccess = e => done(e.target.result); });
+            for (const store of db.objectStoreNames) {
+                values.push(...await new Promise(done => {
+                    db.transaction(store).objectStore(store).getAll().onsuccess = e => done(e.target.result);
+                }));
+            }
+            db.close();
+        }
+        return JSON.stringify(values);
+    }""")
+    assert '"recovery"' in stored
+    for value in (old_secret, secret):
+        assert value not in stored and value.replace("-", "") not in stored
     close_settings(page)
     lock_app(page)
     page.locator("#recover-vault").click()
     recovered_password = "A different local vault passphrase"
-    page.locator("#recover-form [name=code]").fill(secret)
+    page.locator("#recover-form [name=code]").fill(old_secret)
+    page.locator("#recover-form [name=password]").fill(recovered_password)
+    page.locator("#recover-form [name=confirm]").fill(recovered_password)
+    page.locator("#recover-form button[type=submit]").click()
+    expect(page.locator("#recover-form .form-message")).not_to_have_text("", timeout=20000)
+    expect(page.locator("#recover-dialog")).to_be_visible()
+    page.locator("#recover-form [name=code]").fill("")
+    page.locator("#recover-form [name=code]").press_sequentially(secret.replace("-", "").lower())
+    expect(page.locator("#recover-form [name=code]")).to_have_value(secret)
     page.locator("#recover-form [name=password]").fill(recovered_password)
     page.locator("#recover-form [name=confirm]").fill(recovered_password)
     page.locator("#recover-form button[type=submit]").click()
