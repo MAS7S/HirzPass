@@ -32,6 +32,16 @@
           <button class="link" value="reset" formnovalidate data-i18n="sync.reset" disabled>Reset sync password</button>
         </div>
       </form>
+      <form id="second-step" hidden>
+        <label><span data-i18n="mfa.codeHelp">Enter the code from your authenticator app.</span>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" dir="ltr" required>
+        </label>
+        <p class="muted" data-i18n="mfa.lost">Lost your phone? Add your saved setup key to any authenticator app to get your codes back.</p>
+        <div class="auth-actions">
+          <button class="primary" type="submit" data-i18n="sync.signIn">Sign in</button>
+          <button id="second-step-cancel" class="plain" type="button" data-i18n="action.cancel">Cancel</button>
+        </div>
+      </form>
       <p id="auth-error" class="form-message" role="status"></p>
       <a class="link" href="./" data-i18n="access.back">Back to HirzPass</a>
     </section>

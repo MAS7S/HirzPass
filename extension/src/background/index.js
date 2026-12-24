@@ -1,6 +1,6 @@
 import { dispatchCommand, installMenus } from './commands.js';
 import { passkeyPorts } from './passkey-ports.js';
-import { credentialFeedback, isRevokedSession } from '../../../web/src/auth-feedback.js';
+import { credentialFeedback, isRevokedSession, secondStepFeedback } from '../../../web/src/auth-feedback.js';
 import { appendPasswordHistory } from '../../../web/src/crypto/password-history.js';
 import { VaultUiError } from '../../../web/src/errors.js';
 import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.js';
@@ -549,6 +549,38 @@ export function createBackgroundController({
     return write;
   }
 
+  // A sign-in that waits for the code of the account's authenticator app. It lives in memory only.
+  let secondStep;
+
+  async function finishSignIn(fb, user) {
+    if (!user.emailVerified) {
+      await fb.verifyEmail(user).catch(() => {});
+      await fb.signOut(user).catch(() => {});
+      return { ok: false, errorKey: 'access.verificationSent' };
+    }
+    await verifyApprovedAccess(fb, user);
+    await syncVaultForUser(user);
+    return { ok: true, state: await buildState(user) };
+  }
+
+  async function signIn(attempt, fallback) {
+    secondStep = undefined;
+    try {
+      const fb = getFirebase();
+      try {
+        const { user } = await attempt(fb);
+        return await finishSignIn(fb, user);
+      } catch (error) {
+        const finish = fb.secondStep?.(error);
+        if (!finish) throw error;
+        secondStep = { finish, fallback };
+        return { ok: false, needsCode: true };
+      }
+    } catch (error) {
+      return { ok: false, errorKey: mapErrorKey(error, fallback) };
+    }
+  }
+
   async function buildState(userOverride, recoveryMode = 'rebuild') {
     const prefs = await ensurePrefsLoaded();
     let user = userOverride;
@@ -574,6 +606,7 @@ export function createBackgroundController({
       : false;
     return {
       signedIn: Boolean(user),
+      needsCode: !user && Boolean(secondStep),
       ...(raw?.recoveryOnly && !foreign && { pending: pendingReview(raw, recoveryMode) }),
       email: user?.email ?? cache?.account?.email ?? '',
       uid: user?.uid ?? cache?.account?.uid ?? '',
@@ -1043,40 +1076,35 @@ export function createBackgroundController({
       if (!email || !password) {
         return { ok: false, errorKey: 'error.syncCredentials' };
       }
-
-      try {
-        const fb = getFirebase();
-        const { user } = await fb.signInWithPassword(email, password);
-        if (!user.emailVerified) {
-          await fb.verifyEmail(user).catch(() => {});
-          await fb.signOut(user).catch(() => {});
-          return { ok: false, errorKey: 'access.verificationSent' };
-        }
-        await verifyApprovedAccess(fb, user);
-        await syncVaultForUser(user);
-        return { ok: true, state: await buildState(user) };
-      } catch (error) {
-        return { ok: false, errorKey: mapErrorKey(error, 'access.emailFailed') };
-      }
+      return signIn(fb => fb.signInWithPassword(email, password), 'access.emailFailed');
     },
 
     async 'hirz:signInWithGoogle'() {
       await ensurePrefsLoaded();
+      return signIn(async fb => fb.signInWithGoogleToken(await launchGoogleAuth()), 'access.googleFailed');
+    },
+
+    async 'hirz:signInCode'(payload) {
+      await ensurePrefsLoaded();
+      const step = secondStep;
+      const code = typeof payload?.code === 'string' ? payload.code.trim() : '';
+      if (!step) return { ok: false, errorKey: 'mfa.expired', needsCode: false };
+      if (!/^[0-9]{6}$/.test(code)) return { ok: false, errorKey: 'mfa.wrongCode', needsCode: true };
       try {
-        const idToken = await launchGoogleAuth();
-        const fb = getFirebase();
-        const { user } = await fb.signInWithGoogleToken(idToken);
-        if (!user.emailVerified) {
-          await fb.verifyEmail(user).catch(() => {});
-          await fb.signOut(user).catch(() => {});
-          return { ok: false, errorKey: 'access.verificationSent' };
-        }
-        await verifyApprovedAccess(fb, user);
-        await syncVaultForUser(user);
-        return { ok: true, state: await buildState(user) };
+        const { user } = await step.finish(code);
+        if (secondStep === step) secondStep = undefined;
+        return await finishSignIn(getFirebase(), user);
       } catch (error) {
-        return { ok: false, errorKey: mapErrorKey(error, 'access.googleFailed') };
+        const errorKey = secondStepFeedback(error?.code);
+        const retry = Boolean(errorKey) && errorKey !== 'mfa.expired' && secondStep === step;
+        if (!retry && secondStep === step) secondStep = undefined;
+        return { ok: false, errorKey: errorKey ?? mapErrorKey(error, step.fallback), needsCode: retry };
       }
+    },
+
+    async 'hirz:cancelSignIn'() {
+      secondStep = undefined;
+      return { ok: true };
     },
 
     async 'hirz:signOut'() {
@@ -2336,7 +2364,7 @@ export function createBackgroundController({
     writes = result.catch(() => {});
     return result;
   }
-  const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signOut', 'hirz:syncVault',
+  const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signInCode', 'hirz:cancelSignIn', 'hirz:signOut', 'hirz:syncVault',
     'hirz:saveItem', 'hirz:moveItem', 'hirz:trashItem', 'hirz:restoreItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
     'hirz:disableBiometric', 'hirz:resolvePending', 'hirz:unlockVault', 'hirz:unlockInline', 'hirz:unlockWithBiometric']);
 

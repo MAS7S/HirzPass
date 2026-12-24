@@ -60,6 +60,15 @@
 
         <button type="submit" id="btn-signin-submit" class="btn btn-primary btn-block" data-label="auth.submit">Sign in</button>
       </form>
+
+      <form id="signin-code-form" class="stack-form" novalidate hidden>
+        <div class="field">
+          <label id="label-signin-code" for="signin-code" data-label="auth.code">Enter the code from your authenticator app.</label>
+          <input id="signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" required>
+        </div>
+        <button type="submit" id="btn-signin-code" class="btn btn-primary btn-block" data-label="auth.submit">Sign in</button>
+        <button type="button" id="btn-signin-cancel" class="btn btn-secondary btn-block" data-label="auth.cancel">Cancel</button>
+      </form>
     </div>
   </section>
 

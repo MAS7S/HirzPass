@@ -5,6 +5,20 @@ const rejectedCredentials = new Set([
 
 export const credentialFeedback = code => rejectedCredentials.has(code) ? 'error.syncCredentials' : undefined;
 
+const secondStepErrors = {
+  'auth/invalid-verification-code': 'mfa.wrongCode',
+  'auth/missing-verification-code': 'mfa.wrongCode',
+  'auth/invalid-multi-factor-session': 'mfa.expired',
+  'auth/missing-multi-factor-session': 'mfa.expired',
+  'auth/multi-factor-info-not-found': 'mfa.expired',
+  'auth/user-mismatch': 'mfa.wrongAccount',
+  'auth/operation-not-allowed': 'mfa.unavailable',
+  'auth/too-many-requests': 'access.rateLimited',
+  'auth/network-request-failed': 'error.syncOffline',
+};
+
+export const secondStepFeedback = code => secondStepErrors[code];
+
 export async function requestPasswordReset(send) {
   try {
     await send();

@@ -42,6 +42,7 @@ import {
 } from './crypto/attachments.js';
 import { deleteGeneratorHistory, readGeneratorHistory } from './tools/generator-history.js';
 import { createPasswordGenerator } from './tools/password-generator.js';
+import { createTwoStep } from './two-step.js';
 import { usesUndeliveredEmail } from './tools/undelivered-email.js';
 import { contactCountryOptions, generateContactIdentity } from './tools/contact-identity.js';
 import {
@@ -593,6 +594,7 @@ function activate(worker, item) {
     showRecoveryStatus('recovery.nowActive');
   } else if (shown === 'unsure') showRecoveryStatus('recovery.unsure');
   else if (shown === 'inactive' || needsNewRecoveryCode(item)) openRecoveryReset();
+  twoStep.resume();
 }
 
 function lock(reason = '') {
@@ -647,7 +649,7 @@ function lock(reason = '') {
   el('emergency-kit-results').replaceChildren();
   el('manage-share-list').replaceChildren();
   el('attachments-list').replaceChildren();
-  el('mfa-summary-list').replaceChildren();
+  twoStep.suspend();
   editorExtras.clear();
   el('editor-attachments-list').replaceChildren();
   el('share-output').hidden = true;
@@ -911,6 +913,14 @@ el('unlock-form').onsubmit = event => {
 };
 
 const securityDialog = el('security-settings');
+const twoStep = createTwoStep({
+  el, t, action, message, errorKey, openSignIn,
+  getConnection: () => connection,
+  getSession: () => session,
+  copy: key => copySecret(session, Promise.resolve(key), 'item.copied'),
+  // Google's sign-in window cannot open inside the web app page, only on the sign-in page.
+  googleToken: desktop ? () => invoke('sign_in_google') : android ? () => undefined : null,
+});
 const passkeyForm = el('passkey-form');
 
 let enrollingBiometrics = false;
@@ -938,11 +948,7 @@ function renderSecurity() {
   el('biometric-switch').disabled = !supported && !registration;
   passkeyForm.hidden = enabled || !supported || !enrollingBiometrics;
   el('passkey-remove').hidden = !registration || enabled;
-  const mfaBadge = el('mfa-status-badge');
-  if (mfaBadge) {
-    const activeFactors = [enabled, authenticatorEnabled(), Boolean(profile?.recovery)].filter(Boolean).length;
-    mfaBadge.textContent = activeFactors > 0 ? `${t('mfa.enabled')} (${number(activeFactors)})` : t('mfa.disabled');
-  }
+  twoStep.render();
 }
 
 el('totp-verification').onchange = event => {
@@ -971,6 +977,7 @@ el('profile-settings').onclick = () => {
   renderSecurity();
   renderBackupSettings();
   securityDialog.showModal();
+  void twoStep.refresh();
 };
 
 securityDialog.addEventListener('close', () => {
@@ -6059,63 +6066,6 @@ editor.elements.cardNumber.addEventListener('change', () => {
 el('editor-generate-identity').onclick = () => {
   for (const [field, value] of Object.entries(generateContactIdentity())) editor.elements[field].value = value;
   message('editor.identityGenerated');
-};
-
-// --- Multi-Factor Authentication Overview ---
-el('open-mfa-settings').onclick = () => {
-  if (!session) return;
-  const passkeyActive = isVaultPasskeyUsable(profile?.passkey);
-  const totpLock = requireTotpVerification();
-  const authActive = authenticatorEnabled();
-  const recoveryActive = Boolean(profile?.recovery);
-  const summaryRows = [
-    [
-      t('mfa.passkeyStatus'),
-      t(passkeyActive ? 'mfa.enabled' : 'mfa.disabled'),
-      button(t(passkeyActive ? 'action.close' : 'passkey.enable'), () => {
-        el('mfa-dialog').close();
-        if (!passkeyActive && supportsPasskeys()) el('biometric-switch').click();
-      }, 'plain'),
-    ],
-    [
-      t('mfa.totpLock'),
-      t(totpLock ? 'mfa.enabled' : 'mfa.disabled'),
-      button(t(totpLock ? 'action.hide' : 'action.show'), () => {
-        el('totp-verification').checked = !totpLock;
-        el('totp-verification').dispatchEvent(new Event('change'));
-        el('mfa-dialog').close();
-        el('open-mfa-settings').click();
-      }, 'plain'),
-    ],
-    [
-      t('mfa.authenticator'),
-      t(authActive ? 'mfa.enabled' : 'mfa.disabled'),
-      button(t(authActive ? 'action.hide' : 'action.show'), () => {
-        el('authenticator-switch').checked = !authActive;
-        el('authenticator-switch').dispatchEvent(new Event('change'));
-        el('mfa-dialog').close();
-        el('open-mfa-settings').click();
-      }, 'plain'),
-    ],
-    [
-      t('mfa.recovery'),
-      t(recoveryActive ? 'mfa.configured' : 'mfa.disabled'),
-      button(t('recovery.reset'), () => {
-        el('mfa-dialog').close();
-        el('reset-recovery').click();
-      }, 'plain'),
-    ],
-  ];
-  el('mfa-summary-list').replaceChildren(...summaryRows.map(([label, stateText, actionBtn]) => {
-    const rowEl = node('div', '', 'tool-row');
-    const infoCol = node('div', '', 'tool-row-info');
-    infoCol.append(node('strong', label), node('small', stateText, 'muted'));
-    const actCol = node('div', '', 'tool-row-actions');
-    actCol.append(actionBtn);
-    rowEl.append(infoCol, actCol);
-    return rowEl;
-  }));
-  el('mfa-dialog').showModal();
 };
 
 // --- Zero-Knowledge Item Sharing ---
