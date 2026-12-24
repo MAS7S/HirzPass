@@ -4414,6 +4414,8 @@ function renderWorkspace() {
   if (tab === 'browse') renderWorkspaceCards(el('browse-panel'), browseSections.map(([kind, label, icon, tone]) =>
     [label, icon, () => openCollection(kind), undefined, tone]));
   if (tab === 'tools') renderWorkspaceCards(el('tools-panel'), [
+    // No action yet: the card is shown as coming soon.
+    ['tool.masking', 'tool-email-mask', undefined, undefined, undefined, 'tool'],
     ['tool.breach', 'tool-breach-target', () => void openBreachScanner(), undefined, undefined, 'tool'],
     ['tool.health', 'tool-health-heart', () => void inspectPasswords(), undefined, undefined, 'tool'],
     ['tool.generator', 'tool-generator', () => passwordGenerator.open(), undefined, undefined, 'tool'],
