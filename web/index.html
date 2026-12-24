@@ -18,9 +18,9 @@
   <div class="shell" id="shell" data-view="locked">
     <aside class="bottom-bar" id="sidebar" hidden>
       <nav class="workspace-nav" data-i18n-label="workspace.navigation" aria-label="Vault navigation">
-        <button type="button" data-tab="home"><span class="icon icon-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
-        <button type="button" data-tab="browse"><span class="icon icon-grid" aria-hidden="true"></span><span data-i18n="tab.browse">Browse</span></button>
-        <button type="button" data-tab="tools"><span class="icon icon-tools" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
+        <button type="button" data-tab="home"><span class="icon icon-nav-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
+        <button type="button" data-tab="browse"><span class="icon icon-nav-browse" aria-hidden="true"></span><span data-i18n="tab.browse">Browse</span></button>
+        <button type="button" data-tab="tools"><span class="icon icon-nav-tools" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
         <button type="button" data-tab="profile"><span id="profile-tab-photo" class="profile-tab-photo" aria-hidden="true"><span class="icon icon-users"></span></span><span data-i18n="tab.profile">Profile</span></button>
       </nav>
     </aside>
@@ -257,14 +257,14 @@
     <div class="dialog-content">
       <header class="dialog-title">
         <h2 id="create-item-title" data-i18n="item.createNew">Create new</h2>
-        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
       </header>
       <div class="sheet-group">
-        <button class="sheet-action" type="button" data-create-item="password"><span class="icon icon-key" aria-hidden="true"></span><span data-i18n="item.password">Password</span></button>
-        <button class="sheet-action" type="button" data-create-item="note"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.note">Secure note</span></button>
-        <button class="sheet-action" type="button" data-create-item="card"><span class="icon icon-card" aria-hidden="true"></span><span data-i18n="item.card">Credit card</span></button>
-        <button class="sheet-action" type="button" data-create-item="contact"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="browse.contacts">Contact info</span></button>
-        <button class="sheet-action" type="button" data-create-item="document"><span class="icon icon-note" aria-hidden="true"></span><span data-i18n="item.document">Document</span></button>
+        <button class="sheet-action" type="button" data-create-item="password"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-key"></span></span><span data-i18n="item.password">Password</span></button>
+        <button class="sheet-action" type="button" data-create-item="note"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-note"></span></span><span data-i18n="item.note">Secure note</span></button>
+        <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-credit-card"></span></span><span data-i18n="item.card">Credit card</span></button>
+        <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-address-book"></span></span><span data-i18n="browse.contacts">Contact info</span></button>
+        <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-file-text"></span></span><span data-i18n="item.document">Document</span></button>
       </div>
     </div>
   </dialog>

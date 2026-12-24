@@ -132,6 +132,72 @@ def settings_layout(page, android):
     page.set_viewport_size({'width': 390, 'height': 844})
 
 
+MENU_ICONS = {'password': 'key', 'note': 'note', 'card': 'credit-card', 'contact': 'address-book', 'document': 'file-text'}
+
+
+def menu_and_bar(page):
+    """Create new and the bottom bar have the same shape in every theme, language and size."""
+    mask = "getComputedStyle(item).maskImage.match(/icon-([a-z-]+)[.]svg/)?.[1]"
+    before = page.evaluate("[document.documentElement.dataset.theme, document.documentElement.lang]")
+    for theme in ('light', 'dark'):
+        page.locator('#theme-picker').evaluate(SELECT, theme)
+        for language in ('ar', 'en'):
+            page.locator('#settings-language').evaluate(SELECT, language)
+            rtl = language == 'ar'
+            expect(page.locator('html')).to_have_attribute('dir', 'rtl' if rtl else 'ltr')
+            for width, height in ((360, 640), (390, 844), (1280, 800)):
+                page.set_viewport_size({'width': width, 'height': height})
+                for name in ('home', 'profile'):
+                    page.locator(f'[data-tab={name}]').click()
+                    bar = page.locator('.workspace-nav button').evaluate_all("""tabs => tabs.map(tab => {
+                        const [icon, label] = tab.children;
+                        const image = icon.getBoundingClientRect(), text = label.getBoundingClientRect();
+                        return { tab: tab.dataset.tab, open: tab.hasAttribute('aria-current'), color: getComputedStyle(tab).color,
+                            ring: icon.id && [getComputedStyle(icon).borderTopColor, getComputedStyle(icon).borderTopWidth],
+                            size: [image.width, image.height], top: image.top, base: text.bottom,
+                            tall: tab.getBoundingClientRect().height, left: image.left };
+                    })""")
+                    assert [item['tab'] for item in bar] == ['home', 'browse', 'tools', 'profile']
+                    assert all(item['size'] == [28, 28] and item['tall'] >= 44 for item in bar), bar
+                    assert len({item['top'] for item in bar}) == len({item['base'] for item in bar}) == 1, bar
+                    assert [item['open'] for item in bar] == [item['tab'] == name for item in bar], bar
+                    assert all(item['color'] == ('rgb(255, 255, 255)' if item['open'] else 'rgb(162, 162, 170)') for item in bar), bar
+                    assert bar[3]['ring'] == [bar[3]['color'], '2px'], bar
+                    assert (bar[0]['left'] > bar[3]['left']) == rtl
+                page.locator('[data-tab=home]').click()
+                page.locator('#add').click()
+                sheet = page.locator('#create-item').evaluate("""(sheet) => {
+                    const box = item => { const { left, right, top, bottom, width, height } = item.getBoundingClientRect();
+                        return { left, right, top, bottom, width, height }; };
+                    const style = getComputedStyle(sheet), close = sheet.querySelector('.close');
+                    return { sheet: box(sheet), page: [innerWidth, innerHeight], corners: [style.borderTopLeftRadius, style.borderBottomLeftRadius],
+                        close: box(close), round: getComputedStyle(close).borderRadius, title: box(sheet.querySelector('h2')),
+                        rows: [...sheet.querySelectorAll('.sheet-action')].map(row => {
+                            const line = getComputedStyle(row, '::before'), item = row.querySelector('.icon');
+                            return { kind: row.dataset.createItem, box: box(row), tile: box(row.firstElementChild), name: box(row.lastElementChild),
+                                radius: getComputedStyle(row.firstElementChild).borderRadius, icon: MASK,
+                                line: line.content !== 'none' && [line.height, line.left, line.right] };
+                        }) };
+                }""".replace('MASK', mask))
+                assert [(row['kind'], row['icon']) for row in sheet['rows']] == [(kind, 'tabler-' + icon) for kind, icon in MENU_ICONS.items()], sheet
+                assert sheet['corners'] == ['28px', '0px'] and sheet['round'] == '50%', sheet
+                assert abs(sheet['sheet']['bottom'] - sheet['page'][1]) < 1 and sheet['sheet']['width'] <= sheet['page'][0], sheet
+                assert min(sheet['close']['width'], sheet['close']['height']) >= 44 and (sheet['close']['left'] < sheet['title']['left']) == rtl, sheet
+                for index, row in enumerate(sheet['rows']):
+                    start = row['box']['right'] - row['name']['right'] if rtl else row['name']['left'] - row['box']['left']
+                    assert row['box']['height'] == 60 and [row['tile']['width'], row['tile']['height'], row['radius']] == [38, 38, '11px'], row
+                    assert row['line'] == (['1px', *(['0px', '66px'] if rtl else ['66px', '0px'])] if index else False), row
+                    assert abs(start - 66) < 1, row
+                page.locator('#create-item [data-close]').click()
+                expect(page.locator('#create-item')).to_be_hidden()
+    page.locator('#theme-picker').evaluate(SELECT, before[0])
+    page.locator('#settings-language').evaluate(SELECT, before[1])
+    page.set_viewport_size({'width': 390, 'height': 844})
+
+
+SELECT = "(select, value) => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); }"
+
+
 def session_sheet(page, *, account):
     """Sign out and Delete share one sheet; it only hands off to the existing flows."""
     sheet = page.locator('#session-sheet')
@@ -239,6 +305,7 @@ def run(browser, url, android=False):
                 box = trash.bounding_box()
                 nav = page.locator('#sidebar').bounding_box()
                 assert box['y'] + box['height'] <= nav['y'], (size, box, nav)
+    menu_and_bar(page)
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('[data-tab=profile]').click()
     assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
