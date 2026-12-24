@@ -496,6 +496,7 @@
   "authenticator.cameraHelp": "وجّه الكاميرا نحو رمز QR الخاص بهذا الحساب.",
   "authenticator.scan": "امسح رمز QR",
   "authenticator.description": "أضِف رموز التحقق الثنائي إلى عناصر كلمات المرور لزيادة الأمان",
+  "settings.passwordRecovery": "كلمة المرور والاسترداد",
   "settings.mfa": "المصادقة متعددة العوامل",
   "preference.privacy": "تفضيلات الخصوصية",
   "preference.autolock": "القفل التلقائي",

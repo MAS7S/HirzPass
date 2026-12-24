@@ -4897,7 +4897,10 @@ el('editor-add-totp').onclick = () => {
   el('editor-add-totp').hidden = true;
   field.focus();
 };
-el('open-authenticator').onclick = () => el('authenticator-settings').showModal();
+for (const [row, page] of [['open-authenticator', 'authenticator-settings'],
+  ['open-password-recovery', 'password-recovery'], ['open-device-backup', 'device-backup']]) {
+  el(row).onclick = () => el(page).showModal();
+}
 el('authenticator-switch').onchange = event => {
   savePreference('authenticator', String(event.target.checked));
   renderAuthenticatorState();

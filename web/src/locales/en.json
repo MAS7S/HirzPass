@@ -496,6 +496,7 @@
   "authenticator.cameraHelp": "Point your camera at the QR code for this account.",
   "authenticator.scan": "Scan QR code",
   "authenticator.description": "Add two-factor codes to password items for extra security",
+  "settings.passwordRecovery": "Password & recovery",
   "settings.mfa": "Multi-factor authentication",
   "preference.privacy": "Privacy preferences",
   "preference.autolock": "Autolock",
