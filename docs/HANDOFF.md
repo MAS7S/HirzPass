@@ -1,6 +1,8 @@
 # HirzPass handoff
 
-- Active goal: the device prompt can be tried again on the unlock screen (Android, Windows Hello, web passkey). Next model tier: 1.
+- Active goal: the page behind an open dialog or menu stays still. Next model tier: 1.
+- `holdPage` in `web/src/app.js` runs from the dialog observer in `web/src/navigation.js`, so every dialog is covered without calls. It stops the root from scrolling and keeps the room of the scroll bar on Windows. Test: `page_stays_still` in `web/tests/navigation.py`; use real touch events there, `synthesizeScrollGesture` does nothing. Not tried on a phone.
+- Previous goal: the device prompt can be tried again on the unlock screen (Android, Windows Hello, web passkey). Next model tier: 1.
 - `quickUnlockError` in `web/src/crypto/quick-unlock.js` decides what the end of a prompt means: closed or timed out is silent, a system lockout has its own message. The password field and the device button are always both on the unlock screen. Nothing reopens the prompt by itself. Tests: `web/tests/biometric-unlock.py`, `VaultUnlockCallbackTest.kt`, `windows_consent.rs`.
 - Not tried on devices: a real fingerprint timeout and lockout on a phone, and Windows Hello on a PC.
 - Previous goal: one Back for web, Android and Windows, in `web/src/navigation.js`. Next model tier: 1.

@@ -583,6 +583,8 @@ dialog {
 }
 
 dialog::backdrop { background: #000a; }
+:root.page-held { overflow: hidden; }
+:root.scrollbar-space { scrollbar-gutter: stable; }
 .dialog-title { justify-content: space-between; }
 .dialog-title h2 { overflow-wrap: anywhere; }
 
