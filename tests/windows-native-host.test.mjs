@@ -365,7 +365,7 @@ test('installer keeps the names released versions registered under', async () =>
   assert.match(workflow, /tauri build --ci --bundles nsis --config version\.json/, 'releases need a rising version');
 });
 
-test('Windows icon has every size, fully opaque and purple', async () => {
+test('Windows icon has every size, fully opaque and navy', async () => {
   const ico = readFileSync(new URL('../src-tauri/icons/icon.ico', import.meta.url));
   const sizes = [];
   for (let i = 0; i < ico.readUInt16LE(4); i += 1) {
@@ -373,14 +373,13 @@ test('Windows icon has every size, fully opaque and purple', async () => {
     const size = ico[entry] || 256;
     const offset = ico.readUInt32LE(entry + 12);
     sizes.push(size);
-    if (size === 256) continue; // stored as PNG
     for (let pixel = 0; pixel < size * size; pixel += 1) {
       assert.equal(ico[offset + 40 + pixel * 4 + 3], 255, `${size}px layer has a transparent pixel`);
     }
     const [blue, green, red] = ico.subarray(offset + 40, offset + 43);
-    assert.ok(blue > 120 && blue > red && red > green, `${size}px layer background is not purple`);
+    assert.deepEqual([red, green, blue], [11, 35, 69], `${size}px layer background is not the shared navy`);
   }
-  assert.deepEqual(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256]);
+  assert.deepEqual(sizes, [16, 24, 32, 48, 64, 128, 256]);
 });
 
 test('installer hook: removes the old Hirz.exe app and only its own uninstall entry', { skip: !makensis && 'makensis not available (set MAKENSIS)' }, async t => {

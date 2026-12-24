@@ -55,13 +55,13 @@ function Assert-Installed([string]$ExpectedVersion) {
   }
 }
 
-function Assert-PurpleIcon([string]$Path) {
+function Assert-NavyIcon([string]$Path) {
   Add-Type -AssemblyName System.Drawing
   $bitmap = [System.Drawing.Icon]::ExtractAssociatedIcon($Path).ToBitmap()
   $last = $bitmap.Width - 1
   foreach ($point in @(@(0, 0), @($last, 0), @(0, $last), @($last, $last))) {
     $c = $bitmap.GetPixel($point[0], $point[1])
-    Assert ($c.A -eq 255 -and $c.B -gt 120 -and $c.B -gt $c.R -and $c.R -gt $c.G) "$Path icon is not solid purple at $point ($c)"
+    Assert ($c.A -eq 255 -and $c.R -eq 11 -and $c.G -eq 35 -and $c.B -eq 69) "$Path icon is not solid navy at $point ($c)"
   }
 }
 
@@ -76,9 +76,9 @@ if ($PreviousSetup) {
 }
 Install $Setup
 Assert-Installed $Version
-Assert-PurpleIcon $Setup
-Assert-PurpleIcon $exe
-Assert-PurpleIcon "$dir\uninstall.exe"
+Assert-NavyIcon $Setup
+Assert-NavyIcon $exe
+Assert-NavyIcon "$dir\uninstall.exe"
 Assert (-not (Test-Path $legacyDir)) 'The old Hirz app was left behind'
 Assert (-not (Test-Path $legacyMenu)) 'The old Hirz shortcut was left behind'
 Assert (Test-Path $legacyData) 'Old vault data must be kept'
