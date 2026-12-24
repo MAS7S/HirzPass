@@ -1908,7 +1908,7 @@ def android_autofill_test(browser, url):
     context.add_init_script("""(() => {
         window.androidBridge = {};
         const methods = ['autofillStatus', 'installedAutofillApps', 'autofillSigner', 'autofillTarget', 'completeAutofill',
-            'openAutofillSettings', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
+            'openAutofillSettings', 'keyboardAutomation', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
             'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser', 'cardNfcStatus', 'openCardNfcSettings', 'readCardNfc', 'stopCardReader'];
         window.Capacitor = {
             PluginHeaders: [{ name: 'HirzDevice', methods: methods.map(name => ({ name, rtype: 'promise' })) }],
@@ -1916,7 +1916,7 @@ def android_autofill_test(browser, url):
                 if (method === 'cardNfcStatus') return { supported: true, enabled: Boolean(window.nfcEnabled) };
                 if (method === 'openCardNfcSettings') { window.nfcEnabled = true; return {}; }
                 if (method === 'readCardNfc') return { number: '4111111111111111', expiry: '11/29' };
-                if (method === 'autofillStatus') return { supported: true, enabled: true };
+                if (method === 'autofillStatus') return { supported: true, enabled: true, siteCredentials: true, ...window.fillExtras };
                 if (method === 'installedAutofillApps') return { apps: [
                     { pkg: 'app.example', signature: 'fixture-signature', label: 'Example App' },
                     { pkg: 'app.second', signature: 'second-signature', label: 'Second App' },
@@ -1937,6 +1937,8 @@ def android_autofill_test(browser, url):
                     document.body.dataset.delivered = 'yes';
                 }
                 if (method === 'openAutofillSettings') window.openedSettings = true;
+                if (method === 'keyboardAutomation') window.openedKeyboard = true;
+                if (method === 'configureSiteCredentials') window.openedPasskeys = true;
                 if (method === 'autofillDomains') {
                     window.requestedHosts = options.hosts;
                     return { domains: options.hosts.includes('example.com') ? [{domain:'example.com', enabled:!window.domainDisabled}] : [] };
@@ -1968,6 +1970,20 @@ def android_autofill_test(browser, url):
     page.locator("#fill-settings").click()
     expect(page.locator("#autofill-settings")).to_be_visible()
     expect(page.locator("#system-autofill")).to_be_checked()
+    keyboard = page.locator("#autofill-settings #keyboard-automation")
+    expect(keyboard).to_be_visible()
+    expect(page.locator("#keyboard-enabled-state")).to_have_text("Disabled")
+    keyboard.click()
+    assert page.evaluate("window.openedKeyboard")
+    passkeys = page.locator("#autofill-settings #site-credentials")
+    expect(passkeys).to_be_visible()
+    expect(page.locator("#passkey-enabled-state")).to_have_text("Disabled")
+    passkeys.click()
+    assert page.evaluate("window.openedPasskeys")
+    # Returning from Android settings refreshes the labels while the screen stays open.
+    page.evaluate("window.fillExtras = {keyboardAutomatic: true, passkeyProviderEnabled: true}; window.dispatchEvent(new Event('focus'))")
+    expect(page.locator("#keyboard-enabled-state")).to_have_text("Enabled")
+    expect(page.locator("#passkey-enabled-state")).to_have_text("Enabled")
     page.locator("#system-autofill").click()
     assert page.evaluate("window.openedSettings")
     page.locator("#chrome-autofill").check()

@@ -911,7 +911,6 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 }
 
 /* Sign out and Delete share one sheet with a sliding Vault / Account choice. */
-.row-icon { flex: none; width: 20px; height: 20px; }
 #session-sheet { width: min(380px, calc(100% - 24px)); padding: 20px; overflow: hidden; }
 #session-sheet form { gap: 18px; }
 #session-sheet h2 { font-size: 1.2rem; text-align: center; }
@@ -927,7 +926,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   border-radius: 13px;
   background: var(--surface-elevated);
 }
-:root[data-theme="dark"] .segmented { --pill: #3a3a40; --pill-line: #48484f; }
+:root[data-theme="dark"] .segmented { --pill: var(--surface-elevated); background: var(--canvas); }
 .segmented::before {
   content: '';
   position: absolute;
