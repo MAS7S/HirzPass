@@ -2965,6 +2965,9 @@ subprocess.run([sys.executable, str(ROOT / "web/tests/navigation.py"), "--window
 subprocess.run([sys.executable, str(ROOT / "web/tests/biometric-unlock.py")], check=True)
 subprocess.run([sys.executable, str(ROOT / "web/tests/biometric-unlock.py"), "--windows"], check=True)
 
+# The press effect ends by itself and nothing stays lit after coming back.
+subprocess.run([sys.executable, str(ROOT / "web/tests/press-effect.py")], check=True)
+
 subprocess.run([sys.executable, str(ROOT / "web/tests/settings-ui.py"), "--accounts"], check=True)
 
 subprocess.run([sys.executable, str(ROOT / "web/tests/two-step.py")], check=True)

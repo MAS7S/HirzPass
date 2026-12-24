@@ -4,6 +4,7 @@ import { contactFields, documentFields } from './item-types.js';
 import { avatarId, coverId, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
 import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
 import { pressToCopy } from './press-copy.js';
+import { bindPressEffect } from './press-effect.js';
 import { androidIconPackage, providerSiteIcon, safeWebsite } from './site-icons.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { browseSections, renderWorkspaceCards } from './workspace.js';
@@ -775,6 +776,7 @@ window.addEventListener('focus', () => {
 
 for (const event of ['pointerdown', 'keydown', 'input', 'touchstart']) document.addEventListener(event, activity, { passive: true });
 const root = document.documentElement;
+bindPressEffect();
 const keyboardNavigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 function usePointerFocus() {
   root.classList.remove('keyboard-navigation');
