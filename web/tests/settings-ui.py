@@ -204,7 +204,7 @@ def run(browser, url, android=False):
 
     for size in [(390, 844), (360, 640), (412, 915), (1280, 800)]:
         page.set_viewport_size({'width': size[0], 'height': size[1]})
-        for tab, count in [('browse', 9), ('tools', 4)]:
+        for tab, count in [('browse', 9), ('tools', 5)]:
             page.locator(f'[data-tab={tab}]').click()
             expect(page.locator('.app-bar')).to_be_hidden()
             expect(page.locator('#vault-header-bar')).to_be_hidden()

@@ -440,6 +440,8 @@
   "card.code": "رمز الأمان",
   "tool.generator": "مولّد كلمات المرور",
   "tool.health": "صحة كلمات المرور",
+  "tool.masking": "إخفاء البريد الإلكتروني",
+  "tool.soon": "قريبًا",
   "tool.breach": "فاحص تسريب البيانات",
   "tool.oldEmails": "عناوين بريد قديمة",
   "tool.emergency": "الوصول في حالات الطوارئ",

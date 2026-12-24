@@ -1328,12 +1328,14 @@ dialog #notice { inset-block-end: 12px; }
 .icon-browse-folder { --icon: url("./icon-browse-folder.svg"); }
 .icon-browse-trash { --icon: url("./icon-browse-trash.svg"); }
 
+.icon-tool-email-mask { --icon: url("./icon-tool-email-mask.svg"); }
 .icon-tool-old-email { --icon: url("./icon-tool-old-email.svg"); }
 .icon-tool-breach-target { --icon: url("./icon-tool-breach-target.svg"); }
 .icon-tool-health-heart { --icon: url("./icon-tool-health-heart.svg"); }
 .icon-tool-generator { --icon: url("./icon-tool-generator.svg"); }
 .icon-tool-emergency-lifebuoy { --icon: url("./icon-tool-emergency-lifebuoy.svg"); }
 
+.icon-tool-email-mask,
 .icon-tool-old-email,
 .icon-tool-breach-target,
 .icon-tool-health-heart,
@@ -1357,7 +1359,9 @@ dialog #notice { inset-block-end: 12px; }
   padding: 16px;
   gap: 12px;
 }
-#tools-panel .tool-card:hover,
+#tools-panel .tool-card:disabled { cursor: default; }
+#tools-panel .tool-card small { background: #2a303b; color: #c3cad6; }
+#tools-panel .tool-card:enabled:hover,
 #tools-panel .tool-card:focus-visible {
   background: #1c2026;
   border-color: #14b8a6;
