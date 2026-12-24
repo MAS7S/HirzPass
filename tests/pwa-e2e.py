@@ -129,6 +129,14 @@ def leave_app(page):
     expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
 
 
+def wait_for_sign_in(page, email):
+    """After a restart the unlock form can appear from a remembered approval, before sign-in finishes."""
+    page.locator("#cloud").click()
+    expect(page.locator("#sync-status")).to_contain_text(email, timeout=20000)
+    page.locator("#sync [data-close]").click()
+    expect(page.locator("#sync")).to_be_hidden()
+
+
 def close_recovery_status(page, key):
     """The answer about a code stays on screen until the user closes it."""
     expect(page.locator("#recovery-status")).to_have_text(EN[key], timeout=20000)
@@ -2094,7 +2102,7 @@ def shared_recovery_test(browser, url):
             # Saves stay blocked until the old page is gone, so it cannot finish one late.
             page.context.set_offline(False)
             page.reload()
-            expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
+            wait_for_sign_in(page, email)
             page.unroute("**/documents:commit*")
 
         page.route("**/documents:commit*", handle)
@@ -2237,9 +2245,11 @@ def shared_recovery_test(browser, url):
         codes.append(new_recovery_code(b, MASTER))
         leave_app(b)
         for _ in range(2):
+            wait_for_sign_in(b, email)
             unlock(b, MASTER, asks=True)
             expect(b.locator("#recovery-reason")).to_have_text(EN["recovery.inactive"])
             leave_app(b)
+        wait_for_sign_in(b, email)
         assert "recovery" not in server(uid)
         unlock(b, MASTER, asks=True)
         codes.append(new_recovery_code(b, MASTER))
@@ -2318,7 +2328,7 @@ def shared_recovery_test(browser, url):
             "|".join(re.escape(EN[key]) for key in ("recovery.conflict", "vault.credentialsChanged"))))
         a.unroute("**/Listen/**")
         a.reload()
-        expect(a.locator("#recover-vault")).to_be_visible(timeout=20000)
+        wait_for_sign_in(a, email)
         recover_vault(a, codes[-2], second, works=False)
         # The code this device showed never worked, so it says so once.
         unlock(a, first, asks=True)
@@ -2354,8 +2364,8 @@ def shared_recovery_test(browser, url):
         # The readable codes never left a device or reached its storage.
         saved = json.dumps([stored_vaults(page) for page in (a, b, c)])
     traffic = b"\n".join(sent).upper()
-    assert b"RECOVERY" in traffic
-    for code in set(codes):
+    assert b"RECOVERY" in traffic and len(set(codes)) == len(codes)
+    for code in codes:
         plain = code.replace("-", "")
         for form in (code, plain, b64encode(code.encode()).decode(), b64encode(plain.encode()).decode()):
             assert form.upper().encode() not in traffic
