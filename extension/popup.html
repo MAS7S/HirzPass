@@ -116,7 +116,7 @@
           <span id="label-google-signin">Continue with Google</span>
         </button>
 
-        <div class="auth-divider">
+        <div id="signin-divider" class="auth-divider">
           <span id="label-signin-or">or</span>
         </div>
 
@@ -146,6 +146,15 @@
           </div>
 
           <button type="submit" id="btn-signin-submit" class="btn btn-primary">Sign in</button>
+        </form>
+
+        <form id="signin-code-form" class="stack-form" novalidate hidden>
+          <div class="field">
+            <label id="label-signin-code" for="signin-code">Enter the code from your authenticator app.</label>
+            <input id="signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" required>
+          </div>
+          <button type="submit" id="btn-signin-code" class="btn btn-primary">Sign in</button>
+          <button type="button" id="btn-signin-cancel" class="btn btn-secondary">Cancel</button>
         </form>
       </section>
 

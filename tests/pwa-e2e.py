@@ -1681,7 +1681,7 @@ def workspace_test(browser, url):
     expect(page.locator("#biometric-switch")).to_be_visible()
     expect(page.locator("#passkey-description, #passkey-status")).to_have_count(0)
     expect(page.locator("#security-settings")).not_to_contain_text("Coming soon")
-    expect(page.locator("#open-mfa-settings")).to_be_visible()
+    expect(page.locator("#mfa-switch")).to_be_visible()
     expect(page.locator("#hide-identifiers")).to_be_visible()
     page.locator("#hide-identifiers").check()
     expect(page.locator("#hide-identifiers")).to_be_checked()
@@ -2817,3 +2817,5 @@ with ExitStack() as stack:
 runpy.run_path(str(ROOT / "web/tests/settings-ui.py"), run_name="__main__")
 
 subprocess.run([sys.executable, str(ROOT / "web/tests/settings-ui.py"), "--accounts"], check=True)
+
+subprocess.run([sys.executable, str(ROOT / "web/tests/two-step.py")], check=True)

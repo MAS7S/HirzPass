@@ -937,6 +937,20 @@ function applyState(s) {
   $('btn-biometric-unlock').hidden = !state.biometricEnabled;
 }
 
+let codeStepTimer;
+function showCodeStep(on) {
+  if ($('signin-code-form').hidden === !on) return;
+  $('signin-code-form').hidden = !on;
+  for (const part of [$('btn-google-signin'), $('signin-form'), document.querySelector('.auth-divider')]) part.hidden = on;
+  $('signin-code').value = '';
+  clearInterval(codeStepTimer);
+  // The browser stops an idle background worker, and the started sign-in would be lost with it.
+  if (on) {
+    codeStepTimer = setInterval(() => void sendBackgroundMessage('hirz:getState').catch(() => {}), 20_000);
+    $('signin-code').focus();
+  }
+}
+
 async function refreshState() {
   const res = await sendBackgroundMessage('hirz:getState');
   if (!res?.ok) {
@@ -945,6 +959,7 @@ async function refreshState() {
   }
   const s = res.state || res;
   applyState(s);
+  showCodeStep(!s.signedIn && Boolean(s.needsCode));
   if (!s.signedIn) {
     setShellState('signed-out');
     return;
@@ -1015,6 +1030,7 @@ function bindEvents() {
   $('btn-google-signin').addEventListener('click', async () => {
     setBanner($('signin-error'), '');
     const res = await sendBackgroundMessage('hirz:signInWithGoogle');
+    if (res?.needsCode) return showCodeStep(true);
     if (!res?.ok) return setBanner($('signin-error'), t(res?.errorKey || 'error.generic'));
     await refreshState();
   });
@@ -1027,8 +1043,27 @@ function bindEvents() {
       password: $('signin-password').value,
     });
     $('signin-password').value = '';
+    if (res?.needsCode) return showCodeStep(true);
     if (!res?.ok) return setBanner($('signin-error'), t(res?.errorKey || 'error.syncCredentials'));
     await refreshState();
+  });
+
+  $('signin-code-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setBanner($('signin-error'), '');
+    const code = $('signin-code').value;
+    $('signin-code').value = '';
+    const res = await sendBackgroundMessage('hirz:signInCode', { code });
+    if (!res?.ok) {
+      showCodeStep(Boolean(res?.needsCode));
+      return setBanner($('signin-error'), t(res?.errorKey || 'error.generic'));
+    }
+    await refreshState();
+  });
+  $('btn-signin-cancel').addEventListener('click', async () => {
+    await sendBackgroundMessage('hirz:cancelSignIn');
+    setBanner($('signin-error'), '');
+    showCodeStep(false);
   });
 
   // Unlock

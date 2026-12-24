@@ -1,7 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { firebaseOptions, useEmulators } from './config.js';
 import { firebaseConnection } from './sync/firebase.js';
-import { credentialFeedback, requestPasswordReset } from './auth-feedback.js';
+import { credentialFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
 import { applyLanguage, loadLanguage, t } from './i18n.js';
 
 const desktop = isTauri();
@@ -15,6 +15,7 @@ document.documentElement.dataset.theme = ['light', 'dark'].includes(mode) ? mode
 const google = document.getElementById('google-sign-in');
 const form = document.getElementById('email-sign-in');
 const feedback = document.getElementById('auth-error');
+const secondStep = document.getElementById('second-step');
 const buttons = [google, ...form.querySelectorAll('button')];
 
 function setBusy(busy) {
@@ -23,6 +24,39 @@ function setBusy(busy) {
 
 function report(key) {
   feedback.textContent = key ? t(key) : '';
+}
+
+// Shows the code form in place of the sign-in form until the code is accepted or the user cancels.
+function askForCode(finish) {
+  google.hidden = form.hidden = true;
+  secondStep.hidden = false;
+  report();
+  secondStep.elements.code.focus();
+  return new Promise((resolve, reject) => {
+    document.getElementById('second-step-cancel').onclick = () => reject({ code: 'canceled' });
+    secondStep.onsubmit = async event => {
+      event.preventDefault();
+      const submit = secondStep.querySelector('[type=submit]');
+      const code = secondStep.elements.code.value;
+      secondStep.reset();
+      report();
+      submit.disabled = true;
+      try {
+        resolve(await finish(code));
+      } catch (error) {
+        const key = secondStepFeedback(error.code);
+        if (!key || key === 'mfa.expired') return reject(error);
+        report(key);
+        secondStep.elements.code.focus();
+      } finally {
+        submit.disabled = false;
+      }
+    };
+  }).finally(() => {
+    secondStep.reset();
+    google.hidden = form.hidden = false;
+    secondStep.hidden = true;
+  });
 }
 
 const emailErrors = {
@@ -34,6 +68,15 @@ const emailErrors = {
 
 if (firebaseOptions) {
   const connection = firebaseConnection(firebaseOptions, useEmulators);
+  const signIn = async attempt => {
+    try {
+      return await attempt();
+    } catch (error) {
+      const finish = connection.secondStep(error);
+      if (!finish) throw error;
+      return askForCode(finish);
+    }
+  };
   setBusy(false);
   google.onclick = async () => {
     report(desktop ? 'access.windowsGoogleWaiting' : '');
@@ -41,13 +84,17 @@ if (firebaseOptions) {
     try {
       if (desktop) {
         const idToken = await invoke('sign_in_google');
-        await connection.signInWithGoogleToken(idToken);
+        await signIn(() => connection.signInWithGoogleToken(idToken));
       } else {
-        await connection.signIn();
+        await signIn(connection.signIn);
       }
       location.replace('./');
     } catch (error) {
-      if (desktop && typeof error === 'string' && error.startsWith('access.windowsGoogle')) {
+      if (error.code === 'canceled') {
+        report();
+      } else if (secondStepFeedback(error.code) === 'mfa.expired') {
+        report('mfa.expired');
+      } else if (desktop && typeof error === 'string' && error.startsWith('access.windowsGoogle')) {
         report(error);
       } else if (desktop && ['auth/invalid-credential', 'auth/invalid-idp-response'].includes(error.code)) {
         report('access.windowsGoogleRejected');
@@ -76,7 +123,7 @@ if (firebaseOptions) {
       }
       const { user } = await (action === 'register'
         ? connection.register(email.value.trim(), secret)
-        : connection.signInWithPassword(email.value.trim(), secret));
+        : signIn(() => connection.signInWithPassword(email.value.trim(), secret)));
       if (!user.emailVerified) {
         try {
           await connection.verifyEmail(user);
@@ -88,7 +135,9 @@ if (firebaseOptions) {
       }
       location.replace('./');
     } catch (error) {
-      report(credentialFeedback(error.code) ?? emailErrors[error.code] ?? 'access.emailFailed');
+      if (error.code === 'canceled') return report();
+      const expired = secondStepFeedback(error.code) === 'mfa.expired' ? 'mfa.expired' : undefined;
+      report(expired ?? credentialFeedback(error.code) ?? emailErrors[error.code] ?? 'access.emailFailed');
     } finally {
       setBusy(false);
     }

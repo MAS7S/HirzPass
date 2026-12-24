@@ -798,6 +798,13 @@ button.collection-card:hover,
 #recovery-result { display: grid; gap: 12px; }
 #recovery-result p { margin: 0; text-align: center; }
 #recovery-reason, #recovery-keep { margin: 0; }
+#mfa-dialog form, #second-step { display: grid; gap: 12px; }
+:is(#mfa-dialog form, #second-step, #email-sign-in, #google-sign-in, #mfa-confirm label)[hidden] { display: none; }
+#mfa-dialog form p { margin: 0; }
+#mfa-qr { justify-self: center; width: min(100%, 200px); border-radius: 12px; overflow: hidden; background: #fff; }
+#mfa-qr svg { display: block; width: 100%; }
+.mfa-key { display: grid; gap: 6px; }
+#mfa-key { user-select: all; overflow-wrap: anywhere; text-align: center; font-family: monospace; font-weight: 700; }
 #recovery-result p:empty { display: none; }
 #recovery-relock, #recovery-more { font-size: .875rem; }
 #recovery-more p { margin-block: 8px 0; }
@@ -910,6 +917,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .setting-group .check-setting input::before { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%; background: white; }
 .setting-group .check-setting input:checked { background: #198d74; }
 .setting-group .check-setting input:checked::before { margin-inline-start: auto; }
+#mfa-switch:disabled { opacity: .5; }
 .setting-group > button.danger { color: var(--danger); }
 .setting-group > button:is(:hover,:focus-visible), .settings-privacy summary:hover { background: var(--tint); }
 .setting-group > .muted { margin: 0; min-height: auto; }

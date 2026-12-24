@@ -1769,6 +1769,71 @@ test('launchGoogleOAuthIdToken and hirz:signInWithGoogle exchange id_token via s
   assert.equal(signInRes.state.recordCount, null);
 });
 
+test('a sign-in held back for the second step completes only with a valid code', async () => {
+  const fixture = makeFakeCipherFixture();
+  const storageBackend = createMemoryStorageBackend();
+  const storage = {
+    loadVaultCache: () => loadVaultCache(storageBackend),
+    saveVaultCache: cache => saveVaultCache(cache, storageBackend),
+    clearVaultCache: () => clearVaultCache(storageBackend),
+    loadPrefs: () => loadPrefs(storageBackend),
+    savePrefs: prefs => savePrefs(prefs, storageBackend),
+  };
+  const fail = code => Object.assign(new Error(code), { code });
+  let currentUser = null;
+  let expired = false;
+  let tried = 0;
+  const hold = async () => { throw fail('auth/multi-factor-auth-required'); };
+  const controller = createBackgroundController({
+    storage,
+    launchGoogleAuth: async () => 'token',
+    getFirebase: () => ({
+      identity: user => `hirz-bd58e:${user.uid}`,
+      currentUser: () => currentUser,
+      waitForAuthReady: async () => currentUser,
+      signInWithPassword: hold,
+      signInWithGoogleToken: hold,
+      secondStep: error => error.code !== 'auth/multi-factor-auth-required' ? undefined : async code => {
+        tried++;
+        if (expired) throw fail('auth/invalid-multi-factor-session');
+        if (code !== '123456') throw fail('auth/invalid-verification-code');
+        currentUser = { uid: 'two-step', email: 'user@example.com', emailVerified: true };
+        return { user: currentUser };
+      },
+      access: async () => ({ approved: true, admin: false }),
+      getVault: async () => ({ header: fixture.header, nameEnvelope: fixture.nameEnvelope }),
+      async *pull() { yield fixture.records; },
+      signOut: async () => { currentUser = null; },
+      verifyEmail: async () => {},
+    }),
+  });
+  const send = (action, payload) => controller.handleMessage({ action, ...payload });
+  const credentials = { email: 'user@example.com', password: 'password' };
+  const waiting = async () => (await send('hirz:getState')).state.needsCode;
+
+  assert.deepEqual(await send('hirz:signInCode', { code: '123456' }), { ok: false, errorKey: 'mfa.expired', needsCode: false });
+  assert.deepEqual(await send('hirz:signIn', credentials), { ok: false, needsCode: true });
+  assert.equal(await waiting(), true);
+  assert.equal((await send('hirz:getState')).state.signedIn, false);
+  assert.deepEqual(await send('hirz:signInCode', { code: '12ab' }), { ok: false, errorKey: 'mfa.wrongCode', needsCode: true });
+  assert.equal(tried, 0);
+  assert.deepEqual(await send('hirz:signInCode', { code: '000000' }), { ok: false, errorKey: 'mfa.wrongCode', needsCode: true });
+  await send('hirz:cancelSignIn');
+  assert.equal(await waiting(), false);
+
+  await send('hirz:signInWithGoogle');
+  expired = true;
+  assert.deepEqual(await send('hirz:signInCode', { code: '123456' }), { ok: false, errorKey: 'mfa.expired', needsCode: false });
+  assert.equal(await waiting(), false);
+  expired = false;
+
+  await send('hirz:signInWithGoogle');
+  const done = await send('hirz:signInCode', { code: '123456' });
+  assert.equal(done.ok, true);
+  assert.equal(done.state.signedIn, true);
+  assert.equal(done.state.needsCode, false);
+});
+
 test('Unlock view hides exact encrypted record count metadata in English and Arabic', () => {
   for (const lang of ['en', 'ar']) {
     const statusWithTime = translate(lang, 'unlock.cachedStatus', { count: 167, time: 'just now' });

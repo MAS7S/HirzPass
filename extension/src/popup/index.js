@@ -99,6 +99,10 @@ function collectElements() {
   els.signinPassword = $('signin-password');
   els.toggleSigninPassword = $('toggle-signin-password');
   els.btnSigninSubmit = $('btn-signin-submit');
+  els.signinCodeForm = $('signin-code-form');
+  els.signinCode = $('signin-code');
+  els.btnSigninCode = $('btn-signin-code');
+  els.btnSigninCancel = $('btn-signin-cancel');
 
   els.viewUnlock = $('view-unlock');
   els.unlockEmail = $('unlock-email');
@@ -530,6 +534,9 @@ function applyLanguage(lang) {
   els.signinEmail.placeholder = t('auth.emailPlaceholder');
   els.labelSigninPassword.textContent = t('auth.password');
   els.btnSigninSubmit.textContent = t('auth.submit');
+  $('label-signin-code').textContent = t('auth.code');
+  els.btnSigninCode.textContent = t('auth.submit');
+  els.btnSigninCancel.textContent = t('auth.cancel');
 
   els.unlockTitle.textContent = t('unlock.title');
   els.unlockDesc.textContent = t('unlock.description');
@@ -625,6 +632,9 @@ function setBusy(busy, mode = '') {
     els.signinPassword,
     els.toggleSigninPassword,
     els.btnSigninSubmit,
+    els.signinCode,
+    els.btnSigninCode,
+    els.btnSigninCancel,
     els.unlockMaster,
     els.toggleMasterPassword,
     els.btnUnlockSubmit,
@@ -1699,6 +1709,7 @@ function renderState(nextState) {
   document.body?.classList?.toggle('is-quickfill', silentQuickFill);
 
   els.viewSignIn.hidden = signedIn;
+  showCodeStep(!signedIn && Boolean(state.appState.needsCode));
   els.viewUnlock.hidden = !signedIn || unlocked || silentQuickFill;
   if (els.viewQuickFillStatus) {
     els.viewQuickFillStatus.hidden = !silentQuickFill;
@@ -2108,6 +2119,49 @@ async function refreshGeneratedPassword() {
   }
 }
 
+let codeStepTimer;
+function showCodeStep(on) {
+  if (els.signinCodeForm.hidden === !on) return;
+  els.signinCodeForm.hidden = !on;
+  els.btnGoogleSignin.hidden = els.signinForm.hidden = $('signin-divider').hidden = on;
+  els.signinCode.value = '';
+  clearInterval(codeStepTimer);
+  // The browser stops an idle background worker, and the started sign-in would be lost with it.
+  if (on) codeStepTimer = setInterval(() => void sendBackgroundMessage('hirz:getState').catch(() => {}), 20_000);
+}
+
+async function handleSignInCode(event) {
+  event.preventDefault();
+  if (state.busy) return;
+  const code = els.signinCode.value;
+  els.signinCode.value = '';
+  setBanner(els.signinBanner, '', 'error');
+  setBusy(true, 'signin');
+  try {
+    const res = await sendBackgroundMessage('hirz:signInCode', { code });
+    if (!res.ok) {
+      showCodeStep(Boolean(res.needsCode));
+      if (showPendingResponse(res)) return;
+      const key = res.errorKey || 'access.emailFailed';
+      setBanner(els.signinBanner, t(key), key === 'access.verificationSent' || key === 'access.pending' ? 'info' : 'error');
+      return;
+    }
+    els.signinEmail.value = '';
+    renderState(res.state);
+    if (res.state?.unlocked) await loadItems();
+    else els.unlockMaster.focus();
+  } finally {
+    setBusy(false);
+    if (!els.signinCodeForm.hidden) els.signinCode.focus();
+  }
+}
+
+async function handleSignInCancel() {
+  await sendBackgroundMessage('hirz:cancelSignIn');
+  setBanner(els.signinBanner, '', 'error');
+  showCodeStep(false);
+}
+
 async function handleSignInSubmit(event) {
   event.preventDefault();
   if (state.busy) return;
@@ -2127,6 +2181,7 @@ async function handleSignInSubmit(event) {
   try {
     const res = await sendBackgroundMessage('hirz:signIn', { email, password });
     if (!res.ok) {
+      if (res.needsCode) return showCodeStep(true);
       if (showPendingResponse(res)) return;
       const key = res.errorKey || 'access.emailFailed';
       const variant = key === 'access.verificationSent' || key === 'access.pending' ? 'info' : 'error';
@@ -2153,6 +2208,7 @@ async function handleGoogleSignIn() {
   try {
     const res = await sendBackgroundMessage('hirz:signInWithGoogle');
     if (!res.ok) {
+      if (res.needsCode) return showCodeStep(true);
       if (showPendingResponse(res)) return;
       const key = res.errorKey || 'access.googleFailed';
       const variant = key === 'access.verificationSent' || key === 'access.pending' ? 'info' : 'error';
@@ -2778,6 +2834,8 @@ function bindEvents() {
     void handleGoogleSignIn();
   });
 
+  els.signinCodeForm.addEventListener('submit', event => void handleSignInCode(event));
+  els.btnSigninCancel.addEventListener('click', () => void handleSignInCancel());
   els.signinForm.addEventListener('submit', event => {
     void handleSignInSubmit(event);
   });

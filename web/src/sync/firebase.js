@@ -3,8 +3,9 @@ import { VaultUiError } from '../errors.js';
 import { initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence, browserPopupRedirectResolver, connectAuthEmulator, createUserWithEmailAndPassword, deleteUser, GoogleAuthProvider,
-  indexedDBLocalPersistence, initializeAuth, onAuthStateChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword,
-  signInWithCredential, signInWithPopup, signOut,
+  EmailAuthProvider, getMultiFactorResolver, indexedDBLocalPersistence, initializeAuth, multiFactor, onAuthStateChanged,
+  reauthenticateWithCredential, reload, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword,
+  signInWithCredential, signInWithPopup, signOut, TotpMultiFactorGenerator,
 } from 'firebase/auth';
 import {
   Bytes, Timestamp, collection, connectFirestoreEmulator, doc, documentId, getDocFromServer,
@@ -90,6 +91,8 @@ const newVault = (candidate, nameEnvelope, recovery) => ({
   ...(recovery && { recovery: packRecovery(recovery) }),
 });
 
+const isTotp = factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID;
+
 export function firebaseConnection(options, emulators) {
   const app = initializeApp(options);
   const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
@@ -144,6 +147,35 @@ export function firebaseConnection(options, emulators) {
     signInWithGoogleToken: idToken => signInWithCredential(auth, GoogleAuthProvider.credential(idToken)),
     signInWithPassword: (email, password) => signInWithEmailAndPassword(auth, email, password),
     register: (email, password) => createUserWithEmailAndPassword(auth, email, password),
+    // When Firebase holds a sign-in back for the second step, returns the function that completes it with a code.
+    secondStep: error => {
+      if (error?.code !== 'auth/multi-factor-auth-required') return undefined;
+      const resolver = getMultiFactorResolver(auth, error);
+      const factor = resolver.hints.find(isTotp);
+      return factor && (code => resolver.resolveSignIn(TotpMultiFactorGenerator.assertionForSignIn(factor.uid, code)));
+    },
+    signInDetails: async account => {
+      const { signInProvider, authTime } = await account.getIdTokenResult();
+      return { google: signInProvider === 'google.com', age: Date.now() - Date.parse(authTime) };
+    },
+    // Repeats the first step of the current sign-in. It keeps the same provider, because access rules depend on it.
+    confirmPassword: (account, password) =>
+      reauthenticateWithCredential(account, EmailAuthProvider.credential(account.email, password)),
+    confirmGoogle: async (account, idToken) =>
+      reauthenticateWithCredential(account, GoogleAuthProvider.credential(idToken ?? (await nativeGoogle.signIn()).idToken)),
+    secondFactor: async account => {
+      await reload(account);
+      return multiFactor(account).enrolledFactors.find(isTotp)?.uid;
+    },
+    startSecondFactor: async account => {
+      const secret = await TotpMultiFactorGenerator.generateSecret(await multiFactor(account).getSession());
+      return {
+        key: secret.secretKey,
+        url: secret.generateQrCodeUrl(encodeURIComponent(account.email), 'HirzPass'),
+        finish: code => multiFactor(account).enroll(TotpMultiFactorGenerator.assertionForEnrollment(secret, code)),
+      };
+    },
+    removeSecondFactor: (account, factor) => multiFactor(account).unenroll(factor),
     verifyEmail: user => sendEmailVerification(user),
     resetPassword: email => sendPasswordResetEmail(auth, email),
     access: async user => {

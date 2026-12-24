@@ -1,7 +1,9 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  TotpMultiFactorGenerator,
   connectAuthEmulator,
+  getMultiFactorResolver,
   indexedDBLocalPersistence,
   initializeAuth,
   onAuthStateChanged,
@@ -231,6 +233,13 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     waitForAuthReady,
     signInWithPassword: (email, password) => signInWithEmailAndPassword(auth, email, password),
     signInWithGoogleToken: idToken => signInWithCredential(auth, GoogleAuthProvider.credential(idToken)),
+    // When Firebase holds a sign-in back for the second step, returns the function that completes it with a code.
+    secondStep: error => {
+      if (error?.code !== 'auth/multi-factor-auth-required') return undefined;
+      const resolver = getMultiFactorResolver(auth, error);
+      const factor = resolver.hints.find(hint => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+      return factor && (code => resolver.resolveSignIn(TotpMultiFactorGenerator.assertionForSignIn(factor.uid, code)));
+    },
     verifyEmail: user => sendEmailVerification(user),
     signOut: account => (!account || auth.currentUser === account ? firebaseSignOut(auth) : Promise.resolve()),
     access,

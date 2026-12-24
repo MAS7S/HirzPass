@@ -34,7 +34,7 @@ CARDS = [
     [('fill-settings', 'forms')],
     [('settings-language', 'language'), ('theme-picker', 'device-desktop')],
     [('open-authenticator', None)],
-    [('open-password-recovery', 'shield-check'), ('open-mfa-settings', 'shield-lock'), ('biometric-switch', 'fingerprint')],
+    [('open-password-recovery', 'shield-check'), ('mfa-switch', 'shield-lock'), ('biometric-switch', 'fingerprint')],
     [('autolock-minutes', 'clock'), ('lock-on-hide', 'lock')],
     [('allow-screenshots', 'screenshot'), ('hide-identifiers', 'users')],
     [('site-icons', 'photo')],
@@ -254,6 +254,9 @@ def run(browser, url, android=False):
     settings_layout(page, android)
     group = page.locator('#settings-import').locator('..')
     assert group.locator('button').all_text_contents() == ['Import', 'Export', 'Automatic device backup']
+    # Without an account there is no sign-in to protect.
+    expect(page.locator('#mfa-switch')).to_be_disabled()
+    expect(page.locator('#mfa-switch')).not_to_be_checked()
     session_sheet(page, account=False)
     card = page.locator('#device-backup .setting-group')
     expect(card.locator('p')).to_have_count(0)
@@ -261,7 +264,7 @@ def run(browser, url, android=False):
     expect(card.locator('button')).to_have_text('Choose folder')
     for trigger, dialog in [('rename-vault', 'rename-vault-dialog'),
                             ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet'),
-                            ('open-mfa-settings', 'mfa-dialog'), ('fill-settings', 'autofill-settings'),
+                            ('fill-settings', 'autofill-settings'),
                             *PAGES.items(),
                             ('settings-import', 'import-passwords-dialog')]:
         if not page.locator(f'#{trigger}').is_visible():

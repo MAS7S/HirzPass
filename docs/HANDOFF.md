@@ -1,6 +1,9 @@
 # HirzPass handoff
 
-- Active goal: Settings is regrouped into ten cards, on branch `settings-reorganization` (draft PR, not merged). Sub-pages: `authenticator-settings`, `password-recovery`, `device-backup`. Icons are Tabler outline files (`icon-tabler-*.svg`, stroke 1.7, 24px), one per option; `web/tests/settings-ui.py` checks order, icons and card layout. Follow the PR checks for `cloud_test` and `shared_recovery_test`; next model tier: 1.
+- Active goal: real two-step sign-in for sync accounts with authenticator app codes, on branch `account-two-step-sign-in` (draft PR, not merged). Setup is in `web/src/two-step.js`; the code step is in `web/src/auth.js` and the extension background. Next model tier: 1.
+- Two-step rollout, in order: merge and release, let people update (older versions cannot sign in to an account that turned it on), then the owner upgrades Firebase to Identity Platform and runs `scripts/account-two-step.sh PROJECT enable`. Until then the switch answers "not available yet". A user who lost the phone and the setup key needs `reset EMAIL`.
+- The Auth emulator has no authenticator app support, so `web/tests/two-step.py` answers those calls itself with real codes. The real Firebase project and a phone are not tried yet.
+- Settings in ten cards (#133) is merged and live since 2026-12-24 (v0.2.82). Icons are Tabler outline files (`icon-tabler-*.svg`, stroke 1.7, 24px), one per option; `web/tests/settings-ui.py` checks order, icons and card layout.
 - One recovery code per vault (#131) is merged and live since 2026-12-24: rules, web app and release v0.2.81. Branch `recovery-code-test-checks` only strengthens its browser test.
 - Changed files: `crates/vault-core/src/recovery.rs`, `crates/vault-wasm`, `crates/hirz-desktop`, `firestore.rules`, `web/src/sync/firebase.js`, `web/src/crypto/vault-revision.js`, `web/` (dialogs, `recovery-code.js`, translations), `ci-release.yml`, tests, README.
 - Codes are 24 characters (120 bits) through Argon2id with a random salt. Version 2 wrappers bind the vault id, wrapper version and salt. Version 1 (64-digit) wrappers stay on their device until replaced and are never uploaded.
