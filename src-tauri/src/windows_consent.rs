@@ -68,18 +68,37 @@ pub fn verify(hwnd: isize, arabic: bool) -> Result<(), &'static str> {
     let operation: IAsyncOperation<UserConsentVerificationResult> =
         unsafe { verifier.RequestVerificationForWindowAsync(HWND(hwnd as *mut _), &message) }
             .map_err(|_| "passkey.windowsUnavailable")?;
-    match operation.join().map_err(|_| "passkey.failed")? {
+    outcome(operation.join().map_err(|_| "passkey.failed")?)
+}
+
+fn outcome(result: UserConsentVerificationResult) -> Result<(), &'static str> {
+    match result {
         UserConsentVerificationResult::Verified => Ok(()),
         UserConsentVerificationResult::Canceled => Err("passkey.windowsCanceled"),
         UserConsentVerificationResult::DeviceBusy => Err("passkey.windowsBusy"),
+        // Windows has its own limit. The next request is refused until Windows allows it again.
+        UserConsentVerificationResult::RetriesExhausted => Err("passkey.lockout"),
         _ => Err("passkey.failed"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::acquire_prompt_guard;
+    use super::{UserConsentVerificationResult, acquire_prompt_guard, outcome};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn each_way_the_prompt_ends_has_its_own_result() {
+        assert_eq!(outcome(UserConsentVerificationResult::Verified), Ok(()));
+        for (result, code) in [
+            (UserConsentVerificationResult::Canceled, "passkey.windowsCanceled"),
+            (UserConsentVerificationResult::DeviceBusy, "passkey.windowsBusy"),
+            (UserConsentVerificationResult::RetriesExhausted, "passkey.lockout"),
+            (UserConsentVerificationResult::DeviceNotPresent, "passkey.failed"),
+        ] {
+            assert_eq!(outcome(result), Err(code));
+        }
+    }
 
     #[test]
     fn prompt_mutex_returns_busy_when_held_and_recovers_when_poisoned() {

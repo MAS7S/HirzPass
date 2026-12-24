@@ -630,7 +630,7 @@ def passkey_test(browser, url):
         page.reload(wait_until="domcontentloaded")
         expect(page.locator("#unlock-splash")).to_be_hidden(timeout=20000)
         expect(page.locator("#passkey-unlock")).to_be_visible()
-        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#unlock-form")).to_be_visible()
         expect(page.locator("#notice")).to_be_hidden()
 
         page.evaluate("localStorage.removeItem('fixture.webauthnGetMode')")
@@ -638,11 +638,7 @@ def passkey_test(browser, url):
         expect(page.locator("#unlock-splash")).to_be_hidden()
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
         lock_app(page)
-        expect(page.locator("#unlock-form")).to_be_hidden()
-        expect(page.locator("#unlock-password-toggle")).to_be_visible()
-        page.locator("#unlock-password-toggle").click()
         expect(page.locator("#unlock-form")).to_be_visible()
-        expect(page.locator("#unlock-password-toggle")).to_be_hidden()
         page.locator("#passkey-unlock").click()
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible(timeout=20000)
         open_settings(page)
@@ -901,8 +897,8 @@ def windows_sign_in_test(browser, url, admin):
         page.evaluate("localStorage.setItem('fixture.cancelHello', 'true')")
         page.reload()
         expect(page.locator("#lock-title")).to_have_text("Unlock your vault", timeout=20000)
-        expect(page.locator("#notice")).to_have_text("Windows Hello verification was canceled.")
         expect(page.locator("#unlock-splash")).to_be_hidden()
+        expect(page.locator("#notice")).to_be_hidden()
         expect(page.locator("#unlock-form")).to_be_visible()
         expect(page.locator("#passkey-unlock")).to_be_visible()
         expect(page.locator("#unlocked")).to_be_hidden()
@@ -915,7 +911,7 @@ def windows_sign_in_test(browser, url, admin):
         lock_app(page)
         expect(page.locator("#unlocked")).to_be_hidden()
         expect(page.locator("#unlock-splash")).to_be_hidden()
-        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#unlock-form")).to_be_visible()
         expect(page.locator("#passkey-unlock")).to_be_visible()
         page.locator("#passkey-unlock").click()
         expect(page.locator("#unlocked")).to_be_visible()
@@ -2964,6 +2960,10 @@ runpy.run_path(str(ROOT / "web/tests/settings-ui.py"), run_name="__main__")
 # Back with every control: the web app and Android, then Windows with a signed-in account.
 subprocess.run([sys.executable, str(ROOT / "web/tests/navigation.py")], check=True)
 subprocess.run([sys.executable, str(ROOT / "web/tests/navigation.py"), "--windows"], check=True)
+
+# The device prompt on the unlock screen, in the same three versions.
+subprocess.run([sys.executable, str(ROOT / "web/tests/biometric-unlock.py")], check=True)
+subprocess.run([sys.executable, str(ROOT / "web/tests/biometric-unlock.py"), "--windows"], check=True)
 
 subprocess.run([sys.executable, str(ROOT / "web/tests/settings-ui.py"), "--accounts"], check=True)
 

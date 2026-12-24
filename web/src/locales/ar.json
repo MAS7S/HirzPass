@@ -287,7 +287,7 @@
   "passkey.enable": "تفعيل الفتح بمفتاح المرور",
   "passkey.remove": "إزالة الفتح بمفتاح المرور",
   "passkey.unlock": "الفتح بمفتاح المرور",
-  "passkey.usePassword": "استخدام كلمة المرور الرئيسية",
+  "passkey.lockout": "محاولات كثيرة. استخدم كلمة المرور الرئيسية أو حاول لاحقًا.",
   "passkey.unlockWindows": "الفتح عبر Windows Hello",
   "passkey.unlockAndroid": "الفتح بالبصمة أو قفل الجهاز",
   "passkey.unlockWeb": "الفتح بمفتاح المرور",
