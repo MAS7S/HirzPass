@@ -247,6 +247,14 @@ public final class HirzDevicePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setLoginFieldDetection(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled");
+        if (enabled == null) { call.reject("Unable to save keyboard setting"); return; }
+        getActivity().runOnUiThread(() -> LoginDetectionSettings.set(getContext(), enabled,
+            changed -> call.resolve(new JSObject().put("changed", changed))));
+    }
+
+    @PluginMethod
     public void openLoginFieldDetection(PluginCall call) {
         if (LoginDetectionSettings.open(getActivity(), Build.MANUFACTURER)) call.resolve();
         else call.reject("Settings unavailable");
@@ -394,6 +402,16 @@ public final class HirzDevicePlugin extends Plugin {
         } catch (android.content.ActivityNotFoundException | SecurityException error) {
             call.resolve(new JSObject().put("opened", false));
         }
+    }
+
+    /** Turns HirzPass off as the system autofill service. Turning it on always needs Android's own page. */
+    @PluginMethod
+    public void disableAutofill(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 26) { call.reject("Unavailable"); return; }
+        var manager = getContext().getSystemService(android.view.autofill.AutofillManager.class);
+        if (manager != null) manager.disableAutofillServices();
+        ComponentExposure.INSTANCE.syncQuickFillTile(getContext());
+        call.resolve();
     }
 
     @PluginMethod

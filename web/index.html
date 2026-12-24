@@ -212,6 +212,11 @@
               <p class="muted" data-i18n="contact.emptyDescription">Save your address and personal details to quickly complete signup forms and checkout pages</p>
               <button id="contact-empty-add" type="button" class="empty-add"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="contact.add">Add contact info</span></button>
             </section>
+            <section id="trash-empty" class="collection-empty" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-trash-solid"></i></span>
+              <h3 data-i18n="item.trashEmpty">Trash is empty</h3>
+              <p class="muted" data-i18n="item.trashHelp">Items moved to Trash stay here for 30 days, then they are permanently deleted</p>
+            </section>
             <div id="selection-toolbar" class="selection-toolbar" hidden>
               <button id="selection-all" type="button" class="plain" data-i18n="collection.selectAll">Select all</button>
               <button id="selection-apply" type="button" class="plain"></button>
@@ -693,7 +698,7 @@
       <section class="setting-group">
         <button id="keyboard-enable" type="button"><span class="icon icon-tabler-keyboard-show" aria-hidden="true"></span><span data-i18n="keyboard.enable"></span></button>
         <button id="keyboard-select" type="button"><span class="icon icon-tabler-list-check" aria-hidden="true"></span><span data-i18n="keyboard.select"></span></button>
-        <button id="keyboard-detection" type="button"><span class="icon icon-tabler-input-search" aria-hidden="true"></span><span data-i18n="keyboard.detection"></span><small id="keyboard-detection-state"></small></button>
+        <label class="check-setting"><span class="icon icon-tabler-input-search" aria-hidden="true"></span><span data-i18n="keyboard.detection"></span><input id="keyboard-detection" type="checkbox" role="switch"></label>
       </section>
       <section class="setting-group">
         <div class="setting-row"><span class="icon icon-tabler-circle-key" aria-hidden="true"></span><span data-i18n="keyboard.permission"></span><small id="keyboard-permission-state"></small></div>
@@ -701,6 +706,14 @@
         <button id="keyboard-adb" type="button"><span class="icon icon-tabler-terminal-2" aria-hidden="true"></span><span data-i18n="keyboard.adb"></span></button>
       </section>
     </div>
+  </dialog>
+  <dialog id="keyboard-detection-dialog" aria-labelledby="keyboard-detection-title">
+    <form>
+      <div class="dialog-title"><h2 id="keyboard-detection-title" data-i18n="keyboard.detection"></h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p data-i18n="keyboard.detectionNotice"></p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button type="submit" class="primary" data-i18n="mfa.turnOn"></button><button type="button" class="plain" data-close data-i18n="action.cancel"></button></div>
+    </form>
   </dialog>
   <dialog id="authenticator-settings" class="feature-settings-dialog" aria-labelledby="authenticator-title">
     <div class="dialog-content settings-content">
@@ -751,18 +764,21 @@
         <h2 id="autofill-title" data-i18n="settings.autofill"></h2>
       </div>
       <section class="setting-group feature-settings-group">
-        <label class="check-setting"><span class="icon icon-autofill" aria-hidden="true"></span>
-          <span class="setting-copy"><span id="system-autofill-label" data-i18n="settings.autofill"></span><small id="system-autofill-help" data-i18n="autofill.description"></small></span>
-          <input id="system-autofill" type="checkbox" role="switch" aria-labelledby="system-autofill-label" aria-describedby="system-autofill-help" disabled>
-        </label>
-        <label class="check-setting"><span class="icon icon-chrome" aria-hidden="true"></span>
-          <span class="setting-copy"><span id="chrome-autofill-label" data-i18n="autofill.chrome"></span><small id="chrome-autofill-help" data-i18n="autofill.chromeDescription"></small></span>
-          <input id="chrome-autofill" type="checkbox" role="switch" aria-labelledby="chrome-autofill-label" aria-describedby="chrome-autofill-help browser-autofill-preference">
-        </label>
-        <label class="check-setting"><span class="icon icon-brave" aria-hidden="true"></span>
-          <span class="setting-copy"><span id="brave-autofill-label" data-i18n="autofill.brave"></span><small id="brave-autofill-help" data-i18n="autofill.braveDescription"></small></span>
-          <input id="brave-autofill" type="checkbox" role="switch" aria-labelledby="brave-autofill-label" aria-describedby="brave-autofill-help browser-autofill-preference">
-        </label>
+        <div class="check-setting split-setting">
+          <button id="open-system-autofill" type="button" aria-labelledby="system-autofill-label" aria-describedby="system-autofill-help"><span class="icon icon-autofill" aria-hidden="true"></span>
+            <span class="setting-copy"><span id="system-autofill-label" data-i18n="settings.autofill"></span><small id="system-autofill-help" data-i18n="autofill.description"></small></span></button>
+          <label><input id="system-autofill" type="checkbox" role="switch" aria-labelledby="system-autofill-label" aria-describedby="system-autofill-help" disabled></label>
+        </div>
+        <div class="check-setting split-setting">
+          <button id="open-chrome-autofill" type="button" aria-labelledby="chrome-autofill-label" aria-describedby="chrome-autofill-help"><span class="icon icon-chrome" aria-hidden="true"></span>
+            <span class="setting-copy"><span id="chrome-autofill-label" data-i18n="autofill.chrome"></span><small id="chrome-autofill-help" data-i18n="autofill.chromeDescription"></small></span></button>
+          <label><input id="chrome-autofill" type="checkbox" role="switch" aria-labelledby="chrome-autofill-label" aria-describedby="chrome-autofill-help browser-autofill-preference"></label>
+        </div>
+        <div class="check-setting split-setting">
+          <button id="open-brave-autofill" type="button" aria-labelledby="brave-autofill-label" aria-describedby="brave-autofill-help"><span class="icon icon-brave" aria-hidden="true"></span>
+            <span class="setting-copy"><span id="brave-autofill-label" data-i18n="autofill.brave"></span><small id="brave-autofill-help" data-i18n="autofill.braveDescription"></small></span></button>
+          <label><input id="brave-autofill" type="checkbox" role="switch" aria-labelledby="brave-autofill-label" aria-describedby="brave-autofill-help browser-autofill-preference"></label>
+        </div>
         <small id="browser-autofill-preference" class="muted" data-i18n="autofill.browserPreference"></small>
       </section>
       <section class="setting-group fill-settings-group">

@@ -6,17 +6,64 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import androidx.core.util.Consumer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** Opens the system page that turns login field detection on, as close to the HirzPass entry as the device allows. */
+/** Turns login field detection on and off, or opens the closest system page when the device does not allow that. */
 final class LoginDetectionSettings {
-    // Samsung keeps installed services one level below the main accessibility page. Undocumented, so it may be missing.
+    // Samsung keeps installed services one level below the main accessibility page. Undocumented, and One UI 9 no longer opens it.
     static final String SAMSUNG_INSTALLED_APPS = "com.samsung.accessibility.installed_service";
 
+    private static final int CHECKS = 12;
+    private static final long CHECK_MS = 250;
+
     private LoginDetectionSettings() {}
+
+    /**
+     * Call this on the main thread, and only after the user agreed. Needs the permission that switches keyboards.
+     * Answers true once Android has really started or stopped the service.
+     */
+    static void set(Context context, boolean enabled, Consumer<Boolean> done) {
+        LoginFocusService running = LoginFocusService.Companion.getActive();
+        if (!enabled && running != null) running.disableSelf();
+        else if (!write(context, enabled)) { done.accept(false); return; }
+        check(context, enabled, CHECKS, new Handler(Looper.getMainLooper()), done);
+    }
+
+    private static void check(Context context, boolean enabled, int left, Handler handler, Consumer<Boolean> done) {
+        boolean running = LoginFocusService.Companion.getActive() != null;
+        if (running == enabled && enabled(context) == enabled) done.accept(true);
+        else if (left > 0) handler.postDelayed(() -> check(context, enabled, left - 1, handler, done), CHECK_MS);
+        else {
+            if (enabled) write(context, false); // The device refused: do not leave the setting claiming it is on.
+            done.accept(false);
+        }
+    }
+
+    /** Adds or removes only the HirzPass service. Services of other apps stay as they are. */
+    private static boolean write(Context context, boolean enabled) {
+        if (!KeyboardSwitch.INSTANCE.granted(context) || enabled && !KeyboardSwitch.INSTANCE.automaticEnabled(context)) return false;
+        ComponentName own = new ComponentName(context, LoginFocusService.class);
+        String current = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        List<String> services = new ArrayList<>();
+        if (current != null) for (String service : current.split(":")) {
+            if (!service.isEmpty() && !own.equals(ComponentName.unflattenFromString(service))) services.add(service);
+        }
+        if (enabled) services.add(own.flattenToString());
+        try {
+            Settings.Secure.putString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, String.join(":", services));
+            if (enabled) Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            return true;
+        } catch (RuntimeException refused) {
+            return false;
+        }
+    }
 
     static boolean enabled(Context context) {
         String services = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
