@@ -38,11 +38,21 @@ internal fun isFillBothPostDelayValid(
 }
 
 internal object KeyboardSwitch {
+    const val PREFERENCES = "keyboard_settings"
+    const val RETURN_AFTER_FILL = "return_after_fill"
+    const val ENABLE_AUTOMATIC_SWITCHING = "enable_automatic_keyboard_switching"
     private var previous: String? = null
     private val manualOverride = ManualKeyboardOverride()
-    fun automaticEnabled(context: Context) = context.getSharedPreferences(
-        HirzKeyboardSettingsActivity.PREFERENCES, Context.MODE_PRIVATE
-    ).getBoolean(HirzKeyboardSettingsActivity.ENABLE_AUTOMATIC_SWITCHING, true)
+    fun automaticEnabled(context: Context) = preferences(context).getBoolean(ENABLE_AUTOMATIC_SWITCHING, true)
+    fun returnsAfterFill(context: Context) = preferences(context).getBoolean(RETURN_AFTER_FILL, false)
+    fun setAutomatic(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(ENABLE_AUTOMATIC_SWITCHING, enabled).apply()
+        ComponentExposure.syncLoginFocusService(context)
+        if (!enabled) restore(context)
+    }
+    fun setReturnAfterFill(context: Context, enabled: Boolean) =
+        preferences(context).edit().putBoolean(RETURN_AFTER_FILL, enabled).apply()
+    private fun preferences(context: Context) = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     fun granted(context: Context) = context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
     fun activate(context: Context, editorPackage: String) {
         if (manualOverride.blocks(editorPackage) || !automaticEnabled(context) || !granted(context) ||
@@ -102,7 +112,7 @@ internal class ManualKeyboardOverride {
 }
 class LoginFocusService : AccessibilityService() {
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == HirzKeyboardSettingsActivity.ENABLE_AUTOMATIC_SWITCHING) {
+        if (key == KeyboardSwitch.ENABLE_AUTOMATIC_SWITCHING) {
             ComponentExposure.syncLoginFocusService(this)
             if (!KeyboardSwitch.automaticEnabled(this)) {
                 KeyboardSwitch.restore(this)
@@ -110,7 +120,7 @@ class LoginFocusService : AccessibilityService() {
         }
     }
     private val keyboardPreferences by lazy {
-        getSharedPreferences(HirzKeyboardSettingsActivity.PREFERENCES, MODE_PRIVATE)
+        getSharedPreferences(KeyboardSwitch.PREFERENCES, MODE_PRIVATE)
     }
     companion object {
         var onSamsungPageChanged: (() -> Unit)? = null

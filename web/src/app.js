@@ -4421,6 +4421,8 @@ function renderWorkspace() {
   if (tab === 'browse') renderWorkspaceCards(el('browse-panel'), browseSections.map(([kind, label, icon, tone]) =>
     [label, icon, () => openCollection(kind), undefined, tone]));
   if (tab === 'tools') renderWorkspaceCards(el('tools-panel'), [
+    // No action yet: the card is shown as coming soon.
+    ['tool.masking', 'tool-email-mask', undefined, undefined, undefined, 'tool'],
     ['tool.breach', 'tool-breach-target', () => void openBreachScanner(), undefined, undefined, 'tool'],
     ['tool.health', 'tool-health-heart', () => void inspectPasswords(), undefined, undefined, 'tool'],
     ['tool.generator', 'tool-generator', () => passwordGenerator.open(), undefined, undefined, 'tool'],
@@ -4685,10 +4687,44 @@ async function refreshFillSettings() {
     ['keyboard-enabled-state', keyboardAutomatic], ['passkey-enabled-state', passkeyProviderEnabled]]) {
     el(id).textContent = t(state ? 'fill.enabled' : 'fill.disabled');
   }
+  if (el('keyboard-settings').open) await refreshKeyboardSettings();
 }
 
 el('keyboard-automation').hidden = !android;
-el('keyboard-automation').onclick = () => void action(null, () => devicePlugin.keyboardAutomation());
+async function refreshKeyboardSettings() {
+  const { granted, automatic, returnAfterFill } = await devicePlugin.keyboardSettings();
+  el('keyboard-automatic').checked = automatic;
+  el('keyboard-return').checked = returnAfterFill;
+  el('keyboard-permission-state').textContent = t(granted ? 'keyboard.granted' : 'keyboard.required');
+}
+el('keyboard-automation').onclick = () => void action(null, async () => {
+  await refreshKeyboardSettings();
+  if (session) el('keyboard-settings').showModal();
+});
+for (const [id, name] of [['keyboard-automatic', 'automatic'], ['keyboard-return', 'returnAfterFill']]) {
+  el(id).onchange = event => void action(null, async () => {
+    const { checked } = event.target;
+    try {
+      await devicePlugin.setKeyboardSetting({ name, enabled: checked });
+    } catch (error) {
+      event.target.checked = !checked;
+      throw error;
+    }
+    await refreshFillSettings();
+  });
+}
+el('keyboard-enable').onclick = () => void action(null, () => devicePlugin.configureKeyboard({ select: false }));
+el('keyboard-select').onclick = () => void action(null, () => devicePlugin.configureKeyboard({ select: true }));
+el('keyboard-detection').onclick = () => void action(null, () => devicePlugin.openLoginFieldDetection());
+el('keyboard-adb').onclick = () => void action(null, async () => {
+  await devicePlugin.copyKeyboardCommand();
+  message('item.copied');
+});
+el('keyboard-shizuku').onclick = event => void action(null, async () => {
+  const { outcome } = await devicePlugin.grantKeyboardPermission();
+  message({ granted: 'keyboard.permissionGranted', notRunning: 'keyboard.startShizuku' }[outcome] ?? 'keyboard.permissionUnavailable');
+  await refreshFillSettings();
+}, event.currentTarget);
 el('site-credentials').onclick = () => void action(null, () => devicePlugin.configureSiteCredentials());
 el('fill-settings').onclick = () => {
   for (const browser of ['chrome', 'brave']) {
@@ -4702,12 +4738,22 @@ el('system-autofill').onchange = event => {
   void action(null, () => devicePlugin.openAutofillSettings({ manage: autofillActive }));
 };
 
+const GUIDE_ICONS = {
+  'autofill.guideAndroid': 'icon-tabler-settings', 'autofill.guide.chrome': 'icon-chrome', 'autofill.guide.brave': 'icon-brave',
+  'autofill.guideSamsung': 'icon-tabler-world', 'autofill.subdomainExplanation': 'icon-domain',
+};
 function autofillGuide(title, steps, browser) {
   const guide = el('autofill-guide');
   const launch = el('autofill-guide-open');
   el('autofill-guide-title').textContent = t(title);
   el('autofill-guide-status').textContent = '';
-  el('autofill-guide-steps').replaceChildren(...steps.map(step => node('li', t(step))));
+  el('autofill-guide-steps').replaceChildren(...steps.map(step => {
+    const row = node('li', '', 'setting-row');
+    const icon = node('span', '', `icon ${GUIDE_ICONS[step]}`);
+    icon.setAttribute('aria-hidden', 'true');
+    row.append(icon, node('span', t(step)));
+    return row;
+  }));
   launch.hidden = !browser;
   launch.onclick = browser ? async () => {
     const { opened } = await devicePlugin.openAutofillBrowser({ browser }).catch(() => ({}));

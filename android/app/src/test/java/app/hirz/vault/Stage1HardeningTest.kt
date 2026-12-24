@@ -60,20 +60,31 @@ class Stage1HardeningTest {
     @Test
     fun h1ComponentExposureSyncsWithUserPreferencesAndActiveProfile() {
         val context = RuntimeEnvironment.getApplication()
-        val prefs = context.getSharedPreferences(HirzKeyboardSettingsActivity.PREFERENCES, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(HirzKeyboardSettingsActivity.ENABLE_AUTOMATIC_SWITCHING, false).commit()
+        val prefs = context.getSharedPreferences(KeyboardSwitch.PREFERENCES, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KeyboardSwitch.ENABLE_AUTOMATIC_SWITCHING, false).commit()
         ComponentExposure.syncLoginFocusService(context)
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
             context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java)),
         )
 
-        prefs.edit().putBoolean(HirzKeyboardSettingsActivity.ENABLE_AUTOMATIC_SWITCHING, true).commit()
+        prefs.edit().putBoolean(KeyboardSwitch.ENABLE_AUTOMATIC_SWITCHING, true).commit()
         ComponentExposure.syncLoginFocusService(context)
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java)),
         )
+
+        // The Settings page writes the same preferences through these setters.
+        KeyboardSwitch.setAutomatic(context, false)
+        assertFalse(KeyboardSwitch.automaticEnabled(context))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java)),
+        )
+        assertFalse(KeyboardSwitch.returnsAfterFill(context))
+        KeyboardSwitch.setReturnAfterFill(context, true)
+        assertTrue(KeyboardSwitch.returnsAfterFill(context))
 
         context.getSharedPreferences(NativeVault.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         assertFalse(ComponentExposure.isQuickFillConfigured(context))

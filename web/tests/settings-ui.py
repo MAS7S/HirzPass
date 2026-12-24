@@ -95,6 +95,11 @@ def settings_layout(page, android):
     icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
         'items => items.map(item => getComputedStyle(item).maskImage)')
     assert len(icons) == len(set(icons)) == 26, icons  # No icon stands for two options.
+    # Every full page starts with the same back button.
+    assert page.locator('.feature-settings-dialog').evaluate_all('''pages => pages.length > 10 && pages.every(page => {
+        const first = page.querySelector('.settings-title').firstElementChild;
+        return first.matches('.close[data-close][data-i18n-label="action.back"]') && first.textContent === '‹';
+    })''')
     cards = CARDS if android else CARDS[1:]  # Autofill exists only on Android.
     top = 'document.querySelector("#security-settings").scrollTop'
     for theme in ('light', 'dark'):
@@ -204,7 +209,7 @@ def run(browser, url, android=False):
 
     for size in [(390, 844), (360, 640), (412, 915), (1280, 800)]:
         page.set_viewport_size({'width': size[0], 'height': size[1]})
-        for tab, count in [('browse', 9), ('tools', 4)]:
+        for tab, count in [('browse', 9), ('tools', 5)]:
             page.locator(f'[data-tab={tab}]').click()
             expect(page.locator('.app-bar')).to_be_hidden()
             expect(page.locator('#vault-header-bar')).to_be_hidden()

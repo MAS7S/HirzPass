@@ -18,6 +18,7 @@ export function renderWorkspaceCards(region, entries) {
     card.type = 'button';
     card.className = variant === 'tool' ? 'collection-card tool-card' : 'collection-card';
     if (open) card.onclick = open;
+    else card.disabled = true;
     if (active !== undefined) card.setAttribute('aria-pressed', String(active));
 
     const glyph = document.createElement('span');
@@ -31,6 +32,11 @@ export function renderWorkspaceCards(region, entries) {
     title.className = 'collection-title';
     title.textContent = t(label);
     card.append(glyph, title);
+    if (!open) {
+      const soon = document.createElement('small');
+      soon.textContent = t('tool.soon');
+      card.append(soon);
+    }
     return card;
   }));
 }

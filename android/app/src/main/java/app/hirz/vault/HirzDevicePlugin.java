@@ -53,6 +53,7 @@ public final class HirzDevicePlugin extends Plugin {
     }
 
     private VaultUnlockPrompt unlockPrompt;
+    private KeyboardPermission keyboardPermission;
     private volatile PluginCall cardRead;
     private NfcAdapter cardAdapter;
     private final Handler cardTimer = new Handler(Looper.getMainLooper());
@@ -163,6 +164,7 @@ public final class HirzDevicePlugin extends Plugin {
         foreground = false;
         finishCardRead(null);
         if (unlockPrompt != null) unlockPrompt.cancel();
+        if (keyboardPermission != null) keyboardPermission.close();
         super.handleOnDestroy();
     }
 
@@ -223,10 +225,49 @@ public final class HirzDevicePlugin extends Plugin {
     }
 
     @PluginMethod
-    public void keyboardAutomation(PluginCall call) {
-        getActivity().startActivity(new Intent(getContext(), HirzKeyboardSettingsActivity.class));
+    public void keyboardSettings(PluginCall call) {
+        call.resolve(new JSObject().put("granted", KeyboardSwitch.INSTANCE.granted(getContext()))
+            .put("automatic", KeyboardSwitch.INSTANCE.automaticEnabled(getContext()))
+            .put("returnAfterFill", KeyboardSwitch.INSTANCE.returnsAfterFill(getContext())));
+    }
+
+    @PluginMethod
+    public void setKeyboardSetting(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled");
+        String name = call.getString("name", "");
+        if (enabled == null) { call.reject("Unable to save keyboard setting"); return; }
+        switch (name) {
+            case "automatic" -> KeyboardSwitch.INSTANCE.setAutomatic(getContext(), enabled);
+            case "returnAfterFill" -> KeyboardSwitch.INSTANCE.setReturnAfterFill(getContext(), enabled);
+            default -> { call.reject("Unable to save keyboard setting"); return; }
+        }
         call.resolve();
     }
+
+    @PluginMethod
+    public void openLoginFieldDetection(PluginCall call) {
+        getActivity().startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void copyKeyboardCommand(PluginCall call) {
+        getContext().getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("ADB",
+            "adb shell pm grant " + getContext().getPackageName() + " android.permission.WRITE_SECURE_SETTINGS"));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void grantKeyboardPermission(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (keyboardPermission == null) keyboardPermission = new KeyboardPermission(getActivity());
+            keyboardPermission.request(outcome -> {
+                call.resolve(new JSObject().put("outcome", outcome));
+                return kotlin.Unit.INSTANCE;
+            });
+        });
+    }
+
     @PluginMethod
     public void lockFillMemory(PluginCall call) {
         FillMemory.INSTANCE.clear();
