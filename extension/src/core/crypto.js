@@ -1,3 +1,4 @@
+import { usesUndeliveredEmail } from '../../../web/src/tools/undelivered-email.js';
 import init, { VaultSession, generatePassword, newRecordId } from '../../../web/wasm/vault.js';
 import { trimRecordToSizeLimit } from '../../../web/src/crypto/password-history.js';
 import { VaultUiError } from '../../../web/src/errors.js';
@@ -242,6 +243,7 @@ export function openRecordSummary(session, id, envelope) {
     id,
     type,
     title: value.title,
+    undeliveredEmail: usesUndeliveredEmail(value),
     ...(value.siteKey?.id && value.siteKey?.rp && { hasSiteKey: true, passkeyOnly: !value.password }),
     username: typeof value.username === 'string' ? value.username : '',
     url: typeof value.url === 'string' ? value.url : '',

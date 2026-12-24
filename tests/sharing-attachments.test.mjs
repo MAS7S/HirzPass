@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
   appendPasswordHistory,
@@ -20,11 +23,8 @@ import {
   sha256Hex,
   splitAttachmentIntoChunks,
 } from '../web/src/crypto/attachments.js';
-import {
-  generateMaskedEmail,
-  isValidMaskDomain,
-  sanitizeEmailMaskRecord,
-} from '../web/src/tools/email-masking.js';
+import { usesUndeliveredEmail } from '../web/src/tools/undelivered-email.js';
+import { parseImportFile } from '../web/src/import/importers.js';
 import { contactCountryOptions, generateContactIdentity } from '../web/src/tools/contact-identity.js';
 import {
   computeEmergencyGrantState,
@@ -194,20 +194,47 @@ test('encrypted attachments split under plaintext budget, sanitize names, and ve
   assert.equal(meta[0].name, 'id.pdf');
 });
 
-test('email masking generates valid aliases and validates domains', () => {
-  assert.equal(isValidMaskDomain('hirzmask.app'), true);
-  assert.equal(isValidMaskDomain('bad domain!'), false);
+test('no hirzmask.app address can be created', async () => {
+  // The only shipped mention is the check that warns about addresses saved by older versions.
+  const allowed = 'web/src/tools/undelivered-email.js';
+  const root = new URL('../', import.meta.url);
+  const mentions = [];
+  for (const folder of ['web', 'extension', 'android/app/src/main', 'crates', 'src-tauri', 'desktop', 'scripts']) {
+    const entries = await readdir(new URL(folder + '/', root), { recursive: true, withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.(?:js|mjs|json|html|css|kt|java|rs|xml|nsh|nsi|ps1|py|sh|toml|webmanifest)$/.test(entry.name)) continue;
+      const path = join(entry.parentPath, entry.name);
+      const name = relative(fileURLToPath(root), path).replaceAll('\\', '/');
+      if (/hirzmask|generateMaskedEmail|relay\\?\.hirzpass\\?\.local/i.test(await readFile(path, 'utf8'))) mentions.push(name);
+    }
+  }
+  assert.deepEqual(mentions, [allowed]);
 
-  const bytes = new Uint8Array([0, 1, 0xab, 0xcd, 0xef, 0x12]);
-  const alias = generateMaskedEmail({ prefix: 'Shop Site!', domain: 'hirzmask.app', randomBytes: bytes });
-  assert.equal(alias, 'shop.site.abcdef12@hirzmask.app');
+  for (let first = 0; first < 256; first++) {
+    const identity = generateContactIdentity(Uint8Array.from([first, 255 - first, first, 0, 7, first, first, 1]));
+    assert.match(identity.email, /^[a-z]+\.[a-z]+\.[0-9a-f]{8}@example\.invalid$/);
+    assert.equal(usesUndeliveredEmail(identity), false);
+  }
+});
 
-  const randomAlias = generateMaskedEmail({ domain: 'relay.hirzpass.local', randomBytes: bytes });
-  assert.equal(randomAlias, 'amber.cloud.abcdef12@relay.hirzpass.local');
+test('saved hirzmask.app addresses are recognized without changing the item', () => {
+  const alias = 'shop.abcdef12@hirzmask.app';
+  for (const item of [
+    { username: alias }, { email: alias.toUpperCase() }, { type: 'emailMask', alias },
+    { notes: `Signed up with ${alias}.` }, { customFields: [{ label: 'Mail', value: alias }] },
+    { type: 'sharedItem', payload: { username: alias } }, { username: 'a.b@relay.hirzpass.local' },
+  ]) {
+    const before = structuredClone(item);
+    assert.equal(usesUndeliveredEmail(item), true, JSON.stringify(item));
+    assert.deepEqual(item, before);
+  }
+  for (const username of ['', 'me@example.com', 'me@hirzmask.app.example.com', 'me@nothirzmask.app', 'me@hirzmask.apple']) {
+    assert.equal(usesUndeliveredEmail({ username }), false, username);
+  }
+  assert.equal(usesUndeliveredEmail(null), false);
 
-  const sanitized = sanitizeEmailMaskRecord({ title: '', alias: '  TEST@hirzmask.app ', forwardTo: 'me@example.com' });
-  assert.equal(sanitized.alias, 'test@hirzmask.app');
-  assert.equal(sanitized.active, true);
+  const imported = parseImportFile(`name,url,username,password\nShop,https://shop.example,${alias},secret-value\n`, { fileName: 'passwords.csv' });
+  assert.ok(JSON.stringify(imported).includes(alias));
 });
 
 test('emergency access enforces delay-grant timer and encrypts/decrypts emergency kits', async () => {

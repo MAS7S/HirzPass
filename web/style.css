@@ -1245,7 +1245,7 @@ dialog #notice { inset-block-end: 12px; }
 .password-history-value { font-family: monospace; overflow-wrap: anywhere; }
 .password-history-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
-.breach-alert { color: var(--danger); font-weight: 650; }
+.breach-alert, .undelivered-email { color: var(--danger); font-weight: 650; }
 .breach-item-btn {
   display: flex;
   align-items: center;
@@ -1299,13 +1299,13 @@ dialog #notice { inset-block-end: 12px; }
 .icon-browse-folder { --icon: url("./icon-browse-folder.svg"); }
 .icon-browse-trash { --icon: url("./icon-browse-trash.svg"); }
 
-.icon-tool-email-mask { --icon: url("./icon-tool-email-mask.svg"); }
+.icon-tool-old-email { --icon: url("./icon-tool-old-email.svg"); }
 .icon-tool-breach-target { --icon: url("./icon-tool-breach-target.svg"); }
 .icon-tool-health-heart { --icon: url("./icon-tool-health-heart.svg"); }
 .icon-tool-generator { --icon: url("./icon-tool-generator.svg"); }
 .icon-tool-emergency-lifebuoy { --icon: url("./icon-tool-emergency-lifebuoy.svg"); }
 
-.icon-tool-email-mask,
+.icon-tool-old-email,
 .icon-tool-breach-target,
 .icon-tool-health-heart,
 .icon-tool-generator,
@@ -1832,7 +1832,7 @@ dialog #notice { inset-block-end: 12px; }
 }
 .field-hint .icon { width: 15px; height: 15px; }
 #title-required, #full-name-required, #editor-identity-help { margin-block-start: -6px; }
-#editor-scan-note, #editor-generate-mask {
+#editor-scan-note, #editor-generate-identity {
   border-style: solid;
   border-color: var(--line);
   background: #242428;
@@ -2118,7 +2118,7 @@ dialog.field-sheet {
 #editor #editor-other-note .editor-note-field > span:first-child { z-index: 1; }
 #editor .editor-body .editor-option { min-height: 54px; border-radius: 14px; }
 #editor :is(#editor-attach-file, #editor-set-reminder) { color: #2fe3c9; }
-#editor :is(#generate, #editor-generate-mask) { justify-content: center; background: #303030; border: 1px solid #555; border-radius: 8px; color: #fff; }
+#editor :is(#generate, #editor-generate-identity) { justify-content: center; background: #303030; border: 1px solid #555; border-radius: 8px; color: #fff; }
 #editor #generate { width: 100%; }
 #editor .editor-generator { background: transparent; border: 0; padding: 0; }
 #editor-generator-options { width: 100%; }

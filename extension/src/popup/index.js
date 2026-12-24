@@ -174,6 +174,7 @@ function collectElements() {
   els.detailHost = $('detail-host');
   els.detailFav = $('detail-fav');
   els.detailTrashed = $('detail-trashed');
+  els.detailEmailWarning = $('detail-email-warning');
   els.detailActions = $('detail-actions');
   els.btnDetailBack = $('btn-detail-back');
   els.btnDetailEdit = $('btn-detail-edit');
@@ -974,6 +975,7 @@ function openDetail(item, { trashed = false } = {}) {
   els.detailFav.hidden = !item.favorite;
   els.detailFav.setAttribute('aria-label', t('vault.favorite'));
   els.detailTrashed.hidden = !trashed;
+  els.detailEmailWarning.hidden = !item.undeliveredEmail;
   els.btnDetailEdit.hidden = trashed;
 
   const matching = !trashed && isMatchingItem(item);

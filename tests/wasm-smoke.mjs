@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { openRecordSummary } from '../extension/src/core/crypto.js';
+import { usesUndeliveredEmail } from '../web/src/tools/undelivered-email.js';
 import { test } from 'node:test';
 import init, { VaultSession, generatePassword, newRecordId } from '../web/wasm/vault.js';
 import { verificationCode } from '../web/src/totp.js';
@@ -89,6 +91,33 @@ test('browser-target WASM verifies a backup and generates password bytes', () =>
   assert.match(decode(generated), /[0-9]/);
   assert.match(decode(generated), /[^A-Za-z0-9]/);
   generated.fill(0);
+});
+
+test('old backups with saved email aliases still open unchanged', () => {
+  const vault = VaultSession.create(master());
+  const saved = [
+    { type: 'emailMask', title: 'shop.abcdef12@hirzmask.app', alias: 'shop.abcdef12@hirzmask.app', forwardTo: 'me@example.com', active: true },
+    { type: 'password', title: 'Shop', username: 'shop.abcdef12@hirzmask.app', password: 'fixture' },
+    { type: 'contact', title: 'Contact', email: 'c.abcdef12@hirzmask.app' },
+    { type: 'note', title: 'Note', notes: 'Used n.abcdef12@hirzmask.app' },
+  ];
+  const records = saved.map(item => {
+    const id = newRecordId();
+    return { id, envelope: JSON.parse(vault.sealRecord(id, 1, encode(JSON.stringify(item)))) };
+  });
+  const backup = vault.exportBackup(JSON.stringify(records));
+  vault.free();
+
+  const reopened = VaultSession.importBackup(master(), backup);
+  records.forEach(({ id, envelope }, index) => {
+    const opened = JSON.parse(decode(reopened.openRecord(id, JSON.stringify(envelope))));
+    assert.deepEqual(opened, saved[index]);
+    assert.equal(usesUndeliveredEmail(opened), true);
+    const summary = openRecordSummary(reopened, id, envelope);
+    assert.equal(summary.type, saved[index].type);
+    assert.equal(summary.undeliveredEmail, true);
+  });
+  reopened.free();
 });
 
 test('passkey unlock consumes secrets and opens the password-protected vault', () => {
