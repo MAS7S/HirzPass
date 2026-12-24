@@ -731,7 +731,7 @@ def password_test(browser, url, admin):
         recheck.click()
         expect(page.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
         assert page.get_by_role("button", name="Manage access").count() == 0
-        page.locator("#sync").get_by_role("button", name="Close").click()
+        page.locator("#sync").get_by_role("button", name="Back").click()
         page.locator("#vault-name").fill("Shared maintenance vault")
         open_vault(page, create=True)
         for index in range(10):
@@ -964,7 +964,7 @@ def cloud_test(browser, url):
 
     google_login(admin, url, OWNER_EMAIL)
     expect(admin.locator("#sync").get_by_role("button", name="Manage access")).to_have_count(0)
-    admin.locator("#sync").get_by_role("button", name="Close").click()
+    admin.locator("#sync").get_by_role("button", name="Back").click()
     admin.get_by_role("button", name="Manage access").click()
     admin.locator("#manage-form [name=email]").fill(EMAIL)
     admin.get_by_role("button", name="Approve email").click()
@@ -977,7 +977,7 @@ def cloud_test(browser, url):
     expect(a.locator("#sync .form-message")).to_contain_text("No cloud vault is saved")
     admin.get_by_role("button", name="Refresh statuses").click()
     expect(invitation_row).to_contain_text("First sign-in recorded")
-    a.locator("#sync").get_by_role("button", name="Close").click()
+    a.locator("#sync").get_by_role("button", name="Back").click()
     a.locator("#vault-name").fill("Hirz · خزنة العمل")
     open_vault(a, create=True)
     save_record(a, "Shared baseline", username="cloud-fixture")
@@ -1108,7 +1108,7 @@ def cloud_test(browser, url):
     expect(b.locator("#lock-title")).to_have_text("Invitation required")
     expect(b.locator("#unlock-form")).to_be_hidden()
     expect(b.locator("#records")).to_be_empty()
-    admin.locator("#manage-access").get_by_role("button", name="Close", exact=True).click()
+    admin.locator("#manage-access").get_by_role("button", name="Back", exact=True).click()
     open_vault(admin, create=True)
     expect(admin.locator("#access-management")).to_be_hidden()
     lock_app(admin)

@@ -95,6 +95,11 @@ def settings_layout(page, android):
     icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
         'items => items.map(item => getComputedStyle(item).maskImage)')
     assert len(icons) == len(set(icons)) == 26, icons  # No icon stands for two options.
+    # Every full page starts with the same back button.
+    assert page.locator('.feature-settings-dialog').evaluate_all('''pages => pages.length > 10 && pages.every(page => {
+        const first = page.querySelector('.settings-title').firstElementChild;
+        return first.matches('.close[data-close][data-i18n-label="action.back"]') && first.textContent === '‹';
+    })''')
     cards = CARDS if android else CARDS[1:]  # Autofill exists only on Android.
     top = 'document.querySelector("#security-settings").scrollTop'
     for theme in ('light', 'dark'):

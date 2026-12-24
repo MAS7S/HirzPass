@@ -616,17 +616,28 @@ dialog::backdrop { background: #152a3f84; backdrop-filter: blur(3px); }
 .dialog-title h2 { overflow-wrap: anywhere; }
 
 .close {
-  color: #425366;
+  color: var(--ink);
   min-width: 39px;
   min-height: 39px;
   padding: 0 7px;
   border-radius: 8px;
-  background: #eff4fa;
+  background: var(--tint);
   font-size: 1.65rem;
   line-height: 1;
 }
 
 .dialog-actions { flex-wrap: wrap; padding-block-start: 3px; }
+dialog .dialog-actions > button { flex: 1 1 auto; }
+dialog:not([class]) > .dialog-content { display: grid; gap: 13px; }
+input[type="file"]::file-selector-button {
+  margin-inline-end: 10px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--ink);
+  font: inherit;
+}
 .form-message { color: var(--danger); font-size: .86rem; }
 .form-message:empty { display: none; }
 .generator { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; background: #f7fafe; padding: 11px; border-radius: 12px; }
@@ -897,8 +908,8 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .setting-group > button { width: 100%; border-radius: 0; background: transparent; font-size: .91rem; font-weight: 645; }
 .setting-group > :is(label, button, .setting-row) > .icon { width: 24px; height: 24px; }
 .setting-group > :is(label, button, .setting-row, .setting-future) > span:nth-child(2), .settings-privacy summary > span:nth-child(2) { flex: 1; min-width: 0; }
-.setting-group > :is(button, label:has(select))::after, .settings-privacy summary::after { content: '›'; font-size: 1.25rem; }
-[dir="rtl"] .setting-group > :is(button, label:has(select))::after, [dir="rtl"] .settings-privacy summary::after { content: '‹'; }
+.setting-group > button::after, .settings-privacy summary::after { content: '›'; font-size: 1.25rem; }
+[dir="rtl"] .setting-group > button::after, [dir="rtl"] .settings-privacy summary::after { content: '‹'; }
 .settings-privacy[open] summary::after { transform: rotate(90deg); }
 .settings-privacy summary { cursor: pointer; list-style: none; }
 .settings-privacy .setting-group { border: 0; border-radius: 0 0 16px 16px; }
@@ -1116,6 +1127,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   height: min(100dvh, 720px);
   max-height: 100dvh;
   padding: 0;
+  background: var(--canvas);
   overflow: hidden;
 }
 #editor-app-picker[open] {
@@ -1211,6 +1223,8 @@ section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .icon-tabler-plug-connected { --icon: url("./icon-tabler-plug-connected.svg"); }
 .icon-tabler-settings { --icon: url("./icon-tabler-settings.svg"); }
 .icon-tabler-world { --icon: url("./icon-tabler-world.svg"); }
+.icon-tabler-keyboard-show { --icon: url("./icon-tabler-keyboard-show.svg"); }
+.icon-tabler-user-key { --icon: url("./icon-tabler-user-key.svg"); }
 .icon-tabler-terminal-2 { --icon: url("./icon-tabler-terminal-2.svg"); }
 
 dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); background: var(--canvas); }
@@ -2042,6 +2056,7 @@ dialog.field-sheet {
 #custom-field-form input[name=label] { background: #404040; color: #fff; border: 2px solid #f3f4f7; min-height: 58px; padding: 19px 10px 6px; }
 #custom-field-form input[name=label]:focus { outline: none; }
 .field-name-dialog .dialog-actions, .reminder-calendar .dialog-actions { justify-content: flex-end; }
+.field-name-dialog .dialog-actions > button, .reminder-calendar .dialog-actions > button { flex: none; }
 .field-name-dialog .plain { color: #f7f8fa; background: #414141; }
 .field-name-dialog .primary { color: #fff; background: #414141; border: 1px solid #666; }
 .field-name-dialog button:disabled { opacity: .45; }
