@@ -1,101 +1,191 @@
 # HirzPass
 
-**HirzPass** is a local-first, zero-knowledge password manager built with a **Rust/WebAssembly** cryptographic core. Designed for speed, privacy, and cross-platform consistency, it runs natively on **Android**, **Windows**, and the **Web (PWA)** with full **English and Arabic (RTL/LTR)** support and optional end-to-end encrypted cloud synchronization.
+**HirzPass (Hirz)** is a password and passkey vault that encrypts everything on your own device, works offline, and can sync an encrypted copy between your devices.
 
----
+## What makes Hirz different
 
-## Key Features
+- **One encryption core everywhere.** The web, Windows and Android apps and the browser extension all encrypt your vault with the same Rust code, compiled to WebAssembly.
+- **The cloud only stores encrypted items.** Your master password and vault key are never sent to the server. The names, usernames, passwords and notes in your vault are encrypted before they are uploaded.
+- **It works offline.** Your vault is stored on your device. You can open it and change it without a connection, and sync later.
+- **You decide sync conflicts.** If the same item changed on two devices, the app shows you both versions and lets you choose.
+- **Its own Android keyboard.** When normal autofill does not appear, you can fill logins from the Hirz keyboard or a Quick Settings tile.
+- **English and Arabic.** The apps support both languages, with full right-to-left layout for Arabic.
 
-* **Zero-Knowledge Encryption:** All vault data is encrypted and decrypted locally on your device. Your master password never leaves your device and is never sent to any server.
-* **Cross-Platform Experience:** Unified interface and cryptographic core across Web (PWA), Android (Capacitor), and Windows (Tauri).
-* **Hardware-Backed Unlock:** Supports Android `BiometricPrompt` with `CryptoObject` and `StrongBox` hardware backing (when available), Windows Hello, and WebAuthn PRF passkeys.
-* **Autofill & Passkeys:** Native Android Autofill service and Passkey support for seamless, secure sign-ins across apps and browsers.
-* **Built-in 2FA (TOTP):** Generate and manage time-based one-time passwords directly inside your encrypted vault.
-* **Offline-First & Encrypted Sync:** Works completely offline using local encrypted storage, with optional conflict-aware synchronization via Firebase Firestore.
-* **Encrypted Backups:** Export and import authenticated encrypted backups, with support for automatic rotating local backups on supported browsers.
-* **Bilingual & Adaptive UI:** Instant switching between English and Arabic with automatic layout direction (LTR/RTL) that persists offline.
+## Features
 
----
+### Vault
 
-## Security Architecture
+- Save passwords, passkeys, secure notes, credit cards, contact info and documents such as ID cards, passports and contracts.
+- Organize items with folders, search, sorting and custom fields.
+- Attach encrypted files: up to 2 MB per file, 5 files and 5 MB per item.
+- See and restore up to 15 previous passwords for each login.
+- Restore deleted items from Trash for 30 days.
+- Get in-app reminders before a document expires.
 
-HirzPass is engineered to minimize attack surfaces across memory, storage, and transport layers:
+### Passwords and codes
 
-* **Key Derivation:** Uses **Argon2id (v1.3)** with 64 MiB memory, 3 iterations, and 1 lane to derive a 256-bit wrapping key from your master password and a random 128-bit salt.
-* **Authenticated Encryption:** Protects every vault record and header with **XChaCha20-Poly1305** using a random 256-bit data key and fresh 24-byte nonces.
-* **Tamper Protection (AAD):** Every encrypted envelope binds its Authenticated Associated Data (AAD) to the vault ID, record ID, revision number, and domain context.
-* **Memory & Session Hygiene:** Sensitive key material is managed in Rust using the `zeroize` crate and wiped immediately upon locking. The app enforces automatic background locking, clipboard auto-clearing (15s default), `FLAG_SECURE` screen-capture protection on Android, and disabled OS cloud backups.
-* **Hardened Runtime:** Android builds enforce strict local WebView Content Security Policy (CSP), main-frame origin checks, R8 code shrinking, and stripped Rust/WASM release binaries.
+- Generate random passwords (8 to 256 characters) or passphrases made of words.
+- Find weak, reused and old passwords. This check runs on your device.
+- Check passwords against known data breaches with Have I Been Pwned. Only the first 5 characters of each password's SHA-1 hash are sent.
+- Store two-factor (TOTP) keys and show their codes. You can add a key by scanning a QR code.
 
----
+### Unlocking
 
-## Supported Platforms
+- Unlock with your master password (at least 15 characters).
+- Unlock faster with Android biometrics, Windows Hello, or a passkey in browsers that support the WebAuthn PRF extension.
+- Create a recovery code in Settings, in case you forget your master password. It works on the device where you created it.
 
-| Platform | Technology | Highlights |
+### Autofill
+
+- **Android:** fill and save logins in apps and browsers, use passkeys (Android 14 or later), or fill from the Hirz keyboard.
+- **Browser extension:** fill logins, offer to save new ones, generate passwords, copy two-factor codes, and create and use passkeys on websites. It only suggests a login when the site address matches the saved one.
+- **Android card reader:** read a card's number and expiry date with NFC when you add a card.
+
+### Backup, import and sharing
+
+- Export an encrypted backup, check that it opens correctly, and restore it.
+- Save automatic encrypted backups to a folder you choose. The app keeps the last two copies. On the web, this needs a browser that supports folder access.
+- Import from Chrome (CSV), Bitwarden (CSV or unencrypted JSON) or a HirzPass backup, with duplicate detection.
+- Share one item as an encrypted text package, locked with a separate key or passcode. You send the package and the key yourself. You cannot take back a copy that someone has already opened.
+- Export an encrypted emergency kit for a person you trust. Anyone who has both the kit and its passphrase can open it at any time.
+
+## Supported platforms
+
+| Platform | Requirements | How you get it |
 | --- | --- | --- |
-| **Web (PWA)** | HTML/JS + Rust/WASM | Offline Service Worker, IndexedDB storage, WebAuthn PRF unlock |
-| **Android** | Capacitor + Native Kotlin/Java | `BiometricPrompt` (`CryptoObject`/StrongBox), Autofill, Passkeys, `FLAG_SECURE` |
-| **Windows** | Tauri + WebView2 | Native x64 installer, DPAPI-protected local storage, Windows Hello integration |
+| Web | A modern browser. Can be installed as an app. | [hirz-bd58e.web.app](https://hirz-bd58e.web.app) |
+| Windows | 64-bit Windows | Installer in [Releases](https://github.com/MAS7S/HirzPass/releases/latest) |
+| Android | Android 7.0 or later. Autofill needs Android 8.0, and passkeys need Android 14. | APK in [Releases](https://github.com/MAS7S/HirzPass/releases/latest) |
+| Browser extension | Chrome or Edge | Build from source |
 
----
+## How your data is protected
 
-## Project Structure
+1. **Your master password becomes a key.** The app uses **Argon2id** (version 1.3, 64 MiB of memory, 3 passes, 1 lane) with a random 128-bit salt. This makes guessing passwords slow.
+2. **That key protects your vault key.** Each vault has its own random 256-bit key, stored only in encrypted form.
+3. **The vault key encrypts every item.** The app uses **XChaCha20-Poly1305** with a new random 192-bit nonce each time. It also detects if an encrypted item was changed or swapped with another one.
 
-```text
-crates/
-  vault-core/          Core Rust encryption, KDF, password generator, and backups
-  vault-wasm/          WebAssembly bindings for JavaScript/Web Worker
-web/
-  src/crypto/          Dedicated Web Worker and session management
-  src/storage/         IndexedDB encrypted stores and transactions
-  src/sync/            Sync coordinator and Firebase Firestore adapter
-  src/locales/         English and Arabic localization catalogs
-  src/app.js           Shared application interface
-android/               Capacitor Android project, Autofill, Passkeys, and Biometrics
-desktop/               Tauri Windows desktop application
-scripts/               WASM build and asset packaging scripts
-tests/                 Rust, WASM, Firestore rules, and Playwright E2E tests
-firestore.rules        Strict ownership, schema, and revision security rules
-```
+Other parts of the app use these algorithms:
 
----
+| Part | Algorithms |
+| --- | --- |
+| Shared items and emergency kits | AES-256-GCM. A passcode or passphrase is turned into a key with PBKDF2-HMAC-SHA-256 (600,000 rounds). |
+| Android biometric unlock | AES-256-GCM key in secure hardware through Android Keystore. It uses StrongBox when available. |
+| Android autofill data | AES-256-GCM and RSA-2048 (OAEP) keys in Android Keystore |
+| Windows Hello unlock | RSA-2048 key held by Windows Hello or the TPM |
+| Windows local files | Windows Data Protection API (DPAPI), on top of the vault encryption |
+| Passkeys for websites | ES256, EdDSA (Ed25519) or RS256 signatures |
 
-## Local Development
+The apps also:
 
-### Prerequisites
-* **Node.js** 24+
-* **Rust** (managed via `rust-toolchain.toml`)
-* **Python 3** (for local preview server)
+- lock after 5 minutes without activity, and when you leave the app. You can change both settings.
+- clear copied secrets from the clipboard after 15 seconds by default, when the system allows it.
+- block screenshots by default on Android and Windows.
+- add a growing delay after repeated wrong master passwords.
 
-### Build & Run
+### What is not hidden
+
+- The sync service can see your account email, random vault and item IDs, the size of encrypted items, and when they change.
+- To show website icons, the app may ask the website, Google or DuckDuckGo for an icon. This reveals the site's domain name. You can turn it off in Settings.
+- While your vault is unlocked, a harmful program on your device may be able to read it.
+- If you lose your master password and have no recovery code or working device unlock, nobody can open your vault for you.
+
+## Screenshots
+
+<!-- SCREENSHOTS: add images here, for example:
+![Home screen](docs/screenshots/home.png)
+![Password generator](docs/screenshots/generator.png)
+![Android autofill](docs/screenshots/android-autofill.png)
+-->
+
+_Screenshots will be added here._
+
+## Install and run
+
+> **Access is by invitation.** The hosted web app and the released apps ask you to sign in with a verified account that the HirzPass owner has approved. To try the app without an account, [build the web app from source](#build-from-source).
+
+- **Web:** open [hirz-bd58e.web.app](https://hirz-bd58e.web.app). To install it, use your browser's install option.
+- **Windows:** download and run `HirzPass-Setup-x64.exe` from the [latest release](https://github.com/MAS7S/HirzPass/releases/latest).
+- **Android:** download `HirzPass.apk` from the [latest release](https://github.com/MAS7S/HirzPass/releases/latest) and open it. Android may ask you to allow installs from this source.
+
+Each release lists SHA-256 checksums, so you can check your download.
+
+After you sign in, create a vault and choose a master password. Use a different password for your sync account.
+
+## Build from source
+
+You need:
+
+- Node.js 24 or later
+- Rust, installed with `rustup` (the project selects the right version). On Windows, also install the Visual Studio C++ Build Tools.
+- `wasm-bindgen-cli` 0.2.130
+- `wasm-opt` from [Binaryen](https://github.com/WebAssembly/binaryen/releases)
+- Python 3, for the local web server
+- Bash, for the WebAssembly build script (Git Bash works on Windows)
+
+### Web
+
 ```bash
 npm ci
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
-./scripts/build-wasm.sh
+bash scripts/build-wasm.sh
 npm run build
 npm run dev
 ```
 
-Open the local URL printed in your terminal. Once loaded, the Service Worker caches the application shell and WASM binary for offline use.
+Then open `http://127.0.0.1:3000/`. This build has no cloud sync and needs no account. If `python3` is not found on Windows, run `python scripts/serve-web.py` instead of `npm run dev`.
 
----
+Build the web app first. The other builds use its output.
 
-## Verification & Testing
+### Browser extension
 
-Run the full test suite covering the Rust core, WASM bindings, Firestore security rules (requires Java 21 for the Firebase Emulator), and end-to-end browser workflows:
+```bash
+npm run build:extension
+```
+
+Open `chrome://extensions` or `edge://extensions`, turn on Developer mode, choose **Load unpacked**, and select the `dist-extension` folder. The extension needs an approved account.
+
+### Windows
+
+Run this on Windows with the [Tauri requirements](https://v2.tauri.app/start/prerequisites/) installed:
+
+```bash
+npm run build -- --production
+npx tauri build --bundles nsis
+```
+
+The installer is saved in `target/release/bundle/nsis/`. The Windows app needs the `--production` build and an approved account.
+
+### Android
+
+You need JDK 21 and the Android SDK.
+
+```bash
+npx cap sync android
+cd android
+./gradlew :app:assembleDebug
+```
+
+The APK is saved in `android/app/build/outputs/apk/debug/`.
+
+### Tests
 
 ```bash
 cargo test --workspace --release --locked
 npm run test:wasm
+npm run test:totp
 npm run test:firestore
-npm run build && npm run build:emulator
-npm run test:e2e
 ```
 
----
+The Firestore test needs Java 21.
 
-## Documentation
+### Project layout
 
-For deeper technical specifications, protocol details, and deployment instructions, see the project documentation:
-* `docs/SECURITY.md` — Detailed cryptographic specification, AAD layout, and threat model.
-* `docs/DEPLOYMENT.md` — Firebase Hosting, Firestore rules, OAuth configuration, and CI/CD workflows.
+| Folder | Contents |
+| --- | --- |
+| `crates/` | Rust encryption core, WebAssembly bindings and Windows helpers |
+| `web/` | Shared app interface, storage and sync |
+| `extension/` | Browser extension |
+| `src-tauri/` | Windows app |
+| `android/` | Android app |
+| `scripts/`, `tests/` | Build scripts and tests |
+| `firestore.rules` | Access rules for the sync database |
