@@ -604,8 +604,6 @@
       </div>
       <section class="setting-group fill-settings-group">
         <button id="fill-settings" type="button" hidden><span class="icon icon-autofill" aria-hidden="true"></span><span data-i18n="settings.autofill"></span><small id="autofill-enabled-state"></small></button>
-        <button id="keyboard-automation" type="button" hidden><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="settings.keyboardAutomation"></span><small id="keyboard-enabled-state"></small></button>
-        <button id="site-credentials" type="button" hidden><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="settings.siteCredentials"></span><small id="passkey-enabled-state"></small></button>
       </section>
       <section class="setting-group">
         <label><span class="icon icon-globe" aria-hidden="true"></span><span data-i18n="language.label">Language</span><select id="settings-language"><option value="en" data-i18n="language.en">English</option><option value="ar" data-i18n="language.ar">Arabic</option></select></label>
@@ -670,8 +668,10 @@
         </section>
       </section>
       <section class="setting-group">
-        <button id="settings-sign-out" type="button" class="plain" aria-haspopup="dialog"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 17l5-5-5-5m5 5H9m3-8H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7"/></svg><span data-i18n="sync.signOut">Sign out</span></button>
-        <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v5m4-5v5"/></svg><span data-i18n="account.delete">Delete</span></button>
+        <button id="settings-sign-out" type="button" class="plain" aria-haspopup="dialog"><span class="icon icon-logout" aria-hidden="true"></span><span data-i18n="sync.signOut">Sign out</span></button>
+      </section>
+      <section class="setting-group">
+        <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="account.delete">Delete</span></button>
       </section>
     </div>
   </dialog>
@@ -696,6 +696,10 @@
           <input id="brave-autofill" type="checkbox" role="switch" aria-labelledby="brave-autofill-label" aria-describedby="brave-autofill-help browser-autofill-preference">
         </label>
         <small id="browser-autofill-preference" class="muted" data-i18n="autofill.browserPreference"></small>
+      </section>
+      <section class="setting-group fill-settings-group">
+        <button id="keyboard-automation" type="button" hidden><span class="icon icon-device" aria-hidden="true"></span><span data-i18n="settings.keyboardAutomation"></span><small id="keyboard-enabled-state"></small></button>
+        <button id="site-credentials" type="button" hidden><span class="icon icon-shield" aria-hidden="true"></span><span data-i18n="settings.siteCredentials"></span><small id="passkey-enabled-state"></small></button>
       </section>
       <section class="setting-group feature-settings-group">
         <button id="open-autofill-domains" type="button"><span class="icon icon-domain" aria-hidden="true"></span>

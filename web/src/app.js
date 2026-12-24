@@ -4651,7 +4651,6 @@ async function refreshFillSettings() {
   if (!android) return;
   const { supported, enabled, siteCredentials, keyboardAutomatic, passkeyProviderEnabled } = await devicePlugin.autofillStatus();
   el('fill-settings').hidden = false;
-  el('fill-settings').disabled = !supported;
   autofillActive = Boolean(enabled);
   el('system-autofill').checked = autofillActive;
   el('system-autofill').disabled = !supported;
