@@ -377,6 +377,7 @@ def other_cases(page):
     page.locator('#item-view').get_by_role('button', name='Delete', exact=True).click()
     page.locator('#remove button.danger').click()
     expect(record(page, 'Work')).to_have_count(0)
+    shows(page, 'Folders')  # The list changes just before the question closes.
     # Folders > Browse > (the deleted folder) > Folders > Browse > Home
     for state in ('browse', 'Folders', 'browse', 'home'):
         back(page, 'alt-left')
