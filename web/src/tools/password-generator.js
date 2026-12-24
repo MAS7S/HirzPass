@@ -152,7 +152,6 @@ export function createPasswordGenerator({
     void remember(entry, worker).catch(() => {
       if (worker === getSession()) message('generator.historyWriteError');
     });
-    generator.close();
     void save(entry.password, worker);
   };
 

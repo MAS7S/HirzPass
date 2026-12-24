@@ -34,6 +34,7 @@ import { synchronize } from './sync/replica.js';
 import { firebaseOptions, useEmulators } from './config.js';
 import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
+import { createNavigation } from './navigation.js';
 import { appendPasswordHistory } from './crypto/password-history.js';
 import { createSharePackage, openSharePackage, SHAREABLE_TYPES } from './crypto/sharing.js';
 import {
@@ -147,6 +148,12 @@ const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
 const manageForm = el('manage-form');
+const navigation = createNavigation({
+  dialogs,
+  current: currentPage,
+  show: showPage,
+  dialogsChanged: top => { if (top !== el('editor')) cardReader?.stop(); },
+});
 let store, storeOpening, connection, authUser, user, session, profile, draft, removal;
 function ensureStore() {
   if (store) return Promise.resolve(store);
@@ -587,6 +594,7 @@ function activate(worker, item) {
   showVaultName(item.name);
   activity();
   setTab('home');
+  navigation.start();
   renderConnection();
   const shown = shownCodeStatus(item);
   if (shown === 'active') {
@@ -605,6 +613,7 @@ function lock(reason = '') {
     void devicePlugin.autofillSuggestions({ clear: true }).catch(() => {});
   }
   const old = session;
+  navigation.clear();
   passkeyRequest?.abort();
   totpRequest?.abort();
   filePickerPending = false;
@@ -694,7 +703,7 @@ function lock(reason = '') {
   el('unlocked').hidden = true;
   el('sidebar').hidden = true;
   el('shell').dataset.view = 'locked';
-  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout');
+  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout', 'tool-record-layout');
   renderLocked();
   renderConnection();
   void old?.close();
@@ -1814,19 +1823,8 @@ function clearRecordView() {
   el('note-view-text').textContent = '';
 }
 
-function closeRecordView() {
-  const row = recordViewRow;
-  clearRecordView();
-  renderWorkspace();
-  if (collectionSort().mode === 'used') renderRows();
-  if (row) {
-    const open = [...el('records').querySelectorAll('.record-open')]
-      .find(control => control.dataset.recordId === row.id);
-    (open ?? el('add')).focus();
-  }
-}
-
-async function openRecordView(row, focus = true) {
+// `from` is the dialog page the record was opened from, and how to open that page again.
+async function openRecordView(row, focus = true, from = undefined) {
   const worker = session;
   const ticket = ++recordViewRequest;
   hideRecordCode?.();
@@ -1834,6 +1832,8 @@ async function openRecordView(row, focus = true) {
   await action(null, async () => {
     const item = await worker.call('detail', row.id, row.envelope);
     if (session !== worker || recordViewRequest !== ticket || !item) return;
+    if (focus) navigation.visit({ ...currentPage(), record: row.id }, from?.reopen);
+    from?.dialog.close();
     recordViewRow = row;
     const passkeyView = collection === 'passkey' && Boolean(item.siteKey?.rp);
     el('note-view').classList.toggle('passkey-view', passkeyView);
@@ -1860,33 +1860,29 @@ bindCopy(el('note-view-card'), () => {
   const row = recordViewRow;
   if (row && el('note-view-text').textContent) void copyField(row, 'notes', undefined, () => recordViewRow === row);
 });
-el('note-back').onclick = closeRecordView;
+el('note-back').onclick = navigation.back;
 el('note-attach').onclick = () => { if (recordViewRow) void openAttachmentsDialog(recordViewRow); };
 el('note-share').onclick = () => { if (recordViewRow) void openShareDialog(recordViewRow); };
 el('note-edit').onclick = () => { if (recordViewRow) void openEditor(recordViewRow); };
 el('note-more').onclick = () => { if (recordViewRow) void showItem(recordViewRow, true); };
 
-function closePasswordHistoryScreen() {
-  const row = historyViewRow;
+function clearPasswordHistoryView() {
   historyViewRow = undefined;
   historyRevealAll = false;
   historyViewRequest++;
   el('history-account-header').replaceChildren();
   el('history-list').replaceChildren();
   el('history-empty').hidden = true;
-  renderWorkspace();
-  if (row && recordViewRow?.id === row.id) {
-    el('note-view').scrollIntoView({ block: 'start' });
-  }
 }
 
-async function openPasswordHistoryScreen(row) {
+async function openPasswordHistoryScreen(row, visit = true) {
   const worker = session;
   const ticket = ++historyViewRequest;
   if (!worker || !row) return;
   await action(null, async () => {
     const item = await worker.call('detail', row.id, row.envelope);
     if (session !== worker || historyViewRequest !== ticket || !item) return;
+    if (visit) navigation.visit({ ...currentPage(), passwords: row.id });
     historyViewRow = row;
     historyRevealAll = false;
     await renderPasswordHistoryScreen(item, row, worker, ticket);
@@ -1984,7 +1980,7 @@ async function renderPasswordHistoryScreen(item, row, worker, ticket) {
   listEl.replaceChildren(...nodes);
 }
 
-el('history-back').onclick = closePasswordHistoryScreen;
+el('history-back').onclick = navigation.back;
 el('history-toggle-all').onclick = () => {
   const worker = session;
   const row = historyViewRow;
@@ -2228,7 +2224,10 @@ function closeItem() {
   el('item-content').replaceChildren();
 }
 
-async function showItem(row, menu) {
+// Set while the full page of an item is open, not its menu.
+let itemPageRow;
+
+async function showItem(row, menu, update = false) {
   hideRecordCode?.();
   if (row.conflict) return review(row);
   const worker = session;
@@ -2236,7 +2235,9 @@ async function showItem(row, menu) {
   await action(null, async () => {
     const item = await worker.call('detail', row.id, row.envelope);
     const dialog = el('item-view');
-    if (session !== worker || !item || dialog.open) return;
+    if (session !== worker || !item || dialog.open !== update) return;
+    itemPageRow = menu ? undefined : row;
+    const { scrollTop } = dialog;
     const content = el('item-content');
     const header = node('div', '', 'item-view-header');
     const title = node('h2', item.title);
@@ -2298,7 +2299,9 @@ async function showItem(row, menu) {
       const control = button(t(key), () => { closeItem(); handler(); }, style);
       return menu ? decorate(control, key, icon) : control;
     }
-    const edit = go('account.edit', () => void openEditor(row), '', 'edit');
+    // The editor opens over the page of the item, so Back returns to it.
+    const edit = menu ? go('account.edit', () => void openEditor(row), '', 'edit')
+      : button(t('account.edit'), () => void openEditor(row));
     const passkey = item.type === 'password' && Boolean(item.siteKey?.id);
     const site = safeWebsite(passkey && item.siteKey.rp ? 'https://' + item.siteKey.rp : item.url);
     if (row.info.trashed) {
@@ -2494,13 +2497,15 @@ async function showItem(row, menu) {
       }
     }
     dialog.classList.toggle('action-sheet', menu);
-    dialog.showModal();
+    if (update) dialog.scrollTop = scrollTop;
+    else dialog.showModal();
   });
 }
 el('item-view').addEventListener('close', () => {
   if (!el('item-view').open) {
     hideItemCode?.();
     hideItemCode = undefined;
+    itemPageRow = undefined;
     el('item-content').replaceChildren();
   }
 });
@@ -2660,8 +2665,13 @@ async function refresh() {
   renderBackupReminder();
   if (recordViewRow) {
     const latest = rows.find(row => row.id === recordViewRow.id && row.info?.type === recordViewRow.info.type && !row.info.trashed && !row.conflict);
-    if (!latest) closeRecordView();
+    if (!latest) navigation.previous();
     else if (!sameEnvelope(latest.envelope, recordViewRow.envelope)) await openRecordView(latest, false);
+  }
+  if (itemPageRow && el('item-view').open) {
+    const latest = rows.find(row => row.id === itemPageRow.id && row.info && !row.info.trashed && !row.conflict);
+    if (!latest) closeItem();
+    else if (!sameEnvelope(latest.envelope, itemPageRow.envelope)) await showItem(latest, false, true);
   }
   if (android) {
     const index = [];
@@ -3030,7 +3040,7 @@ addWebsite.onclick = () => addWebsiteInput('', true);
 const editorExtras = createEditorExtras({ el, node, button, t, language });
 const cardReader = android && Capacitor.isNativePlatform() ? connectCardReader({
   device: devicePlugin, editor, dialog: el('editor'), control: el('editor-card-nfc'), label: el('editor-card-nfc-label'), t,
-  active: () => Boolean(session) && modalStack.findLast(dialog => dialog.open) === el('editor'),
+  active: () => Boolean(session) && navigation.topDialog() === el('editor'),
 }) : null;
 
 function renderEditorAttachmentsList(attachments = []) {
@@ -3195,6 +3205,8 @@ editor.onsubmit = event => {
     if (session !== worker) return;
     noteItemUse(id);
     el('editor').close();
+    // The generator stays open below an editor it opened, so Back returns to it. Saving finishes both.
+    if (el('tool-generator').open) el('tool-generator').close();
     message('account.saved');
     await refresh();
     void runSync();
@@ -3666,18 +3678,8 @@ const exportBackup = () => void action(null, async () => {
   message('backup.exported');
 }, el('settings-export'));
 
-const modalStack = [];
-const modalObserver = new MutationObserver(records => {
-  for (const { target } of records) {
-    const index = modalStack.indexOf(target);
-    if (index !== -1) modalStack.splice(index, 1);
-    if (target.open) modalStack.push(target);
-  }
-  if (modalStack.findLast(dialog => dialog.open) !== el('editor')) cardReader?.stop();
-});
 for (const dialog of dialogs) {
-  modalObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
-  for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = () => dialog.close();
+  for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = navigation.back;
   if (dialog.classList.contains('vault-menu') || dialog.id === 'session-sheet') {
     const outside = event => {
       const bounds = dialog.getBoundingClientRect();
@@ -3864,7 +3866,7 @@ async function signOutAccount() {
   try {
     await connection.signOut();
     cachedApproval(account, false);
-    location.replace(new URL('../../auth.html', import.meta.url));
+    navigation.leave(() => location.replace(new URL('../../auth.html', import.meta.url)));
   } catch (error) {
     message(errorKey(error));
     trigger.disabled = false;
@@ -3872,7 +3874,7 @@ async function signOutAccount() {
 }
 
 function openSignIn() {
-  location.assign(new URL('../../auth.html', import.meta.url));
+  navigation.leave(() => location.assign(new URL('../../auth.html', import.meta.url)));
 }
 
 el('access-sign-in').onclick = () => desktop && authUser && !user ? signOutAccount() : openSignIn();
@@ -3901,7 +3903,6 @@ el('access-refresh').onclick = () => void action(manageForm, refreshAccessList, 
 
 function openManageAccess() {
   if (!accessAdmin || session) return;
-  el('sync').close();
   el('manage-access').showModal();
   void action(manageForm, refreshAccessList);
 }
@@ -4319,12 +4320,7 @@ if (clearClipboardBtn) {
 }
 function setTab(next, kind = '', folderId = '') {
   if (!session) return;
-  historyViewRow = undefined;
-  historyRevealAll = false;
-  historyViewRequest++;
-  el('history-account-header').replaceChildren();
-  el('history-list').replaceChildren();
-  el('history-empty').hidden = true;
+  clearPasswordHistoryView();
   clearRecordView();
   selecting = false;
   selectedRows.clear();
@@ -4339,8 +4335,71 @@ function setTab(next, kind = '', folderId = '') {
   window.scrollTo(0, 0);
 }
 
+function currentPage() {
+  return {
+    tab, collection: tab === 'browse' ? collection : '', folder, notifications: notificationsOpen,
+    record: recordViewRow?.id ?? '', passwords: historyViewRow?.id ?? '',
+    // The list keeps its search, or the same scroll position would show other items.
+    filter, search: el('search').value,
+  };
+}
+
+function openTab(next, kind = '', folderId = '') {
+  if (!session) return;
+  // Home is the first page. Nothing is behind it.
+  if (next === 'home') navigation.start();
+  else navigation.visit({ tab: next, collection: kind, folder: folderId });
+  setTab(next, kind, folderId);
+}
+
+// Puts a page back as it was left. Only navigation.js calls this, for every way to go back.
+function showPage(page) {
+  if (!session) return false;
+  const find = id => rows.find(row => row.id === id && row.info && !row.info.trashed && !row.conflict);
+  const record = find(page.record);
+  const passwords = find(page.passwords);
+  if ((page.record && !record) || (page.passwords && !passwords) || (page.folder && !find(page.folder))) return false;
+  const left = currentPage();
+  if (left.tab !== page.tab || left.collection !== page.collection || left.folder !== page.folder) {
+    setTab(page.tab, page.collection, page.folder);
+    filter = page.filter ?? '';
+    el('search').value = page.search ?? '';
+    renderRows();
+  }
+  clearPasswordHistoryView();
+  if (left.record !== page.record) clearRecordView();
+  notificationsOpen = Boolean(page.notifications);
+  if (notificationsOpen) renderNotifications();
+  renderWorkspace();
+  if (collectionSort().mode === 'used') renderRows();
+  const pending = [
+    record && !recordViewRow && openRecordView(record, false),
+    passwords && openPasswordHistoryScreen(passwords, false),
+  ].filter(Boolean);
+  focusLeftPage(left, page);
+  const scroll = () => window.scrollTo(0, page.scroll ?? 0);
+  scroll();
+  const ticket = [recordViewRequest, historyViewRequest];
+  if (pending.length) void Promise.all(pending).then(() => {
+    if (ticket[0] === recordViewRequest && ticket[1] === historyViewRequest) scroll();
+  });
+  page.reopen?.();
+  return true;
+}
+
+// Moves the focus to the control that opened the page that was left.
+function focusLeftPage(left, page) {
+  if (page.record || page.passwords || page.notifications) return;
+  const id = left.record || left.passwords || left.folder;
+  const target = left.notifications ? el('notifications-open')
+    : id ? [...el('records').querySelectorAll('.record-open')].find(control => control.dataset.recordId === id) ?? el('add')
+      : page.tab === 'browse' ? (page.collection ? el('browse-back') : el('browse-panel').querySelector('button'))
+        : undefined;
+  target?.focus({ preventScroll: true });
+}
+
 function openCollection(kind, folderId) {
-  setTab('browse', kind, folderId);
+  openTab('browse', kind, folderId);
   el('workspace-heading').focus({ preventScroll: true });
 }
 
@@ -4353,7 +4412,6 @@ function renderNotifications() {
       const row = documents.find(current => current.id === item.id);
       if (!row) return;
       noteItemUse(row.id);
-      closeNotifications();
       void showItem(row, false);
     }, 'notification-entry');
     const body = node('span');
@@ -4367,20 +4425,15 @@ function renderNotifications() {
   }));
 }
 
-function closeNotifications() {
-  notificationsOpen = false;
-  renderWorkspace();
-  el('notifications-open').focus();
-}
-
 el('notifications-open').onclick = () => {
+  navigation.visit({ ...currentPage(), notifications: true });
   notificationsOpen = true;
   renderNotifications();
   renderWorkspace();
   window.scrollTo(0, 0);
   el('notifications-back').focus();
 };
-el('notifications-back').onclick = closeNotifications;
+el('notifications-back').onclick = navigation.back;
 
 function renderWorkspace() {
   const browsing = tab === 'browse';
@@ -4390,7 +4443,10 @@ function renderWorkspace() {
   el('shell').classList.toggle('collection-layout', Boolean(section));
   el('shell').classList.toggle('folder-layout', browsing && collection === 'folder' && !folder);
   el('shell').classList.toggle('home-layout', home);
-  el('shell').classList.toggle('overview-layout', (browsing && !section) || tab === 'tools');
+  // Password Health and the breach scanner open a record over Tools.
+  const tools = tab === 'tools' && !recordViewRow && !historyViewRow;
+  el('shell').classList.toggle('overview-layout', (browsing && !section) || tools);
+  el('shell').classList.toggle('tool-record-layout', tab === 'tools' && !tools);
   el('shell').classList.toggle('browse-overview', browsing && !section);
   const homeActions = home && !notificationsOpen && !recordViewRow && !historyViewRow;
   el('notifications-open').hidden = !homeActions;
@@ -4417,7 +4473,7 @@ function renderWorkspace() {
   el('workspace-records').hidden = !items || Boolean(recordViewRow) || Boolean(historyViewRow) || notificationsOpen;
   el('browse-panel').hidden = !browsing || Boolean(collection);
   el('shared-empty-import').hidden = !browsing || collection !== 'shared';
-  el('tools-panel').hidden = tab !== 'tools';
+  el('tools-panel').hidden = !tools;
   el('profile-panel').hidden = tab !== 'profile';
   el('active-account').textContent = user?.email || profile?.name || t('profile.local');
   el('profile-logout').disabled = !authUser;
@@ -4922,8 +4978,10 @@ function renderHealthFindings() {
     const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result[key]).map(key => t(`health.${key}`));
     const openBtn = button('', () => {
       const target = rows.find(r => r.id === result.id && !r.info?.trashed);
-      el('password-health').close();
-      if (target) void openRecordView(target);
+      const dialog = el('password-health');
+      const place = { filter: healthFilter, scroll: dialog.scrollTop };
+      if (!target) dialog.close();
+      else void openRecordView(target, true, { dialog, reopen: () => void inspectPasswords(place) });
     }, 'breach-item-btn');
     const copyCol = node('span', '', 'tool-row-info');
     copyCol.append(node('bdi', result.title), node('small', badges.join(' · '), 'muted'));
@@ -4934,12 +4992,12 @@ function renderHealthFindings() {
   results.replaceChildren(filtered.length ? list : node('p', t('health.clear')));
 }
 
-async function inspectPasswords() {
+async function inspectPasswords({ filter: shown = 'all', scroll = 0 } = {}) {
   const worker = session;
   if (!worker) return;
   const dialog = el('password-health');
   const results = el('health-results');
-  healthFilter = 'all';
+  healthFilter = shown;
   lastHealthFindings = [];
   el('health-filters').hidden = true;
   results.textContent = t('health.checking');
@@ -4950,36 +5008,19 @@ async function inspectPasswords() {
     if (session !== worker || !dialog.open) return;
     lastHealthFindings = findings;
     renderHealthFindings();
+    dialog.scrollTop = scroll;
   } catch (error) {
     if (session === worker && dialog.open) results.textContent = t(errorKey(error));
   }
 }
 
-el('browse-back').onclick = () => {
-  if (folder) openCollection('folder');
-  else setTab('browse');
-  const target = collection ? el('browse-back') : el('browse-panel').querySelector('button');
-  target.focus();
+el('browse-back').onclick = navigation.back;
+// A plain link would add a step to the browser history that leads nowhere.
+document.querySelector('.skip-link').onclick = event => {
+  event.preventDefault();
+  location.replace('#main');
 };
-if (android) window.addEventListener('hirz-android-back', () => {
-  const dialog = modalStack.findLast(item => item.open)
-    ?? document.activeElement?.closest('dialog[open]') ?? dialogs.findLast(item => item.open);
-  if (dialog) {
-    if (dialog.requestClose) dialog.requestClose();
-    else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
-  } else if (historyViewRow) {
-    closePasswordHistoryScreen();
-  } else if (recordViewRow) {
-    el('note-back').click();
-  } else if (!el('browse-back').hidden) {
-    el('browse-back').click();
-  } else if (notificationsOpen) {
-    closeNotifications();
-  } else if (tab !== 'home') {
-    setTab('home');
-  }
-});
-for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => setTab(control.dataset.tab);
+for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => openTab(control.dataset.tab);
 editor.elements.documentKind.onchange = renderEditorFields;
 el('editor-add-totp').onclick = () => {
   const field = editor.elements.totp;
@@ -5138,10 +5179,6 @@ el('backup-reminder-dismiss').onclick = () => {
     }
   }).catch(() => {});
 };
-securityDialog.addEventListener('close', () => {
-  passkeyForm.reset();
-  if (session) setTab('home');
-});
 el('profile-settings').addEventListener('click', () => {
   renderPreferences();
   renderBackupSettings();
@@ -5800,13 +5837,6 @@ el('import-passwords-form').onsubmit = event => {
       committed = true;
       if (session !== worker) return;
       el('import-passwords-dialog').close();
-      if (!['home', 'browse'].includes(tab)) {
-        tab = 'home';
-        collection = 'password';
-        folder = '';
-        filter = '';
-        renderWorkspace();
-      }
       await refresh();
       message();
       notice.textContent = t('import.done', {
@@ -5843,8 +5873,10 @@ function renderBreachResults(compromised) {
     const li = node('li');
     const row = rows.find(entry => entry.id === item.id);
     const btn = button('', () => {
-      el('breach-scanner').close();
-      if (row) void openRecordView(row);
+      const dialog = el('breach-scanner');
+      const { scrollTop } = dialog;
+      if (!row) dialog.close();
+      else void openRecordView(row, true, { dialog, reopen: () => { openBreachScanner(); dialog.scrollTop = scrollTop; } });
     }, 'breach-item-btn');
     const info = node('div', '', 'import-preview-info');
     const title = node('strong', item.title);

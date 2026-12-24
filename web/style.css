@@ -1736,7 +1736,7 @@ dialog #notice { inset-block-end: 12px; }
 }
 .home-layout .compact-brand img { width: 30px; height: 30px; border-radius: 9px; }
 .home-layout .compact-brand b { font-size: 1.12rem; }
-.home-layout main { background: var(--canvas); }
+:is(.home-layout, .tool-record-layout) main { background: var(--canvas); }
 .home-layout .accounts-view { padding-block-start: 12px; }
 #workspace-toolbar { flex-wrap: nowrap; gap: 6px; padding: 0 0 10px; border: 0; }
 #workspace-toolbar .search { flex: 1 1 0; min-width: 0; }
