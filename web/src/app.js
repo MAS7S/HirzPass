@@ -4692,10 +4692,15 @@ async function refreshFillSettings() {
 
 el('keyboard-automation').hidden = !android;
 async function refreshKeyboardSettings() {
-  const { granted, automatic, returnAfterFill } = await devicePlugin.keyboardSettings();
+  const { granted, automatic, detection, returnAfterFill } = await devicePlugin.keyboardSettings();
   el('keyboard-automatic').checked = automatic;
   el('keyboard-return').checked = returnAfterFill;
+  // Android lists the detection service only while automatic switching is on.
+  el('keyboard-detection').disabled = !automatic;
+  el('keyboard-detection-state').textContent = t(detection ? 'fill.enabled' : 'fill.disabled');
   el('keyboard-permission-state').textContent = t(granted ? 'keyboard.granted' : 'keyboard.required');
+  // Both rows only get the permission, so they are needed again only if it is lost.
+  el('keyboard-shizuku').hidden = el('keyboard-adb').hidden = granted;
 }
 el('keyboard-automation').onclick = () => void action(null, async () => {
   await refreshKeyboardSettings();

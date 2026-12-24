@@ -228,6 +228,7 @@ public final class HirzDevicePlugin extends Plugin {
     public void keyboardSettings(PluginCall call) {
         call.resolve(new JSObject().put("granted", KeyboardSwitch.INSTANCE.granted(getContext()))
             .put("automatic", KeyboardSwitch.INSTANCE.automaticEnabled(getContext()))
+            .put("detection", LoginDetectionSettings.enabled(getContext()))
             .put("returnAfterFill", KeyboardSwitch.INSTANCE.returnsAfterFill(getContext())));
     }
 
@@ -246,8 +247,8 @@ public final class HirzDevicePlugin extends Plugin {
 
     @PluginMethod
     public void openLoginFieldDetection(PluginCall call) {
-        getActivity().startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        call.resolve();
+        if (LoginDetectionSettings.open(getActivity(), Build.MANUFACTURER)) call.resolve();
+        else call.reject("Settings unavailable");
     }
 
     @PluginMethod
@@ -313,13 +314,7 @@ public final class HirzDevicePlugin extends Plugin {
         if (manager != null) for (var keyboard : manager.getEnabledInputMethodList()) {
             if (keyboardId.equals(keyboard.getId())) keyboardEnabled = true;
         }
-        String services = android.provider.Settings.Secure.getString(getContext().getContentResolver(),
-            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        boolean focusEnabled = false;
-        if (services != null) for (String service : services.split(":")) {
-            if (new android.content.ComponentName(getContext(), LoginFocusService.class)
-                .equals(android.content.ComponentName.unflattenFromString(service))) focusEnabled = true;
-        }
+        boolean focusEnabled = LoginDetectionSettings.enabled(getContext());
         state.put("keyboardAutomatic", keyboardEnabled && focusEnabled && KeyboardSwitch.INSTANCE.granted(getContext()) && KeyboardSwitch.INSTANCE.automaticEnabled(getContext()));
         boolean passkeyEnabled = false;
         if (Build.VERSION.SDK_INT >= 34) {

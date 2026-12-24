@@ -96,6 +96,46 @@ class HirzDevicePluginRoutingTest {
 
     @Test
     @Config(sdk = [34])
+    fun loginDetectionOpensInstalledAppsOnSamsungAndTheGeneralPageElsewhere() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        assertEquals(
+            listOf(LoginDetectionSettings.SAMSUNG_INSTALLED_APPS, Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            LoginDetectionSettings.candidates(activity, "samsung").map { it.action },
+        )
+        assertTrue(LoginDetectionSettings.open(activity, "Google"))
+        val launched = shadowOf(activity).nextStartedActivity
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, launched.action)
+        val service = ComponentName(activity, LoginFocusService::class.java).flattenToString()
+        assertEquals(service, launched.getStringExtra(":settings:fragment_args_key"))
+
+        // A Samsung phone without that page falls back to the general one.
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+        val shadowPm = shadowOf(activity.packageManager)
+        val general = ComponentName("com.android.settings", "com.android.settings.Accessibility")
+        shadowPm.addActivityIfNotPresent(general)
+        shadowPm.addIntentFilterForActivity(general, IntentFilter(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addCategory(Intent.CATEGORY_DEFAULT)
+        })
+        assertTrue(LoginDetectionSettings.open(activity, "samsung"))
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(activity).nextStartedActivity.action)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun loginDetectionStateMatchesTheWholeServiceName() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = ComponentName(context, LoginFocusService::class.java).flattenToString()
+        fun state(value: String?) = Settings.Secure.putString(
+            context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, value
+        ).let { LoginDetectionSettings.enabled(context) }
+        assertFalse(state(null))
+        assertFalse(state("other.app/.Service"))
+        assertFalse(state(own + "Other"))
+        assertTrue(state("other.app/.Service:$own"))
+    }
+
+    @Test
+    @Config(sdk = [34])
     fun backupTreeIntentRequestsPersistableReadWriteAndInitialUri() {
         val initial = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
         val intent = HirzDevicePlugin.buildBackupTreeIntent(initial)

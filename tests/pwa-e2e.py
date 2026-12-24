@@ -2562,7 +2562,7 @@ def android_autofill_test(browser, url):
                     document.body.dataset.delivered = 'yes';
                 }
                 if (method === 'openAutofillSettings') window.openedSettings = true;
-                window.keyboard ??= { granted: false, automatic: true, returnAfterFill: false };
+                window.keyboard ??= { granted: false, automatic: true, detection: false, returnAfterFill: false };
                 if (method === 'keyboardSettings') return window.keyboard;
                 if (method === 'setKeyboardSetting') {
                     if (window.failKeyboard) throw Error('fixture');
@@ -2616,9 +2616,13 @@ def android_autofill_test(browser, url):
     icons = keyboard_page.locator(".setting-group .icon").evaluate_all("items => items.map(item => getComputedStyle(item).maskImage)")
     assert len(icons) == len(set(icons)) == 8, icons
     expect(page.locator("#keyboard-automatic")).to_be_checked()
+    detection = page.locator("#keyboard-detection")
     page.locator("#keyboard-automatic").uncheck()
+    expect(detection).to_be_disabled()  # Android hides the service while switching is off.
     page.locator("#keyboard-return").check()
     assert page.evaluate("[keyboard.automatic, keyboard.returnAfterFill]") == [False, True]
+    page.locator("#keyboard-automatic").check()
+    expect(detection).to_be_enabled()
     page.evaluate("window.failKeyboard = true")
     page.locator("#keyboard-return").click()
     expect(page.locator("#notice")).to_have_text(EN["error.generic"])
@@ -2636,6 +2640,14 @@ def android_autofill_test(browser, url):
         page.locator("#keyboard-shizuku").click()
         expect(page.locator("#notice")).to_have_text(EN[f"keyboard.{notice}"])
         expect(state).to_have_text(EN["keyboard.granted" if outcome == "granted" else "keyboard.required"])
+    # Once the permission is there, the two ways to get it are gone. They return if it is lost.
+    for name in ("shizuku", "adb"):
+        expect(page.locator(f"#keyboard-{name}")).to_be_hidden()
+    expect(page.locator("#keyboard-detection-state")).to_have_text("Disabled")
+    page.evaluate("keyboard.detection = true; keyboard.granted = false; window.dispatchEvent(new Event('focus'))")
+    expect(page.locator("#keyboard-detection-state")).to_have_text("Enabled")
+    for name in ("shizuku", "adb"):
+        expect(page.locator(f"#keyboard-{name}")).to_be_visible()
     page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
     expect(keyboard_page).to_be_hidden()
     expect(page.locator("#autofill-settings")).to_be_visible()
