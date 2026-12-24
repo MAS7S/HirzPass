@@ -1197,12 +1197,12 @@ el('change-master').onclick = () => {
   changeDialog.showModal();
 };
 
-el('delete-vault').onclick = () => {
+function openDeleteVault() {
   if (!session) return;
   const linked = Boolean(profile.cloud || profile.linking);
   for (const option of deleteForm.elements.scope.options) option.disabled = option.value !== 'local' && !linked;
   deleteDialog.showModal();
-};
+}
 
 changeForm.onsubmit = event => {
   event.preventDefault();
@@ -3654,7 +3654,7 @@ const modalObserver = new MutationObserver(records => {
 for (const dialog of dialogs) {
   modalObserver.observe(dialog, { attributes: true, attributeFilter: ['open'] });
   for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = () => dialog.close();
-  if (dialog.classList.contains('vault-menu')) {
+  if (dialog.classList.contains('vault-menu') || dialog.id === 'session-sheet') {
     const outside = event => {
       const bounds = dialog.getBoundingClientRect();
       return event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right ||
@@ -4772,8 +4772,6 @@ function renderPreferences() {
   el('screenshots-help').hidden = desktop || android;
   el('lock-on-hide').checked = preference('lockOnHide', 'true') === 'true';
   el('hide-identifiers').checked = preference('hideIdentifiers', 'false') === 'true';
-  el('settings-logout').hidden = !authUser;
-  el('settings-delete-account').hidden = !user;
 }
 
 async function applyScreenshotPreference(allowed = preference('screenshots', 'false') === 'true') {
@@ -4951,13 +4949,60 @@ el('editor').addEventListener('close', () => {
   draftItem = undefined;
 });
 el('switch-account').onclick = () => authUser ? void signOutAccount() : openSignIn();
-el('settings-logout').onclick = signOutAccount;
-el('settings-forget').onclick = () => {
+
+function signOutVault() {
   const item = profile;
   if (!item) return;
   lock();
   openForgetVault(item);
+}
+
+const sessionSheet = el('session-sheet');
+const sessionForm = sessionSheet.querySelector('form');
+// Each choice only opens or starts its existing flow, which keeps its own checks.
+const sessionActions = {
+  signOut: {
+    title: 'sync.signOut',
+    style: 'primary',
+    hasAccount: () => Boolean(authUser),
+    vault: ['vault.forget', signOutVault],
+    account: ['session.signOutAccount', signOutAccount],
+  },
+  delete: {
+    title: 'account.delete',
+    style: 'danger',
+    hasAccount: () => Boolean(user),
+    vault: ['vault.deleteVault', openDeleteVault],
+    account: ['profile.delete', openDeleteAccount],
+  },
 };
+
+function renderSessionChoice() {
+  const [label] = sessionActions[sessionSheet.dataset.action][sessionForm.elements.target.value];
+  el('session-sheet-submit').textContent = t(label);
+}
+
+function openSessionSheet(name) {
+  if (!session) return;
+  const choice = sessionActions[name];
+  sessionForm.reset();
+  sessionSheet.dataset.action = name;
+  el('session-sheet-title').textContent = t(choice.title);
+  el('session-sheet-submit').className = choice.style;
+  sessionForm.querySelector('[value="account"]').disabled = !choice.hasAccount();
+  renderSessionChoice();
+  sessionSheet.showModal();
+}
+
+sessionForm.onchange = renderSessionChoice;
+sessionForm.onsubmit = event => {
+  event.preventDefault();
+  const [, run] = sessionActions[sessionSheet.dataset.action][sessionForm.elements.target.value];
+  sessionSheet.close();
+  void run();
+};
+el('settings-sign-out').onclick = () => openSessionSheet('signOut');
+el('settings-delete').onclick = () => openSessionSheet('delete');
 el('settings-import').onclick = () => openExternalImport();
 el('settings-export').onclick = () => exportBackup();
 el('backup-reminder-export').onclick = () => exportBackup();
@@ -5030,11 +5075,11 @@ el('password-health').addEventListener('close', () => {
   el('health-results').replaceChildren();
 });
 
-el('settings-delete-account').onclick = () => {
+function openDeleteAccount() {
   if (!user || !session) return;
   el('delete-account-form').reset();
   el('delete-account-dialog').showModal();
-};
+}
 el('delete-account-form').onsubmit = event => {
   event.preventDefault();
   const account = user;

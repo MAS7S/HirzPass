@@ -28,6 +28,65 @@ def close_settings(page):
     expect(page.locator('[data-tab=home]')).to_have_attribute('aria-current', 'page')
 
 
+def session_sheet(page, *, account):
+    """Sign out and Delete share one sheet; it only hands off to the existing flows."""
+    sheet = page.locator('#session-sheet')
+    submit = page.locator('#session-sheet-submit')
+    vault = sheet.locator('[value=vault]')
+    other = sheet.locator('[value=account]')
+    for trigger, title, labels in [
+        ('settings-sign-out', 'Sign out', ('Sign out of vault', 'Sign out of account')),
+        ('settings-delete', 'Delete', ('Delete vault', 'Delete account')),
+    ]:
+        row = page.locator(f'#{trigger}')
+        expect(row).to_have_text(title)
+        row.click()
+        expect(sheet.locator('h2')).to_have_text(title)
+        expect(sheet.locator('p')).to_have_count(0)
+        expect(vault).to_be_checked()
+        expect(vault).to_be_focused()
+        expect(submit).to_have_text(labels[0])
+        if account:
+            for direction, forward, back in [('ltr', 'ArrowRight', 'ArrowLeft'), ('rtl', 'ArrowLeft', 'ArrowRight')]:
+                page.evaluate('(dir) => { document.documentElement.dir = dir; }', direction)
+                page.keyboard.press(forward)
+                expect(other).to_be_checked()
+                expect(submit).to_have_text(labels[1])
+                # The pill must settle exactly over the selected segment.
+                page.wait_for_function('''() => {
+                    const track = document.querySelector('.segmented');
+                    const pill = getComputedStyle(track, '::before');
+                    const shift = new DOMMatrix(pill.transform).m41;
+                    const sign = document.documentElement.dir === 'rtl' ? -1 : 1;
+                    return Math.abs(shift - sign * parseFloat(pill.width)) < 1;
+                }''')
+                page.keyboard.press(back)
+                expect(vault).to_be_checked()
+                expect(submit).to_have_text(labels[0])
+            page.evaluate("document.documentElement.dir = 'ltr'")
+        else:
+            expect(other).to_be_disabled()
+        page.keyboard.press('Escape')
+        expect(sheet).to_be_hidden()
+        row.click()
+        page.mouse.click(5, 5)
+        expect(sheet).to_be_hidden()
+        expect(page.locator('#security-settings')).to_be_visible()
+    page.locator('#settings-delete').click()
+    page.keyboard.press('Enter')
+    expect(sheet).to_be_hidden()
+    expect(page.locator('#delete-vault-dialog [name=master]')).to_have_value('')
+    expect(page.locator('#delete-vault-dialog [name=confirm]')).not_to_be_checked()
+    page.locator('#delete-vault-dialog [data-close]').click()
+    if account:
+        page.locator('#settings-delete').click()
+        other.check()
+        submit.click()
+        expect(page.locator('#delete-account-form [name=confirm]')).not_to_be_checked()
+        page.locator('#delete-account-dialog [data-close]').click()
+    expect(page.locator('#security-settings')).to_be_visible()
+
+
 def run(browser, url, android=False):
     context = browser.new_context(viewport={'width': 390, 'height': 844}, accept_downloads=True)
     page = context.new_page()
@@ -97,12 +156,14 @@ def run(browser, url, android=False):
     expect(page.locator('#settings-language')).to_have_count(1)
     group = page.locator('#settings-import').locator('..')
     assert group.locator('button').all_text_contents() == ['Import', 'Export']
+    session_sheet(page, account=False)
     card = page.locator('.device-backup')
     expect(card.locator('p')).to_have_count(0)
     expect(card.locator('button')).to_have_count(1)
     expect(card.locator('button')).to_have_text('Choose folder')
     for trigger, dialog in [('rename-vault', 'rename-vault-dialog'), ('change-master', 'change-master-dialog'),
-                            ('delete-vault', 'delete-vault-dialog'), ('reset-recovery', 'recovery-reset-dialog'),
+                            ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet'),
+                            ('reset-recovery', 'recovery-reset-dialog'),
                             ('open-mfa-settings', 'mfa-dialog'), ('fill-settings', 'autofill-settings'),
                             ('settings-import', 'import-passwords-dialog')]:
         if not page.locator(f'#{trigger}').is_visible():
@@ -153,6 +214,13 @@ def run(browser, url, android=False):
     close_settings(page)
     expect(page.locator('#records')).to_contain_text('Chrome fixture')
     expect(page.locator('#records')).to_contain_text('Bitwarden fixture')
+    settings(page)
+    page.locator('#settings-sign-out').click()
+    page.locator('#session-sheet-submit').click()
+    expect(page.locator('#unlocked')).to_be_hidden()
+    expect(page.locator('#forget-vault-dialog')).to_be_visible()
+    page.locator('#forget-vault-dialog [data-close]').first.click()
+    expect(page.locator('#locked')).to_be_visible()
     assert not errors, errors
     context.close()
 
@@ -208,6 +276,7 @@ def account_actions(browser, url):
         page.locator('#profile-settings').click()
         expect(page.locator('#security-settings')).to_be_visible()
         expect(page.locator('#settings-language')).to_have_count(1)
+        session_sheet(page, account=True)
         close_settings(page)
         page.locator('[data-tab=profile]').click()
         page.locator('#profile-lock').click()
@@ -222,8 +291,10 @@ def account_actions(browser, url):
         page.locator('#master').fill(MASTER)
         page.locator('#unlock-submit').click()
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-        page.locator('[data-tab=profile]').click()
-        page.locator('#profile-logout').click()
+        settings(page)
+        page.locator('#settings-sign-out').click()
+        page.locator('#session-sheet [value=account]').check()
+        page.locator('#session-sheet-submit').click()
         expect(page).to_have_url(url + 'auth.html', timeout=20000)
         page.goto(url)
         expect(page.locator('#unlocked')).to_be_hidden()

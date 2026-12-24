@@ -573,7 +573,8 @@ def change_vault_password(page, new_password):
 
 def delete_vault_copy(page, scope, password):
     open_settings(page)
-    page.locator("#delete-vault").click()
+    page.locator("#settings-delete").click()
+    page.locator("#session-sheet-submit").click()
     dialog = page.locator("#delete-vault-dialog")
     dialog.locator("[name=scope]").select_option(scope)
     dialog.locator("[name=master]").fill(password)
@@ -1038,7 +1039,9 @@ def cloud_test(browser, url):
         page.locator("#sync [data-close]").click()
         open_vault(page, create=True)
         open_settings(page)
-        page.locator("#settings-delete-account").click()
+        page.locator("#settings-delete").click()
+        page.locator("#session-sheet").locator("[value=account]").check()
+        page.locator("#session-sheet-submit").click()
         page.locator("#delete-account-form [name=confirm]").check()
         page.locator("#delete-account-form button[type=submit]").click()
         expect(page).to_have_url(url + "auth.html", timeout=20000)

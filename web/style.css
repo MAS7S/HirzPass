@@ -910,6 +910,62 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   .settings-title { position: sticky; inset-block-start: 0; z-index: 1; padding-block: max(6px, env(safe-area-inset-top)) 6px; background: var(--canvas); }
 }
 
+/* Sign out and Delete share one sheet with a sliding Vault / Account choice. */
+.row-icon { flex: none; width: 20px; height: 20px; }
+#session-sheet { width: min(380px, calc(100% - 24px)); padding: 20px; overflow: hidden; }
+#session-sheet form { gap: 18px; }
+#session-sheet h2 { font-size: 1.2rem; text-align: center; }
+.segmented {
+  --pill: var(--surface);
+  --pill-ink: var(--ink);
+  --pill-line: var(--line);
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-elevated);
+}
+:root[data-theme="dark"] .segmented { --pill: #3a3a40; --pill-line: #48484f; }
+.segmented::before {
+  content: '';
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 3px;
+  width: calc(50% - 3px);
+  border: 1px solid var(--pill-line);
+  border-radius: 10px;
+  background: var(--pill);
+  box-shadow: 0 1px 4px #0000001f;
+  transition: transform .28s cubic-bezier(.32, .72, 0, 1), background-color .2s ease, border-color .2s ease;
+}
+.segmented:has([value="account"]:checked)::before { transform: translateX(100%); }
+[dir="rtl"] .segmented:has([value="account"]:checked)::before { transform: translateX(-100%); }
+.segmented label { position: relative; display: grid; place-items: center; min-height: 42px; border-radius: 10px; color: var(--muted); cursor: pointer; }
+.segmented input { position: absolute; inset: 0; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: inherit; }
+.segmented span { transition: color .2s ease; }
+.segmented label:has(:checked) { color: var(--pill-ink); }
+.segmented label:has(:disabled) { opacity: .45; cursor: not-allowed; }
+.keyboard-navigation .segmented label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+#session-sheet[data-action="delete"] .segmented {
+  --pill: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  --pill-ink: var(--danger);
+  --pill-line: color-mix(in srgb, var(--danger) 28%, transparent);
+}
+#session-sheet[data-action="delete"] .segmented:has([value="account"]:checked) {
+  --pill: color-mix(in srgb, var(--danger) 22%, var(--surface));
+  --pill-line: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+.session-sheet-actions { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 10px; }
+@media (max-width: 760px) {
+  #session-sheet { width: 100%; max-width: 100%; margin: auto 0 0; border-width: 1px 0 0; border-radius: 24px 24px 0 0; padding-block-end: max(20px, env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #session-sheet[open] { animation: session-sheet-in .24s cubic-bezier(.32, .72, 0, 1); }
+  @keyframes session-sheet-in { from { opacity: 0; transform: translateY(24px); } }
+}
+
 #profile-panel { padding: 0; border: 0; background: transparent; }
 .profile-hero { position: relative; isolation: isolate; overflow: hidden; min-height: 200px; display: grid; justify-items: center; align-content: center; gap: 13px; padding: 20px; border-radius: 20px; }
 #profile-cover { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; }

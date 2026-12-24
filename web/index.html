@@ -670,12 +670,8 @@
         </section>
       </section>
       <section class="setting-group">
-        <button id="settings-forget" type="button" class="plain"><span class="icon icon-logout" aria-hidden="true"></span><span data-i18n="vault.forget">Sign out of vault</span></button>
-        <button id="settings-logout" type="button" class="plain"><span class="icon icon-logout" aria-hidden="true"></span><span data-i18n="sync.signOut">Sign out</span></button>
-      </section>
-      <section class="setting-group">
-        <button type="button" id="delete-vault" class="danger"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="vault.deleteVault">Delete vault</span></button>
-        <button id="settings-delete-account" type="button" class="danger"><span class="icon icon-trash" aria-hidden="true"></span><span data-i18n="profile.delete">Delete account</span></button>
+        <button id="settings-sign-out" type="button" class="plain" aria-haspopup="dialog"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 17l5-5-5-5m5 5H9m3-8H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7"/></svg><span data-i18n="sync.signOut">Sign out</span></button>
+        <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><svg class="row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v5m4-5v5"/></svg><span data-i18n="account.delete">Delete</span></button>
       </section>
     </div>
   </dialog>
@@ -759,6 +755,17 @@
       <label><span data-i18n="vault.confirmMaster">Confirm master password</span><input type="password" name="confirm" autocomplete="new-password" required maxlength="1024"></label>
       <p class="form-message" role="status"></p>
       <div class="dialog-actions"><button class="primary" data-i18n="vault.changeMaster">Change master password</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="session-sheet" aria-labelledby="session-sheet-title">
+    <form>
+      <h2 id="session-sheet-title"></h2>
+      <div class="segmented" role="radiogroup" aria-labelledby="session-sheet-title">
+        <label><input type="radio" name="target" value="vault" checked autofocus><span data-i18n="session.vault">Vault</span></label>
+        <label><input type="radio" name="target" value="account"><span data-i18n="session.account">Account</span></label>
+      </div>
+      <div class="session-sheet-actions"><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button><button type="submit" id="session-sheet-submit"></button></div>
     </form>
   </dialog>
 
