@@ -16,7 +16,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-from extension_browser import MASTER, PASSWORD, PROJECT, ROOT, QuietHandler, call, create_user, invite, serve
+from extension_browser import MASTER, confirm_master, PASSWORD, PROJECT, ROOT, QuietHandler, call, create_user, invite, serve
 
 # The secret behind quick unlock belongs to one enrollment, like the real ones. `fixture.google` is the account
 # that the Google window of the system returns.
@@ -210,7 +210,7 @@ class Device:
     def save(self, title):
         page = self.page
         page.locator('[data-tab=home]').click()
-        page.locator('#add').click()
+        page.locator('#add:visible, #empty-add:visible').click()
         page.locator('[data-create-item=password]').click()
         page.locator('#editor [name=title]').fill(title)
         page.locator('#editor [name=username]').fill('person@example.test')
@@ -237,10 +237,9 @@ class Device:
         page.locator('#theme-picker').select_option(theme)
         page.locator('#autolock-minutes').select_option(autolock)
         if quick_unlock:
-            page.locator('#biometric-switch').check()
-            page.locator('#passkey-form [name=master]').fill(quick_unlock)
-            page.locator('#passkey-form button[type=submit]').click()
-            expect(page.locator('#passkey-form')).to_be_hidden(timeout=20000)
+            page.locator('#biometric-switch').click()
+            confirm_master(page, quick_unlock)
+            expect(page.locator('#biometric-switch')).to_be_checked(timeout=20000)
         page.locator('#security-settings [data-close]').first.click()
 
     def current_settings(self):

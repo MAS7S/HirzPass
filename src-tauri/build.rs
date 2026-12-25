@@ -7,6 +7,7 @@ fn main() {
             )
             .app_manifest(tauri_build::AppManifest::new().commands(&[
                 "open_website",
+                "open_chrome",
                 "read_store",
                 "write_store",
                 "legacy_available",

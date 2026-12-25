@@ -88,7 +88,7 @@ def screens(page):
     """Opens each screen the way a person does, and gives its name while it is open."""
     yield 'home empty'
     for kind in ITEMS:
-        page.locator('#add').click()
+        page.locator('#add:visible, #empty-add:visible').click()
         still(page)
         if kind == 'password':
             yield 'create new'
@@ -128,10 +128,11 @@ def screens(page):
         yield f'filled {kind}'
         page.locator('#editor-save').click()
         expect(page.locator('#editor')).to_be_hidden()
+        expect(page.locator('#vault-empty')).to_be_hidden()  # The list has the new item.
     page.locator('[data-tab=browse]').click()
     yield 'browse'
     page.locator('#browse-panel').get_by_role('button', name='Folders', exact=True).click()
-    page.locator('#add').click()
+    page.locator('#add:visible, #empty-add:visible').click()
     yield 'add folder'
     page.locator('#editor [name=title]').fill('Test folder')
     page.locator('#editor-save').click()
@@ -214,7 +215,10 @@ def screens(page):
     for name in page.locator('dialog[id]').evaluate_all('items => items.map(item => item.id)'):
         if name in ('item-view', 'editor'):
             continue
-        page.evaluate('id => document.getElementById(id).showModal()', name)
+        if name == 'import-guide':
+            page.locator('[data-import-from=chrome]').dispatch_event('click')
+        else:
+            page.evaluate('id => document.getElementById(id).showModal()', name)
         yield f'dialog {name}'
         close(page)
     page.locator('[data-tab=profile]').click()

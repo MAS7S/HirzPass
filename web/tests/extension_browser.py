@@ -65,6 +65,13 @@ def register(page, url, email):
     sign_in(page, url, email)
 
 
+def confirm_master(page, password=MASTER):
+    """Answers the box that asks for the master password."""
+    page.locator('#master-prompt [name=password]').fill(password)
+    page.locator('#master-prompt button[type=submit]').click()
+    expect(page.locator('#master-prompt')).to_be_hidden(timeout=20000)
+
+
 def call(url, data=None, method='POST', owner=False):
     headers = {'Content-Type': 'application/json', **({'Authorization': 'Bearer owner'} if owner else {})}
     body = None if data is None else json.dumps(data).encode()
@@ -103,7 +110,7 @@ def create_account(browser, title):
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
         if page.locator('#recovery-later').is_visible():
             page.locator('#recovery-later').click()
-        page.locator('#add').click()
+        page.locator('#add:visible, #empty-add:visible').click()
         page.locator('[data-create-item=password]').click()
         page.locator('#editor [name=title]').fill(title)
         page.locator('#editor [name=username]').fill('person@example.test')

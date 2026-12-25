@@ -105,6 +105,20 @@ def go_home(page):
     page.locator('[data-tab="home"]').click()
 
 
+def open_sync(page):
+    """Cloud sync. The unlock screen has it on Switch account, and an empty vault on Profile."""
+    from_unlock = page.locator(".unlock-layout #accounts-open:visible")
+    empty = page.locator(".vault-empty-layout [data-tab=profile]:visible")
+    expect(page.locator("#cloud:visible").or_(from_unlock).or_(empty).first).to_be_visible()
+    if from_unlock.is_visible():
+        from_unlock.click()
+        page.locator("#lock-cloud").click()
+        return
+    if empty.is_visible():
+        empty.click()
+    page.locator("#cloud").click()
+
+
 def lock_app(page):
     close_settings(page)
     if page.locator('#unlocked').is_visible():
@@ -118,7 +132,7 @@ def log_out(page):
         page.locator('[data-tab="profile"]').click()
         page.locator('#profile-logout').click()
     else:
-        page.locator('#cloud').click()
+        open_sync(page)
         page.locator('#sync').get_by_role('button', name='Sign out', exact=True).click()
 
 
@@ -137,9 +151,22 @@ def postpone_recovery_code(page):
         page.locator("#recovery-later").click()
 
 
+def confirm_master(page, password):
+    """Answers the box that asks for the master password."""
+    page.locator("#master-prompt [name=password]").fill(password)
+    page.locator("#master-prompt button[type=submit]").click()
+    expect(page.locator("#master-prompt")).to_be_hidden(timeout=20000)
+
+
+def turn_on_quick_unlock(page):
+    page.locator("#biometric-switch").click()
+    confirm_master(page, MASTER)
+    expect(page.locator("#biometric-switch")).to_be_checked(timeout=20000)
+
+
 def new_recovery_code(page, password):
-    page.locator("#recovery-reset-form [name=password]").fill(password)
     page.locator("#recovery-reset-submit").click()
+    confirm_master(page, password)
     expect(page.locator("#recovery-confirm")).to_be_visible(timeout=20000)
     return page.locator("#recovery-code").text_content()
 
@@ -162,7 +189,7 @@ def leave_app(page):
 
 def wait_for_sign_in(page, email):
     """After a restart, wait until the app shows the signed-in account again."""
-    page.locator("#cloud").click()
+    open_sync(page)
     expect(page.locator("#sync-status")).to_contain_text(email, timeout=20000)
     page.locator("#sync [data-close]").click()
     expect(page.locator("#sync")).to_be_hidden()
@@ -201,7 +228,7 @@ def save_record(page, title, *, username="", editing=False, generate=False):
         page.locator("#records .more-item").click()
         page.get_by_role("button", name="Edit", exact=True).click()
     else:
-        page.locator("#add").click()
+        page.locator("#add:visible, #empty-add:visible").click()
         page.locator("[data-create-item=password]").click()
     page.locator("#editor [name=title]").fill(title)
     if username:
@@ -211,6 +238,7 @@ def save_record(page, title, *, username="", editing=False, generate=False):
         expect(page.locator("#editor [name=password]")).not_to_have_value("")
     page.get_by_role("button", name="Save account").click()
     expect(page.locator("#editor")).not_to_be_visible()
+    expect(page.locator("#vault-empty")).to_be_hidden()  # The list has the new item.
 
 
 def create_google_fixture(email, subject):
@@ -249,11 +277,11 @@ def google_login(page, url, email):
     popup.wait_for_load_state()
     popup.locator(".js-reuse-account").filter(has_text=email.lower()).evaluate("(account) => account.click()")
     expect(page).to_have_url(url, timeout=20000)
-    page.locator("#cloud").click()
+    open_sync(page)
 
 
 def sync_now(page):
-    page.locator("#cloud").click()
+    open_sync(page)
     page.get_by_role("button", name="Sync now", exact=True).click()
     expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
 
@@ -343,8 +371,9 @@ def local_test(browser, url):
     page.locator("#records .more-item").click()
     page.get_by_role("button", name="Move to Trash", exact=True).click()
     page.locator("#remove").get_by_role("button", name="Delete account").click()
-    expect(page.get_by_text("Your vault is empty")).to_be_visible()
+    expect(page.get_by_text("Start adding items")).to_be_visible()
     lock_app(page)
+    page.locator("#accounts-open").click()
     page.locator("#import").click()
     page.locator("#restore [name=backup]").set_input_files({
         "name": "fixture.json", "mimeType": "application/json", "buffer": exported.encode(),
@@ -402,7 +431,7 @@ def language_test(browser, url):
     expect(page.locator("#sidebar")).to_be_visible()
     nav_bounds = page.locator("#sidebar").bounding_box()
     assert nav_bounds["y"] + nav_bounds["height"] == page.viewport_size["height"]
-    page.locator("#add").click()
+    page.locator("#add:visible, #empty-add:visible").click()
     page.locator("[data-create-item=password]").click()
     expect(page.locator("#editor [name=title]")).to_be_visible()
     expect(page.locator("#editor").get_by_role("button", name=AR["generator.generate"])).to_be_visible()
@@ -603,10 +632,7 @@ def passkey_test(browser, url):
         open_vault(page, create=True)
         save_record(page, "Passkey fixture")
         open_settings(page)
-        page.locator("#biometric-switch").check()
-        page.locator("#passkey-form input").fill(MASTER)
-        page.get_by_role("button", name="Enable passkey unlock").click()
-        expect(page.locator("#passkey-form")).to_be_hidden(timeout=20000)
+        turn_on_quick_unlock(page)
         close_settings(page)
         page.wait_for_function("() => navigator.serviceWorker.controller !== null")
         context.set_offline(True)
@@ -649,10 +675,7 @@ def passkey_test(browser, url):
         open_vault(page)
         expect(page.get_by_text("Passkey fixture", exact=True)).to_be_visible()
         open_settings(page)
-        page.locator("#biometric-switch").check()
-        page.locator("#passkey-form input").fill(MASTER)
-        page.get_by_role("button", name="Enable passkey unlock").click()
-        expect(page.locator("#passkey-form")).to_be_hidden()
+        turn_on_quick_unlock(page)
         close_settings(page)
         forget_vault(page, "Passkey vault")
     print("WebAuthn: local enrollment, offline passkey unlock, removal, and password fallback passed")
@@ -662,10 +685,10 @@ def change_vault_password(page, new_password):
     open_password_recovery(page)
     page.locator("#change-master").click()
     dialog = page.locator("#change-master-dialog")
-    dialog.locator("[name=current]").fill(MASTER)
     dialog.locator("[name=next]").fill(new_password)
     dialog.locator("[name=confirm]").fill(new_password)
     dialog.get_by_role("button", name="Change master password").click()
+    confirm_master(page, MASTER)
     expect(page.locator("#locked")).to_be_visible(timeout=20000)
     page.locator("#master").fill(MASTER)
     page.locator("#unlock-submit").click()
@@ -682,21 +705,26 @@ def delete_vault_copy(page, scope, password):
     page.locator("#session-sheet-submit").click()
     dialog = page.locator("#delete-vault-dialog")
     dialog.locator("[name=scope]").select_option(scope)
-    dialog.locator("[name=master]").fill(password)
     dialog.locator("[name=confirm]").check()
     dialog.get_by_role("button", name="Delete vault").click()
+    confirm_master(page, password)
     expect(page.locator("#locked")).to_be_visible(timeout=30000)
 
 
 def forget_vault(page, label):
     lock_app(page)
-    page.locator("#profile-picker").click()
-    page.get_by_label(f"Options for {label}", exact=True).click()
-    page.locator("#profile-options").get_by_role("button", name="Sign out of vault").click()
+    if page.locator("#profile-picker").is_visible():
+        page.locator("#profile-picker").click()
+        page.get_by_label(f"Options for {label}", exact=True).click()
+        page.locator("#profile-options").get_by_role("button", name="Sign out of vault").click()
+    else:  # The only vault on this device.
+        page.locator("#accounts-open").click()
+        page.locator("#lock-forget").click()
     dialog = page.locator("#forget-vault-dialog")
     expect(dialog).to_contain_text("from this device only")
     dialog.get_by_role("button", name="Sign out of vault").click()
     expect(page.locator("#profile-field")).to_be_hidden()
+    expect(page.locator(".unlock-layout")).to_have_count(0)  # The forgotten vault was the last one here.
     expect(page.locator("#passkey-unlock")).to_be_hidden()
 
 
@@ -723,7 +751,7 @@ def password_test(browser, url, admin):
         form.locator("[name=password]").fill("Password fixture for Hirz")
         form.get_by_role("button", name="Sign in", exact=True).click()
         expect(page).to_have_url(url, timeout=20000)
-        page.locator("#cloud").click()
+        open_sync(page)
         recheck = page.get_by_role("button", name="Check access")
         expect(recheck).to_be_visible(timeout=20000)
         expect(page.locator("#unlock-form")).to_be_hidden()
@@ -738,7 +766,7 @@ def password_test(browser, url, admin):
         open_vault(page, create=True)
         for index in range(10):
             save_record(page, "Vault maintenance fixture" if index == 0 else f"Cloud deletion fixture {index}")
-        page.locator("#cloud").click()
+        open_sync(page)
         page.get_by_role("button", name="Link current vault").click()
         expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
         new_password = "This is the changed vault passphrase"
@@ -748,11 +776,11 @@ def password_test(browser, url, admin):
         page.locator("#master").fill(new_password)
         page.locator("#unlock-submit").click()
         expect(page.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible(timeout=20000)
-        page.locator("#cloud").click()
+        open_sync(page)
         page.get_by_role("button", name="Link current vault").click()
         expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
         delete_vault_copy(page, "local", new_password)
-        page.locator("#cloud").click()
+        open_sync(page)
         page.get_by_role("button", name="Download cloud vault").click()
         expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
         page.locator("#master").fill(new_password)
@@ -792,7 +820,7 @@ def password_test(browser, url, admin):
             other.reload()
             expect(other.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
             expect(other.locator("#profile-field")).to_be_hidden()
-        page.locator("#cloud").click()
+        open_sync(page)
         page.get_by_role("button", name="Download cloud vault").click()
         expect(page.locator("#sync .form-message")).to_contain_text("no cloud vault", ignore_case=True)
     print("Vault maintenance: cloud password rotation, individual copy deletion, and combined deletion passed")
@@ -861,7 +889,7 @@ def windows_sign_in_test(browser, url, admin):
         expect(page.locator("#lock-title")).to_have_text("Invitation required")
         expect(page.locator("#unlock-form")).to_be_hidden()
         expect(page.locator("#access-sign-in")).to_be_enabled()
-        page.locator("#cloud").click()
+        open_sync(page)
         expect(page).to_have_url(url + "auth.html")
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
         for label in ("Continue with Google", "Sign in", "Create sync account", "Reset sync password"):
@@ -888,10 +916,7 @@ def windows_sign_in_test(browser, url, admin):
         expect(page.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
         open_vault(page, create=True)
         open_settings(page)
-        page.locator("#biometric-switch").check()
-        page.locator("#passkey-form [name=master]").fill(MASTER)
-        page.locator("#passkey-form button[type=submit]").click()
-        expect(page.locator("#passkey-form")).to_be_hidden()
+        turn_on_quick_unlock(page)
         close_settings(page)
         page.evaluate("localStorage.setItem('fixture.cancelHello', 'true')")
         page.reload()
@@ -989,7 +1014,7 @@ def cloud_test(browser, url):
     source_photo = a.locator("#profile-tab-photo img").get_attribute("src")
     incomplete = {"version": {"integerValue": "1"}, "vaultId": {"stringValue": "a" * 32}}
     cloud_header_fixture(uid, "PATCH", incomplete)
-    a.locator("#cloud").click()
+    open_sync(a)
     a.get_by_role("button", name="Link current vault").click()
     expect(a.locator("#sync .form-message")).to_have_text(
         "The cloud vault contains incomplete or unsupported encrypted data."
@@ -1072,7 +1097,7 @@ def cloud_test(browser, url):
     one.set_offline(False)
     expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق", timeout=45000)
     forget_vault(b, "Hirz · خزنة الفريق")
-    b.locator("#cloud").click()
+    open_sync(b)
     b.get_by_role("button", name="Download cloud vault").click()
     expect(b.locator("#sync")).not_to_be_visible(timeout=25000)
     open_vault(b)
@@ -1114,6 +1139,7 @@ def cloud_test(browser, url):
     open_vault(admin, create=True)
     expect(admin.locator("#access-management")).to_be_hidden()
     lock_app(admin)
+    admin.locator("#accounts-open").click()
     expect(admin.locator("#access-management")).to_be_visible()
 
     deleting_email = "delete-fixture@example.test"
@@ -1249,19 +1275,14 @@ def workspace_test(browser, url):
     expect(page.locator("#workspace-title-bar")).to_be_hidden()
     search_bounds = page.locator("#search").bounding_box()
     assert search_bounds["height"] < 40
-    assert page.locator(".app-bar .top-actions button").evaluate_all(
-        "(buttons) => buttons.filter(button => button.getClientRects().length).map(button => button.id)"
-    ) == ["cloud", "notifications-open", "home-options", "add"]
-    expect(page.locator("#cloud")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    shown = "(buttons) => buttons.filter(button => button.getClientRects().length).map(button => button.id)"
+    buttons = page.locator(".app-bar .top-actions button")
+    assert buttons.evaluate_all(shown) == ["notifications-open"]  # The others come with the first item.
     page.locator("#notifications-open").click()
     expect(page.locator("#notifications-view")).to_be_visible()
     expect(page.locator("#notifications-empty")).to_contain_text("No notifications to show")
     page.locator("#notifications-back").click()
     expect(page.locator("#workspace-records")).to_be_visible()
-    page.locator("#home-options").click()
-    expect(page.locator("#collection-sort-title")).to_contain_text("↑")
-    expect(page.locator("#collection-sync")).to_have_text("Sync data")
-    page.keyboard.press("Escape")
 
     browse.click()
     expect(browse).to_be_focused()
@@ -1322,7 +1343,7 @@ def workspace_test(browser, url):
     home.click()
 
     def add_item(title, kind, **values):
-        page.locator("#add").click()
+        page.locator("#add:visible, #empty-add:visible").click()
         if kind != "folder":
             page.locator(f"[data-create-item={kind}]").click()
         editor = page.locator("#editor")
@@ -1349,10 +1370,11 @@ def workspace_test(browser, url):
             expect(field).to_have_attribute("type", "password")
         editor.get_by_role("button", name="Save account").click()
         expect(editor).to_be_hidden()
+        expect(page.locator("#vault-empty")).to_be_hidden()  # The list has the new item.
 
-    page.locator("#add").click()
+    page.locator("#add:visible, #empty-add:visible").click()
     expect(page.locator("#create-item .sheet-group button")).to_have_text(
-        ["Password", "Secure note", "Credit card", "Contact Info", "Document"]
+        ["Password", "Secure Note", "Credit Card", "Contact Info", "Document"]
     )
     page.locator("#create-item [data-close]").click()
     nav.get_by_role("button", name="Browse", exact=True).click()
@@ -1363,7 +1385,7 @@ def workspace_test(browser, url):
     add_item("Wander folder", "folder")
     expect(page.locator(".folder-item-count")).to_have_text("0 items")
     nav.get_by_role("button", name="Home", exact=True).click()
-    page.locator("#add").click()
+    page.locator("#add:visible, #empty-add:visible").click()
     page.locator("[data-create-item=document]").click()
     expect(page.locator("#choose-document button[data-document-type]")).to_have_text(
         ["ID card", "Driver’s license", "Passport", "Contract", "Other document"]
@@ -1395,6 +1417,12 @@ def workspace_test(browser, url):
     page.locator("#editor #editor-save").click()
     expect(page.locator("#editor")).to_be_hidden()
     expect(page.locator("#records").get_by_text("Travel passport")).to_be_visible()
+    assert buttons.evaluate_all(shown) == ["cloud", "notifications-open", "home-options", "add"]
+    expect(page.locator("#cloud")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    page.locator("#home-options").click()
+    expect(page.locator("#collection-sort-title")).to_contain_text("↑")
+    expect(page.locator("#collection-sync")).to_have_text("Sync data")
+    page.keyboard.press("Escape")
     nav.get_by_role("button", name="Browse", exact=True).click()
     page.get_by_role("button", name="Documents", exact=True).click()
     expect(page.locator("#section-options, #add").filter(visible=True)).to_have_count(2)
@@ -1862,7 +1890,7 @@ def workspace_test(browser, url):
         document.dispatchEvent(new Event('visibilitychange'));
     }""")
     expect(page.locator("#unlocked")).to_be_visible()
-    expect(page.locator("#import-passwords-dialog")).to_be_visible()
+    expect(page.locator("#import-data")).to_be_visible()
     page.locator("#import-passwords-file").set_input_files({
         "name": "chrome.csv",
         "mimeType": "text/csv",
@@ -1946,8 +1974,8 @@ def workspace_test(browser, url):
 
     open_password_recovery(page)
     page.locator("#reset-recovery").click()
-    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
+    confirm_master(page, MASTER)
     code = page.locator("#recovery-code")
     code_format = re.compile(r"^[2-9A-HJ-NP-Z]{4}(-[2-9A-HJ-NP-Z]{4}){5}$")
     expect(code).to_have_text(code_format, timeout=20000)
@@ -1965,8 +1993,8 @@ def workspace_test(browser, url):
         IDBObjectStore.prototype.put = () => { throw new DOMException('fixture', 'QuotaExceededError'); };
     }""")
     page.locator("#reset-recovery").click()
-    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
+    confirm_master(page, MASTER)
     expect(page.locator("#recovery-reset-form .form-message")).not_to_have_text("", timeout=20000)
     expect(code).to_have_text("")
     page.evaluate("() => { IDBObjectStore.prototype.put = window.savedPut; }")
@@ -1997,8 +2025,8 @@ def workspace_test(browser, url):
     for hidden in ("reason", "relock", "retire"):
         expect(page.locator(f"#recovery-{hidden}")).to_be_hidden()
     expect(page.locator("#recovery-keep")).to_have_text(AR["recovery.keep"])
-    page.locator("#recovery-reset-form [name=password]").fill(MASTER)
     page.locator("#recovery-reset-submit").click()
+    confirm_master(page, MASTER)
     expect(code).to_have_text(code_format, timeout=20000)
     secret = code.text_content()
     assert secret != old_secret
@@ -2190,9 +2218,10 @@ def shared_recovery_test(browser, url):
         return cloud_header_fixture(uid, "GET")["fields"]
 
     def link(page):
-        page.locator("#cloud").click()
+        open_sync(page)
         page.get_by_role("button", name="Link current vault").click()
         expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+        page.locator("[data-tab=home]").click()
 
     def device(email):
         context = stack.enter_context(browser.new_context(viewport={"width": 390, "height": 844}))
@@ -2516,7 +2545,7 @@ def totp_test(browser, url):
         page.goto(url.replace("127.0.0.1", "localhost"))
         page.clock.install()
         open_vault(page, create=True)
-        page.locator("#add").click()
+        page.locator("#add:visible, #empty-add:visible").click()
         page.locator("[data-create-item=password]").click()
         page.locator("#editor [name=title]").fill("Two-step account")
         page.locator("#editor [name=username]").fill("alice@example.test")
@@ -2555,10 +2584,7 @@ def totp_test(browser, url):
         page.locator("#open-authenticator").click()
         expect(page.locator("#totp-verification")).to_be_checked()
         page.locator("#authenticator-settings [data-close]").click()
-        page.locator("#biometric-switch").check()
-        page.locator("#passkey-form input").fill(MASTER)
-        page.get_by_role("button", name="Enable passkey unlock").click()
-        expect(page.locator("#passkey-form")).to_be_hidden(timeout=20000)
+        turn_on_quick_unlock(page)
         close_settings(page)
         account.click()
 
@@ -2688,7 +2714,7 @@ def android_autofill_test(browser, url):
     page = context.new_page()
     page.goto(url)
     open_vault(page, create=True)
-    page.locator("#add").click()
+    page.locator("#add:visible, #empty-add:visible").click()
     page.locator("[data-create-item=card]").click()
     nfc = page.locator("#editor-card-nfc")
     expect(nfc).to_contain_text("Turn on NFC")
@@ -2842,7 +2868,7 @@ def android_autofill_test(browser, url):
     page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
     expect(page.locator("#security-settings")).to_be_hidden()
     go_home(page)
-    page.locator("#add").click()
+    page.locator("#add:visible, #empty-add:visible").click()
     page.locator("[data-create-item=password]").click()
     page.locator("#editor [name=title]").fill("فيسبوك")
     expect(page.locator("#editor [name=url]")).to_have_value("https://www.facebook.com")
@@ -3000,12 +3026,13 @@ def android_autofill_test(browser, url):
     for title, address in [("Native account", "android://abc_12=@com.example.icons/"),
                            ("Site logo", "logos.example.test:8443/login?token=hidden"),
                            ("Unavailable account", "unreachable.example.test")]:
-        page.locator("#add").click()
+        page.locator("#add:visible, #empty-add:visible").click()
         page.locator("[data-create-item=password]").click()
         page.locator("#editor [name=title]").fill(title)
         page.locator("#editor [name=url]").fill(address)
         page.get_by_role("button", name="Save account").click()
         expect(page.locator("#editor")).not_to_be_visible()
+        expect(page.locator("#vault-empty")).to_be_hidden()  # The list has the new item.
 
     records = page.locator("#records .record-open")
     installed_image = records.filter(has_text="Native account").locator(".item-icon img")
@@ -3053,6 +3080,8 @@ CHECKS = {
     # The layout of the Profile page and every button on it, in the web, Android and Windows versions.
     "profile page": ["profile-page.py"],
     "two-step": ["two-step.py"],
+    # Unlock, create, empty vault and import, and the box that asks for the master password.
+    "unlock and import": ["unlock-import.py"],
     # Several accounts on one device: the five screens, adding, switching, logging out and removing.
     "switch account web": ["accounts.py", "web"],
     "switch account android": ["accounts.py", "android"],
@@ -3071,7 +3100,7 @@ CHECKS = {
 PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
     ["old recovery code", "language", "shared recovery"],
-    ["slow storage", "settings", "profile page", "theme android"],
+    ["slow storage", "settings", "profile page", "theme android", "unlock and import"],
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],

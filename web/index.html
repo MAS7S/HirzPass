@@ -31,7 +31,6 @@
       <header class="app-bar">
         <div class="brand compact-brand"><img src="./icons/logo.svg" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
         <div class="top-actions">
-          <button class="action-icon" id="accounts-open" type="button" data-i18n-label="profile.switch" data-i18n-title="profile.switch" aria-label="Switch account" hidden><span class="icon icon-symbol-switch-account" aria-hidden="true"></span></button>
           <button class="action-icon" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
           <button id="notifications-open" class="action-icon" type="button" data-i18n-label="notifications.title" aria-label="Notifications" hidden><span class="icon icon-bell" aria-hidden="true"></span></button>
           <button id="home-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options" hidden><span class="icon icon-options" aria-hidden="true"></span></button>
@@ -41,7 +40,7 @@
       <section id="locked" class="locked-view">
         <div class="auth-layout">
           <div class="auth-panel">
-            <div class="auth-icon" id="lock-avatar"><span class="icon icon-lock" aria-hidden="true"></span></div>
+            <img class="auth-logo" src="./icons/logo.svg" width="72" height="72" alt="">
             <h1 id="lock-title" data-i18n="vault.createTitle">Create your vault</h1>
             <p class="muted" id="lock-caption" data-i18n="vault.createDescription">Choose a master password with at least 15 characters to protect your vault.</p>
             <button id="access-sign-in" class="primary" type="button" data-i18n="sync.signIn" hidden>Sign in</button>
@@ -50,17 +49,24 @@
               <summary id="profile-picker"></summary>
               <div id="profile-options"></div>
             </details>
-            <button type="button" id="passkey-unlock" class="primary" hidden><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span id="passkey-unlock-label" data-i18n="passkey.unlock">Unlock with passkey</span></button>
             <form id="unlock-form" hidden>
               <label id="vault-name-field"><span data-i18n="vault.name">Vault name</span><input id="vault-name" maxlength="60" dir="auto"></label>
-              <label><span data-i18n="vault.master">Master password</span><input id="master" type="password" required dir="auto" spellcheck="false" maxlength="1024"></label>
-              <label id="confirm-field" hidden><span data-i18n="vault.confirmMaster">Confirm master password</span><input id="master-confirm" type="password" dir="auto" autocomplete="new-password" maxlength="1024"></label>
-              <button class="primary" id="unlock-submit" data-i18n="vault.create">Create vault</button>
+              <div class="eye-field"><label><span id="master-label" data-i18n="vault.master">Master password</span><input id="master" type="password" placeholder=" " required dir="auto" spellcheck="false" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
+              <div id="confirm-field" class="eye-field" hidden><label><span data-i18n="vault.confirmMaster">Confirm master password</span><input id="master-confirm" type="password" dir="auto" autocomplete="new-password" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
+              <button type="button" class="link" id="recover-vault" data-i18n="unlock.forgot" hidden>Forgot your Master Password?</button>
+              <button type="button" id="passkey-unlock" class="side-button" hidden><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span data-i18n="unlock.fingerprint">Use fingerprint</span></button>
             </form>
-            <div class="lock-actions">
+            <div class="auth-end">
+              <div id="lock-account" class="lock-account" hidden>
+                <div id="lock-avatar" class="lock-avatar"></div>
+                <span id="lock-email" dir="auto"></span>
+                <button id="accounts-open" class="link" type="button" data-i18n="profile.switch">Switch account</button>
+              </div>
+              <button type="submit" form="unlock-form" class="primary" id="unlock-submit" data-i18n="vault.create">Create vault</button>
+            </div>
+            <div id="lock-actions" class="lock-actions">
               <button class="link" id="access-management" type="button" hidden data-i18n="admin.title">Manage access</button>
               <button class="link" id="new-vault" type="button" hidden data-i18n="vault.createAnother">Create another vault</button>
-              <button type="button" class="link" id="recover-vault" data-i18n="recovery.use" hidden>Use recovery code</button>
               <button class="link" id="import" type="button" hidden data-i18n="backup.importTitle">Import encrypted backup</button>
             </div>
           </div>
@@ -88,6 +94,10 @@
           <div id="accounts-actions" class="profile-card">
             <button id="accounts-add" type="button"><span class="icon icon-symbol-add" aria-hidden="true"></span><span data-i18n="accounts.add">Add account</span></button>
             <button id="accounts-manage" type="button"><span class="icon icon-symbol-manage-accounts" aria-hidden="true"></span><span data-i18n="accounts.manage">Manage accounts</span></button>
+          </div>
+          <div id="lock-options" class="profile-card" hidden>
+            <button id="lock-cloud" type="button" data-i18n="sync.title">Cloud sync</button>
+            <button id="lock-forget" type="button" data-i18n="vault.forget">Sign out of vault</button>
           </div>
           <button id="accounts-done" class="accounts-done" type="button" data-i18n="accounts.done">Done</button>
         </div>
@@ -224,6 +234,13 @@
               <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
               <div id="list-heading" class="list-heading"></div>
             </div>
+            <section id="vault-empty" class="vault-empty" hidden>
+              <span id="empty-vault-art" class="empty-art" aria-hidden="true"><span class="icon icon-layers"></span></span>
+              <h2 data-i18n="empty.title">Start adding items</h2>
+              <p data-i18n="empty.description">Store passwords and other items in HirzPass</p>
+              <button id="empty-import" type="button" class="main-button"><span class="icon icon-import" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
+              <button id="empty-add" type="button" class="side-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="item.add">Add item</span></button>
+            </section>
             <section id="shared-empty" class="collection-empty" hidden>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-people"></i></span>
               <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
@@ -290,11 +307,11 @@
         <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
       </header>
       <div class="sheet-group">
-        <button class="sheet-action" type="button" data-create-item="password"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-key"></span></span><span data-i18n="item.password">Password</span></button>
-        <button class="sheet-action" type="button" data-create-item="note"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-note"></span></span><span data-i18n="item.note">Secure note</span></button>
-        <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-credit-card"></span></span><span data-i18n="item.card">Credit card</span></button>
-        <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-address-book"></span></span><span data-i18n="browse.contacts">Contact info</span></button>
-        <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-file-text"></span></span><span data-i18n="item.document">Document</span></button>
+        <button class="sheet-action" type="button" data-create-item="password"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-key"></span></span><span data-i18n="item.password">Password</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+        <button class="sheet-action" type="button" data-create-item="note"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-note"></span></span><span data-i18n="create.note">Secure Note</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+        <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-credit-card"></span></span><span data-i18n="create.card">Credit Card</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+        <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-address-book"></span></span><span data-i18n="browse.contacts">Contact info</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+        <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-file-text"></span></span><span data-i18n="item.document">Document</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
       </div>
     </div>
   </dialog>
@@ -407,7 +424,6 @@
     <div class="dialog-title"><h2 id="recovery-reset-title" data-i18n="recovery.title">New recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
     <p id="recovery-reason" hidden></p>
     <p id="recovery-keep" class="muted" data-i18n="recovery.keep">Keep it somewhere safe. It opens your vault on this device if you forget your master password.</p>
-    <label id="recovery-password"><span data-i18n="vault.master">Master password</span><input name="password" type="password" required maxlength="1024" autocomplete="current-password"></label>
     <div id="recovery-result" hidden>
       <output id="recovery-code" dir="ltr"></output>
       <button id="recovery-copy" type="button" class="plain" data-i18n="recovery.copy">Copy code</button>
@@ -683,11 +699,6 @@
           <input id="mfa-switch" type="checkbox" role="switch" aria-labelledby="mfa-label" aria-describedby="mfa-help" disabled>
         </label>
         <label class="check-setting"><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
-        <form id="passkey-form">
-          <label><span data-i18n="vault.master">Master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
-          <p class="form-message" role="status"></p>
-          <button type="submit" id="passkey-submit" class="primary" data-i18n="passkey.enable">Enable passkey unlock</button>
-        </form>
         <button type="button" id="passkey-remove" hidden><span class="icon icon-tabler-fingerprint-off" aria-hidden="true"></span><span data-i18n="passkey.remove">Remove passkey unlock</span></button>
       </section>
       <section class="setting-group">
@@ -875,7 +886,6 @@
     <form>
       <div class="dialog-title"><h2 id="change-master-title" data-i18n="vault.changeMaster">Change master password</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
       <p class="muted" data-i18n="vault.changeNotice">Devices may need to download the updated vault. Old backups retain their original password and passkey unlock must be set up again.</p>
-      <label><span data-i18n="vault.currentMaster">Current master password</span><input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label>
       <label><span data-i18n="vault.newMaster">New master password</span><input type="password" name="next" autocomplete="new-password" required maxlength="1024"></label>
       <label><span data-i18n="vault.confirmMaster">Confirm master password</span><input type="password" name="confirm" autocomplete="new-password" required maxlength="1024"></label>
       <p class="form-message" role="status"></p>
@@ -935,7 +945,6 @@
         <option value="cloud" data-i18n="vault.deleteCloud">Cloud only</option>
         <option value="both" data-i18n="vault.deleteBoth">This device and cloud</option>
       </select></label>
-      <label><span data-i18n="vault.currentMaster">Current master password</span><input name="master" type="password" required autocomplete="current-password" maxlength="1024"></label>
       <label class="check-setting"><input name="confirm" type="checkbox" required><span data-i18n="vault.deleteConfirm">I understand that the selected copies will be deleted.</span></label>
       <p class="form-message" role="status"></p>
       <div class="dialog-actions"><button class="danger" data-i18n="vault.deleteVault">Delete vault</button></div>
@@ -986,6 +995,57 @@
       <p class="form-message" role="status"></p>
       <div class="dialog-actions"><button class="danger" data-i18n="account.removeTitle">Delete account</button><button class="plain" data-close type="button" data-i18n="action.cancel">Cancel</button></div>
     </form>
+  </dialog>
+
+  <dialog id="master-prompt" aria-labelledby="master-prompt-title" aria-describedby="master-prompt-help">
+    <form id="master-prompt-form">
+      <h2 id="master-prompt-title" data-i18n="master.required">Master Password required</h2>
+      <p id="master-prompt-help" data-i18n="master.help">To continue, enter your Master Password</p>
+      <div class="eye-field"><label><span data-i18n="unlock.master">Master Password</span><input name="password" type="password" placeholder=" " required maxlength="1024" dir="auto" autocomplete="current-password"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
+      <p class="form-message" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button><button type="submit" class="main-button" data-i18n="mfa.continue">Continue</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="import-data" class="feature-settings-dialog import-page" aria-labelledby="import-data-title">
+    <div class="dialog-content">
+      <button class="import-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-chevron" aria-hidden="true"></span></button>
+      <div class="import-panel">
+      <div class="art-card" aria-hidden="true">
+        <svg id="import-art" viewBox="0 0 938 633">
+          <g transform="translate(327 212) rotate(-8)"><rect x="-141" y="-141" width="282" height="282" rx="70" fill="#dcf051"/><circle r="85" fill="#1b1a1f"/><path fill="none" stroke="#dcf051" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" d="M0-34V33M-26 9 0 33 26 9"/></g>
+          <g transform="translate(562.5 369.5) rotate(19.5)"><rect x="-165" y="-165" width="330" height="330" rx="90" fill="#00cbb7"/><g fill="#111"><rect x="-71" y="-78" width="150" height="150" rx="36"/><circle cx="-71" cy="-38" r="9"/><circle cx="-71" cy="-4" r="9"/><circle cx="-71" cy="30" r="9"/><path stroke="#111" stroke-width="17" stroke-linecap="round" d="M-40 66V78M48 66V78"/></g><circle cx="4" cy="-14" r="21" fill="#00cbb7"/><path stroke="#00cbb7" stroke-width="17" stroke-linecap="round" d="M4-10V25"/></g>
+        </svg>
+      </div>
+      <h2 id="import-data-title" data-i18n="import.title">Import data into your vault</h2>
+      <p data-i18n="import.description">Transfer over existing passwords and other items into HirzPass</p>
+      <div class="setting-group">
+        <button type="button" data-import-from="chrome"><span class="import-row-tile" aria-hidden="true"><span class="icon icon-chrome-filled"></span></span><span data-i18n="import.chrome">Import from Google Chrome</span></button>
+        <button type="button" data-import-from="other"><span class="import-row-tile" aria-hidden="true"><span class="icon icon-world"></span></span><span data-i18n="import.other">Import from another app</span></button>
+      </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="import-guide" class="feature-settings-dialog import-page" aria-labelledby="import-guide-title">
+    <div class="dialog-content">
+      <button class="import-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-chevron" aria-hidden="true"></span></button>
+      <div class="import-panel">
+      <div class="art-card import-route" aria-hidden="true">
+        <span class="import-frame"></span><span class="import-frame"></span>
+        <span class="import-tile"><span class="icon icon-chrome-filled" data-import-source="chrome"></span><span class="icon icon-globe-line" data-import-source="other"></span></span>
+        <img src="./icons/logo.svg" width="69" height="69" alt="">
+        <span class="icon icon-transfer-arrow import-arrow"></span>
+      </div>
+      <h2 id="import-guide-title"></h2>
+      <ol id="import-steps" class="import-steps"></ol>
+      <div class="import-end">
+        <p class="form-message" role="alert"></p>
+        <button id="import-open-chrome" type="button" class="main-button" hidden><span class="icon icon-external-link" aria-hidden="true"></span><span data-i18n="import.openChrome">Open Google Chrome</span></button>
+        <button id="import-upload" type="button" class="side-button" data-i18n="import.upload">Upload CSV File</button>
+      </div>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="import-passwords-dialog" class="feature-settings-dialog" aria-labelledby="import-passwords-title">

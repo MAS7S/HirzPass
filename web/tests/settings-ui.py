@@ -97,8 +97,10 @@ def settings_layout(page, android):
     icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
         'items => items.map(item => getComputedStyle(item).maskImage)')
     assert len(icons) == len(set(icons)) == 26, icons  # No icon stands for two options.
-    # Every full page starts with the same back button.
-    assert page.locator('.feature-settings-dialog').evaluate_all('''pages => pages.length > 10 && pages.every(page => {
+    # Every full page starts with the same back button. The import pages have a drawing in place of the title bar.
+    assert page.locator('.import-page').evaluate_all('''pages => pages.length === 2 && pages.every(page =>
+        page.querySelector('.dialog-content').firstElementChild.matches('.import-back[data-close][data-i18n-label="action.back"]'))''')
+    assert page.locator('.feature-settings-dialog:not(.import-page)').evaluate_all('''pages => pages.length > 10 && pages.every(page => {
         const first = page.querySelector('.settings-title').firstElementChild;
         return first.matches('.close[data-close][data-i18n-label="action.back"]') && first.textContent === '‹';
     })''')
@@ -141,7 +143,7 @@ def still(page):
 
 def sheet_motion(page):
     """The menu sinks and fades while the document types rise in its place, open from the first moment."""
-    page.locator('#add').click()
+    page.locator('#add:visible, #empty-add:visible').click()
     still(page)
     state = page.evaluate("""() => {
         document.querySelector('[data-create-item=document]').click();
@@ -163,7 +165,7 @@ def sheet_motion(page):
     page.locator('#choose-document [data-close]').click()
     expect(page.locator('#choose-document')).to_be_hidden()
     page.emulate_media(reduced_motion='reduce')
-    page.locator('#add').click()
+    page.locator('#add:visible, #empty-add:visible').click()
     assert page.evaluate('document.getAnimations().filter(item => item.transitionProperty).length') == 0
     page.locator('#create-item [data-close]').click()
     page.emulate_media(reduced_motion='no-preference')
@@ -242,7 +244,7 @@ def menu_and_bar(page):
                     assert bar[3]['ring'] == [bar[3]['color'], '2px'], bar
                     assert (bar[0]['left'] > bar[3]['left']) == rtl
                 page.locator('[data-tab=home]').click()
-                page.locator('#add').click()
+                page.locator('#add:visible, #empty-add:visible').click()
                 still(page)
                 sheet = page.locator('#create-item').evaluate("""(sheet) => {
                     const box = item => { const { left, right, top, bottom, width, height } = item.getBoundingClientRect();
@@ -251,21 +253,20 @@ def menu_and_bar(page):
                     return { sheet: box(sheet), page: [innerWidth, innerHeight], corners: [style.borderTopLeftRadius, style.borderBottomLeftRadius],
                         close: box(close), round: getComputedStyle(close).borderRadius, title: box(sheet.querySelector('h2')),
                         rows: [...sheet.querySelectorAll('.sheet-action')].map(row => {
-                            const line = getComputedStyle(row, '::before'), item = row.querySelector('.icon');
-                            return { kind: row.dataset.createItem, box: box(row), tile: box(row.firstElementChild), name: box(row.lastElementChild),
-                                radius: getComputedStyle(row.firstElementChild).borderRadius, icon: MASK,
-                                line: line.content !== 'none' && [line.height, line.left, line.right] };
+                            const line = getComputedStyle(row), item = row.querySelector('.icon');
+                            return { kind: row.dataset.createItem, box: box(row), tile: box(row.firstElementChild), name: box(row.children[1]),
+                                more: Boolean(row.querySelector('.sheet-more')), icon: MASK, line: line.borderTopWidth };
                         }) };
                 }""".replace('MASK', mask))
                 assert [(row['kind'], row['icon']) for row in sheet['rows']] == [(kind, 'tabler-' + icon) for kind, icon in MENU_ICONS.items()], sheet
-                assert sheet['corners'] == ['28px', '0px'] and sheet['round'] == '50%', sheet
+                assert sheet['corners'] == ['17px', '0px'] and sheet['round'] == '50%', sheet
                 assert abs(sheet['sheet']['bottom'] - sheet['page'][1]) < 1 and sheet['sheet']['width'] <= sheet['page'][0], sheet
                 assert min(sheet['close']['width'], sheet['close']['height']) >= 44 and (sheet['close']['left'] < sheet['title']['left']) == rtl, sheet
                 for index, row in enumerate(sheet['rows']):
                     start = row['box']['right'] - row['name']['right'] if rtl else row['name']['left'] - row['box']['left']
-                    assert row['box']['height'] == 60 and [row['tile']['width'], row['tile']['height'], row['radius']] == [38, 38, '11px'], row
-                    assert row['line'] == (['1px', *(['0px', '66px'] if rtl else ['66px', '0px'])] if index else False), row
-                    assert abs(start - 66) < 1, row
+                    assert row['box']['height'] in (51, 52) and row['tile']['width'] == row['tile']['height'] == 25, row
+                    assert row['line'] == ('1px' if index else '0px') and row['more'], row
+                    assert abs(start - 54) < 1, row
                 page.locator('#create-item [data-close]').click()
                 expect(page.locator('#create-item')).to_be_hidden()
     page.locator('#theme-picker').evaluate(SELECT, before[0])
@@ -323,7 +324,6 @@ def session_sheet(page, *, account):
     page.locator('#settings-delete').click()
     page.keyboard.press('Enter')
     expect(sheet).to_be_hidden()
-    expect(page.locator('#delete-vault-dialog [name=master]')).to_have_value('')
     expect(page.locator('#delete-vault-dialog [name=confirm]')).not_to_be_checked()
     page.locator('#delete-vault-dialog [data-close]').click()
     if account:
@@ -427,7 +427,7 @@ def run(browser, url, android=False):
                             ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet'),
                             ('fill-settings', 'autofill-settings'),
                             *PAGES.items(),
-                            ('settings-import', 'import-passwords-dialog')]:
+                            ('settings-import', 'import-data')]:
         if not page.locator(f'#{trigger}').is_visible():
             continue
         for system_back in ([False, True] if android else [False]):
