@@ -37,7 +37,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DESCRIPTION_FILE: ${{ runner.temp }}/description.json
         run: node scripts/clean-description.mjs
-      - name: Check the branch, title, description and new commits
+      - name: Check the branch, title, description, new files and new commits
         env:
           DESCRIPTION_FILE: ${{ runner.temp }}/description.json
         run: node scripts/check-naming.mjs
