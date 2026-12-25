@@ -2963,11 +2963,12 @@ CHECKS = {
 }
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
-    ["local", "workspace", "old recovery code"],
-    ["android autofill", "totp", "language", "passkey", "device backup", "update"],
-    ["cloud", "accounts", "two-step"],
-    ["shared recovery", "settings", "press effect"],
-    ["navigation", "navigation windows", "unlock prompt", "unlock prompt windows"],
+    ["local", "totp", "cloud"],
+    ["old recovery code", "language", "shared recovery"],
+    ["settings", "accounts"],
+    ["passkey", "navigation", "navigation windows"],
+    ["workspace", "android autofill", "device backup", "update",
+     "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
 ]
 assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
 
