@@ -75,13 +75,17 @@ def sign_in(page, email):
 class Extension:
     def __init__(self, browser, context, email):
         self.browser, self.context, self.email = browser, context, email
-        self.log = []
+        self.log = []  # What the extension itself wrote.
+        self.console = []  # The same and the messages of the browser.
         # The only tab with a fingerprint reader. It shows the popup or the full view.
         self.finger = context.new_page()
         context.on('page', lambda page: page.add_init_script(NO_READER))
-        self.finger.on('console', lambda message: self.log.append(message.text))
+        self.finger.on('console', lambda message: self.console.append(message.text))
         self.finger.add_init_script(COUNT_PROMPTS)
         self.reader = context.new_cdp_session(self.finger)
+        self.reader.on('Runtime.consoleAPICalled', lambda call: self.log.append(
+            ' '.join(str(part.get('value', part.get('description'))) for part in call['args'])))
+        self.reader.send('Runtime.enable')
         self.reader.send('WebAuthn.enable')
         self.reader_id = self.reader.send('WebAuthn.addVirtualAuthenticator', {'options': AUTHENTICATOR})['authenticatorId']
 
@@ -351,7 +355,9 @@ def nothing_secret_is_stored(ext):
     assert MASTER not in stored and PASSWORD not in stored
     assert json.loads(stored)['session'] == {}, stored
     assert not re.search(r'"(prfSecret|masterPassword|secret|key)"', stored)
-    # Everything logged is one short line that names the error and nothing else.
+    assert not [line for line in ext.console if MASTER in line or PASSWORD in line or FIXTURE in line]
+    # Everything the extension logs is one short line that names the error and nothing else.
+    assert ext.log, 'The failed fingerprint unlocks were not logged'
     for line in ext.log:
         assert re.fullmatch(r'HirzPass fingerprint unlock: [A-Za-z.]{1,60}', line), line
 
