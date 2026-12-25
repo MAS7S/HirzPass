@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import runpy
 import shutil
 import subprocess
 import sys
@@ -2936,38 +2935,72 @@ def android_autofill_test(browser, url):
     print("Android bridge: bound credential delivery, native and cached site icons, and offline fallback passed")
 
 
+# Every check in the order of a full run. The first eleven share one browser; the others are scripts.
+CHECKS = {
+    "local": lambda: local_test(browser, local_url),
+    "workspace": lambda: workspace_test(browser, local_url),
+    "old recovery code": lambda: old_recovery_code_test(browser, local_url),
+    "android autofill": lambda: android_autofill_test(browser, local_url),
+    "totp": lambda: totp_test(browser, local_url),
+    "language": lambda: language_test(browser, local_url),
+    "passkey": lambda: passkey_test(browser, local_url),
+    "device backup": lambda: device_backup_test(browser, local_url),
+    "update": lambda: update_test(browser),
+    "cloud": lambda: cloud_test(browser, sync_url),
+    "shared recovery": lambda: shared_recovery_test(browser, sync_url),
+    # Settings modal nesting, unified import and compact overview layouts.
+    "settings": ["settings-ui.py"],
+    # Back with every control: the web app and Android, then Windows with a signed-in account.
+    "navigation": ["navigation.py"],
+    "navigation windows": ["navigation.py", "--windows"],
+    # The device prompt on the unlock screen, in the same three versions.
+    "unlock prompt": ["biometric-unlock.py"],
+    "unlock prompt windows": ["biometric-unlock.py", "--windows"],
+    # The press effect ends by itself and nothing stays lit after coming back.
+    "press effect": ["press-effect.py"],
+    "accounts": ["settings-ui.py", "--accounts"],
+    "two-step": ["two-step.py"],
+}
+# CI runs these parts side by side on separate machines, so keep them about equally long.
+PARTS = [
+    ["local", "workspace", "old recovery code"],
+    ["android autofill", "totp", "language", "passkey", "device backup", "update"],
+    ["cloud", "accounts", "two-step"],
+    ["shared recovery", "settings", "press effect"],
+    ["navigation", "navigation windows", "unlock prompt", "unlock prompt windows"],
+]
+assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
+
+# HIRZ_E2E_PART is "index/total", for example "0/5". Without it, everything runs.
+names = list(CHECKS)
+if os.getenv("HIRZ_E2E_PART"):
+    index, total = map(int, os.environ["HIRZ_E2E_PART"].split("/"))
+    assert total == len(PARTS), f"There are {len(PARTS)} parts, but CI started {total}"
+    names = [name for name in CHECKS if name in PARTS[index]]
+
+
+def run_check(name):
+    started = time.monotonic()
+    check = CHECKS[name]
+    if callable(check):
+        check()
+    else:
+        script, *options = check
+        subprocess.run([sys.executable, str(ROOT / "web/tests" / script), *options], check=True)
+    print(f"Check passed: {name} ({time.monotonic() - started:.0f} s)", flush=True)
+
+
 with ExitStack() as stack:
     local_url = stack.enter_context(serve(ROOT / "dist"))
     sync_url = stack.enter_context(serve(ROOT / "dist-emulator", emuls=True))
     runner = stack.enter_context(sync_playwright())
     browser = runner.chromium.launch(executable_path=os.getenv("HIRZ_CHROMIUM"))
-    local_test(browser, local_url)
-    workspace_test(browser, local_url)
-    old_recovery_code_test(browser, local_url)
-    android_autofill_test(browser, local_url)
-    totp_test(browser, local_url)
-    language_test(browser, local_url)
-    passkey_test(browser, local_url)
-    device_backup_test(browser, local_url)
-    update_test(browser)
-    cloud_test(browser, sync_url)
-    shared_recovery_test(browser, sync_url)
+    for name in names:
+        if callable(CHECKS[name]):
+            run_check(name)
     browser.close()
 
-# Verify Settings modal nesting, unified import and compact overview layouts.
-runpy.run_path(str(ROOT / "web/tests/settings-ui.py"), run_name="__main__")
-
-# Back with every control: the web app and Android, then Windows with a signed-in account.
-subprocess.run([sys.executable, str(ROOT / "web/tests/navigation.py")], check=True)
-subprocess.run([sys.executable, str(ROOT / "web/tests/navigation.py"), "--windows"], check=True)
-
-# The device prompt on the unlock screen, in the same three versions.
-subprocess.run([sys.executable, str(ROOT / "web/tests/biometric-unlock.py")], check=True)
-subprocess.run([sys.executable, str(ROOT / "web/tests/biometric-unlock.py"), "--windows"], check=True)
-
-# The press effect ends by itself and nothing stays lit after coming back.
-subprocess.run([sys.executable, str(ROOT / "web/tests/press-effect.py")], check=True)
-
-subprocess.run([sys.executable, str(ROOT / "web/tests/settings-ui.py"), "--accounts"], check=True)
-
-subprocess.run([sys.executable, str(ROOT / "web/tests/two-step.py")], check=True)
+for name in names:
+    if not callable(CHECKS[name]):
+        run_check(name)
+print(f"{len(names)} of {len(CHECKS)} browser checks ran and passed", flush=True)
