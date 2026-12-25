@@ -1483,7 +1483,11 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
     'dist-extension/popup.html',
     'dist-extension/popup.css',
     'dist-extension/vault_bg.wasm',
-    'dist-extension/icons/vault-192.png',
+    'dist-extension/icons/icon-16.png',
+    'dist-extension/icons/icon-32.png',
+    'dist-extension/icons/icon-48.png',
+    'dist-extension/icons/icon-128.png',
+    'dist-extension/icons/logo.svg',
   ];
 
   for (const rel of requiredFiles) {

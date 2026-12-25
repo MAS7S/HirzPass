@@ -367,7 +367,7 @@ test('installer keeps the names released versions registered under', async () =>
   assert.ok(!/bundle\/nsis -Filter '\*\.exe'/.test(workflow), 'the build cache can hold older installers');
 });
 
-test('Windows icon has every size, fully opaque and navy', async () => {
+test('Windows icon has every size, with the blue background and clear rounded corners', async () => {
   const ico = readFileSync(new URL('../src-tauri/icons/icon.ico', import.meta.url));
   const sizes = [];
   for (let i = 0; i < ico.readUInt16LE(4); i += 1) {
@@ -375,11 +375,18 @@ test('Windows icon has every size, fully opaque and navy', async () => {
     const size = ico[entry] || 256;
     const offset = ico.readUInt32LE(entry + 12);
     sizes.push(size);
-    for (let pixel = 0; pixel < size * size; pixel += 1) {
-      assert.equal(ico[offset + 40 + pixel * 4 + 3], 255, `${size}px layer has a transparent pixel`);
+    // Rows are stored from the bottom up, as blue, green, red and alpha.
+    const at = (x, y) => {
+      const start = offset + 40 + ((size - 1 - Math.floor(y * size)) * size + Math.floor(x * size)) * 4;
+      const [blue, green, red, alpha] = ico.subarray(start, start + 4);
+      return { red, green, blue, alpha };
+    };
+    for (const [x, y] of [[0, 0], [0.99, 0], [0, 0.99], [0.99, 0.99]]) {
+      assert.ok(at(x, y).alpha < 128, `${size}px layer has a filled corner`);
     }
-    const [blue, green, red] = ico.subarray(offset + 40, offset + 43);
-    assert.deepEqual([red, green, blue], [11, 35, 69], `${size}px layer background is not the shared navy`);
+    const background = at(0.2, 0.2), lock = at(0.72, 0.6);
+    assert.ok(background.alpha === 255 && background.blue > background.red + 80, `${size}px layer background is not blue`);
+    assert.ok(Math.min(lock.red, lock.green, lock.blue) > 200 && lock.alpha === 255, `${size}px layer has no white lock`);
   }
   assert.deepEqual(sizes, [16, 24, 32, 48, 64, 128, 256]);
 });

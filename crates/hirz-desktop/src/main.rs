@@ -36,7 +36,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([530.0, 440.0])
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!(
-                    "../../../web/icons/vault-192.png"
+                    "../../../web/icons/icon-192.png"
                 ))
                 .unwrap_or_default(),
             ),

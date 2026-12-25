@@ -22,6 +22,10 @@ if (options) {
   }
 }
 
+// New file names make browsers and installed web apps load a new logo.
+const appIcons = ['icon-16.png', 'icon-32.png', 'icon-48.png', 'icon-192.png', 'icon-512.png',
+  'icon-maskable-192.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
+
 const staging = await mkdtemp(resolve('.web-build-'));
 const assets = join(staging, 'assets');
 try {
@@ -49,9 +53,9 @@ export const useEmulators = ${emulator};`, loader: 'js',
     await cp(join('web/icons/ui', icon), join(assets, icon));
   }
   await mkdir(join(staging, 'icons'));
-  for (const icon of ['vault-192.png', 'vault-512.png']) {
-    await cp(join('web/icons', icon), join(staging, 'icons', icon));
-  }
+  for (const icon of appIcons) await cp(join('web/icons', icon), join(staging, 'icons', icon));
+  await cp('web/icons/logo/icon.svg', join(staging, 'icons', 'logo.svg'));
+  const icons = [...appIcons, 'logo.svg'].map(icon => `icons/${icon}`);
   await cp('web/manifest.webmanifest', join(staging, 'manifest.webmanifest'));
 
   const html = await readFile('web/index.html', 'utf8');
@@ -60,7 +64,7 @@ export const useEmulators = ${emulator};`, loader: 'js',
   const hash = createHash('sha256').update(html).update(auth).update(sw);
   const assetsList = (await readdir(assets)).sort();
   for (const name of assetsList) hash.update(name).update(await readFile(join(assets, name)));
-  for (const name of ['manifest.webmanifest', 'icons/vault-192.png', 'icons/vault-512.png']) {
+  for (const name of ['manifest.webmanifest', ...icons]) {
     hash.update(await readFile(join(staging, name)));
   }
   const version = hash.digest('hex').slice(0, 16);
@@ -70,7 +74,7 @@ export const useEmulators = ${emulator};`, loader: 'js',
   await rename(join(staging, 'versioned'), join(staging, prefix));
   await writeFile(join(staging, 'index.html'), html.replaceAll('__ASSETS__', prefix));
   await writeFile(join(staging, 'auth.html'), auth.replaceAll('__ASSETS__', prefix));
-  const shell = ['index.html', 'auth.html', 'manifest.webmanifest', 'icons/vault-192.png', 'icons/vault-512.png',
+  const shell = ['index.html', 'auth.html', 'manifest.webmanifest', ...icons,
     ...assetsList.map(name => `${prefix}/${name}`)];
   await writeFile(join(staging, 'sw.js'), sw.replace('__CACHE__', `hirz-shell-${version}`)
     .replace('__SHELL__', 'index.html').replace('__PRECACHE__', JSON.stringify(shell)));

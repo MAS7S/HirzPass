@@ -1,3 +1,5 @@
+<img src="web/icons/logo/icon.svg" width="96" height="96" alt="">
+
 # HirzPass
 
 **HirzPass (Hirz)** is a password and passkey vault that encrypts everything on your own device, works offline, and can sync an encrypted copy between your devices.

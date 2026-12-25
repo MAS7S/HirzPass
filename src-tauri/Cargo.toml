@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-tauri = { version = "2" }
+tauri = { version = "2", features = [] }
 base64 = "0.22"
 getrandom = "0.4.3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
@@ -29,6 +29,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
     "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
@@ -38,4 +39,4 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [target.'cfg(windows)'.build-dependencies]
-tauri-build = { version = "2" }
+tauri-build = { version = "2", features = [] }

@@ -4,16 +4,19 @@
   "version": "0.1.0",
   "description": "Zero-knowledge, offline-first password and passkey vault.",
   "icons": {
-    "48": "icons/vault-192.png",
-    "128": "icons/vault-192.png",
-    "192": "icons/vault-192.png"
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
   },
   "action": {
     "default_popup": "popup.html",
     "default_title": "HirzPass",
     "default_icon": {
-      "48": "icons/vault-192.png",
-      "128": "icons/vault-192.png"
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
     }
   },
   "background": {

@@ -1,6 +1,10 @@
 # HirzPass handoff
 
-- Active goal: new look of the "Create new" menu and the bottom bar, and no highlight left on a row after coming back. Next model tier: 1.
+- Active goal: the new logo on the web, Android, Windows and the browser extension. Next model tier: 1.
+- The logo files are in `web/icons/logo/`. `python scripts/build-icons.py` renders every icon from them; never edit the rendered files. 16 px shows the lock alone, by the owner's choice, because the lines blur there.
+- Give changed web icons a new file name: installed web apps only reload an icon when its address changes. `set_window_icons` in `src-tauri/src/windows.rs` gives the title bar and the taskbar their own layer.
+- Not seen on a physical phone or in the Windows taskbar yet.
+- Previous goal: new look of the "Create new" menu and the bottom bar, and no highlight left on a row after coming back. Next model tier: 1.
 - The left-over highlight was `:hover` with `--tint`, which a touch leaves on the row. `web/src/press-effect.js` is the only press effect (a 400 ms ripple without a pressed state) and one shared rule in `web/style.css` is the only mouse hover. Do not add `:hover`, `:active` or `:focus` backgrounds: `web/tests/press-effect.py` fails on them. A surface that stays dark in the light theme needs `color-scheme: dark`, so that both use the right shade.
 - The bottom bar icons are `icon-nav-*.svg`, 28px; the Profile ring is part of its 28px. The handle of the menu is only a picture. The menu and its document types share `.create-sheet`, whose change from one to the other is only CSS. Tests: `menu_and_bar` and `sheet_motion` in `web/tests/settings-ui.py`.
 - Previous goal: the page behind an open dialog or menu stays still. Next model tier: 1.

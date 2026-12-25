@@ -984,7 +984,7 @@ def cloud_test(browser, url):
     a.locator("#vault-name").fill("Hirz · خزنة العمل")
     open_vault(a, create=True)
     save_record(a, "Shared baseline", username="cloud-fixture")
-    a.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/vault-512.png"))
+    a.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/icon-512.png"))
     expect(a.locator("#profile-tab-photo img")).to_be_visible()
     a.wait_for_function("document.querySelector('#profile-tab-photo img').naturalWidth === 512")
     source_photo = a.locator("#profile-tab-photo img").get_attribute("src")
@@ -1673,7 +1673,7 @@ def workspace_test(browser, url):
     page.locator("#tool-generator [data-close]").click()
 
     nav.get_by_role("button", name="Profile", exact=True).click()
-    page.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/vault-512.png"))
+    page.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/icon-512.png"))
     expect(page.locator("#profile-avatar img")).to_be_visible()
     page.wait_for_function("document.querySelector('#profile-avatar img').naturalWidth === 512")
     lock_app(page)
@@ -2900,7 +2900,7 @@ def android_autofill_test(browser, url):
 
     provider = "https://icons.duckduckgo.com/ip3/"
     website_image = provider + "logos.example.test.ico"
-    logo = ROOT / "web" / "icons" / "vault-192.png"
+    logo = ROOT / "web" / "icons" / "icon-192.png"
     provider_requests = []
 
     def serve_icon(route):
