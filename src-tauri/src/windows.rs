@@ -31,13 +31,19 @@ use windows::{
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-    System::RemoteDesktop::{
-        NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+    System::{
+        LibraryLoader::GetModuleHandleW,
+        RemoteDesktop::{
+            NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+            WTSUnRegisterSessionNotification,
+        },
     },
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            WM_NCDESTROY, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            GetSystemMetrics, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
+            LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_NCDESTROY, WM_SETICON,
+            WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -853,6 +859,32 @@ fn install_session_lock(window: &WebviewWindow) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Gives the title bar and the taskbar the icon layer drawn for their own size.
+/// Tauri sets one large layer for both, and Windows shrinks it badly in the title bar.
+fn set_window_icons(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
+    let hwnd = window.hwnd()?.0 as HWND;
+    for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+        // tauri-build stores icon.ico under the number of IDI_APPLICATION. The window keeps
+        // using both icons, so they are never destroyed.
+        unsafe {
+            let size = GetSystemMetrics(metric);
+            let icon = LoadImageW(
+                GetModuleHandleW(std::ptr::null()),
+                IDI_APPLICATION,
+                IMAGE_ICON,
+                size,
+                size,
+                LR_DEFAULTCOLOR,
+            );
+            if icon.is_null() {
+                return Err(io::Error::last_os_error().into());
+            }
+            SendMessageW(hwnd, WM_SETICON, kind as WPARAM, icon as LPARAM);
+        }
+    }
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -862,9 +894,7 @@ pub fn run() {
             let window = app
                 .get_webview_window("main")
                 .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-            if let Some(icon) = app.default_window_icon() {
-                window.set_icon(icon.clone())?;
-            }
+            set_window_icons(&window)?;
             install_session_lock(&window)?;
             // Never fails startup; only repairs a registration this installation owns.
             match native_registration::ensure_registered_for_current_app() {

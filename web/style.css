@@ -192,7 +192,7 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
   min-width: 0;
 }
 
-.brand img { border-radius: 13px; }
+.brand img { border-radius: 21%; }
 .brand b { display: block; font-size: 1.31rem; line-height: 1.25; }
 .brand span { color: #b1c1d3; font-size: .78rem; }
 .app-bar {
@@ -665,7 +665,7 @@ input[type="file"]::file-selector-button {
   .connection { display: none; }
   .top-actions { gap: 5px; }
   .header-button, .language-control { width: 38px; }
-  .compact-brand img { width: 33px; height: 33px; border-radius: 10px; }
+  .compact-brand img { width: 33px; height: 33px; }
   .compact-brand b { font-size: 1.13rem; }
   .locked-view { min-height: calc(100dvh - 66px); padding: 13px 15px 31px; }
   .auth-layout { display: block; width: min(100%, 490px); border-radius: 21px; }
@@ -1801,7 +1801,7 @@ dialog #notice { inset-block-end: 12px; }
   min-height: 51px;
   padding: max(5px, env(safe-area-inset-top)) clamp(12px, 3vw, 26px) 5px;
 }
-.home-layout .compact-brand img { width: 30px; height: 30px; border-radius: 9px; }
+.home-layout .compact-brand img { width: 30px; height: 30px; }
 .home-layout .compact-brand b { font-size: 1.12rem; }
 :is(.home-layout, .tool-record-layout) main { background: var(--canvas); }
 .home-layout .accounts-view { padding-block-start: 12px; }

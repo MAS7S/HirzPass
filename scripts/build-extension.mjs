@@ -111,7 +111,10 @@ try {
   await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));
 
   await mkdir(join(staging, 'icons'), { recursive: true });
-  await cp('web/icons/vault-192.png', join(staging, 'icons', 'vault-192.png'));
+  for (const icon of ['icon-16.png', 'icon-32.png', 'icon-48.png', 'icon-128.png']) {
+    await cp(join('web/icons', icon), join(staging, 'icons', icon));
+  }
+  await cp('web/icons/logo/icon.svg', join(staging, 'icons', 'logo.svg'));
 
   const output = emulator ? 'dist-extension-emulator' : 'dist-extension';
   await rm(output, { recursive: true, force: true });

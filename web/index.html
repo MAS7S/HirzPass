@@ -7,13 +7,15 @@
   <meta name="description" data-i18n-content="app.description" content="An encrypted password vault that works offline.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="apple-touch-icon" href="./icons/vault-192.png">
-  <link rel="icon" href="./icons/vault-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="./icons/icon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/icon-32.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="./icons/icon-48.png">
   <link rel="stylesheet" href="./__ASSETS__/style.css">
   <title data-i18n="app.title">HirzPass · Password Vault</title>
 </head>
 <body bgcolor="#000000">
-  <div id="unlock-splash" aria-label="HirzPass"><img src="./icons/vault-192.png" width="72" height="72" alt="HirzPass"></div>
+  <div id="unlock-splash" aria-label="HirzPass"><img src="./icons/logo.svg" width="72" height="72" alt="HirzPass"></div>
   <a class="skip-link" href="#main" data-i18n="navigation.skip">Skip to content</a>
   <div class="shell" id="shell" data-view="locked">
     <aside class="bottom-bar" id="sidebar" hidden>
@@ -27,7 +29,7 @@
 
     <main id="main">
       <header class="app-bar">
-        <div class="brand compact-brand"><img src="./icons/vault-192.png" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
+        <div class="brand compact-brand"><img src="./icons/logo.svg" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
         <div class="top-actions">
           <button class="action-icon" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
           <button id="notifications-open" class="action-icon" type="button" data-i18n-label="notifications.title" aria-label="Notifications" hidden><span class="icon icon-bell" aria-hidden="true"></span></button>
