@@ -1,6 +1,11 @@
 # HirzPass handoff
 
-- Active goal: the app no longer asks for a new sign-in (and the two-step code) when the account is still saved on the device. Next model tier: 1.
+- Active goal: faster CI with the same tests (`ci-release.yml`, `tests/pwa-e2e.py`). Next model tier: 4, to review the workflow.
+- `verify` and `test_windows` are required checks that only confirm the jobs behind them. Keep their `if: always()`: GitHub counts a skipped required check as passed. Add a new test job to the `needs` of one of them.
+- The browser tests run in five parts, listed in `PARTS` in `tests/pwa-e2e.py`. A new check goes into `CHECKS` and one part. To add a part, also add one to the matrix of `browser_tests`; the script stops if the two differ. `npm run test:e2e` alone still runs everything.
+- `build_windows` compiles the Google client into the app, so it saves its cache before that step. Never use a plain `actions/cache` there: pull requests can read the caches of `main`.
+- The owner approved deleting the two old `Windows-X64-cargo-windows-` caches on `main` right after the merge. The first run on `main` is slow (about 24 minutes) because it fills the new caches.
+- Previous goal: the app no longer asks for a new sign-in (and the two-step code) when the account is still saved on the device. Next model tier: 1.
 - Firebase gives up on IndexedDB after two tries of 2.5 seconds and then reports a signed-out user. `reopenForSavedAccount` in `web/src/app.js` then looks for the saved account itself and reloads once. The sign-in button stays off until that search ends. Test: `slow_storage_test` in `tests/pwa-e2e.py`. Slow storage right after an Android update is the likely cause of the owner's report, not a confirmed one; check it on the phone over the next updates.
 - Previous goal: every extension build contains the Google client ID. Next model tier: 1.
 - It is in `extension/google-oauth.json` (public ID only, never a secret) and `scripts/extension-google-client.mjs` stops the build without it. Before, it came only from an environment variable, so a build without the variable broke Google sign-in without an error.
