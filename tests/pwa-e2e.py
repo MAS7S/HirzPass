@@ -614,7 +614,7 @@ def passkey_test(browser, url):
         page.reload(wait_until="domcontentloaded")
         page.wait_for_function("() => typeof window.__resolvePendingPasskey === 'function'")
         expect(page.locator("#unlock-splash")).to_be_visible()
-        assert page.locator("#unlock-splash").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(0, 0, 0)"
+        assert page.locator("#unlock-splash").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(246, 249, 251)"
         assert page.evaluate("""() => {
           const title = document.getElementById('lock-title').getBoundingClientRect();
           const hit = document.elementFromPoint(title.left + title.width / 2, title.top + title.height / 2);
@@ -1299,8 +1299,7 @@ def workspace_test(browser, url):
         expect(page.locator("#workspace-heading")).to_have_text(section)
         expect(page.locator(".app-bar, #vault-header-bar, .list-meta").filter(visible=True)).to_have_count(0)
         expect(page.locator("#search")).to_have_attribute("placeholder", "Search")
-        panel_background = "rgb(19, 19, 19)" if section == "Folders" else "rgb(25, 25, 28)"
-        expect(page.locator(".records-content")).to_have_css("background-color", panel_background)
+        expect(page.locator(".records-content")).to_have_css("background-color", "rgb(246, 249, 251)")
         panel = page.locator(".records-content").bounding_box()
         assert abs(panel["y"] + panel["height"] - page.locator("#sidebar").bounding_box()["y"]) <= 1
         expect(page.locator("#section-options")).to_be_visible()
@@ -1309,7 +1308,7 @@ def workspace_test(browser, url):
         else:
             expect(page.locator("#add")).to_be_hidden()
         if section == "Documents":
-            expect(page.locator("#documents-empty-add")).to_have_css("background-color", "rgb(255, 255, 255)")
+            expect(page.locator("#documents-empty-add")).to_have_css("background-color", "rgb(18, 87, 153)")
             page.locator("#documents-empty-add").click()
             expect(page.locator("#choose-document")).to_be_visible()
             page.locator("#choose-document [data-close]").click()
@@ -1630,7 +1629,7 @@ def workspace_test(browser, url):
     for index, actions in enumerate((["Copy Note"], ["Move", "Remove from Folder"], ["Edit"], ["Share", "Manage Access"],
                                      ["Attach File"], ["Move to Trash"])):
         expect(note_groups.nth(index).locator("button")).to_have_text(actions)
-    expect(page.locator("#item-view .sheet-close .icon-menu-close")).to_have_css("background-color", "rgb(255, 255, 255)")
+    expect(page.locator("#item-view .sheet-close .icon-menu-close")).to_have_css("background-color", "rgb(27, 42, 55)")
     page.locator("#item-view").get_by_role("button", name="Close", exact=True).click()
     page.locator("#note-view").get_by_role("button", name="Back", exact=True).click()
     expect(note.locator(".record-open")).to_be_focused()
@@ -3047,6 +3046,10 @@ CHECKS = {
     # The press effect ends by itself and nothing stays lit after coming back.
     "press effect": ["press-effect.py"],
     "accounts": ["settings-ui.py", "--accounts"],
+    # Every page, menu and dialog in the light and the dark theme.
+    "theme web": ["theme-pages.py", "web"],
+    "theme android": ["theme-pages.py", "android"],
+    "theme windows": ["theme-pages.py", "windows"],
     # The layout of the Profile page and every button on it, in the web, Android and Windows versions.
     "profile page": ["profile-page.py"],
     "two-step": ["two-step.py"],
@@ -3066,13 +3069,13 @@ CHECKS = {
 }
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
-    ["local", "totp", "cloud", "accounts"],
+    ["local", "totp", "cloud", "accounts", "theme web"],
     ["old recovery code", "language", "shared recovery"],
-    ["slow storage", "settings", "profile page"],
+    ["slow storage", "settings", "profile page", "theme android"],
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
-    ["extension unlock", "switch account update"],
+    ["extension unlock", "switch account update", "theme windows"],
     ["switch account web", "account safety web"],
     ["switch account android", "account safety android"],
     ["switch account windows", "account safety windows"],

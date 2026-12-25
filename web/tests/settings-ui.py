@@ -367,8 +367,8 @@ def run(browser, url, android=False):
             expect(page.locator('#vault-header-bar')).to_be_hidden()
             expect(page.locator('#shared-empty-import')).to_be_hidden()
             expect(page.locator('#workspace-heading')).to_have_text(tab.title())
-            expect(page.locator('#workspace-heading')).to_have_css('color', 'rgb(255, 255, 255)')
-            expect(page.locator('#main')).to_have_css('background-color', 'rgb(0, 0, 0)')
+            expect(page.locator('#workspace-heading')).to_have_css('color', 'rgb(27, 42, 55)')
+            expect(page.locator('#main')).to_have_css('background-color', 'rgb(255, 255, 255)')
             expect(page.locator(f'#{tab}-panel button')).to_have_count(count)
             screenshots = os.getenv('HIRZ_UI_SCREENSHOTS')
             if screenshots and size == (390, 844) and not android:
@@ -376,14 +376,14 @@ def run(browser, url, android=False):
                 page.screenshot(path=str(Path(screenshots) / f'{tab}.png'))
             if tab == 'browse':
                 panel = page.locator('#browse-panel')
-                expect(panel).to_have_css('background-color', 'rgb(17, 17, 20)')
+                expect(panel).to_have_css('background-color', 'rgb(243, 246, 249)')
                 bounds = panel.bounding_box()
                 nav_bounds = page.locator('#sidebar').bounding_box()
                 assert bounds['x'] == 0 and bounds['width'] == size[0], (size, bounds)
                 assert abs(bounds['y'] + bounds['height'] - nav_bounds['y']) <= 1, (size, bounds, nav_bounds)
                 for card in page.locator('#browse-panel button').all():
-                    expect(card).to_have_css('background-color', 'rgb(34, 34, 40)')
-                    expect(card).to_have_css('color', 'rgb(255, 255, 255)')
+                    expect(card).to_have_css('background-color', 'rgb(255, 255, 255)')
+                    expect(card).to_have_css('color', 'rgb(27, 42, 55)')
                 assert panel.evaluate('(p) => getComputedStyle(p).gridTemplateColumns.split(" ").length') == 2
                 trash = page.locator('#browse-panel button').last
                 box = trash.bounding_box()
