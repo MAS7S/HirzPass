@@ -441,6 +441,11 @@
     <div class="dialog-title"><h2 id="delete-account-heading" data-i18n="profile.delete">Delete account</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
     <p class="muted" data-i18n="profile.deleteHelp">Delete any linked cloud vault first. This removes your sign-in account. Local encrypted copies remain on this device.</p>
     <label class="check-setting"><input type="checkbox" name="confirm" required><span data-i18n="profile.deleteConfirm">I want to permanently delete my sign-in account.</span></label>
+    <div id="delete-account-local" class="remove-warning" hidden>
+      <label class="check-setting"><input type="checkbox" name="local" aria-describedby="delete-account-vaults delete-account-local-notice"><span data-i18n="profile.deleteLocal">Also delete these vaults from this device</span></label>
+      <ul id="delete-account-vaults"></ul>
+      <p id="delete-account-local-notice" data-i18n="profile.deleteLocalNotice"></p>
+    </div>
     <p class="form-message" role="status"></p><button type="submit" class="danger" data-i18n="profile.delete">Delete account</button>
   </form></dialog>
 
@@ -891,11 +896,11 @@
 
   <dialog id="forget-vault-dialog" aria-labelledby="forget-vault-title">
     <form>
-      <div class="dialog-title"><h2 id="forget-vault-title" data-i18n="vault.forget">Sign out of vault</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <div class="dialog-title"><h2 id="forget-vault-title" data-forget="action" data-i18n="vault.forget">Sign out of vault</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
       <p id="forget-vault-name" dir="auto"></p>
-      <p class="muted" data-i18n="vault.forgetNotice">This removes the vault and its quick unlock setup from this device only. Any synced cloud copy remains available.</p>
+      <p class="muted" data-forget="notice" data-i18n="vault.forgetNotice">This removes the vault and its quick unlock setup from this device only. Any synced cloud copy remains available.</p>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button type="submit" class="danger" data-i18n="vault.forget">Sign out of vault</button><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button></div>
+      <div class="dialog-actions"><button type="submit" class="danger" data-forget="action" data-i18n="vault.forget">Sign out of vault</button><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button></div>
     </form>
   </dialog>
 

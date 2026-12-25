@@ -1230,6 +1230,7 @@ dialog.account-sheet {
 .account-sheet .profile-card > .account-remove { color: var(--danger); }
 #remove-account-email { font-weight: 700; overflow-wrap: anywhere; }
 .remove-warning { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--danger); border-radius: 12px; color: var(--danger); font-weight: 650; }
+#delete-account-vaults { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) {
   .account-sheet[open] { animation: session-sheet-in .24s cubic-bezier(.32, .72, 0, 1); }
 }

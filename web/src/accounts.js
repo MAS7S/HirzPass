@@ -35,6 +35,12 @@ const nameIn = (scope, name) => scope ? `${OWN}${scope}.${name}` : name === 'the
 const opened = read();
 const here = { uid: opened.active, scope: scopeOf(find(opened, opened.active)) };
 
+/**
+ * One tab at a time adds, logs out or removes an account. Otherwise two tabs could give two accounts the same
+ * names, or the list and the saved sessions could stop matching.
+ */
+export const withAccountsLock = work => navigator.locks ? navigator.locks.request(LIST, work) : work();
+
 export const savedAccounts = () => read().accounts;
 export const savedAccount = uid => find(read(), uid);
 export const currentAccount = () => savedAccount(here.uid);
@@ -50,8 +56,30 @@ export function mustChooseAccount() {
   return (!current || Boolean(current.out)) && accounts.some(item => item.uid !== here.uid);
 }
 
-/** Vaults from before vaults had an owner belong to the account that was here first, and never to another. */
-export const ownsOldVaults = () => !here.scope;
+/** The account that the next page opens. Another tab may have changed it. */
+export function activeAccount() {
+  const list = read();
+  return find(list, list.active);
+}
+
+/** Whether there is a list. Right after an update there is none yet, and also when it cannot be read. */
+export function hasAccountList() {
+  try {
+    return Array.isArray(JSON.parse(localStorage.getItem(LIST)).accounts);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a session saved under this scope belongs to an account in the list, or to the one of before an update.
+ * An older version of the app knows only the first names, so somebody may have signed in there without the list.
+ */
+export function expectsSession(scope) {
+  const { accounts } = read();
+  if (!scope) return !hasAccountList() || accounts.some(item => item.first);
+  return accounts.some(item => scopeOf(item) === scope && !item.out);
+}
 
 /** Whether another page made a different account the current one. */
 export function isOtherAccountActive() {
@@ -88,19 +116,20 @@ export function scopeForSignIn(uid) {
 /** Saves an account that has just signed in, and makes it the one that the next page opens. */
 export function activateAccount({ uid, email }) {
   const scope = scopeForSignIn(uid);
-  change(list => {
+  const added = change(list => {
     const item = find(list, uid);
     if (item) Object.assign(item, { email: email || item.email, out: undefined });
-    else {
-      list.accounts.push({ uid, email, ...(!scope && { first: true }) });
-      // A new account starts in the look and language on screen. Later changes stay its own.
-      if (scope) for (const name of ['theme', 'language']) {
-        const value = localStorage.getItem(settingName(name));
-        if (value !== null) localStorage.setItem(nameIn(scope, name), value);
-      }
-    }
+    else list.accounts.push({ uid, email, ...(!scope && { first: true }) });
     list.active = uid;
+    return !item;
   });
+  // A new account starts in the look and language on screen. Later changes stay its own.
+  if (added && scope) try {
+    for (const name of ['theme', 'language']) {
+      const value = localStorage.getItem(settingName(name));
+      if (value !== null) localStorage.setItem(nameIn(scope, name), value);
+    }
+  } catch { /* It then starts with the usual ones. */ }
 }
 
 export function markLoggedOut(uid) {

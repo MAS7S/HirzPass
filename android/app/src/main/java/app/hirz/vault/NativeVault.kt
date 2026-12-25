@@ -380,21 +380,23 @@ internal class NativeVault(private val context: Context) {
                 (name.startsWith("pending.") || name.startsWith("passkey.")) && owner(value) == profile
             }
 
-        /** Forget the snapshot and the waiting logins, except those of the vaults of other accounts in [keep]. */
-        fun clear(context: Context, keep: Set<String>) {
+        /**
+         * Forget the snapshot, so autofill offers nothing. Logins and passkeys that still wait for a vault stay:
+         * they are sealed and exist nowhere else. Only [invalidateSnapshot] with `forget` deletes them.
+         */
+        fun clear(context: Context) = clearUnless(context) { false }
+
+        /** Forget the snapshot unless it belongs to one of these vaults. */
+        fun keepSnapshotOf(context: Context, profiles: Set<String>) = clearUnless(context) { it in profiles }
+
+        private fun clearUnless(context: Context, keeps: (String?) -> Boolean) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             synchronized(queueLock) {
-                val snapshot = prefs.all
-                val keepsSnapshot = (snapshot["profile"] as? String) in keep
-                if (!keepsSnapshot) FillMemory.clear()
+                if (keeps(prefs.getString("profile", null))) return
+                FillMemory.clear()
                 val edit = prefs.edit()
-                for ((name, value) in snapshot) {
-                    val kept = when {
-                        name.startsWith("passkey.") || name.startsWith("passkey-index.") -> true
-                        name.startsWith("pending.") -> owner(value) in keep
-                        else -> keepsSnapshot
-                    }
-                    if (!kept) edit.remove(name)
+                for (name in prefs.all.keys) {
+                    if (listOf("pending.", "passkey.", "passkey-index.").none { name.startsWith(it) }) edit.remove(name)
                 }
                 check(edit.commit())
             }

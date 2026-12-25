@@ -12,6 +12,7 @@ import {
   getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, where,
 } from 'firebase/firestore';
 import { sameEnvelope, sameHeader } from '../storage/vault-store.js';
+import { hasSession, sessionKey } from './sessions.js';
 
 const nativeGoogle = registerPlugin('HirzGoogle');
 
@@ -93,49 +94,40 @@ const newVault = (candidate, nameEnvelope, recovery) => ({
 
 const isTotp = factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID;
 
-// Looks for the account that Firebase keeps on this device. Unlike Firebase, it waits for slow storage.
-// The answer is undefined when the storage gives none.
-function hasSavedAccount(key) {
-  const search = new Promise(resolve => {
-    const request = indexedDB.open('firebaseLocalStorageDb');
-    let missing;
-    request.onupgradeneeded = () => {
-      missing = false;
-      request.transaction.abort(); // Nothing was saved. Do not create the database.
-    };
-    request.onerror = () => resolve(missing);
-    request.onsuccess = () => {
-      const database = request.result;
-      const done = found => { database.close(); resolve(found); };
+// To notice changes from other tabs, Firebase reads every saved session into the memory of the page. This reads
+// only the sessions that this page uses. It replaces an internal function of Firebase, so web/tests/account-safety.py
+// checks what is really read.
+class OwnSessions extends indexedDBLocalPersistence {
+  async _poll() {
+    if (this.isClosing) return [];
+    if (this.pendingWrites) {
+      this.pollPendingAfterWrite = true;
+      return [];
+    }
+    const generation = this.pollGeneration;
+    const changed = [];
+    for (const key of Object.keys(this.listeners)) {
+      const before = JSON.stringify(this.localCache[key] ?? null);
       try {
-        const saved = database.transaction('firebaseLocalStorage').objectStore('firebaseLocalStorage').getKey(key);
-        saved.onsuccess = () => done(saved.result !== undefined);
-        saved.onerror = () => done(undefined);
+        await this._get(key);
       } catch {
-        done(false);
+        continue; // The next look tries again.
       }
-    };
-  });
-  return Promise.race([search, new Promise(resolve => setTimeout(resolve, 10_000))]);
+      if (this.isClosing || generation !== this.pollGeneration) break;
+      if (JSON.stringify(this.localCache[key] ?? null) === before) continue;
+      this.notifyListeners(key, this.localCache[key]);
+      changed.push(key);
+    }
+    return changed;
+  }
 }
 
 // Firebase keeps one session per app name. The account that was here first uses the unnamed app.
-function openAuth(options, emulators, scope, persistence = [indexedDBLocalPersistence, browserLocalPersistence]) {
+function openAuth(options, emulators, scope, persistence = [OwnSessions, browserLocalPersistence]) {
   const app = initializeApp(options, scope || undefined);
   const auth = initializeAuth(app, { persistence });
   if (emulators && !auth.emulatorConfig) connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   return { app, auth };
-}
-
-/** Ends the session of one account on this device and leaves the others alone. */
-export async function endSession(options, emulators, scope) {
-  const { app, auth } = openAuth(options, emulators, scope);
-  try {
-    await auth.authStateReady();
-    await signOut(auth);
-  } finally {
-    await deleteApp(app);
-  }
 }
 
 let signIns = 0;
@@ -180,7 +172,7 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     currentUser: () => auth.currentUser,
     // Firebase starts signed out when the storage takes over 2.5 seconds, for example right after an app update.
     ready: () => auth.authStateReady(),
-    hasSavedAccount: () => hasSavedAccount(`firebase:authUser:${options.apiKey}:${auth.name}`),
+    hasSavedAccount: () => hasSession(sessionKey(options.apiKey, scope)),
     observe: callback => onAuthStateChanged(auth, callback),
     observeVault: (uid, changed) => onSnapshot(headerRef(uid), { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed();

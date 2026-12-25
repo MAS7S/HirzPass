@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { firebaseOptions, useEmulators } from './config.js';
 import { firebaseConnection } from './sync/firebase.js';
 import { settingName } from './accounts.js';
+import { dropAutofillSnapshot } from './autofill-snapshot.js';
 import { applyLanguage, loadLanguage } from './i18n.js';
 import { bindBackControls } from './navigation.js';
 import { bindPressEffect } from './press-effect.js';
@@ -43,7 +44,7 @@ if (firebaseOptions) {
       form.hidden = asking || onlyGoogle;
     },
     signedIn: async (connection, user, isCurrent) => {
-      if (await keepSignIn(connection, user, isCurrent)) location.replace('./');
+      if (await keepSignIn(connection, user, isCurrent, dropAutofillSnapshot)) location.replace('./');
     },
   });
   if (onlyGoogle) google.focus();

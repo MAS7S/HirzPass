@@ -850,5 +850,17 @@
   "accounts.removeTitle": "Remove account from this device?",
   "accounts.removeNotice": "This deletes the vault, settings and quick unlock of this account from this device only. Your cloud vault and your account stay.",
   "accounts.removeUnsynced": "This account has changes that are not synced yet. They exist only on this device. If you remove the account now, they are lost forever.",
-  "accounts.removeLocalOnly": "This account has a vault that was never synced. It exists only on this device. If you remove the account now, that vault is lost forever."
+  "accounts.removeLocalOnly": "This account has a vault that was never synced. It exists only on this device. If you remove the account now, that vault is lost forever.",
+  "accounts.switchFailed": "The account was not switched. HirzPass could not stop autofill for the current account. Try again.",
+  "accounts.addFailed": "The account could not be saved on this device, so it was not added. Try again.",
+  "accounts.logOutUnsure": "HirzPass could not confirm that the saved sign-in is gone from this device. The account is not logged out. Open HirzPass again and log out once more.",
+  "accounts.removeUnsure": "HirzPass could not confirm that the saved sign-in is gone from this device. The account was not removed. Try again.",
+  "accounts.removeFailed": "The account was not removed from this device. It is only logged out. Try again.",
+  "vault.unknownOwner": "Old vault, owner unknown · {name}",
+  "vault.deleteOld": "Delete old vault",
+  "vault.deleteOldNotice": "This deletes this vault from this device for good. It may belong to another person who uses this device, and there may be no other copy. Unlock it with its master password to make it yours.",
+  "vault.oldDeleted": "Old vault deleted from this device.",
+  "profile.deleteLocal": "Also delete these vaults from this device",
+  "profile.deleteLocalNotice": "They have no cloud copy, so a deleted vault is lost forever. A vault that you keep stays on this device as an old vault with an unknown owner. Any account here can see it, but only its master password opens it.",
+  "profile.deleteLocalFailed": "Your account is deleted, but a vault could not be deleted. It stays on this device as an old vault with an unknown owner."
 }

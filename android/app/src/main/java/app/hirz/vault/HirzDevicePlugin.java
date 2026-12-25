@@ -190,21 +190,31 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void autofillSuggestions(PluginCall call) {
         if (Build.VERSION.SDK_INT >= 26 && !(getActivity() instanceof FillPicker)) {
-            // Whatever the vaults of other accounts still wait for stays.
-            var keep = new java.util.HashSet<String>();
-            JSArray others = call.getArray("keep", new JSArray());
-            for (int i = 0; i < others.length(); i++) keep.add(others.optString(i));
             try {
-                if (call.getBoolean("clear", false)) NativeVault.Companion.clear(getContext(), keep);
+                if (call.getBoolean("clear", false)) NativeVault.Companion.clear(getContext());
                 else if (call.getArray("records") != null)
                     new NativeVault(getContext()).replace(call.getString("profile", ""), call.getArray("rows"), call.getArray("records"), call.getString("account", ""));
             } catch (Exception error) {
-                NativeVault.Companion.clear(getContext(), keep);
+                try { NativeVault.Companion.clear(getContext()); } catch (Exception ignored) { /* The next start tries again. */ }
                 call.reject("Autofill snapshot unavailable");
                 return;
             }
         }
         call.resolve();
+    }
+
+    /** At every start: the snapshot stays only when it belongs to one of the vaults of the current account. */
+    @PluginMethod
+    public void keepAutofillSnapshot(PluginCall call) {
+        try {
+            var profiles = new java.util.HashSet<String>();
+            JSArray own = call.getArray("profiles", new JSArray());
+            for (int i = 0; i < own.length(); i++) profiles.add(own.optString(i));
+            NativeVault.Companion.keepSnapshotOf(getContext(), profiles);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not check the autofill snapshot");
+        }
     }
 
     @PluginMethod
