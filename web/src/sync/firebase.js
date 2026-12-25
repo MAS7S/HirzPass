@@ -93,6 +93,27 @@ const newVault = (candidate, nameEnvelope, recovery) => ({
 
 const isTotp = factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID;
 
+// Looks for the account that Firebase keeps on this device. Unlike Firebase, it waits for slow storage.
+function hasSavedAccount(key) {
+  const search = new Promise(resolve => {
+    const request = indexedDB.open('firebaseLocalStorageDb');
+    request.onupgradeneeded = () => request.transaction.abort(); // Nothing was saved. Do not create the database.
+    request.onerror = () => resolve(false);
+    request.onsuccess = () => {
+      const database = request.result;
+      const done = found => { database.close(); resolve(found); };
+      try {
+        const saved = database.transaction('firebaseLocalStorage').objectStore('firebaseLocalStorage').getKey(key);
+        saved.onsuccess = () => done(saved.result !== undefined);
+        saved.onerror = () => done(false);
+      } catch {
+        done(false);
+      }
+    };
+  });
+  return Promise.race([search, new Promise(resolve => setTimeout(resolve, 10_000, false))]);
+}
+
 export function firebaseConnection(options, emulators) {
   const app = initializeApp(options);
   const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
@@ -129,6 +150,9 @@ export function firebaseConnection(options, emulators) {
   return {
     identity: user => `${options.projectId}:${user.uid}`,
     currentUser: () => auth.currentUser,
+    // Firebase starts signed out when the storage takes over 2.5 seconds, for example right after an app update.
+    ready: () => auth.authStateReady(),
+    hasSavedAccount: () => hasSavedAccount(`firebase:authUser:${options.apiKey}:${auth.name}`),
     observe: callback => onAuthStateChanged(auth, callback),
     observeVault: (uid, changed) => onSnapshot(headerRef(uid), { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed();

@@ -1,6 +1,8 @@
 # HirzPass handoff
 
-- Active goal: new look of the "Create new" menu and the bottom bar, and no highlight left on a row after coming back. Next model tier: 1.
+- Active goal: the app no longer asks for a new sign-in (and the two-step code) when the account is still saved on the device. Next model tier: 1.
+- Firebase gives up on IndexedDB after two tries of 2.5 seconds and then reports a signed-out user. `reopenForSavedAccount` in `web/src/app.js` then looks for the saved account itself and reloads once. The sign-in button stays off until that search ends. Test: `slow_storage_test` in `tests/pwa-e2e.py`. Slow storage right after an Android update is the likely cause of the owner's report, not a confirmed one; check it on the phone over the next updates.
+- Previous goal: new look of the "Create new" menu and the bottom bar, and no highlight left on a row after coming back. Next model tier: 1.
 - The left-over highlight was `:hover` with `--tint`, which a touch leaves on the row. `web/src/press-effect.js` is the only press effect (a 400 ms ripple without a pressed state) and one shared rule in `web/style.css` is the only mouse hover. Do not add `:hover`, `:active` or `:focus` backgrounds: `web/tests/press-effect.py` fails on them. A surface that stays dark in the light theme needs `color-scheme: dark`, so that both use the right shade.
 - The bottom bar icons are `icon-nav-*.svg`, 28px; the Profile ring is part of its 28px. The handle of the menu is only a picture. The menu and its document types share `.create-sheet`, whose change from one to the other is only CSS. Tests: `menu_and_bar` and `sheet_motion` in `web/tests/settings-ui.py`.
 - Previous goal: the page behind an open dialog or menu stays still. Next model tier: 1.

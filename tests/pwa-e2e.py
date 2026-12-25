@@ -1143,6 +1143,93 @@ def cloud_test(browser, url):
 
 
 
+def slow_storage_test(browser, url):
+    """The account storage can take seconds to open right after an app update. A saved sign-in must survive that."""
+    email, password = "slow-storage-fixture@example.test", "Password fixture for Hirz"
+    auth = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/"
+    store = "http://127.0.0.1:8187/v1/projects/demo-password-vault/databases/(default)/documents/"
+
+    def send(target, body, method="POST"):
+        headers = {"Authorization": "Bearer owner", "Content-Type": "application/json"}
+        with urlopen(Request(target, json.dumps(body).encode(), headers, method=method), timeout=10) as response:
+            return json.load(response)
+
+    account = send(auth + "accounts:signUp?key=demo-api-key", {"email": email, "password": password})
+    send(auth + "projects/demo-password-vault/accounts:update", {"localId": account["localId"], "emailVerified": True})
+    send(store + f"invitations/{email}", {"fields": {
+        "active": {"booleanValue": True}, "updatedAt": {"timestampValue": "2026-01-01T00:00:00Z"}}}, "PATCH")
+
+    # The database answers after seven seconds, on the first start only or on every start.
+    # Firebase tries twice for 2.5 seconds, so a shorter wait would not show the problem.
+    slow = """always => {
+        const open = IDBFactory.prototype.open;
+        const starts = Number(sessionStorage.getItem('fixture.starts') || 0) + 1;
+        sessionStorage.setItem('fixture.starts', starts);
+        const events = ['success', 'error', 'upgradeneeded', 'blocked'];
+        let ready;
+        IDBFactory.prototype.open = function (name, ...rest) {
+            if (name !== 'firebaseLocalStorageDb') return open.call(this, name, ...rest);
+            ready ??= new Promise(resolve => setTimeout(resolve, always || starts === 1 ? 7000 : 0));
+            const answer = new EventTarget();
+            for (const type of events) answer.addEventListener(type, event => answer['on' + type]?.(event));
+            void ready.then(() => {
+                const request = open.call(this, name, ...rest);
+                for (const type of events) request.addEventListener(type, () => {
+                    if (type !== 'error') answer.result = request.result;
+                    answer.error = type === 'error' ? request.error : null;
+                    answer.transaction = request.transaction;
+                    answer.dispatchEvent(new Event(type));
+                });
+            });
+            return answer;
+        };
+    }"""
+
+    def start(context, *, always):
+        page = context.new_page()
+        page.add_init_script(f"({slow})({json.dumps(always)})")
+        page.goto(url)
+        return page
+
+    with browser.new_context(service_workers="block") as context:
+        page = context.new_page()
+        page.goto(url + "auth.html")
+        form = page.locator("#email-sign-in")
+        form.locator("[name=email]").fill(email)
+        form.locator("[name=password]").fill(password)
+        form.get_by_role("button", name="Sign in", exact=True).click()
+        expect(page).to_have_url(url, timeout=20000)
+        open_vault(page, create=True)
+        page.close()
+
+        page = start(context, always=False)
+        page.wait_for_timeout(3000)
+        expect(page.locator("#access-sign-in")).not_to_be_enabled()  # Still looking for the account.
+        expect(page.locator("#unlock-form")).to_be_visible(timeout=30000)
+        expect(page.locator("#access-sign-in")).to_be_hidden()
+        assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "2"
+        page.close()
+
+        # Storage that stays slow must not start the app over and over.
+        page = start(context, always=True)
+        expect(page.locator("#access-sign-in")).to_be_enabled(timeout=40000)
+        page.wait_for_timeout(1000)
+        assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "2"
+        page.close()
+
+        # After signing out there is nothing to find, so the app asks at once.
+        page = context.new_page()
+        page.goto(url)
+        open_vault(page)
+        log_out(page)
+        expect(page).to_have_url(url + "auth.html", timeout=20000)
+        page.close()
+        page = start(context, always=False)
+        expect(page.locator("#access-sign-in")).to_be_enabled(timeout=30000)
+        assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "1"
+    print("Slow storage: a saved sign-in is found again, without restarts in a loop or after signing out")
+
+
 def workspace_test(browser, url):
     context = browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True,
                                   permissions=["clipboard-read", "clipboard-write"])
@@ -2951,6 +3038,7 @@ with ExitStack() as stack:
     device_backup_test(browser, local_url)
     update_test(browser)
     cloud_test(browser, sync_url)
+    slow_storage_test(browser, sync_url)
     shared_recovery_test(browser, sync_url)
     browser.close()
 

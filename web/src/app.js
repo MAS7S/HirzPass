@@ -4128,6 +4128,20 @@ async function syncVaultName(worker, account, item, envelope, isCurrent) {
   return true;
 }
 
+// The account is still saved on this device, so a second start finds it. More starts would not help.
+async function reopenForSavedAccount(opening) {
+  const key = 'hirz.reopened';
+  try {
+    if (sessionStorage.getItem(key) || !await opening.hasSavedAccount()) return false;
+    sessionStorage.setItem(key, '1');
+  } catch {
+    return false;
+  }
+  passkeyRequest?.abort();
+  location.reload();
+  return true;
+}
+
 function updateAuth(next, allowCachedApproval = true) {
   if (!next && !authUser && allowCachedApproval && !navigator.onLine && !desktop) next = cachedApproval(null);
   if (authUser && next?.uid !== authUser.uid) {
@@ -4141,6 +4155,7 @@ function updateAuth(next, allowCachedApproval = true) {
     lock();
   }
   authUser = next;
+  if (next) try { sessionStorage.removeItem('hirz.reopened'); } catch { /* It was never set. */ }
   if (!next && !user) passkeyRequest?.abort();
   el('profile-logout').disabled = !next;
   const accessPromise = checkAccess(next)
@@ -4262,7 +4277,10 @@ async function start() {
   }
   if (firebaseOptions) {
     const { firebaseConnection } = await import('./sync/firebase.js');
-    connection = firebaseConnection(firebaseOptions, useEmulators);
+    const opening = firebaseConnection(firebaseOptions, useEmulators);
+    await opening.ready();
+    if (!opening.currentUser() && await reopenForSavedAccount(opening)) return;
+    connection = opening; // From here on the sign-in button works.
     renderLocked();
     connection.observe(updateAuth);
     if (el('sync').open) renderCloud();
