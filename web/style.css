@@ -2760,6 +2760,7 @@ dialog.tool-screen {
 
 .icon-add-item { --icon: url("./icon-add-item.svg"); }
 .icon-import-circle { --icon: url("./icon-import-circle.svg"); }
+.icon-transfer-arrow { --icon: url("./transfer-arrow.svg"); }
 .icon-external-link { --icon: url("./icon-external-link.svg"); }
 .icon-chrome-filled { --icon: url("./icon-chrome-filled.svg"); }
 .icon-world { --icon: url("./icon-globe.svg"); }
@@ -2833,8 +2834,9 @@ dialog.tool-screen {
 .vault-empty-layout.home-layout .records-content { border: 0; border-block-start: 1px solid var(--panel-line); border-radius: 18px 18px 0 0; background: var(--panel); }
 
 .art-card { position: relative; overflow: hidden; flex: none; width: 100%; aspect-ratio: 938 / 633; border-radius: 20px; background: var(--art); }
-.art-card::before { content: ''; position: absolute; inset: 0; background: var(--side-line); opacity: .32; mask: url("./art-lines.svg") center / 100% 100%; }
-#import-art, .import-arrow { position: absolute; inset: 0; width: 100%; height: 100%; }
+#import-art { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* The lines are very faint in the file itself. */
+.import-route::before { content: ''; position: absolute; inset-block-end: 0; right: 0; width: 82%; aspect-ratio: 360 / 220; background: var(--ink); mask: url("./import-bg.svg") center / contain no-repeat; }
 .import-page, :root[data-theme] .import-page { background: var(--canvas); }
 .import-page .dialog-content { display: flex; flex-direction: column; gap: 0; padding: 0; }
 .import-back { display: grid; flex: none; place-items: center; align-self: start; width: 48px; height: 57px; margin-inline-start: 8px; color: var(--ink); }
@@ -2859,7 +2861,7 @@ dialog.tool-screen {
 .import-tile .icon { width: 52%; height: 52%; }
 .import-tile .icon[hidden] { display: none; }
 .import-route > img { position: absolute; left: 64.9%; top: 35.5%; width: 19.5%; height: auto; }
-.import-arrow { color: var(--arrow); }
+.import-arrow { position: absolute; left: 36%; top: 28%; width: 28%; aspect-ratio: 120 / 44; height: auto; color: var(--arrow); }
 :root[dir="rtl"] .import-route { transform: scaleX(-1); }
 :root[dir="rtl"] .import-route > img { transform: scaleX(-1); }
 .import-steps { display: grid; gap: 4.5px; margin: 0; padding: 0; list-style: none; counter-reset: step; font-size: 1.02rem; font-weight: 500; }
