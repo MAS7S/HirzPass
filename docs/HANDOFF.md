@@ -1,6 +1,8 @@
 # HirzPass handoff
 
-- Active goal: faster CI with the same tests (`ci-release.yml`, `tests/pwa-e2e.py`). Next model tier: 4, to review the workflow.
+- Active goal: a check that keeps the name of the AI tool and its company out of pull requests (`naming.yml`, `scripts/check-naming.mjs`). Next model tier: 4, to review the workflow.
+- `naming` is a workflow of its own because it also runs when a title or description is edited. Do not add `edited` to `ci-release.yml`: skipped jobs count as passed. It is not a required check until the owner adds it to "Protect main". Tests: `tests/check-naming.test.mjs`.
+- Previous goal: faster CI with the same tests (`ci-release.yml`, `tests/pwa-e2e.py`). Next model tier: 4, to review the workflow.
 - `verify` and `test_windows` are required checks that only confirm the jobs behind them. Keep their `if: always()`: GitHub counts a skipped required check as passed. Add a new test job to the `needs` of one of them.
 - The browser tests run in five parts, listed in `PARTS` in `tests/pwa-e2e.py`. A new check goes into `CHECKS` and one part. To add a part, also add one to the matrix of `browser_tests`; the script stops if the two differ. `npm run test:e2e` alone still runs everything.
 - `build_windows` compiles the Google client into the app, so it saves its cache before that step. Never use a plain `actions/cache` there: pull requests can read the caches of `main`.
