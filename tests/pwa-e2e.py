@@ -1250,7 +1250,7 @@ def workspace_test(browser, url):
     search_bounds = page.locator("#search").bounding_box()
     assert search_bounds["height"] < 40
     assert page.locator(".app-bar .top-actions button").evaluate_all(
-        "(buttons) => buttons.map(button => button.id)"
+        "(buttons) => buttons.filter(button => button.getClientRects().length).map(button => button.id)"
     ) == ["cloud", "notifications-open", "home-options", "add"]
     expect(page.locator("#cloud")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     page.locator("#notifications-open").click()
@@ -3050,6 +3050,17 @@ CHECKS = {
     # The layout of the Profile page and every button on it, in the web, Android and Windows versions.
     "profile page": ["profile-page.py"],
     "two-step": ["two-step.py"],
+    # Several accounts on one device: the five screens, adding, switching, logging out and removing.
+    "switch account web": ["accounts.py", "web"],
+    "switch account android": ["accounts.py", "android"],
+    "switch account windows": ["accounts.py", "windows"],
+    # What an older version saved stays, with no new sign-in.
+    "switch account update": ["accounts.py", "--upgrade"],
+    # The same accounts when something goes wrong: vaults without an owner, slow or broken storage, a list that
+    # cannot be saved, two tabs at once, and autofill or a fingerprint key that fails.
+    "account safety web": ["account-safety.py", "web"],
+    "account safety android": ["account-safety.py", "android"],
+    "account safety windows": ["account-safety.py", "windows"],
     # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
     "extension unlock": ["extension-unlock.py"],
 }
@@ -3061,7 +3072,10 @@ PARTS = [
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
-    ["extension unlock"],
+    ["extension unlock", "switch account update"],
+    ["switch account web", "account safety web"],
+    ["switch account android", "account safety android"],
+    ["switch account windows", "account safety windows"],
 ]
 assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
 

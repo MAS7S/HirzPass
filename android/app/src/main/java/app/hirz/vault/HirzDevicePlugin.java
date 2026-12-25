@@ -190,18 +190,31 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void autofillSuggestions(PluginCall call) {
         if (Build.VERSION.SDK_INT >= 26 && !(getActivity() instanceof FillPicker)) {
-            NativeVault vault = new NativeVault(getContext());
             try {
-                if (call.getBoolean("clear", false)) vault.clear();
+                if (call.getBoolean("clear", false)) NativeVault.Companion.clear(getContext());
                 else if (call.getArray("records") != null)
-                    vault.replace(call.getString("profile", ""), call.getArray("rows"), call.getArray("records"));
+                    new NativeVault(getContext()).replace(call.getString("profile", ""), call.getArray("rows"), call.getArray("records"), call.getString("account", ""));
             } catch (Exception error) {
-                vault.clear();
+                try { NativeVault.Companion.clear(getContext()); } catch (Exception ignored) { /* The next start tries again. */ }
                 call.reject("Autofill snapshot unavailable");
                 return;
             }
         }
         call.resolve();
+    }
+
+    /** At every start: the snapshot stays only when it belongs to one of the vaults of the current account. */
+    @PluginMethod
+    public void keepAutofillSnapshot(PluginCall call) {
+        try {
+            var profiles = new java.util.HashSet<String>();
+            JSArray own = call.getArray("profiles", new JSArray());
+            for (int i = 0; i < own.length(); i++) profiles.add(own.optString(i));
+            NativeVault.Companion.keepSnapshotOf(getContext(), profiles);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not check the autofill snapshot");
+        }
     }
 
     @PluginMethod
@@ -216,6 +229,17 @@ public final class HirzDevicePlugin extends Plugin {
         } catch (android.security.keystore.UserNotAuthenticatedException authError) {
             call.reject("Pending changes unavailable", "AUTH_REQUIRED");
         } catch (Exception e) { call.reject("Pending changes unavailable"); }
+    }
+
+    @PluginMethod
+    public void autofillWaiting(PluginCall call) {
+        call.resolve(new JSObject().put("waiting", NativeVault.Companion.isWaiting(getContext(), call.getString("profile", ""))));
+    }
+
+    @PluginMethod
+    public void forgetAutofillAccount(PluginCall call) {
+        if (AutofillDomains.INSTANCE.forget(getContext(), call.getString("account", ""))) call.resolve();
+        else call.reject("Could not forget the autofill choices");
     }
 
     @PluginMethod
@@ -373,7 +397,7 @@ public final class HirzDevicePlugin extends Plugin {
                 String domain = AutofillDomains.INSTANCE.root(hosts.getString(i));
                 if (domain != null) domains.add(domain);
             }
-            var subdomains = AutofillDomains.INSTANCE.subdomainDomains(getContext());
+            var subdomains = AutofillDomains.INSTANCE.subdomainDomains(getContext(), call.getString("account", ""));
             var result = new JSArray();
             for (String domain : domains) result.put(new JSObject().put("domain", domain).put("enabled", subdomains.contains(domain)));
             call.resolve(new JSObject().put("domains", result));
@@ -383,7 +407,7 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void setAutofillDomain(PluginCall call) {
         String domain = call.getString("domain", "");
-        if (AutofillDomains.INSTANCE.setEnabled(getContext(), domain, call.getBoolean("enabled", false))) call.resolve();
+        if (AutofillDomains.INSTANCE.setEnabled(getContext(), domain, call.getBoolean("enabled", false), call.getString("account", ""))) call.resolve();
         else call.reject("Unable to save autofill domain");
     }
 

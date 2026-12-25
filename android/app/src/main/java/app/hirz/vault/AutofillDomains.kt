@@ -39,18 +39,32 @@ internal fun matchesAutofillHost(
     return domain in subdomainDomains && domain == registrableAutofillDomain(savedHost)
 }
 
+/** Each account has its own choices. The first account on the device keeps the name used before there were several. */
 object AutofillDomains {
     private fun prefs(context: Context) = context.getSharedPreferences("autofill-domain-settings", Context.MODE_PRIVATE)
 
-    fun subdomainDomains(context: Context): Set<String> =
-        prefs(context).getStringSet(SUBDOMAIN_DOMAINS, emptySet()).orEmpty().toSet()
+    private fun key(account: String) = if (account.isEmpty()) SUBDOMAIN_DOMAINS else "$SUBDOMAIN_DOMAINS.$account"
+
+    /** Autofill uses the choices of the account whose vault it can fill from. */
+    @JvmOverloads
+    fun subdomainDomains(context: Context, account: String = NativeVault.activeAccount(context)): Set<String> =
+        prefs(context).getStringSet(key(account), emptySet()).orEmpty().toSet()
 
     fun root(host: String): String? = registrableAutofillDomain(host)
 
-    @Synchronized fun setEnabled(context: Context, domain: String, enabled: Boolean): Boolean {
+    @JvmOverloads
+    @Synchronized fun setEnabled(
+        context: Context,
+        domain: String,
+        enabled: Boolean,
+        account: String = NativeVault.activeAccount(context),
+    ): Boolean {
         if (root(domain) != domain) return false
-        val updated = subdomainDomains(context).toMutableSet()
+        val updated = subdomainDomains(context, account).toMutableSet()
         if (enabled) updated.add(domain) else updated.remove(domain)
-        return prefs(context).edit().putStringSet(SUBDOMAIN_DOMAINS, updated).commit()
+        return prefs(context).edit().putStringSet(key(account), updated).commit()
     }
+
+    @Synchronized fun forget(context: Context, account: String): Boolean =
+        prefs(context).edit().remove(key(account)).commit()
 }

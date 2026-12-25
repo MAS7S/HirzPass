@@ -1,17 +1,18 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { VaultUiError } from '../errors.js';
-import { initializeApp } from 'firebase/app';
+import { deleteApp, initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence, browserPopupRedirectResolver, connectAuthEmulator, createUserWithEmailAndPassword, deleteUser, GoogleAuthProvider,
-  EmailAuthProvider, getMultiFactorResolver, indexedDBLocalPersistence, initializeAuth, multiFactor, onAuthStateChanged,
+  EmailAuthProvider, getMultiFactorResolver, indexedDBLocalPersistence, initializeAuth, inMemoryPersistence, multiFactor, onAuthStateChanged,
   reauthenticateWithCredential, reload, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword,
-  signInWithCredential, signInWithPopup, signOut, TotpMultiFactorGenerator,
+  signInWithCredential, signInWithPopup, signOut, TotpMultiFactorGenerator, updateCurrentUser,
 } from 'firebase/auth';
 import {
   Bytes, Timestamp, collection, connectFirestoreEmulator, doc, documentId, getDocFromServer,
   getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, where,
 } from 'firebase/firestore';
 import { sameEnvelope, sameHeader } from '../storage/vault-store.js';
+import { hasSession, sessionKey } from './sessions.js';
 
 const nativeGoogle = registerPlugin('HirzGoogle');
 
@@ -93,35 +94,26 @@ const newVault = (candidate, nameEnvelope, recovery) => ({
 
 const isTotp = factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID;
 
-// Looks for the account that Firebase keeps on this device. Unlike Firebase, it waits for slow storage.
-function hasSavedAccount(key) {
-  const search = new Promise(resolve => {
-    const request = indexedDB.open('firebaseLocalStorageDb');
-    request.onupgradeneeded = () => request.transaction.abort(); // Nothing was saved. Do not create the database.
-    request.onerror = () => resolve(false);
-    request.onsuccess = () => {
-      const database = request.result;
-      const done = found => { database.close(); resolve(found); };
-      try {
-        const saved = database.transaction('firebaseLocalStorage').objectStore('firebaseLocalStorage').getKey(key);
-        saved.onsuccess = () => done(saved.result !== undefined);
-        saved.onerror = () => done(false);
-      } catch {
-        done(false);
-      }
-    };
-  });
-  return Promise.race([search, new Promise(resolve => setTimeout(resolve, 10_000, false))]);
+// Firebase keeps one session per app name. The account that was here first uses the unnamed app.
+function openAuth(options, emulators, scope, persistence = [indexedDBLocalPersistence, browserLocalPersistence]) {
+  const app = initializeApp(options, scope || undefined);
+  const auth = initializeAuth(app, { persistence });
+  if (emulators && !auth.emulatorConfig) connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  return { app, auth };
 }
 
-export function firebaseConnection(options, emulators) {
-  const app = initializeApp(options);
-  const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+let signIns = 0;
+
+/**
+ * The connection of one account. A `temporary` one keeps its session in memory only, so a sign-in that is
+ * canceled or fails leaves nothing on this device.
+ */
+export function firebaseConnection(options, emulators, { scope = '', temporary = false } = {}) {
+  const { app, auth } = temporary
+    ? openAuth(options, emulators, `sign-in-${++signIns}`, inMemoryPersistence)
+    : openAuth(options, emulators, scope);
   const db = getFirestore(app);
-  if (emulators) {
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-    connectFirestoreEmulator(db, '127.0.0.1', 8187);
-  }
+  if (emulators) connectFirestoreEmulator(db, '127.0.0.1', 8187);
   const headerRef = uid => doc(db, 'users', uid, 'vault', 'header');
   const deletedRef = (uid, vaultId) => doc(db, 'users', uid, 'deletedVaults', vaultId);
   async function getVault(uid) {
@@ -152,7 +144,7 @@ export function firebaseConnection(options, emulators) {
     currentUser: () => auth.currentUser,
     // Firebase starts signed out when the storage takes over 2.5 seconds, for example right after an app update.
     ready: () => auth.authStateReady(),
-    hasSavedAccount: () => hasSavedAccount(`firebase:authUser:${options.apiKey}:${auth.name}`),
+    hasSavedAccount: () => hasSession(sessionKey(options.apiKey, scope)),
     observe: callback => onAuthStateChanged(auth, callback),
     observeVault: (uid, changed) => onSnapshot(headerRef(uid), { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed();
@@ -242,9 +234,24 @@ export function firebaseConnection(options, emulators) {
     setAccess: (id, active, legacy = false) => setDoc(doc(db, legacy ? 'approvedUsers' : 'invitations', id),
       legacy ? { active } : { active, updatedAt: serverTimestamp() }, { merge: true }),
     signOut: account => !account || auth.currentUser === account ? signOut(auth) : Promise.resolve(),
-    deleteAccount: account => {
+    /** Keeps the session of a user who has just signed in here, next to the sessions of the other accounts. */
+    saveSession: async (scope, user) => {
+      const saved = openAuth(options, emulators, scope).auth;
+      await saved.authStateReady();
+      await updateCurrentUser(saved, user);
+    },
+    close: () => deleteApp(app),
+    // Deletes with a copy in memory. The saved session stays until this device is done, so that after an
+    // interruption the next start can still ask the server whether the account is really gone.
+    deleteAccount: async account => {
       if (auth.currentUser?.uid !== account.uid) throw new VaultUiError('access.required');
-      return deleteUser(auth.currentUser);
+      const copy = openAuth(options, emulators, `delete-${++signIns}`, inMemoryPersistence);
+      try {
+        await updateCurrentUser(copy.auth, auth.currentUser);
+        await deleteUser(copy.auth.currentUser);
+      } finally {
+        void deleteApp(copy.app).catch(() => {});
+      }
     },
     getVault,
     getHeader: async uid => (await getVault(uid)).header,

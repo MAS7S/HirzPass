@@ -30,9 +30,12 @@ export function shouldAutoQuickUnlock({
   return true;
 }
 
+/** The account a vault belongs to, or nothing when the owner is unknown. Then it belongs to nobody. */
+export const vaultOwner = item => item?.owner || item?.cloud || item?.linking || '';
+
 export function isVaultOwnedBy(item, owner) {
   if (!owner) return true;
-  return (item?.owner || item?.cloud) === owner;
+  return vaultOwner(item) === owner;
 }
 
 export function findAutoQuickUnlockCandidate(items = [], {

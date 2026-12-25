@@ -200,6 +200,10 @@ test('a page opened directly goes back to its parents', async () => {
   assert.equal(parent.tab, 'home');
   assert.equal(parentPage(parent), undefined);
   assert.equal(parentPage({ tab: 'profile' }).tab, 'home');
+  const behind = [];
+  for (let page = { tab: 'home', accounts: 'password' }; page.accounts; page = parentPage(page)) behind.push(parentPage(page));
+  assert.deepEqual(behind.map(page => page.accounts || page.tab), ['add', 'switch', 'profile']);
+  assert.equal(parentPage({ tab: 'profile', accounts: 'manage' }).accounts, 'switch');
   assert.equal(parentPage({ tab: 'home', notifications: true }).notifications, false);
   assert.equal(parentPage({ tab: 'home', record: 'r', passwords: 'r' }).record, 'r');
   navigation.start({ tab: 'browse', collection: 'note', record: 'r' });

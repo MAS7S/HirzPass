@@ -1,3 +1,11 @@
+import {
+  accountScope, activateAccount, currentAccount, currentScope, expectsSession, forgetAccount, hasAccountList,
+  isOtherAccountActive, markLoggedOut, mustChooseAccount, noteDeletion, onAccountsChanged, rememberAccount, savedAccount,
+  savedAccounts, settingName, withAccountsLock,
+} from './accounts.js';
+import { createAccountPages } from './account-pages.js';
+import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
+import { bindSignIn, keepSignIn } from './sign-in.js';
 import { connectCardReader, formatCardExpiry } from './editor-card.js';
 import { createEditorExtras } from './editor-extras.js';
 import { contactFields, documentFields } from './item-types.js';
@@ -16,7 +24,7 @@ import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import {
   findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, quickUnlockError,
-  shouldAutoQuickUnlock, shouldKeepSplashOnHidden,
+  shouldAutoQuickUnlock, shouldKeepSplashOnHidden, vaultOwner,
 } from './crypto/quick-unlock.js';
 import { CryptoSession } from './crypto/session.js';
 import { siteAlgorithm, siteClient, siteResponse } from './crypto/site-passkey.js';
@@ -32,6 +40,7 @@ import {
   supportsDeviceBackup,
 } from './storage/device-backup.js';
 import { synchronize } from './sync/replica.js';
+import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
 import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
@@ -55,7 +64,9 @@ import { findExpiredTrashRows, findLegacyTrashRows, trashDaysRemaining } from '.
 import { getBackupHealthState } from './storage/backup-health.js';
 
 const desktop = isTauri();
-let legacyPending = false;
+let legacyPending = false; // The vault of the first Windows version. It has no owner either.
+let legacySkipped = false; // The user asked for a new vault instead.
+const offersLegacy = () => desktop && legacyPending && !legacySkipped && !selectedId;
 
 const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
@@ -89,8 +100,9 @@ async function runAutoQuickUnlock(earlyItem = null) {
   }
 }
 async function resumeVault() {
+  if (accountsPage && !session) return showSplash(false); // Choosing an account comes before unlocking one.
   const chosen = profiles.find(item => item.id === selectedId);
-  const usable = isVaultPasskeyUsable(chosen?.passkey);
+  const usable = canQuickUnlock(chosen);
   const blocked = Boolean((desktop || firebaseOptions) && !user);
   const buttonHidden = el('passkey-unlock').hidden;
   if (autoUnlockActive || !shouldAutoQuickUnlock({
@@ -122,8 +134,8 @@ async function resumeVault() {
   automaticUnlock = false;
   await runAutoQuickUnlock();
 }
-const preference = (key, fallback) => localStorage.getItem(`hirz.${key}`) ?? fallback;
-const savePreference = (key, value) => localStorage.setItem(`hirz.${key}`, value);
+const preference = (key, fallback) => localStorage.getItem(settingName(key)) ?? fallback;
+const savePreference = (key, value) => localStorage.setItem(settingName(key), value);
 const authenticatorEnabled = () => preference('authenticator', 'true') === 'true';
 const autolockChoices = [1, 5, 15, 30];
 const clipboardChoices = [5, 15, 30, 60];
@@ -139,6 +151,7 @@ const selectedRows = new Set();
 let bulkRemoval;
 let lastUsed = {};
 let notificationsOpen = false;
+let accountsPage = '', accountsTitle = 'accounts.add';
 const collectionSorts = new Map();
 const collectionSortKey = () => tab === 'home' ? 'home' : folder || collection;
 const collectionSort = () => collectionSorts.get(collectionSortKey()) ?? { mode: 'title', direction: 1 };
@@ -216,7 +229,7 @@ function button(text, handler, className = '') {
   return result;
 }
 
-function message(key = '') {
+function message(key = '', shown = 4200) {
   clearTimeout(noticeTimer);
   noticeKey = key;
   const owner = key ? [...document.querySelectorAll('dialog:modal')].at(-1) : null;
@@ -224,7 +237,7 @@ function message(key = '') {
   if (notice.parentElement !== parent) parent.append(notice);
   notice.textContent = key ? t(key) : '';
   notice.hidden = !key;
-  if (key) noticeTimer = setTimeout(() => message(), 4200);
+  if (key) noticeTimer = setTimeout(() => message(), shown);
 }
 
 function errorKey(error, fallback = 'error.generic') {
@@ -269,7 +282,18 @@ async function action(form, run, trigger = form?.querySelector('button[type=subm
   }
 }
 
+/** A vault without an owner is shown to every account and belongs to none, until its master password opens it. */
+const isOwnerless = item => Boolean(desktop || firebaseOptions) && !vaultOwner(item);
+
+/** Quick unlock proves who uses the device, not whose vault it is. */
+const canQuickUnlock = item => isVaultPasskeyUsable(item?.passkey) && !isOwnerless(item);
+
 function profileLabel(item) {
+  const name = vaultName(item);
+  return isOwnerless(item) ? t('vault.unknownOwner', { name }) : name;
+}
+
+function vaultName(item) {
   if (item.name) return item.name;
   if (item.nameEnvelope) return t('vault.nameLocked');
   const date = new Intl.DateTimeFormat(language(), { dateStyle: 'medium' }).format(item.created);
@@ -282,7 +306,7 @@ function requireAccess() {
 }
 
 function cachedApproval(account, active) {
-  const key = `hirz.approval.${firebaseOptions.projectId}`;
+  const key = settingName(`approval.${firebaseOptions.projectId}`);
   try {
     if (active === true) localStorage.setItem(key, account.uid);
     if (active === false && localStorage.getItem(key) === account.uid) localStorage.removeItem(key);
@@ -388,11 +412,9 @@ async function reloadProfiles(selectLatest = false) {
   const identity = user ? connection.identity(user) : undefined;
   const available = await store.profiles();
   if (identity !== (user ? connection.identity(user) : undefined)) return;
-  profiles = available.filter(item => {
-    const owner = item.owner || item.cloud;
-    return !(desktop || firebaseOptions) || (owner ? owner === identity : Boolean(identity));
-  })
-    .sort((a, b) => b.created - a.created);
+  profiles = available.filter(item => !(desktop || firebaseOptions)
+    || (Boolean(identity) && (isOwnerless(item) || vaultOwner(item) === identity)))
+    .sort((a, b) => isOwnerless(a) - isOwnerless(b) || b.created - a.created);
   const nextId = profiles[0]?.id ?? '';
   if (selectLatest && !(passkeyRequest && profiles.some(item => item.id === selectedId))) {
     selectedId = nextId;
@@ -479,13 +501,20 @@ async function prepareOpenedVault(worker, item, owner, ticket) {
   await verifyUnlockState(item);
   const named = await readLocalName(worker, item);
   if (!sameUnlockState(item, named)) throw new VaultUiError('vault.credentialsChanged');
-  if (ticket !== generation || !owner || named.owner) return named;
-  return store.updateProfile(item.id, current => {
-    if ((current.owner || current.cloud) && (current.owner || current.cloud) !== owner) {
-      throw new VaultUiError('access.required');
-    }
-    return { owner };
+  if (ticket !== generation || !owner || named.owner === owner) return named;
+  if (!vaultOwner(named) && named.released) {
+    // Its cloud copy went with the account it belonged to, so everything counts as new here.
+    const snapshot = await store.list(item.id);
+    const retained = await worker.call('reseed', snapshot);
+    if (ticket !== generation) return named;
+    await store.detachProfile(item.id, named.header, snapshot, retained);
+  }
+  const owned = await store.updateProfile(item.id, current => {
+    if (vaultOwner(current) && vaultOwner(current) !== owner) throw new VaultUiError('access.required');
+    return { owner, released: undefined };
   });
+  profiles = profiles.map(value => value.id === owned.id ? owned : value);
+  return owned;
 }
 
 async function verifyUnlockState(item) {
@@ -509,11 +538,11 @@ credentialChanges?.addEventListener('message', () => {
 
 function renderLocked() {
   const blocked = Boolean((desktop || firebaseOptions) && !user);
-  const migrating = desktop && legacyPending && !selectedId;
+  const migrating = offersLegacy();
   const creating = !selectedId && !migrating;
   const recoveryProfile = profiles.find(item => item.id === selectedId);
   const quickUnlock = !blocked && !creating && !migrating && supportsPasskeys()
-    && !recoveryProfile?.rotation && isVaultPasskeyUsable(recoveryProfile?.passkey);
+    && !recoveryProfile?.rotation && canQuickUnlock(recoveryProfile);
   el('access-sign-in').hidden = !blocked;
   el('access-sign-in').disabled = !connection || (desktop && accessPending);
   el('desktop-check-access').hidden = !(desktop && blocked && authUser && !accessPending);
@@ -533,9 +562,12 @@ function renderLocked() {
   el('import').hidden = blocked;
   el('recover-vault').hidden = blocked || !recoveryProfile?.recovery || Boolean(recoveryProfile.rotation);
   void lockedPhoto(recoveryProfile, blocked);
-  el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t('vault.new');
+  el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t(migrating ? 'vault.legacyTitle' : 'vault.new');
   const options = el('profile-options');
-  options.replaceChildren(button(t('vault.new'), () => selectVault(''), 'plain'));
+  options.replaceChildren(button(t('vault.new'), () => { legacySkipped = true; selectVault(''); }, 'plain'));
+  if (desktop && legacyPending) {
+    options.append(button(t('vault.legacyTitle'), () => { legacySkipped = false; selectVault(''); }, 'plain'));
+  }
   for (const item of profiles) {
     const row = node('div', '', 'vault-option');
     const choose = button(profileLabel(item), () => selectVault(item.id), 'plain');
@@ -544,11 +576,11 @@ function renderLocked() {
     const menu = node('details');
     const dots = node('summary', '⋮');
     dots.setAttribute('aria-label', t('vault.options', { name: profileLabel(item) }));
-    menu.append(dots, button(t('vault.forget'), () => openForgetVault(item), 'plain'));
+    menu.append(dots, button(t(isOwnerless(item) ? 'vault.deleteOld' : 'vault.forget'), () => openForgetVault(item), 'plain'));
     row.append(choose, menu);
     options.append(row);
   }
-  el('profile-field').hidden = blocked || !profiles.length;
+  el('profile-field').hidden = blocked || !(profiles.length || (desktop && legacyPending));
   el('lock-title').textContent = blocked ? t('access.title') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
   el('lock-caption').textContent = blocked ? t(desktop && accessPending ? 'access.checking' : 'access.description') : migrating ? t('vault.legacyDescription') : creating
     ? t('vault.createDescription')
@@ -559,7 +591,8 @@ function renderLocked() {
   el('confirm-field').hidden = !creating;
   el('master-confirm').required = creating;
   el('master').autocomplete = creating ? 'new-password' : 'current-password';
-  el('new-vault').hidden = blocked || !profiles.length || creating;
+  el('new-vault').hidden = blocked || !(profiles.length || migrating) || creating;
+  el('accounts-open').hidden = Boolean(session) || savedAccounts().length < 2;
 }
 
 function renderConnection() {
@@ -586,17 +619,15 @@ function activate(worker, item) {
   session = worker;
   profile = item;
   try {
-    lastUsed = JSON.parse(preference('last-used.' + item.id, '{}')) ?? {};
+    lastUsed = JSON.parse(localStorage.getItem('hirz.last-used.' + item.id)) ?? {};
     readGeneratorHistory(item.id);
   } catch {
     lastUsed = {};
   }
   selectedId = item.id;
   ++generation;
-  el('locked').hidden = true;
-  el('unlocked').hidden = false;
-  el('sidebar').hidden = false;
   el('shell').dataset.view = 'unlocked';
+  showAccountsPage('');
   el('unlock-form').reset();
   showVaultName(item.name);
   activity();
@@ -617,7 +648,7 @@ function lock(reason = '') {
   if (android && reason === 'vault.credentialsChanged' && profile) {
     void devicePlugin.invalidateFillSnapshot({ profile: profile.id }).catch(() => {});
   } else if (android && !['vault.locked', 'vault.idle', 'pagehide'].includes(reason)) {
-    void devicePlugin.autofillSuggestions({ clear: true }).catch(() => {});
+    void dropAutofillSnapshot().catch(() => {}); // The next start tries again.
   }
   const old = session;
   navigation.clear();
@@ -703,18 +734,21 @@ function lock(reason = '') {
   el('list-heading').textContent = '';
   for (const id of ['records', 'categories', 'comparison']) el(id).replaceChildren();
   for (const dialog of dialogs) if (dialog.open) dialog.close();
-  for (const form of document.forms) form.reset();
-  el('locked').hidden = false;
-  el('unlocked').hidden = true;
-  el('sidebar').hidden = true;
+  // Signing in to another account needs nothing from this vault, and a lock must not interrupt it.
+  const adding = ['add', 'password'].includes(accountsPage);
+  for (const form of document.forms) if (!adding || !el('account-add-page').contains(form)) form.reset();
   el('shell').dataset.view = 'locked';
   el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout', 'tool-record-layout', 'profile-layout');
   renderLocked();
   renderConnection();
+  showAccountsPage(adding ? accountsPage : mustChooseAccount() ? 'switch' : '');
+  if (adding) navigation.start(currentPage());
   void old?.close();
   void clearClipboard();
   message(reason);
-  if (reason === 'vault.idle' || (document.hidden && reason === 'vault.locked')) {
+  if (accountsPage) {
+    showSplash(false);
+  } else if (reason === 'vault.idle' || (document.hidden && reason === 'vault.locked')) {
     automaticUnlock = true;
     showSplash(true);
     void resumeVault();
@@ -835,13 +869,14 @@ function selectVault(id) {
     desktop,
     windowsSessionLocked,
     session,
-    usable: isVaultPasskeyUsable(chosen?.passkey),
+    usable: canQuickUnlock(chosen),
     buttonHidden: el('passkey-unlock').hidden,
   })) {
     void runAutoQuickUnlock();
   }
 }
 el('new-vault').onclick = () => {
+  legacySkipped = true;
   selectedId = '';
   el('unlock-form').reset();
   renderLocked();
@@ -855,7 +890,7 @@ el('unlock-form').onsubmit = event => {
     const ticket = generation;
     const master = el('master');
     const confirmation = el('master-confirm');
-    const migrating = desktop && legacyPending && !selectedId;
+    const migrating = offersLegacy();
     const creating = !selectedId && !migrating;
     const name = creating ? el('vault-name').value.trim() : '';
     if (creating && master.value !== confirmation.value) {
@@ -1180,10 +1215,30 @@ const forgetForm = forgetDialog.querySelector('form');
 function openForgetVault(item) {
   if (session) return;
   forgetForm.dataset.profile = item.id;
+  const old = isOwnerless(item);
+  for (const target of forgetForm.querySelectorAll('[data-forget]')) {
+    target.dataset.i18n = old ? { action: 'vault.deleteOld', notice: 'vault.deleteOldNotice' }[target.dataset.forget]
+      : { action: 'vault.forget', notice: 'vault.forgetNotice' }[target.dataset.forget];
+    target.textContent = t(target.dataset.i18n);
+  }
   el('forget-vault-name').textContent = profileLabel(item);
   forgetForm.querySelector('.form-message').textContent = '';
   forgetDialog.showModal();
 }
+
+/** Deletes one vault and its quick unlock from this device. The cloud copy stays. */
+async function removeLocalVault(item) {
+  await removeVaultPasskey(item.passkey, item.id);
+  await store.removeProfile(item.id, item.header);
+  removeLocalVaultActivity(item.id);
+  await removePreview(item.id).catch(() => {});
+  if (android) await devicePlugin.invalidateFillSnapshot({ profile: item.id, forget: true }).catch(() => {});
+}
+
+/** Gives up the owner of a vault whose account is gone, so that any account can still reach it. */
+const releaseVault = item => store.updateProfile(item.id, current => ({
+  owner: undefined, cloud: undefined, linking: undefined, released: Boolean(current.cloud) || current.released,
+}));
 
 forgetForm.onsubmit = event => {
   event.preventDefault();
@@ -1195,15 +1250,11 @@ forgetForm.onsubmit = event => {
       ++generation;
       passkeyRequest?.abort();
     }
-    await removeVaultPasskey(item.passkey, item.id);
-    await store.removeProfile(item.id, item.header);
-    removeLocalVaultActivity(item.id);
-    await removePreview(item.id).catch(() => {});
-    if (android) await devicePlugin.invalidateFillSnapshot({ profile: item.id, forget: true }).catch(() => {});
+    await removeLocalVault(item);
     forgetDialog.close();
     el('profile-field').open = false;
     await reloadProfiles(selectedId === item.id);
-    message('vault.forgotten');
+    message(isOwnerless(item) ? 'vault.oldDeleted' : 'vault.forgotten');
   }, event.submitter);
 };
 
@@ -1406,7 +1457,7 @@ function noteItemUse(id) {
   if (!profile) return;
   lastUsed[id] = Date.now();
   try {
-    savePreference('last-used.' + profile.id, JSON.stringify(lastUsed));
+    localStorage.setItem('hirz.last-used.' + profile.id, JSON.stringify(lastUsed));
   } catch {
     // Sorting still works for this session when browser storage is unavailable.
   }
@@ -2521,7 +2572,7 @@ async function lockedPhoto(item, blocked = Boolean((desktop || firebaseOptions) 
   const ticket = ++previewVersion;
   const region = el('lock-avatar');
   region.replaceChildren(node('span', '', 'icon icon-lock'));
-  if (!item || session || blocked) return;
+  if (!item || session || blocked || isOwnerless(item)) return; // The photo could be of somebody else.
   const data = await loadPreview(item.id).catch(() => '');
   if (ticket === previewVersion && !session && selectedId === item.id && data.startsWith('data:image/webp;base64,')) {
     region.replaceChildren(photoImage(data));
@@ -2664,7 +2715,9 @@ async function refresh() {
       if (worker !== session || ticket !== renderVersion) return;
       records.push({ ...(nativeKey ? { siteKey: nativeKey } : {}), id: row.id, title: record.title, username: record.username, password: record.password, totp: record.totp });
     }
-    await devicePlugin.autofillSuggestions({ profile: item.id, rows: index, records }).catch(() => {});
+    await devicePlugin.autofillSuggestions({
+      profile: item.id, account: currentScope(), rows: index, records,
+    }).catch(() => {});
     if (worker !== session || ticket !== renderVersion) return;
   }
   if (android) await completeSiteCredential(worker, item, ticket);
@@ -3839,18 +3892,342 @@ async function signOutAccount() {
   cachedApproval(account, false);
   lock();
   try {
-    await connection.signOut();
+    await withAccountsLock(() => endAccountSession(account.uid, 'accounts.logOutUnsure'));
     cachedApproval(account, false);
-    navigation.leave(() => location.replace(new URL('../../auth.html', import.meta.url)));
+    chooseOrSignIn();
   } catch (error) {
-    message(errorKey(error));
+    message(errorKey(error), 15_000);
     trigger.disabled = false;
   }
+}
+
+/**
+ * Ends the saved session of an account. It counts as logged out only when the session is really gone from this
+ * device. Otherwise this fails with `unsure`, and the account stays in the list as it was.
+ */
+async function endAccountSession(uid, unsure) {
+  const own = uid === (currentAccount() ?? authUser)?.uid;
+  const scope = own ? currentScope() : accountScope(uid);
+  if (own && connection) {
+    // On slow storage this can fail, or leave the session behind. What counts is the check below.
+    await connection.signOut().catch(() => {});
+    if (authUser) updateAuth(null, false);
+  }
+  if (!await endSession(firebaseOptions.apiKey, scope)) throw new VaultUiError(unsure);
+  markLoggedOut(uid);
+}
+
+/** After the current account is logged out or removed. */
+function chooseOrSignIn() {
+  if (!mustChooseAccount()) return navigation.leave(() => location.replace(new URL('../../auth.html', import.meta.url)));
+  navigation.clear();
+  showAccountsPage('switch');
+  renderLocked();
+  showSplash(false);
 }
 
 function openSignIn() {
   navigation.leave(() => location.assign(new URL('../../auth.html', import.meta.url)));
 }
+
+// --- Several accounts on one device. Only the current one has an open vault and settings in memory.
+
+const belongsTo = (item, account) => vaultOwner(item) === `${firebaseOptions?.projectId}:${account.uid}`;
+
+async function accountVaults(uid) {
+  const account = savedAccount(uid);
+  return account ? (await (await ensureStore()).profiles()).filter(item => belongsTo(item, account)) : [];
+}
+
+/** What is left to do on this device once the server has deleted an account. Tells whether a vault could not be deleted. */
+async function finishDeletion(uid, vaults) {
+  let kept = false;
+  for (const item of await accountVaults(uid)) {
+    if (vaults.includes(item.id)) try {
+      await removeLocalVault(item);
+      continue;
+    } catch { kept = true; }
+    await releaseVault(item);
+  }
+  await endAccountSession(uid, 'accounts.logOutUnsure');
+  forgetAccount(uid);
+  return kept;
+}
+
+// Kept while the page is open, because Firebase deletes the session as soon as it notices that the account is gone.
+const deletingSessions = new Map();
+
+/** Finishes deleting an account when the app stopped in the middle, but only if the account is really gone. Tells if it did. */
+async function resumeDeletions() {
+  if (!firebaseOptions || !savedAccounts().some(item => item.deleting)) return false;
+  return withAccountsLock(async () => {
+    let finished = false;
+    for (const { uid, deleting } of savedAccounts().filter(item => item.deleting)) {
+      if (!deleting.gone) {
+        const saved = deletingSessions.get(uid) ?? await savedSession(firebaseOptions.apiKey, accountScope(uid), uid);
+        if (!saved) continue;
+        deletingSessions.set(uid, saved);
+        const exists = await accountExists(firebaseOptions.apiKey, useEmulators, saved);
+        if (exists) noteDeletion(uid, undefined); // The server never got the request, or refused it.
+        if (exists !== false) continue; // Without an answer, the next start asks again.
+      }
+      await finishDeletion(uid, deleting.vaults ?? []);
+      finished = true;
+    }
+    return finished;
+  });
+}
+
+const accountPages = createAccountPages({
+  el, node, t,
+  open: { account: uid => void openAccount(uid), sheet: openAccountSheet },
+  loadPhoto: async uid => {
+    if (currentPhoto && uid === currentAccount()?.uid) return currentPhoto;
+    for (const item of (await accountVaults(uid)).sort((a, b) => b.created - a.created)) {
+      const photo = await loadPreview(item.id).catch(() => '');
+      if (photo) return photo;
+    }
+    return '';
+  },
+});
+
+const signIn = bindSignIn({
+  desktop,
+  connect: async () => (await import('./sync/firebase.js')).firebaseConnection(firebaseOptions, useEmulators, { temporary: true }),
+  askingForCode: () => renderAddAccount(),
+  // The window of Google opens only on the sign-in page. The security header of this page keeps it out.
+  openGoogle: desktop || android ? undefined : () => {
+    try { sessionStorage.setItem('hirz.google-sign-in', '1'); } catch { /* That page then shows both ways. */ }
+    openSignIn();
+  },
+  signedIn: async (temporary, account, isCurrent) => {
+    const current = currentAccount();
+    if (current && !current.out && current.uid === account.uid) return closeAddAccount();
+    try {
+      if (await keepSignIn(temporary, account, isCurrent, leaveAccount)) openActiveAccount();
+    } catch (error) {
+      showSplash(false);
+      throw error;
+    }
+  },
+});
+
+function renderAddAccount() {
+  const asking = !el('second-step').hidden;
+  el('account-ways').hidden = asking || accountsPage !== 'add';
+  el('email-sign-in').hidden = asking || accountsPage !== 'password';
+}
+
+/** Shows one of the account pages, or none. `from` is the account page that Back has just left. */
+function showAccountsPage(page, from = '') {
+  const adding = ['add', 'password'].includes(page);
+  if (page !== accountsPage) {
+    if (accountsPage && !(adding && accountsPage === 'add')) signIn.cancel();
+    if (page === 'switch') el('account-email').reset();
+  }
+  accountsPage = page;
+  el('shell').classList.toggle('accounts-layout', Boolean(page));
+  el('accounts').hidden = !page;
+  el('locked').hidden = Boolean(session || page);
+  el('unlocked').hidden = !session || Boolean(page);
+  el('sidebar').hidden = !session || adding;
+  if (!page) return;
+  renderAccounts();
+  window.scrollTo(0, 0);
+  const target = { manage: el('accounts-manage'), add: from === 'password' ? el('account-email').elements.email : el('accounts-add') }[from];
+  (target ?? el('accounts-title')).focus({ preventScroll: true });
+}
+
+function renderAccounts() {
+  if (!accountsPage) return;
+  accountPages.render({
+    page: accountsPage,
+    accounts: savedAccounts(),
+    currentUid: currentAccount()?.uid,
+    canGoBack: accountsPage !== 'switch' || !mustChooseAccount(),
+    title: { switch: 'profile.switch', manage: 'accounts.manage' }[accountsPage] ?? accountsTitle,
+  });
+  renderAddAccount();
+}
+
+function openAccountsPage(page) {
+  if (!session) {
+    automaticUnlock = false;
+    passkeyRequest?.abort();
+  }
+  navigation.visit({ ...currentPage(), accounts: page });
+  showAccountsPage(page);
+}
+
+function openAddAccount(email = '') {
+  accountsTitle = email ? 'sync.signIn' : 'accounts.add';
+  openAccountsPage('add');
+  el('account-email').elements.email.value = email;
+}
+
+/** Back to the list, from the first or the second page of Add account. */
+function closeAddAccount() {
+  while (['add', 'password'].includes(accountsPage) && navigation.back());
+}
+
+async function openAccount(uid) {
+  const account = savedAccount(uid);
+  if (!account) return renderAccounts();
+  if (account.out) return openAddAccount(account.email);
+  if (uid === currentAccount()?.uid) return void navigation.back();
+  let opening;
+  try {
+    opening = await withAccountsLock(async () => {
+      // Another tab may have logged it out or removed it meanwhile.
+      if (!savedAccount(uid) || savedAccount(uid).out) return false;
+      await leaveAccount();
+      activateAccount(account);
+      return true;
+    });
+  } catch {
+    showSplash(false);
+    return message('accounts.switchFailed', 15_000);
+  }
+  if (opening) openActiveAccount();
+  else renderAccounts();
+}
+
+/**
+ * Ends the use of the current account before another one becomes the current one: its vault is locked, and
+ * Android no longer fills its logins. If the app stops right after this, no account is mixed up.
+ */
+async function leaveAccount() {
+  ++accessCheck;
+  automaticUnlock = false;
+  if (session) lock('vault.locked');
+  message();
+  showSplash(true);
+  await dropAutofillSnapshot();
+}
+
+/** Opens the app again with the account that is now the current one, as a new page with new memory. */
+function openActiveAccount() {
+  ++accessCheck;
+  showSplash(true);
+  navigation.leave(() => location.reload());
+}
+
+let sheetAccount = '';
+function openAccountSheet(uid) {
+  const account = savedAccount(uid);
+  if (!account) return renderAccounts();
+  sheetAccount = uid;
+  accountPages.renderSheet(account);
+  el('account-sheet').showModal();
+}
+
+async function logOutAccount(uid) {
+  if (uid === currentAccount()?.uid && authUser) return signOutAccount();
+  // Logins that Android saved for a locked vault of this account stay, and wait for it to sign in again.
+  await withAccountsLock(() => endAccountSession(uid, 'accounts.logOutUnsure'));
+  if (uid === currentAccount()?.uid) chooseOrSignIn();
+  else renderAccounts();
+}
+
+/** What Remove would delete for good, as the keys of the warnings to show. */
+async function unsyncedWarnings(uid) {
+  const warnings = new Set();
+  for (const item of await accountVaults(uid)) {
+    if (!item.cloud) warnings.add('accounts.removeLocalOnly');
+    else if (item.rotation || item.nameEdit || (await store.pending(item.id)).length
+      || (await store.list(item.id)).some(row => row.conflict)
+      || (android && await devicePlugin.autofillWaiting({ profile: item.id }).then(({ waiting }) => waiting, () => true))) {
+      warnings.add('accounts.removeUnsynced');
+    }
+  }
+  return [...warnings];
+}
+
+const removeDialog = el('remove-account-dialog');
+const removeForm = removeDialog.querySelector('form');
+function showRemoveWarnings(warnings) {
+  removeForm.dataset.warned = warnings.join();
+  el('remove-account-warning').hidden = !warnings.length;
+  el('remove-account-warning').replaceChildren(...warnings.map(key => node('p', t(key))));
+}
+
+async function openRemoveAccount(uid) {
+  const account = savedAccount(uid);
+  if (!account) return;
+  const warnings = await unsyncedWarnings(uid);
+  if (!accountsPage || removeDialog.open) return;
+  removeForm.dataset.account = uid;
+  removeForm.querySelector('.form-message').textContent = '';
+  el('remove-account-email').textContent = account.email;
+  showRemoveWarnings(warnings);
+  removeDialog.showModal();
+}
+
+removeForm.onsubmit = event => {
+  event.preventDefault();
+  const uid = removeForm.dataset.account;
+  void action(removeForm, async () => {
+    const account = savedAccount(uid);
+    if (!account) return removeDialog.close();
+    // Something may have changed while the question was open.
+    const warnings = await unsyncedWarnings(uid);
+    if (warnings.some(key => !removeForm.dataset.warned.split(',').includes(key))) return showRemoveWarnings(warnings);
+    const current = uid === currentAccount()?.uid;
+    if (current) {
+      ++accessCheck;
+      lock('vault.locked');
+      message();
+    }
+    try {
+      await withAccountsLock(async () => {
+        await endAccountSession(uid, 'accounts.removeUnsure'); // Nothing is deleted before this is certain.
+        for (const item of await accountVaults(uid)) await removeLocalVault(item);
+        if (android) await devicePlugin.forgetAutofillAccount({ account: accountScope(uid) }).catch(() => {});
+        forgetAccount(uid);
+      });
+    } catch (error) {
+      if (current && mustChooseAccount()) chooseOrSignIn();
+      else if (accountsPage) renderAccounts();
+      // Locking the vault closed the dialog. It comes back, so the user can try again.
+      if (!removeDialog.open) removeDialog.showModal();
+      throw error.key === 'accounts.removeUnsure' ? error : new VaultUiError('accounts.removeFailed');
+    }
+    removeDialog.close();
+    if (current || !savedAccounts().length) chooseOrSignIn();
+    else renderAccounts();
+  }, event.submitter);
+};
+
+el('accounts-back').onclick = el('accounts-done').onclick = navigation.back;
+el('accounts-open').onclick = () => openAccountsPage('switch');
+el('accounts-add').onclick = () => openAddAccount();
+el('accounts-manage').onclick = () => openAccountsPage('manage');
+el('account-email').onsubmit = event => {
+  event.preventDefault();
+  const email = event.currentTarget.elements.email.value.trim();
+  openAccountsPage('password');
+  el('email-sign-in').elements.email.value = email;
+  el('email-sign-in').elements.password.focus();
+};
+el('account-log-out').onclick = event => {
+  el('account-sheet').close();
+  void action(null, () => logOutAccount(sheetAccount), event.currentTarget);
+};
+el('account-remove').onclick = event => {
+  el('account-sheet').close();
+  void action(null, () => openRemoveAccount(sheetAccount), event.currentTarget);
+};
+
+// Another tab can switch, log out or remove an account. This page never goes on with the old one.
+function followActiveAccount() {
+  if (!isOtherAccountActive()) return renderAccounts();
+  showSplash(true);
+  if (session) lock('vault.locked');
+  showSplash(true);
+  location.reload();
+}
+onAccountsChanged(followActiveAccount);
+window.addEventListener('pageshow', event => { if (event.persisted) followActiveAccount(); });
 
 el('access-sign-in').onclick = () => desktop && authUser && !user ? signOutAccount() : openSignIn();
 el('desktop-check-access').onclick = () => void checkAccess(authUser);
@@ -4143,6 +4520,8 @@ function updateAuth(next, allowCachedApproval = true) {
     lock();
   }
   authUser = next;
+  if (next) rememberAccount(next);
+  else void noteSignedOut().catch(() => {});
   if (next) try { sessionStorage.removeItem('hirz.reopened'); } catch { /* It was never set. */ }
   if (!next && !user) passkeyRequest?.abort();
   el('profile-logout').disabled = !next;
@@ -4172,6 +4551,18 @@ function updateAuth(next, allowCachedApproval = true) {
   if (el('sync').open) renderCloud();
 }
 
+// The session of this account can also end somewhere else, for example after a password change.
+async function noteSignedOut() {
+  const account = currentAccount();
+  if (account?.deleting && await resumeDeletions() && !currentAccount()) return chooseOrSignIn();
+  if (!account || account.out || await connection?.hasSavedAccount() !== false) return;
+  await withAccountsLock(() => {
+    if (!authUser && currentAccount()?.uid === account.uid) markLoggedOut(account.uid);
+  });
+  if (!currentAccount()?.out) return;
+  if (mustChooseAccount() && !accountsPage) chooseOrSignIn();
+}
+
 window.addEventListener('online', () => {
   renderConnection();
   if (connection) updateAuth(connection.currentUser());
@@ -4191,6 +4582,7 @@ function updateInterfaceLanguage() {
   renderPreferences();
   if (session) renderWorkspace();
   renderLocked();
+  renderAccounts();
   renderConnection();
   renderRows();
   if (securityDialog.open) {
@@ -4222,6 +4614,8 @@ async function start() {
     });
     legacyPending = await invoke('legacy_available');
   }
+  await resumeDeletions().catch(() => {}); // The next start tries again.
+  if (android) await checkAutofillSnapshot().catch(() => {}); // The next start tries again.
   await applyScreenshotPreference().catch(() => message('preference.screenshotsFailed'));
   await reloadProfiles();
   selectedId = profiles[0]?.id ?? '';
@@ -4238,7 +4632,10 @@ async function start() {
       isUsable: isVaultPasskeyUsable,
     })
     : undefined;
-  if (earlyCandidate && !document.hidden && automaticUnlock && !passkeyRequest && !session) {
+  if (mustChooseAccount()) {
+    finishInitialAccess(false);
+    chooseOrSignIn();
+  } else if (earlyCandidate && !document.hidden && automaticUnlock && !passkeyRequest && !session) {
     automaticUnlock = false;
     selectedId = earlyCandidate.id;
     void runAutoQuickUnlock(earlyCandidate);
@@ -4263,9 +4660,14 @@ async function start() {
   if (desktop && !firebaseOptions) {
     message('access.windowsFirebaseMissing');
   }
-  if (firebaseOptions) {
+  // Without a signed-in account there is no session to open until the user chooses one.
+  if (firebaseOptions && !mustChooseAccount()) {
+    // For example a removed account whose session could not be deleted. It must not sign in by itself.
+    if (!expectsSession(currentScope()) && !await endSession(firebaseOptions.apiKey, currentScope())) {
+      throw new VaultUiError('accounts.logOutUnsure');
+    }
     const { firebaseConnection } = await import('./sync/firebase.js');
-    const opening = firebaseConnection(firebaseOptions, useEmulators);
+    const opening = firebaseConnection(firebaseOptions, useEmulators, { scope: currentScope() });
     await opening.ready();
     if (!opening.currentUser() && await reopenForSavedAccount(opening)) return;
     connection = opening; // From here on the sign-in button works.
@@ -4273,6 +4675,25 @@ async function start() {
     connection.observe(updateAuth);
     if (el('sync').open) renderCloud();
   }
+  void endUnlistedSessions().catch(() => {}); // The next start tries again.
+}
+
+/** Autofill keeps the logins of the current account only, also when the app stopped in the middle of a switch. */
+async function checkAutofillSnapshot() {
+  if (!firebaseOptions || !hasAccountList()) return; // Right after an update there is only one account.
+  const account = currentAccount();
+  const own = account && !account.out ? await accountVaults(account.uid) : [];
+  await keepAutofillSnapshotOf(own.map(item => item.id));
+}
+
+/** Ends the sessions that no account in the list explains, for example of a sign-in that was cut off. */
+async function endUnlistedSessions() {
+  if (!firebaseOptions || !hasAccountList()) return; // Right after an update the list is not there yet.
+  await withAccountsLock(async () => {
+    for (const scope of await savedScopes(firebaseOptions.apiKey)) {
+      if (!expectsSession(scope)) await endSession(firebaseOptions.apiKey, scope);
+    }
+  });
 }
 
 void start().then(() => { if (!firebaseOptions) void resumeVault(); }).catch(error => { finishInitialAccess(false); showSplash(false); message(errorKey(error, 'error.setup')); });
@@ -4282,13 +4703,13 @@ function applyThemeMode(mode) {
     ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     : mode;
   document.documentElement.dataset.theme = resolved;
-  localStorage.setItem('hirz-theme', mode);
+  localStorage.setItem(settingName('theme'), mode);
 }
 
-const savedTheme = localStorage.getItem('hirz-theme') || 'system';
+const savedTheme = localStorage.getItem(settingName('theme')) || 'system';
 applyThemeMode(savedTheme);
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if ((localStorage.getItem('hirz-theme') || 'system') === 'system') applyThemeMode('system');
+  if ((localStorage.getItem(settingName('theme')) || 'system') === 'system') applyThemeMode('system');
 });
 
 const themePicker = document.getElementById('theme-picker');
@@ -4318,6 +4739,7 @@ function setTab(next, kind = '', folderId = '') {
   selecting = false;
   selectedRows.clear();
   notificationsOpen = false;
+  if (accountsPage) showAccountsPage('');
   tab = next;
   collection = next === 'browse' ? kind : 'password';
   folder = folderId;
@@ -4329,8 +4751,9 @@ function setTab(next, kind = '', folderId = '') {
 }
 
 function currentPage() {
+  if (!session) return { tab: 'home', accounts: accountsPage };
   return {
-    tab, collection: tab === 'browse' ? collection : '', folder, notifications: notificationsOpen,
+    accounts: accountsPage, tab, collection: tab === 'browse' ? collection : '', folder, notifications: notificationsOpen,
     record: recordViewRow?.id ?? '', passwords: historyViewRow?.id ?? '',
     // The list keeps its search, or the same scroll position would show other items.
     filter, search: el('search').value,
@@ -4347,7 +4770,11 @@ function openTab(next, kind = '', folderId = '') {
 
 // Puts a page back as it was left. Only navigation.js calls this, for every way to go back.
 function showPage(page) {
-  if (!session) return false;
+  if (!session) {
+    if (!page.accounts && mustChooseAccount()) return false;
+    showAccountsPage(page.accounts || '');
+    return true;
+  }
   const find = id => rows.find(row => row.id === id && row.info && !row.info.trashed && !row.conflict);
   const record = find(page.record);
   const passwords = find(page.passwords);
@@ -4364,6 +4791,7 @@ function showPage(page) {
   notificationsOpen = Boolean(page.notifications);
   if (notificationsOpen) renderNotifications();
   renderWorkspace();
+  if (left.accounts !== (page.accounts || '')) showAccountsPage(page.accounts || '', left.accounts);
   if (collectionSort().mode === 'used') renderRows();
   const pending = [
     record && !recordViewRow && openRecordView(record, false),
@@ -4384,7 +4812,9 @@ function showPage(page) {
 function focusLeftPage(left, page) {
   if (page.record || page.passwords || page.notifications) return;
   const id = left.record || left.passwords || left.folder;
-  const target = left.notifications ? el('notifications-open')
+  if (page.accounts) return;
+  const target = left.accounts ? el('switch-account')
+    : left.notifications ? el('notifications-open')
     : id ? [...el('records').querySelectorAll('.record-open')].find(control => control.dataset.recordId === id) ?? el('add')
       : page.tab === 'browse' ? (page.collection ? el('browse-back') : el('browse-panel').querySelector('button'))
         : undefined;
@@ -4873,7 +5303,7 @@ el('open-autofill-domains').onclick = async () => {
     .flatMap(({ info }) => [info.url, ...(info.websites ?? [])])
     .map(safeWebsite).filter(Boolean).map(url => url.hostname))];
   try {
-    const { domains } = await devicePlugin.autofillDomains({ hosts });
+    const { domains } = await devicePlugin.autofillDomains({ hosts, account: currentScope() });
     if (session !== worker || !dialog.open) return;
     status.textContent = domains.length ? '' : t('autofill.noDomains');
     for (const { domain, enabled } of domains) {
@@ -4887,7 +5317,7 @@ el('open-autofill-domains').onclick = async () => {
         const enabled = toggle.checked;
         toggle.disabled = true;
         status.textContent = '';
-        try { await devicePlugin.setAutofillDomain({ domain, enabled }); }
+        try { await devicePlugin.setAutofillDomain({ domain, enabled, account: currentScope() }); }
         catch {
           toggle.checked = !enabled;
           if (toggle.isConnected && dialog.open) status.textContent = t('error.generic');
@@ -5102,7 +5532,7 @@ el('editor').addEventListener('close', () => {
   draft = undefined;
   draftItem = undefined;
 });
-el('switch-account').onclick = () => authUser ? void signOutAccount() : openSignIn();
+el('switch-account').onclick = () => firebaseOptions ? openAccountsPage('switch') : openSignIn();
 
 function signOutVault() {
   const item = profile;
@@ -5226,30 +5656,49 @@ el('password-health').addEventListener('close', () => {
   el('health-results').replaceChildren();
 });
 
-function openDeleteAccount() {
+async function openDeleteAccount() {
   if (!user || !session) return;
+  const account = user;
+  const vaults = (await store.profiles()).filter(item => belongsTo(item, account));
+  if (account !== user || !session) return;
   el('delete-account-form').reset();
+  el('delete-account-local').hidden = !vaults.length;
+  el('delete-account-vaults').replaceChildren(...vaults.map(item => {
+    const row = node('li');
+    row.append(node('bdi', profileLabel(item)));
+    return row;
+  }));
   el('delete-account-dialog').showModal();
 }
 el('delete-account-form').onsubmit = event => {
   event.preventDefault();
   const account = user;
+  const deleteLocal = event.currentTarget.elements.local.checked;
   void action(event.currentTarget, async () => {
     if (!account || account !== user || !session || !navigator.onLine) throw new VaultUiError('error.syncOffline');
     if (await connection.getHeader(account.uid)) throw new VaultUiError('profile.deleteCloudFirst');
     if (account !== user || !session) return;
     const ticket = ++accessCheck;
-    try {
-      await connection.deleteAccount(account);
-    } catch (error) {
-      if (ticket === accessCheck && error.code === 'auth/requires-recent-login') {
-        throw new VaultUiError('profile.deleteRecent');
+    const kept = await withAccountsLock(async () => {
+      const vaults = deleteLocal ? (await accountVaults(account.uid)).map(item => item.id) : [];
+      deletingSessions.set(account.uid, await savedSession(firebaseOptions.apiKey, currentScope(), account.uid)
+        .catch(() => undefined));
+      noteDeletion(account.uid, { vaults });
+      try {
+        await connection.deleteAccount(account);
+      } catch (error) {
+        // After any other error the account may be gone. The next start asks the server.
+        if (error.code !== 'auth/requires-recent-login') throw error;
+        noteDeletion(account.uid, undefined);
+        throw ticket === accessCheck ? new VaultUiError('profile.deleteRecent') : error;
       }
-      throw error;
-    }
-    cachedApproval(account, false);
-    lock();
-    openSignIn();
+      noteDeletion(account.uid, { vaults, gone: true });
+      cachedApproval(account, false);
+      lock();
+      return finishDeletion(account.uid, vaults);
+    });
+    if (kept) message('profile.deleteLocalFailed', 15_000);
+    if (!kept || mustChooseAccount()) chooseOrSignIn();
   }, event.submitter);
 };
 

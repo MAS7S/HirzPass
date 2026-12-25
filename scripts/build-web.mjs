@@ -58,9 +58,11 @@ export const useEmulators = ${emulator};`, loader: 'js',
   const icons = [...appIcons, 'logo.svg'].map(icon => `icons/${icon}`);
   await cp('web/manifest.webmanifest', join(staging, 'manifest.webmanifest'));
 
-  const html = await readFile('web/index.html', 'utf8');
+  // The app and the sign-in page show the same forms.
+  const signInForms = await readFile('web/sign-in-forms.html', 'utf8');
+  const [html, auth] = await Promise.all(['web/index.html', 'web/auth.html'].map(async name =>
+    (await readFile(name, 'utf8')).replace('<!-- sign-in-forms -->', signInForms.trim())));
   const sw = await readFile('web/sw.js', 'utf8');
-  const auth = await readFile('web/auth.html', 'utf8');
   const hash = createHash('sha256').update(html).update(auth).update(sw);
   const assetsList = (await readdir(assets)).sort();
   for (const name of assetsList) hash.update(name).update(await readFile(join(assets, name)));

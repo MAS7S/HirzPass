@@ -1,9 +1,10 @@
 import qrcode from 'qrcode-generator';
+import { settingName } from './accounts.js';
 import { secondStepFeedback } from './auth-feedback.js';
 
 const FRESH_MS = 4 * 60_000; // Firebase accepts account changes for a few minutes after a sign-in.
 const KEEP_MS = 10 * 60_000;
-const ENABLED_KEY = 'hirz.two-step.enabled';
+const ENABLED_KEY = settingName('two-step.enabled');
 const RESUME_KEY = 'hirz.two-step.resume';
 
 function qrImage(text) {

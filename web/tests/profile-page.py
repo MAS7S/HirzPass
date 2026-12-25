@@ -8,11 +8,12 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-from extension_browser import MASTER, ROOT, register, serve, sign_in
+from extension_browser import MASTER, ROOT, register, serve
 
 ANDROID = '''window.androidBridge = {};
     window.Capacitor = { PluginHeaders: [{name:'HirzDevice', methods:
-        ['autofillStatus','setCaptureAllowed','autofillPending','clearClipboard','removeListener','keyboardSettings','autofillTarget']
+        ['autofillStatus','setCaptureAllowed','autofillPending','clearClipboard','removeListener','keyboardSettings','autofillTarget',
+         'autofillSuggestions','keepAutofillSnapshot']
         .map(name => ({name,rtype:'promise'})).concat([{name:'addListener',rtype:'callback'}])}],
         nativeCallback: () => 'fixture-listener',
         nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };'''
@@ -50,7 +51,7 @@ DESCRIBE = '''() => {
         email: box(one('#active-account')), panel: box(one('.profile-menu')), nav: box(one('#sidebar')),
         radius: [style(one('.profile-menu')).borderTopLeftRadius, style(one('.profile-menu')).borderTopRightRadius,
             style(one('.profile-menu')).borderBottomLeftRadius],
-        cards: all('.profile-card').map(card => ({ ...box(card), color: style(card).backgroundColor, radius: style(card).borderRadius })),
+        cards: all('.profile-menu .profile-card').map(card => ({ ...box(card), color: style(card).backgroundColor, radius: style(card).borderRadius })),
         buttons: all('.profile-menu button').map(button => ({ ...box(button), color: style(button).color,
             label: box(button.querySelector('[data-i18n]')), icon: box(button.querySelector('.icon')),
             background: style(button).backgroundColor, line: style(button).borderBlockStartWidth, needs: button.scrollWidth })),
@@ -140,7 +141,7 @@ def layouts(page, platform, email):
                 show(page, size, theme, language, email=email)
     # In a wide window the cards are as wide as the content of the Settings page.
     show(page, (1440, 900), 'dark', 'en')
-    cards = page.locator('.profile-card').first.bounding_box()['width']
+    cards = page.locator('.profile-menu .profile-card').first.bounding_box()['width']
     page.locator('#profile-settings').click()
     settings = page.locator('#security-settings .settings-content').evaluate(
         'item => item.clientWidth + item.closest("dialog").offsetWidth - item.closest("dialog").clientWidth - 2')
@@ -193,17 +194,16 @@ def buttons(page, url, email):
     page.locator('#profile-lock').click()
     expect(page.locator('#locked')).to_be_visible()
     unlock()
-    for button in ('#switch-account', '#profile-logout'):
-        page.locator(button).click()
-        expect(page).to_have_url(url + 'auth.html', timeout=20000)
-        page.goto(url)
-        expect(page.locator('#access-sign-in')).to_be_visible(timeout=20000)
-        expect(page.locator('#unlocked')).to_be_hidden()
-        if button == '#switch-account':
-            page.goto(url + 'auth.html')
-            sign_in(page, url, email)
-            expect(page.locator('#master')).to_be_visible(timeout=20000)
-            unlock()
+    # Switch account signs nobody out. accounts.py checks what it opens.
+    page.locator('#switch-account').click()
+    expect(page.locator('#accounts-title')).to_have_text(LABELS['en'][0])
+    page.locator('#accounts-back').click()
+    expect(page.locator('#active-account')).to_have_text(email)
+    page.locator('#profile-logout').click()
+    expect(page).to_have_url(url + 'auth.html', timeout=20000)
+    page.goto(url)
+    expect(page.locator('#access-sign-in')).to_be_visible(timeout=20000)
+    expect(page.locator('#unlocked')).to_be_hidden()
 
 
 def pictures(page, platform):
@@ -239,7 +239,7 @@ def run(browser, url, platform):
         pictures(page, platform)
         buttons(page, url, email)
     icons = [address for address in addresses if 'icon-symbol-' in address]
-    assert len(icons) == 5 and all(address.startswith(url) for address in icons), icons
+    assert len(icons) == 5 + 4 and all(address.startswith(url) for address in icons), icons
     outside = [address for address in addresses if not address.startswith(('http://127.0.0.1:', 'data:', 'blob:'))]
     assert not outside, outside
     assert not errors, errors
