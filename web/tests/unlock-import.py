@@ -133,6 +133,7 @@ def run(device):
     picture(page, platform, 'empty-vault')
     page.locator('#empty-add').click()
     expect(page.locator('#create-item')).to_be_visible()
+    picture(page, platform, 'create-new')
     page.locator('#create-item [data-close]').click()
 
     # Import: each page goes back to the one before it.

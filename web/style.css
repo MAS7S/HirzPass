@@ -53,6 +53,9 @@
   --box-field: #fff;
   --box-side: var(--side);
   --soft: var(--muted);
+  --sheet: var(--surface);
+  --sheet-card: #f0f2f5;
+  --sheet-line: #dadfe5;
   --system-bars: var(--surface); /* The bars of the phone: showSystemBars in app.js. */
   -webkit-tap-highlight-color: transparent;
 }
@@ -93,6 +96,9 @@
   --box-field: #424244;
   --box-side: #424244;
   --soft: #b0b0b0;
+  --sheet: #1c1c1e;
+  --sheet-card: #2d2d2f;
+  --sheet-line: #454547;
   --system-bars: #000000;
   --light-scheme: initial;
   --light-ink: initial;
@@ -1309,21 +1315,12 @@ dialog.account-sheet {
 .sheet-action > span:nth-child(2) { flex: 1; }
 .sheet-soon { color: var(--muted); font-size: .76rem; }
 #item-view .item-view-header small { display: block; overflow-wrap: anywhere; }
-/* Create new and its document types: bottom sheets. The handle only shows that they are. */
+/* Create new and its document types: bottom sheets. */
 dialog.create-sheet {
-  padding: 10px 16px max(20px, env(safe-area-inset-bottom));
-  border-width: 1px 0 0;
-  border-radius: 28px 28px 0 0;
-  background: var(--surface);
-}
-.create-sheet::before {
-  content: '';
-  display: block;
-  width: 36px;
-  height: 4px;
-  margin: 0 auto 8px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--ink) 24%, transparent);
+  padding: 0 0 max(24px, env(safe-area-inset-bottom));
+  border: 0;
+  border-radius: 17px 17px 0 0;
+  background: var(--sheet);
 }
 /* One sheet sinks and fades while the next one rises in its place. Opening never waits for it. */
 .create-sheet {
@@ -1343,46 +1340,28 @@ dialog.create-sheet {
 .create-sheet:not([open])::backdrop { opacity: 0; }
 /* The next sheet already dims the page. */
 :root:has(dialog[open]) .create-sheet:not([open])::backdrop { transition: none; }
-.create-sheet .dialog-content { display: grid; gap: 12px; }
-.create-sheet .dialog-title { padding-inline-start: 4px; }
-.create-sheet .close {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--surface-elevated);
-}
-.create-sheet .sheet-group { border: 0; border-radius: 20px; background: var(--surface-elevated); }
+.create-sheet .dialog-content { display: grid; gap: 16px; padding: 0; }
+.create-sheet .dialog-title { min-height: 81px; margin: 0; padding-inline: 16px 18px; border-block-end: 1px solid var(--sheet-line); }
+.create-sheet .dialog-title h2 { font-size: 1.36rem; font-weight: 700; }
+/* The circle is 24px wide, and the area to press is larger. */
+.create-sheet .close { display: grid; place-items: center; width: 44px; height: 44px; padding: 10px; border-radius: 50%; background: var(--main) content-box; }
+.create-sheet .close .icon { width: 17px; height: 17px; color: var(--main-ink); }
+.create-sheet .sheet-group { margin-inline: 16px; border: 0; border-radius: 13px; background: var(--sheet-card); }
 .create-sheet .sheet-action {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-height: 60px;
-  padding: 10px 14px;
+  gap: 13px;
+  min-height: 51px;
+  padding: 10px 16px;
   border: 0;
+  font-size: 1.1rem;
+  font-weight: 500;
 }
-/* The divider starts where the name does, after the icon. */
-.create-sheet .sheet-action + .sheet-action::before {
-  content: '';
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 66px 0;
-  height: 1px;
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
-}
-.sheet-tile {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-}
-.sheet-tile .icon { width: 22px; height: 22px; }
+.create-sheet .sheet-action + .sheet-action { border-block-start: 1px solid var(--sheet-line); }
+.sheet-tile { display: grid; flex: none; place-items: center; width: 25px; height: 25px; }
+.sheet-tile .icon { width: 25px; height: 25px; }
+.sheet-more { flex: none; width: 15px; height: 15px; transform: scaleX(-1); }
+[dir="rtl"] .sheet-more { transform: none; }
 
 #note-view { display: grid; gap: 16px; scroll-margin-block-start: 70px; }
 .note-view-nav { display: flex; justify-content: space-between; align-items: center; }
@@ -2779,12 +2758,11 @@ dialog.tool-screen {
 .side-button { color: var(--side-ink); background: var(--side); border-color: var(--side-line); }
 :is(.main-button, .side-button) .icon { width: 23px; height: 23px; }
 
-.icon-layers { --icon: url("./icon-layers.svg"); }
 .icon-add-item { --icon: url("./icon-add-item.svg"); }
-.icon-import { --icon: url("./icon-import.svg"); }
-.icon-open-app { --icon: url("./icon-open-app.svg"); }
+.icon-import-circle { --icon: url("./icon-import-circle.svg"); }
+.icon-external-link { --icon: url("./icon-external-link.svg"); }
 .icon-chrome-filled { --icon: url("./icon-chrome-filled.svg"); }
-.icon-world { --icon: url("./icon-world.svg"); }
+.icon-world { --icon: url("./icon-globe.svg"); }
 .icon-chevron { --icon: url("./icon-chevron.svg"); }
 .icon-eye-filled { --icon: url("./icon-eye-filled.svg"); }
 
@@ -2835,8 +2813,7 @@ dialog.tool-screen {
 
 .vault-empty { display: grid; flex: 1; justify-items: center; align-content: center; gap: 0; padding: 24px; text-align: center; }
 .vault-empty[hidden] { display: none; }
-.empty-art { display: grid; place-items: center; width: 65px; height: 65px; margin-block-end: 26px; border-radius: 18px; color: #111; background: #d4ee4b; }
-.empty-art .icon { width: 34px; height: 37px; }
+#empty-vault-art { width: 72px; height: 72px; margin-block-end: 26px; }
 .vault-empty h2 { font-size: 1.32rem; line-height: 1.4; }
 .vault-empty p { font-size: 1rem; color: var(--soft); }
 .vault-empty :is(.main-button, .side-button) { width: min(100%, 390px); font-size: 1.04rem; }

@@ -253,21 +253,20 @@ def menu_and_bar(page):
                     return { sheet: box(sheet), page: [innerWidth, innerHeight], corners: [style.borderTopLeftRadius, style.borderBottomLeftRadius],
                         close: box(close), round: getComputedStyle(close).borderRadius, title: box(sheet.querySelector('h2')),
                         rows: [...sheet.querySelectorAll('.sheet-action')].map(row => {
-                            const line = getComputedStyle(row, '::before'), item = row.querySelector('.icon');
-                            return { kind: row.dataset.createItem, box: box(row), tile: box(row.firstElementChild), name: box(row.lastElementChild),
-                                radius: getComputedStyle(row.firstElementChild).borderRadius, icon: MASK,
-                                line: line.content !== 'none' && [line.height, line.left, line.right] };
+                            const line = getComputedStyle(row), item = row.querySelector('.icon');
+                            return { kind: row.dataset.createItem, box: box(row), tile: box(row.firstElementChild), name: box(row.children[1]),
+                                more: Boolean(row.querySelector('.sheet-more')), icon: MASK, line: line.borderTopWidth };
                         }) };
                 }""".replace('MASK', mask))
                 assert [(row['kind'], row['icon']) for row in sheet['rows']] == [(kind, 'tabler-' + icon) for kind, icon in MENU_ICONS.items()], sheet
-                assert sheet['corners'] == ['28px', '0px'] and sheet['round'] == '50%', sheet
+                assert sheet['corners'] == ['17px', '0px'] and sheet['round'] == '50%', sheet
                 assert abs(sheet['sheet']['bottom'] - sheet['page'][1]) < 1 and sheet['sheet']['width'] <= sheet['page'][0], sheet
                 assert min(sheet['close']['width'], sheet['close']['height']) >= 44 and (sheet['close']['left'] < sheet['title']['left']) == rtl, sheet
                 for index, row in enumerate(sheet['rows']):
                     start = row['box']['right'] - row['name']['right'] if rtl else row['name']['left'] - row['box']['left']
-                    assert row['box']['height'] == 60 and [row['tile']['width'], row['tile']['height'], row['radius']] == [38, 38, '11px'], row
-                    assert row['line'] == (['1px', *(['0px', '66px'] if rtl else ['66px', '0px'])] if index else False), row
-                    assert abs(start - 66) < 1, row
+                    assert row['box']['height'] in (51, 52) and row['tile']['width'] == row['tile']['height'] == 25, row
+                    assert row['line'] == ('1px' if index else '0px') and row['more'] == (row['kind'] == 'document'), row
+                    assert abs(start - 54) < 1, row
                 page.locator('#create-item [data-close]').click()
                 expect(page.locator('#create-item')).to_be_hidden()
     page.locator('#theme-picker').evaluate(SELECT, before[0])

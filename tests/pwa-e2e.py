@@ -724,6 +724,7 @@ def forget_vault(page, label):
     expect(dialog).to_contain_text("from this device only")
     dialog.get_by_role("button", name="Sign out of vault").click()
     expect(page.locator("#profile-field")).to_be_hidden()
+    expect(page.locator(".unlock-layout")).to_have_count(0)  # The forgotten vault was the last one here.
     expect(page.locator("#passkey-unlock")).to_be_hidden()
 
 
@@ -1373,7 +1374,7 @@ def workspace_test(browser, url):
 
     page.locator("#add:visible, #empty-add:visible").click()
     expect(page.locator("#create-item .sheet-group button")).to_have_text(
-        ["Password", "Secure note", "Credit card", "Contact Info", "Document"]
+        ["Password", "Secure Note", "Credit Card", "Contact Info", "Document"]
     )
     page.locator("#create-item [data-close]").click()
     nav.get_by_role("button", name="Browse", exact=True).click()

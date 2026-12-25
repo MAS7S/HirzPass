@@ -1,10 +1,11 @@
 # HirzPass handoff
 
 - Active goal: new unlock, empty vault, import and password box screens, the same on web, Android and Windows, after the pictures of the owner. Draft pull request on `new-unlock-and-import-screens`; the owner decides about the merge and the release. Next model tier: 4, to review the unlock and password changes.
-- Changed: `web/index.html`, `web/style.css` (last block, tokens `--main*`, `--side*`, `--panel*`, `--box*`), `web/src/app.js`, translations, new `icon-*.svg` and `art-lines.svg` (drawn for HirzPass), and `open_chrome` in `src-tauri/src/windows.rs`.
+- Changed: `web/index.html`, `web/style.css` (last block, tokens `--main*`, `--side*`, `--panel*`, `--box*`), `web/src/app.js`, translations, new icons in `web/icons/ui`, and `open_chrome` in `src-tauri/src/windows.rs`.
 - `askMaster` in `app.js` is the only box that asks for the master password while the vault is open. The worker checks the password; the caller clears the returned bytes; a lock closes the box. Passwords of backup files keep their own fields, because they can differ.
 - Unlock shows only the design. Cloud sync, Sign out of vault, Create another vault, Import encrypted backup and Manage access are on Switch account (`#lock-options`) when it is opened from there. The vault picker shows only with several vaults or an old vault without an owner.
 - "Open Google Chrome" exists on Android and Windows; a web page cannot open another browser. Forgot your Master Password? shows only when the vault has a recovery code.
+- Create new and Choose document type share `.create-sheet`. The drawings and icons of these pages: `empty-vault-art`, `icon-globe`, `icon-import-circle`, `icon-add-item` and `icon-external-link` came from the owner; the drawing on the import page (`#import-art`) waits for the file of the owner.
 - Tests: `web/tests/unlock-import.py` (`web`, `android`, `windows`). Not tried on devices: `open_chrome` on a real PC.
 - Previous goal: two new icons, and every page, menu and dialog follows the theme. Merged as #155, live since v0.2.101. Next model tier: 1.
 - Tools is a wrench (`icon-nav-tools.svg`, drawn for HirzPass; the slot in its handle is see-through). Password & recovery is `icon-symbol-password.svg`, Material Symbols Rounded, outline, weight 400. The old shield file had no other use and is gone. `settings-ui.py` checks both names, and `profile-page.py` counts the new file.

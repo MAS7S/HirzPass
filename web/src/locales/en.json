@@ -863,6 +863,8 @@
   "profile.deleteLocal": "Also delete these vaults from this device",
   "profile.deleteLocalNotice": "They have no cloud copy, so a deleted vault is lost forever. A vault that you keep stays on this device as an old vault with an unknown owner. Any account here can see it, but only its master password opens it.",
   "profile.deleteLocalFailed": "Your account is deleted, but a vault could not be deleted. It stays on this device as an old vault with an unknown owner.",
+  "create.note": "Secure Note",
+  "create.card": "Credit Card",
   "unlock.master": "Master Password",
   "unlock.forgot": "Forgot your Master Password?",
   "unlock.fingerprint": "Use fingerprint",

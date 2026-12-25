@@ -235,10 +235,10 @@
               <div id="list-heading" class="list-heading"></div>
             </div>
             <section id="vault-empty" class="vault-empty" hidden>
-              <span id="empty-vault-art" class="empty-art" aria-hidden="true"><span class="icon icon-layers"></span></span>
+              <img id="empty-vault-art" src="./__ASSETS__/empty-vault-art.svg" width="72" height="72" alt="">
               <h2 data-i18n="empty.title">Start adding items</h2>
               <p data-i18n="empty.description">Store passwords and other items in HirzPass</p>
-              <button id="empty-import" type="button" class="main-button"><span class="icon icon-import" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
+              <button id="empty-import" type="button" class="main-button"><span class="icon icon-import-circle" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
               <button id="empty-add" type="button" class="side-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="item.add">Add item</span></button>
             </section>
             <section id="shared-empty" class="collection-empty" hidden>
@@ -308,10 +308,10 @@
       </header>
       <div class="sheet-group">
         <button class="sheet-action" type="button" data-create-item="password"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-key"></span></span><span data-i18n="item.password">Password</span></button>
-        <button class="sheet-action" type="button" data-create-item="note"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-note"></span></span><span data-i18n="item.note">Secure note</span></button>
-        <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-credit-card"></span></span><span data-i18n="item.card">Credit card</span></button>
+        <button class="sheet-action" type="button" data-create-item="note"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-note"></span></span><span data-i18n="create.note">Secure Note</span></button>
+        <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-credit-card"></span></span><span data-i18n="create.card">Credit Card</span></button>
         <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-address-book"></span></span><span data-i18n="browse.contacts">Contact info</span></button>
-        <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-file-text"></span></span><span data-i18n="item.document">Document</span></button>
+        <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-file-text"></span></span><span data-i18n="item.document">Document</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
       </div>
     </div>
   </dialog>
@@ -1041,7 +1041,7 @@
       <ol id="import-steps" class="import-steps"></ol>
       <div class="import-end">
         <p class="form-message" role="alert"></p>
-        <button id="import-open-chrome" type="button" class="main-button" hidden><span class="icon icon-open-app" aria-hidden="true"></span><span data-i18n="import.openChrome">Open Google Chrome</span></button>
+        <button id="import-open-chrome" type="button" class="main-button" hidden><span class="icon icon-external-link" aria-hidden="true"></span><span data-i18n="import.openChrome">Open Google Chrome</span></button>
         <button id="import-upload" type="button" class="side-button" data-i18n="import.upload">Upload CSV File</button>
       </div>
       </div>
