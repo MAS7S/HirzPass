@@ -1,6 +1,8 @@
 # HirzPass handoff
 
-- Active goal: every extension build contains the Google client ID. Next model tier: 1.
+- Active goal: the app no longer asks for a new sign-in (and the two-step code) when the account is still saved on the device. Next model tier: 1.
+- Firebase gives up on IndexedDB after two tries of 2.5 seconds and then reports a signed-out user. `reopenForSavedAccount` in `web/src/app.js` then looks for the saved account itself and reloads once. The sign-in button stays off until that search ends. Test: `slow_storage_test` in `tests/pwa-e2e.py`. Slow storage right after an Android update is the likely cause of the owner's report, not a confirmed one; check it on the phone over the next updates.
+- Previous goal: every extension build contains the Google client ID. Next model tier: 1.
 - It is in `extension/google-oauth.json` (public ID only, never a secret) and `scripts/extension-google-client.mjs` stops the build without it. Before, it came only from an environment variable, so a build without the variable broke Google sign-in without an error.
 - Google accepts only the extension ID of the owner's main `dist-extension` folder. The ID comes from the folder path: do not add a `key` to the manifest, and do not load the extension from a worktree. GitHub releases have no extension file.
 - Previous goal: the new logo on the web, Android, Windows and the browser extension. Next model tier: 1.
