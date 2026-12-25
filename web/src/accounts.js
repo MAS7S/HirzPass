@@ -1,6 +1,7 @@
 // The accounts saved on this device. Each has its own sign-in session, settings and vaults.
 //
-// The list holds an id, an email and whether the account is logged out, and never a secret. One account
+// The list holds an id, an email, whether the account is logged out and whether deleting it has begun, and never
+// a secret. One account
 // uses the storage names from before the app could hold several, so an update moves no data and signs
 // nobody out. Every other account adds its own id to those names.
 
@@ -30,8 +31,8 @@ const find = (list, uid) => list.accounts.find(item => item.uid === uid);
 const scopeOf = item => !item || item.first ? '' : item.uid;
 const nameIn = (scope, name) => scope ? `${OWN}${scope}.${name}` : name === 'theme' ? 'hirz-theme' : `hirz.${name}`;
 
-// A page keeps the account it was opened with. Another account always means a new page, so nothing of
-// the previous one can stay in memory.
+// A page keeps the account it was opened with. Another account always means a new page, so no vault, key or
+// setting of the previous one can stay in memory. Firebase reads the saved sessions of all accounts.
 const opened = read();
 const here = { uid: opened.active, scope: scopeOf(find(opened, opened.active)) };
 
@@ -118,7 +119,7 @@ export function activateAccount({ uid, email }) {
   const scope = scopeForSignIn(uid);
   const added = change(list => {
     const item = find(list, uid);
-    if (item) Object.assign(item, { email: email || item.email, out: undefined });
+    if (item) Object.assign(item, { email: email || item.email, out: undefined, deleting: undefined });
     else list.accounts.push({ uid, email, ...(!scope && { first: true }) });
     list.active = uid;
     return !item;
@@ -130,6 +131,18 @@ export function activateAccount({ uid, email }) {
       if (value !== null) localStorage.setItem(nameIn(scope, name), value);
     }
   } catch { /* It then starts with the usual ones. */ }
+}
+
+/**
+ * Notes that deleting an account has begun, and which of its vaults the user chose to delete from this device.
+ * `gone` means that the server confirmed it. Without a note there is nothing to finish.
+ */
+export function noteDeletion(uid, note) {
+  change(list => {
+    const item = find(list, uid);
+    if (!item) throw new Error('This account is not in the list');
+    item.deleting = note;
+  });
 }
 
 export function markLoggedOut(uid) {

@@ -1,6 +1,6 @@
 // The sign-in sessions that Firebase saves on this device, one per app name. Firebase itself gives up on slow
 // storage after a few seconds and then goes on without it, so it can report a sign-out that never reached the
-// storage. These functions wait, look at the names only and never read a session.
+// storage. These functions wait, and look at the names only. `savedSession` alone reads a session.
 
 const DATABASE = 'firebaseLocalStorageDb';
 const STORE = 'firebaseLocalStorage';
@@ -48,6 +48,37 @@ export async function hasSession(key, patience = 10_000) {
   try {
     if (localStorage.getItem(key) !== null) return true;
     return await transact('readonly', store => store.getKey(key), patience) !== undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The session of one account, only to ask the server whether that account still exists. */
+export async function savedSession(apiKey, scope, uid) {
+  const key = sessionKey(apiKey, scope);
+  const saved = localStorage.getItem(key);
+  const user = saved ? JSON.parse(saved) : (await transact('readonly', store => store.get(key), 10_000))?.value;
+  return user?.uid === uid ? { uid, ...user.stsTokenManager } : undefined;
+}
+
+/**
+ * Whether the account of a session still exists, or undefined when the server does not tell. Firebase gives the
+ * same error for a deleted account and for a changed password, so this looks at the answer of the server itself.
+ */
+export async function accountExists(apiKey, emulators, { uid, accessToken, refreshToken }) {
+  const ask = async (address, body) => {
+    const response = await fetch(`${emulators ? 'http://127.0.0.1:9099/' : 'https://'}${address}?key=${encodeURIComponent(apiKey)}`,
+      { method: 'POST', body, signal: AbortSignal.timeout(8000),
+        ...(typeof body === 'string' && { headers: { 'Content-Type': 'application/json' } }) });
+    const answer = await response.json();
+    const error = String(answer.error?.message ?? '').split(' ')[0];
+    if (error === 'USER_NOT_FOUND') return false;
+    return error === 'USER_DISABLED' || answer.user_id === uid || answer.users?.[0]?.localId === uid || undefined;
+  };
+  try {
+    return await ask('identitytoolkit.googleapis.com/v1/accounts:lookup', JSON.stringify({ idToken: accessToken }))
+      // The first token lasts an hour. The other one still tells after that.
+      ?? await ask('securetoken.googleapis.com/v1/token', new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }));
   } catch {
     return undefined;
   }

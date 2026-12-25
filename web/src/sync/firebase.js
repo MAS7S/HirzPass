@@ -94,36 +94,8 @@ const newVault = (candidate, nameEnvelope, recovery) => ({
 
 const isTotp = factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID;
 
-// To notice changes from other tabs, Firebase reads every saved session into the memory of the page. This reads
-// only the sessions that this page uses. It replaces an internal function of Firebase, so web/tests/account-safety.py
-// checks what is really read.
-class OwnSessions extends indexedDBLocalPersistence {
-  async _poll() {
-    if (this.isClosing) return [];
-    if (this.pendingWrites) {
-      this.pollPendingAfterWrite = true;
-      return [];
-    }
-    const generation = this.pollGeneration;
-    const changed = [];
-    for (const key of Object.keys(this.listeners)) {
-      const before = JSON.stringify(this.localCache[key] ?? null);
-      try {
-        await this._get(key);
-      } catch {
-        continue; // The next look tries again.
-      }
-      if (this.isClosing || generation !== this.pollGeneration) break;
-      if (JSON.stringify(this.localCache[key] ?? null) === before) continue;
-      this.notifyListeners(key, this.localCache[key]);
-      changed.push(key);
-    }
-    return changed;
-  }
-}
-
 // Firebase keeps one session per app name. The account that was here first uses the unnamed app.
-function openAuth(options, emulators, scope, persistence = [OwnSessions, browserLocalPersistence]) {
+function openAuth(options, emulators, scope, persistence = [indexedDBLocalPersistence, browserLocalPersistence]) {
   const app = initializeApp(options, scope || undefined);
   const auth = initializeAuth(app, { persistence });
   if (emulators && !auth.emulatorConfig) connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
@@ -269,9 +241,17 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       await updateCurrentUser(saved, user);
     },
     close: () => deleteApp(app),
-    deleteAccount: account => {
+    // Deletes with a copy in memory. The saved session stays until this device is done, so that after an
+    // interruption the next start can still ask the server whether the account is really gone.
+    deleteAccount: async account => {
       if (auth.currentUser?.uid !== account.uid) throw new VaultUiError('access.required');
-      return deleteUser(auth.currentUser);
+      const copy = openAuth(options, emulators, `delete-${++signIns}`, inMemoryPersistence);
+      try {
+        await updateCurrentUser(copy.auth, auth.currentUser);
+        await deleteUser(copy.auth.currentUser);
+      } finally {
+        void deleteApp(copy.app).catch(() => {});
+      }
     },
     getVault,
     getHeader: async uid => (await getVault(uid)).header,

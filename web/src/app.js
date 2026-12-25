@@ -1,7 +1,7 @@
 import {
   accountScope, activateAccount, currentAccount, currentScope, expectsSession, forgetAccount, hasAccountList,
-  isOtherAccountActive, markLoggedOut, mustChooseAccount, onAccountsChanged, rememberAccount, savedAccount, savedAccounts,
-  settingName, withAccountsLock,
+  isOtherAccountActive, markLoggedOut, mustChooseAccount, noteDeletion, onAccountsChanged, rememberAccount, savedAccount,
+  savedAccounts, settingName, withAccountsLock,
 } from './accounts.js';
 import { createAccountPages } from './account-pages.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
@@ -40,7 +40,7 @@ import {
   supportsDeviceBackup,
 } from './storage/device-backup.js';
 import { synchronize } from './sync/replica.js';
-import { endSession, savedScopes } from './sync/sessions.js';
+import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
 import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
@@ -2572,7 +2572,7 @@ async function lockedPhoto(item, blocked = Boolean((desktop || firebaseOptions) 
   const ticket = ++previewVersion;
   const region = el('lock-avatar');
   region.replaceChildren(node('span', '', 'icon icon-lock'));
-  if (!item || session || blocked) return;
+  if (!item || session || blocked || isOwnerless(item)) return; // The photo could be of somebody else.
   const data = await loadPreview(item.id).catch(() => '');
   if (ticket === previewVersion && !session && selectedId === item.id && data.startsWith('data:image/webp;base64,')) {
     region.replaceChildren(photoImage(data));
@@ -3939,6 +3939,45 @@ async function accountVaults(uid) {
   return account ? (await (await ensureStore()).profiles()).filter(item => belongsTo(item, account)) : [];
 }
 
+/** What is left to do on this device once the server has deleted an account. Tells whether a vault could not be deleted. */
+async function finishDeletion(uid, vaults) {
+  let kept = false;
+  for (const item of await accountVaults(uid)) {
+    if (vaults.includes(item.id)) try {
+      await removeLocalVault(item);
+      continue;
+    } catch { kept = true; }
+    await releaseVault(item);
+  }
+  await endAccountSession(uid, 'accounts.logOutUnsure');
+  forgetAccount(uid);
+  return kept;
+}
+
+// Kept while the page is open, because Firebase deletes the session as soon as it notices that the account is gone.
+const deletingSessions = new Map();
+
+/** Finishes deleting an account when the app stopped in the middle, but only if the account is really gone. Tells if it did. */
+async function resumeDeletions() {
+  if (!firebaseOptions || !savedAccounts().some(item => item.deleting)) return false;
+  return withAccountsLock(async () => {
+    let finished = false;
+    for (const { uid, deleting } of savedAccounts().filter(item => item.deleting)) {
+      if (!deleting.gone) {
+        const saved = deletingSessions.get(uid) ?? await savedSession(firebaseOptions.apiKey, accountScope(uid), uid);
+        if (!saved) continue;
+        deletingSessions.set(uid, saved);
+        const exists = await accountExists(firebaseOptions.apiKey, useEmulators, saved);
+        if (exists) noteDeletion(uid, undefined); // The server never got the request, or refused it.
+        if (exists !== false) continue; // Without an answer, the next start asks again.
+      }
+      await finishDeletion(uid, deleting.vaults ?? []);
+      finished = true;
+    }
+    return finished;
+  });
+}
+
 const accountPages = createAccountPages({
   el, node, t,
   open: { account: uid => void openAccount(uid), sheet: openAccountSheet },
@@ -4515,6 +4554,7 @@ function updateAuth(next, allowCachedApproval = true) {
 // The session of this account can also end somewhere else, for example after a password change.
 async function noteSignedOut() {
   const account = currentAccount();
+  if (account?.deleting && await resumeDeletions() && !currentAccount()) return chooseOrSignIn();
   if (!account || account.out || await connection?.hasSavedAccount() !== false) return;
   await withAccountsLock(() => {
     if (!authUser && currentAccount()?.uid === account.uid) markLoggedOut(account.uid);
@@ -4574,6 +4614,7 @@ async function start() {
     });
     legacyPending = await invoke('legacy_available');
   }
+  await resumeDeletions().catch(() => {}); // The next start tries again.
   if (android) await checkAutofillSnapshot().catch(() => {}); // The next start tries again.
   await applyScreenshotPreference().catch(() => message('preference.screenshotsFailed'));
   await reloadProfiles();
@@ -5638,27 +5679,23 @@ el('delete-account-form').onsubmit = event => {
     if (await connection.getHeader(account.uid)) throw new VaultUiError('profile.deleteCloudFirst');
     if (account !== user || !session) return;
     const ticket = ++accessCheck;
-    try {
-      await connection.deleteAccount(account);
-    } catch (error) {
-      if (ticket === accessCheck && error.code === 'auth/requires-recent-login') {
-        throw new VaultUiError('profile.deleteRecent');
+    const kept = await withAccountsLock(async () => {
+      const vaults = deleteLocal ? (await accountVaults(account.uid)).map(item => item.id) : [];
+      deletingSessions.set(account.uid, await savedSession(firebaseOptions.apiKey, currentScope(), account.uid)
+        .catch(() => undefined));
+      noteDeletion(account.uid, { vaults });
+      try {
+        await connection.deleteAccount(account);
+      } catch (error) {
+        // After any other error the account may be gone. The next start asks the server.
+        if (error.code !== 'auth/requires-recent-login') throw error;
+        noteDeletion(account.uid, undefined);
+        throw ticket === accessCheck ? new VaultUiError('profile.deleteRecent') : error;
       }
-      throw error;
-    }
-    cachedApproval(account, false);
-    lock();
-    let kept = false;
-    await withAccountsLock(async () => {
-      for (const item of (await store.profiles()).filter(item => belongsTo(item, account))) {
-        if (deleteLocal) try {
-          await removeLocalVault(item);
-          continue;
-        } catch { kept = true; }
-        await releaseVault(item);
-      }
-      if (!await endSession(firebaseOptions.apiKey, currentScope())) throw new VaultUiError('accounts.logOutUnsure');
-      forgetAccount(account.uid);
+      noteDeletion(account.uid, { vaults, gone: true });
+      cachedApproval(account, false);
+      lock();
+      return finishDeletion(account.uid, vaults);
     });
     if (kept) message('profile.deleteLocalFailed', 15_000);
     if (!kept || mustChooseAccount()) chooseOrSignIn();
