@@ -79,7 +79,7 @@ test('text from a pull request is neither run nor printed', () => {
 
 test('neither name is written in the files of the check', () => {
   const names = new RegExp(`${tool}|${company}`, 'i');
-  for (const file of ['../scripts/check-naming.mjs', './check-naming.test.mjs', '../.github/workflows/naming.yml']) {
+  for (const file of ['../scripts/check-naming.mjs', '../scripts/clean-description.mjs', './check-naming.test.mjs', './clean-description.test.mjs', '../.github/workflows/naming.yml']) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), 'utf8'), names, file);
   }
 });
