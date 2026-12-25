@@ -5,6 +5,7 @@ autofill or a fingerprint key that fails.
 Run with the Firebase emulators, after `npm run build:emulator`:
 python3 web/tests/account-safety.py [web] [android] [windows] [the name of a check] ...
 """
+import base64
 import json
 import os
 import re
@@ -437,6 +438,54 @@ def photo_waits_for_the_owner(device):
     expect(photo).to_be_visible(timeout=20000)
 
 
+# A wide picture of 2400 x 1500 with rings around its middle.
+LARGE_PICTURE = '''() => { const canvas = Object.assign(document.createElement('canvas'), { width: 2400, height: 1500 });
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = '#1d4ed8'; pen.fillRect(0, 0, 2400, 1500);
+    [['#ffffff', 700], ['#f59e0b', 520], ['#111111', 300], ['#ffffff', 110]].forEach(([color, radius]) => {
+        pen.fillStyle = color; pen.beginPath(); pen.arc(1200, 750, radius, 0, 7); pen.fill(); });
+    return canvas.toDataURL('image/png').split(',')[1]; }'''
+
+
+def fits_its_circle(page, circle):
+    """The whole picture is inside the circle, in its middle, and not stretched."""
+    image = page.locator(f'{circle} img').first
+    expect(image).to_be_visible(timeout=20000)
+    seen = image.evaluate('''async (image, circle) => { await image.decode(); const box = item => item.getBoundingClientRect();
+        const outer = image.closest(circle), ring = getComputedStyle(outer), a = box(outer), b = box(image);
+        return { size: [image.naturalWidth, image.naturalHeight], fit: getComputedStyle(image).objectFit,
+            circle: a.width - 2 * parseFloat(ring.borderLeftWidth), image: [b.width, b.height],
+            offset: [b.x + b.width / 2 - a.x - a.width / 2, b.y + b.height / 2 - a.y - a.height / 2] }; }''', circle)
+    assert seen['size'] == [512, 512] and seen['fit'] == 'cover', (circle, seen)
+    assert all(abs(side - seen['circle']) < 1 for side in seen['image']), (circle, seen)
+    assert all(abs(side) < 1 for side in seen['offset']), (circle, seen)
+
+
+def large_picture_fits(device):
+    """A large picture of the account fits the circle on every screen that shows it."""
+    page = device.page
+    device.create_vault(MASTER)
+    page.locator('[data-tab=profile]').click()
+    page.locator('#profile-edit-photo').click()
+    with page.expect_file_chooser() as chooser:
+        page.locator('#profile-gallery').click()
+    chooser.value.set_files({'name': 'large.png', 'mimeType': 'image/png', 'buffer': base64.b64decode(page.evaluate(LARGE_PICTURE))})
+    fits_its_circle(page, '#profile-edit-photo')
+    fits_its_circle(page, '#profile-tab-photo')
+    expect(page.locator('#header-avatar img')).to_be_hidden()  # Nothing shows this one.
+    page.locator('#switch-account').click()
+    fits_its_circle(page, '.account-face')
+    page.goto(device.url)
+    expect(page.locator('#lock-avatar img')).to_be_visible(timeout=20000)
+    folder = os.getenv('HIRZ_UI_SCREENSHOTS')
+    for color in ('light', 'dark'):
+        page.evaluate('color => { document.documentElement.dataset.theme = color; }', color)
+        if folder:
+            page.wait_for_timeout(400)  # The colors change slowly.
+            page.screenshot(path=f'{folder}/{device.platform}-{color}-lock-photo.png')
+    fits_its_circle(page, '#lock-avatar')
+
+
 def open_delete_account(device, delete_vault=False):
     page = device.page
     page.locator('[data-tab=profile]').click()
@@ -664,6 +713,7 @@ CHECKS = {
     autofill_never_mixes: ('android',),
     sessions_match_the_list: ('web', 'android', 'windows'),
     photo_waits_for_the_owner: ('web', 'android', 'windows'),
+    large_picture_fits: ('web', 'android', 'windows'),
     deleted_account_leaves_no_lost_vault: ('web', 'android', 'windows'),
     stopped_account_deletion_is_finished: ('web', 'android', 'windows'),
     changed_password_is_no_deleted_account: ('web', 'android', 'windows'),

@@ -2792,6 +2792,7 @@ dialog.tool-screen {
 #lock-email { max-width: 100%; overflow-wrap: anywhere; font-size: 1.05rem; }
 .lock-avatar { display: grid; place-items: center; width: 33px; height: 33px; margin-block-end: 7px; overflow: hidden; border-radius: 50%; color: #fff; background: #c51f1f; font-size: .97rem; }
 .lock-avatar > .icon { width: 20px; height: 20px; }
+.lock-avatar > .vault-photo { width: 33px; height: 33px; }
 
 .unlock-layout .app-bar, .unlock-layout .vault-art { display: none; }
 .unlock-layout .locked-view, :root[data-theme] .unlock-layout .locked-view { align-items: stretch; background: var(--panel); min-height: 100dvh; padding-block: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom)); }
