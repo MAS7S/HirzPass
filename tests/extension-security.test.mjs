@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { isDeepStrictEqual } from 'node:util';
-import { access, readFile } from 'node:fs/promises';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { execFile } from 'node:child_process';
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { dispatchCommand, installMenus } from '../extension/src/background/commands.js';
@@ -10,6 +14,7 @@ import { sendRuntimeMessage } from '../extension/src/content/index.js';
 import { publicCredential } from '../extension/src/content/passkey-main.js';
 import { VaultSession, newRecordId } from '../web/wasm/vault.js';
 import { VaultUiError } from '../web/src/errors.js';
+import { readGoogleClientId } from '../scripts/extension-google-client.mjs';
 import {
   CLIPBOARD_CLEAR_ALARM,
   createBackgroundController,
@@ -1695,6 +1700,58 @@ test('createBackgroundController initializes with default parameters in MV3 Serv
   } finally {
     globalThis.chrome = originalChrome;
   }
+});
+
+test('the built extension contains the public Google client ID and no client secret', async () => {
+  const { clientId } = JSON.parse(await readFile(new URL('extension/google-oauth.json', ROOT), 'utf8'));
+  const background = await readFile(new URL('dist-extension/background.js', ROOT), 'utf8');
+  assert.deepEqual(
+    [...new Set(background.match(/[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com/gi))],
+    [clientId],
+    'dist-extension/background.js must embed the client ID from extension/google-oauth.json',
+  );
+
+  const files = await readdir(new URL('dist-extension/', ROOT), { recursive: true });
+  for (const file of files.filter(name => /\.(js|json|html|css|txt)$/.test(name))) {
+    const text = await readFile(new URL(`dist-extension/${file.replaceAll('\\', '/')}`, ROOT), 'utf8');
+    assert.doesNotMatch(text, /GOCSPX-|client_secret["']?\s*[:=]\s*["'][^"']/i, `${file} contains a Google client secret`);
+  }
+
+  // Google only accepts the address of the known extension ID. A "key" here would change that ID.
+  const manifest = JSON.parse(await readFile(new URL('dist-extension/manifest.json', ROOT), 'utf8'));
+  assert.equal('key' in manifest, false, 'manifest.json must not change the extension ID');
+});
+
+test('the extension build stops when the Google client ID is missing or wrong', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'hirz-google-client-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'google-oauth.json');
+  const clientId = '123-fixture.apps.googleusercontent.com';
+
+  await assert.rejects(readGoogleClientId({ env: {}, file }), /client ID is missing/);
+  for (const config of ['{}', '{"clientId":""}', '{"clientId":null}', '{"clientId":"fixture"}', 'null']) {
+    await writeFile(file, config);
+    await assert.rejects(readGoogleClientId({ env: {}, file }), /client ID is missing or not valid/, config);
+  }
+  await writeFile(file, JSON.stringify({ clientId, clientSecret: 'fixture' }));
+  await assert.rejects(readGoogleClientId({ env: {}, file }), /only the public "clientId"/);
+
+  await writeFile(file, JSON.stringify({ clientId }));
+  assert.equal(await readGoogleClientId({ env: {}, file }), clientId);
+  assert.equal(await readGoogleClientId({ env: { GOOGLE_OAUTH_CLIENT_ID: ' ' }, file }), clientId);
+  const other = '456-fixture.apps.googleusercontent.com';
+  assert.equal(await readGoogleClientId({ env: { GOOGLE_OAUTH_CLIENT_ID: other }, file }), other);
+
+  // The real build must fail too, and leave the extension that is already built as it was.
+  const built = new URL('dist-extension/background.js', ROOT);
+  const before = await readFile(built, 'utf8');
+  await assert.rejects(
+    promisify(execFile)(process.execPath, [fileURLToPath(new URL('scripts/build-extension.mjs', ROOT))], {
+      env: { ...process.env, GOOGLE_OAUTH_CLIENT_ID: 'fixture' },
+    }),
+    error => error.code !== 0 && /must be a valid Google OAuth client ID/.test(error.stderr),
+  );
+  assert.equal(await readFile(built, 'utf8'), before);
 });
 
 test('launchGoogleOAuthIdToken and hirz:signInWithGoogle exchange id_token via signInWithCredential without apis.google.com', async () => {
