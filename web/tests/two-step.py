@@ -59,7 +59,10 @@ class AuthenticatorServer:
         self.key = self.factor = None
         self.held = {}
         self.calls = []
-        page.context.route(re.compile(r'^http://127\.0\.0\.1:9099/.*(accounts[:/]|mfa)'), self.handle)
+        self.serve(page.context)
+
+    def serve(self, context):
+        context.route(re.compile(r'^http://127\.0\.0\.1:9099/.*(accounts[:/]|mfa)'), self.handle)
 
     def info(self):
         return [{'mfaEnrollmentId': self.factor, 'enrolledAt': '2026-12-24T00:00:00Z', 'totpInfo': {}}]
@@ -202,11 +205,72 @@ def read_qr(page):
     }""")
 
 
-def password_account(browser, url):
-    email = f'two-step-{uuid.uuid4().hex[:8]}@example.test'
+def create_user(email):
     account = send(AUTH + 'v1/accounts:signUp?key=demo-api-key', {'email': email, 'password': PASSWORD})
     send(AUTH + f'v1/projects/{PROJECT}/accounts:update', {'localId': account['localId'], 'emailVerified': True})
     invite(email)
+
+
+def add_protected_account(browser, url, server, email):
+    """Add account asks for the code as well, also when the vault locks while the user reads the code elsewhere."""
+    other = f'other-{email}'
+    create_user(other)
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        server.serve(context)
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        form, step = page.locator('#email-sign-in'), page.locator('#second-step')
+        page.goto(url + 'auth.html')
+        form.locator('[name=email]').fill(other)
+        form.locator('[name=password]').fill(PASSWORD)
+        form.locator('[value=login]').click()
+        expect(page).to_have_url(url, timeout=20000)
+        unlock(page, create=True)
+        page.locator('[data-tab=profile]').click()
+        page.locator('#switch-account').click()
+
+        def first_step():
+            page.locator('#accounts-add').click()
+            page.locator('#account-email [name=email]').fill(email)
+            page.locator('#account-email button').click()
+            form.locator('[name=password]').fill(PASSWORD)
+            form.locator('[value=login]').click()
+            expect(step).to_be_visible(timeout=20000)
+            expect(form).to_be_hidden()
+
+        first_step()
+        page.locator('#second-step-cancel').click()
+        expect(form).to_be_visible()
+        page.locator('#accounts-back').click()
+        page.locator('#accounts-back').click()
+        expect(page.locator('#accounts-list li')).to_have_count(1)
+        first_step()
+        page.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        expect(page.locator('#shell')).to_have_attribute('data-view', 'locked')
+        page.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        expect(step).to_be_visible()
+        step.locator('[name=code]').fill(wrong_code(server.key))
+        step.locator('[type=submit]').click()
+        expect(page.locator('#auth-error')).to_have_text(EN['mfa.wrongCode'])
+        step.locator('[name=code]').fill(code_at(server.key))
+        step.locator('[type=submit]').click()
+        expect(page.locator('#accounts-open')).to_be_visible(timeout=20000)
+        page.locator('#accounts-open').click()
+        rows = page.locator('#accounts-list li')
+        expect(rows).to_have_count(2)
+        expect(rows.nth(0)).to_contain_text(other)
+        expect(rows.nth(1).locator('[aria-current=true]')).to_contain_text(email)
+
+
+def password_account(browser, url):
+    email = f'two-step-{uuid.uuid4().hex[:8]}@example.test'
+    create_user(email)
     context = browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block',
                                   device_scale_factor=2 if SHOTS else 1)
     page = context.new_page()
@@ -321,6 +385,8 @@ def password_account(browser, url):
     step.locator('[type=submit]').click()
     expect(page).to_have_url(url, timeout=20000)
     unlock(page)
+
+    add_protected_account(browser, url, server, email)
 
     # Turning it off needs the password and a code, even right after a sign-in.
     settings(page)

@@ -65,6 +65,32 @@ def register(page, url, email):
     sign_in(page, url, email)
 
 
+def call(url, data=None, method='POST', owner=False):
+    headers = {'Content-Type': 'application/json', **({'Authorization': 'Bearer owner'} if owner else {})}
+    body = None if data is None else json.dumps(data).encode()
+    with urlopen(Request(url, body, headers=headers, method=method), timeout=10) as response:
+        return json.load(response)
+
+
+def create_user(email, invited=True):
+    """A verified account made without the page. Returns its id."""
+    auth = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:{}?key=demo-api-key'
+    user = call(auth.format('signUp'), {'email': email, 'password': PASSWORD, 'returnSecureToken': True})
+    call(auth.format('sendOobCode'), {'requestType': 'VERIFY_EMAIL', 'idToken': user['idToken']})
+    codes = call(f'http://127.0.0.1:9099/emulator/v1/projects/{PROJECT}/oobCodes', method='GET')['oobCodes']
+    with urlopen(next(code['oobLink'] for code in codes if code['email'] == email), timeout=10) as response:
+        assert response.status == 200
+    if invited:
+        invite(email)
+    return user['localId']
+
+
+def invite(email):
+    call(f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents/invitations/{email}',
+         {'fields': {'active': {'booleanValue': True}, 'updatedAt': {'timestampValue': '2026-12-13T00:00:00Z'}}},
+         'PATCH', owner=True)
+
+
 def create_account(browser, title):
     """An account whose synced vault holds one login."""
     email = f'extension-{uuid.uuid4().hex[:8]}@example.test'
