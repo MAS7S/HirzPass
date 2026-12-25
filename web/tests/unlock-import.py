@@ -40,6 +40,35 @@ def picture(page, platform, name):
     page.set_viewport_size({'width': 390, 'height': 844})
 
 
+def create_menu(page):
+    """Create new: the title, the close button and five rows, mirrored in Arabic. Each row opens its own page."""
+    menu = page.locator('#create-item')
+    expect(menu.locator('h2')).to_have_text('Create new')
+    expect(menu.locator('.sheet-action')).to_have_text(['Password', 'Secure Note', 'Credit Card', 'Contact Info', 'Document'])
+    for color, circle in (('light', 'rgb(17, 17, 17)'), ('dark', 'rgb(247, 247, 247)')):
+        theme(page, color)
+        expect(menu.locator('.close')).to_have_css('background-color', circle)
+    for direction in ('rtl', 'ltr'):
+        page.evaluate('value => { document.documentElement.dir = value; }', direction)
+        lines = [[menu.locator('h2'), menu.locator('.close')]] + [
+            [row.locator('.sheet-tile'), row.locator('[data-i18n]'), row.locator('.sheet-more')] for row in menu.locator('.sheet-action').all()]
+        assert len(lines) == 6
+        for line in lines:
+            places = [item.bounding_box()['x'] for item in line]
+            assert places == sorted(places, reverse=direction == 'rtl'), (direction, places)
+        expect(menu.locator('.sheet-more').first).to_have_css('transform', 'none' if direction == 'rtl' else 'matrix(-1, 0, 0, 1, 0, 0)')
+    for kind in ('password', 'note', 'card', 'contact'):
+        menu.locator(f'[data-create-item={kind}]').click()
+        expect(page.locator('#editor [name=type]')).to_have_value(kind)
+        page.locator('#editor [data-close]').first.click()
+        expect(page.locator('#editor')).to_be_hidden()
+        page.locator('#empty-add').click()
+    menu.locator('[data-create-item=document]').click()
+    expect(page.locator('#choose-document')).to_be_visible()
+    page.locator('#choose-document [data-close]').click()
+    expect(page.locator('#choose-document')).to_be_hidden()
+
+
 def main_buttons(page, main, side, dark_gray='rgb(40, 40, 40)'):
     """The main button is white in the dark theme and black in the light one. The one beside it is gray."""
     for name, color, gray in (('light', 'rgb(17, 17, 17)', 'rgb(230, 232, 235)'), ('dark', 'rgb(247, 247, 247)', dark_gray)):
@@ -134,6 +163,8 @@ def run(device):
     page.locator('#empty-add').click()
     expect(page.locator('#create-item')).to_be_visible()
     picture(page, platform, 'create-new')
+    create_menu(page)
+    page.locator('#empty-add').click()
     page.locator('#create-item [data-close]').click()
 
     # Import: each page goes back to the one before it.

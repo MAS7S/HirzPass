@@ -265,7 +265,7 @@ def menu_and_bar(page):
                 for index, row in enumerate(sheet['rows']):
                     start = row['box']['right'] - row['name']['right'] if rtl else row['name']['left'] - row['box']['left']
                     assert row['box']['height'] in (51, 52) and row['tile']['width'] == row['tile']['height'] == 25, row
-                    assert row['line'] == ('1px' if index else '0px') and row['more'] == (row['kind'] == 'document'), row
+                    assert row['line'] == ('1px' if index else '0px') and row['more'], row
                     assert abs(start - 54) < 1, row
                 page.locator('#create-item [data-close]').click()
                 expect(page.locator('#create-item')).to_be_hidden()
