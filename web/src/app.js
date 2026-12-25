@@ -674,7 +674,6 @@ function lock(reason = '') {
   el('share-key-text').value = '';
   photoProfile = undefined;
   renderPhoto('');
-  renderCover('');
   el('item-content').replaceChildren();
   hideItemCode?.();
   draft = undefined;
@@ -709,7 +708,7 @@ function lock(reason = '') {
   el('unlocked').hidden = true;
   el('sidebar').hidden = true;
   el('shell').dataset.view = 'locked';
-  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout', 'tool-record-layout');
+  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout', 'tool-record-layout', 'profile-layout');
   renderLocked();
   renderConnection();
   void old?.close();
@@ -2498,7 +2497,6 @@ el('item-view').addEventListener('close', () => {
 });
 
 let currentPhoto = '';
-let currentCover = '';
 let photoProfile;
 let previewVersion = 0;
 function photoImage(data) {
@@ -2541,14 +2539,6 @@ async function updatePhoto(photo) {
   await refresh();
   void runSync();
 }
-function renderCover(data) {
-  currentCover = data;
-  const image = el('profile-cover');
-  image.hidden = !data;
-  if (data) image.src = data;
-  else image.removeAttribute('src');
-}
-
 el('profile-edit-photo').onclick = () => {
   if (!session) return;
   el('profile-image-title').textContent = t('avatar.edit');
@@ -2623,14 +2613,13 @@ async function refresh() {
     }
   }
   const next = [];
-  let photo = '', cover = '';
+  let photo = '';
   for (const row of await store.list(item.id)) {
     if (session !== worker || ticket !== renderVersion) return;
     try {
-      if (row.id === avatarId || row.id === coverId) {
-        const avatar = await worker.call('open', row.id, row.envelope);
-        if (row.id === coverId) cover = avatar?.photo || '';
-        else photo = avatar?.photo || '';
+      if (row.id === coverId) continue; // An old version could save a background picture. It stays in the vault.
+      if (row.id === avatarId) {
+        photo = (await worker.call('open', row.id, row.envelope))?.photo || '';
         continue;
       }
       const info = await worker.call('summary', row.id, row.envelope);
@@ -2646,7 +2635,6 @@ async function refresh() {
     await savePreview(item.id, photo).catch(() => {});
   }
   if (worker !== session || ticket !== renderVersion) return;
-  if (cover !== currentCover) renderCover(cover);
   rows = next;
   renderRows();
   renderBackupReminder();
@@ -4453,6 +4441,7 @@ function renderWorkspace() {
   el('shell').classList.toggle('overview-layout', (browsing && !section) || tools);
   el('shell').classList.toggle('tool-record-layout', tab === 'tools' && !tools);
   el('shell').classList.toggle('browse-overview', browsing && !section);
+  el('shell').classList.toggle('profile-layout', tab === 'profile');
   const homeActions = home && !notificationsOpen && !recordViewRow && !historyViewRow;
   el('notifications-open').hidden = !homeActions;
   el('home-options').hidden = !homeActions;

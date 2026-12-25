@@ -132,6 +132,44 @@ export async function unlockWithWebAuthnPrf({ credentialId, salt }) {
   }
 }
 
+/** The type of an error and nothing else: a message could hold details of the vault. */
+export function errorType(error) {
+  const own = error?.key ?? error?.message ?? '';
+  if (/^(passkey|error|access)\.[A-Za-z]{1,40}$/.test(own)) return own;
+  const name = error?.name ?? '';
+  return /^[A-Za-z]{1,40}$/.test(name) ? name : 'Error';
+}
+
+/**
+ * The one way to unlock with a fingerprint, for the popup and the full view. It always asks the person first;
+ * the worker opens the vault only with the secret that the verified prompt gives out.
+ */
+export async function unlockWithFingerprint(send, provider) {
+  let prfSecret = '';
+  try {
+    const params = provider === 'native' ? { ok: true, provider } : await send('hirz:getBiometricParams');
+    let result = params;
+    if (params.ok && params.provider === 'native') {
+      result = await send('hirz:unlockBiometricInline');
+    } else if (params.ok) {
+      prfSecret = await unlockWithWebAuthnPrf(params);
+      result = await send('hirz:unlockWithBiometric', { prfSecret });
+    }
+    if (result.ok) return result;
+    logFailure(result.errorType ?? errorType({ key: result.errorKey }));
+    return { ok: false, errorKey: result.nativeUnavailable ? 'passkey.failed' : (result.errorKey || 'passkey.failed') };
+  } catch (error) {
+    logFailure(errorType(error));
+    return { ok: false, errorKey: mapWebAuthnErrorKey(error) };
+  } finally {
+    prfSecret = '';
+  }
+}
+
+function logFailure(type) {
+  console.warn(`HirzPass fingerprint unlock: ${type}`);
+}
+
 export async function enrollWebAuthnPrf({ email = '' } = {}) {
   if (!supportsWebAuthn()) {
     throw new Error('passkey.unsupported');

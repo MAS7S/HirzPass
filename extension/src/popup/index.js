@@ -3,11 +3,11 @@ import {
   detectBiometricPrfSupport,
   enrollWebAuthnPrf,
   mapWebAuthnErrorKey,
-  unlockWithWebAuthnPrf,
+  unlockWithFingerprint,
 } from './biometric.js';
 import { formatAccountCount, formatSyncTime, normalizeLanguage, translate } from './i18n.js';
 import { generatePassphrase } from './passphrase.js';
-import { clearLastUsed, loadLastUsed, loadPopupPrefs, saveLastUsed, savePopupPrefs, sendBackgroundMessage } from './rpc.js';
+import { clearLastUsed, loadLastUsed, loadPopupPrefs, onSessionChanged, saveLastUsed, savePopupPrefs, sendBackgroundMessage } from './rpc.js';
 import { firebaseOptions, useEmulators } from '../core/config.js';
 
 const ACTIVITY_THROTTLE_MS = 15_000;
@@ -1855,9 +1855,22 @@ async function handleBackgroundLocked() {
   }
 }
 
-async function loadItems({ render = true } = {}) {
+/** The full view or the auto-lock time changed the shared session: show the same state here. */
+async function followSession() {
+  if (state.busy || !state.appState) return; // The popup draws its own changes.
+  const before = state.appState;
+  const res = await sendBackgroundMessage('hirz:getState');
+  if (!res.ok || !res.state || state.busy || state.appState !== before) return;
+  if (before.unlocked === res.state.unlocked && before.signedIn === res.state.signedIn) return;
+  state.autoBiometricSuppressed = true;
+  clearSensitiveUiState();
+  renderState(res.state);
+  if (res.state.unlocked) await loadItems({ passive: true });
+}
+
+async function loadItems({ render = true, passive = false } = {}) {
   setBanner(els.vaultBanner, '', 'error');
-  const res = await sendBackgroundMessage('hirz:listItems');
+  const res = await sendBackgroundMessage('hirz:listItems', { passive });
   if (!res.ok) {
     if (res.errorKey === 'error.locked') {
       await handleBackgroundLocked();
@@ -2424,73 +2437,26 @@ async function handleBiometricUnlock() {
   setBusy(true, 'biometric');
 
   const task = (async () => {
-    let prfSecret = '';
     let shouldFocusMaster = false;
     try {
-      const isNative = state.appState?.biometricProvider === 'native';
-      const paramsRes = isNative
-        ? { ok: true, provider: 'native' }
-        : await sendBackgroundMessage('hirz:getBiometricParams');
-      if (!paramsRes.ok) {
+      const result = await unlockWithFingerprint(sendBackgroundMessage, state.appState?.biometricProvider);
+      if (!result.ok) {
+        const unsupported = result.errorKey === 'passkey.unsupported';
+        if (unsupported) state.biometricSupported = false;
+        if (state.quickFillActive) exitQuickFillToUnlock();
+        else if (unsupported) renderState(state.appState);
         shouldFocusMaster = true;
-        setBanner(els.unlockError, t(paramsRes.errorKey || 'passkey.failed'), 'error');
+        setBanner(els.unlockError, t(result.errorKey), 'error');
         return;
       }
-      if (paramsRes.provider === 'native') {
-        const nativeUnlockRes = await sendBackgroundMessage('hirz:unlockBiometricInline');
-        if (!nativeUnlockRes.ok) {
-          if (state.quickFillActive) {
-            exitQuickFillToUnlock();
-          }
-          shouldFocusMaster = true;
-          const errKey = nativeUnlockRes.nativeUnavailable
-            ? 'passkey.failed'
-            : (nativeUnlockRes.errorKey || 'passkey.failed');
-          setBanner(els.unlockError, t(errKey), 'error');
-          return;
-        }
-        const stateRes = await sendBackgroundMessage('hirz:getState');
-        state.lastActivityPingAt = Date.now();
-        if (state.quickFillActive) setQuickFillStatus('filling');
-        renderState(stateRes.ok ? stateRes.state : { ...state.appState, unlocked: true });
-        await loadItems({ render: !state.quickFillActive });
-        await maybeFulfillPendingAutofill();
-        if (!els.viewVault.hidden) els.vaultSearch.focus();
-        return;
-      }
-
-      prfSecret = await unlockWithWebAuthnPrf({
-        credentialId: paramsRes.credentialId,
-        salt: paramsRes.salt,
-      });
-      const unlockRes = await sendBackgroundMessage('hirz:unlockWithBiometric', { prfSecret });
-      prfSecret = '';
-      if (!unlockRes.ok) {
-        shouldFocusMaster = true;
-        setBanner(els.unlockError, t(unlockRes.errorKey || 'passkey.failed'), 'error');
-        return;
-      }
+      const nextState = result.state ?? (await sendBackgroundMessage('hirz:getState')).state;
       state.lastActivityPingAt = Date.now();
       if (state.quickFillActive) setQuickFillStatus('filling');
-      renderState(unlockRes.state);
+      renderState(nextState ?? { ...state.appState, unlocked: true });
       await loadItems({ render: !state.quickFillActive });
       await maybeFulfillPendingAutofill();
       if (!els.viewVault.hidden) els.vaultSearch.focus();
-    } catch (error) {
-      prfSecret = '';
-      const key = mapWebAuthnErrorKey(error);
-      if (key === 'passkey.unsupported') {
-        state.biometricSupported = false;
-      }
-      if (state.quickFillActive) {
-        exitQuickFillToUnlock();
-      } else if (key === 'passkey.unsupported') {
-        renderState(state.appState);
-      }
-      shouldFocusMaster = true;
-      setBanner(els.unlockError, t(key), 'error');
     } finally {
-      prfSecret = '';
       state.biometricUnlockInFlight = null;
       setBusy(false);
       if (shouldFocusMaster && !els.viewUnlock?.hidden) {
@@ -3211,6 +3177,7 @@ function bindEvents() {
 
   window.addEventListener('unload', clearSensitiveUiState);
   window.addEventListener('pagehide', clearSensitiveUiState);
+  onSessionChanged(() => void followSession());
 }
 
 async function init() {

@@ -43,6 +43,7 @@ import { clearSystemClipboard, writeSystemClipboard } from '../extension/src/off
 import { classifyInput, findRelatedFields, prepareFill, scanLoginInputs } from '../extension/src/content/detector.js';
 import { createAutofillOverlay } from '../extension/src/content/overlay.js';
 import { createSaveDetector } from '../extension/src/content/save-detector.js';
+import { errorType, unlockWithFingerprint } from '../extension/src/popup/biometric.js';
 import { translate } from '../extension/src/popup/i18n.js';
 import {
   handleBiometricUnlock as triggerPopupBiometricUnlock,
@@ -194,6 +195,7 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
     'extension/src/popup/index.js',
     'extension/src/popup/rpc.js',
     'extension/src/popup/passphrase.js',
+    'extension/src/vault/index.js',
     'extension/src/content/detector.js',
     'extension/src/content/overlay.js',
     'extension/src/content/save-detector.js',
@@ -205,7 +207,10 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
     const src = await readFile(new URL(rel, ROOT), 'utf8');
     assert.doesNotMatch(src, /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/, `${rel} contains DOM XSS sink`);
     assert.doesNotMatch(src, /\beval\s*\(|\bnew\s+Function\b/, `${rel} contains dynamic code eval`);
-    assert.doesNotMatch(src, /\bconsole\.(log|info|debug|warn|error)\b/, `${rel} logs to console`);
+    // The one line that may be logged names the type of a failed fingerprint unlock and nothing else.
+    const logged = rel === 'extension/src/popup/biometric.js'
+      ? src.replace('console.warn(`HirzPass fingerprint unlock: ${type}`)', '') : src;
+    assert.doesNotMatch(logged, /\bconsole\b/, `${rel} logs to console`);
     assert.doesNotMatch(src, /\bsessionStorage\b/, `${rel} touches sessionStorage`);
     assert.doesNotMatch(src, /apis\.google\.com/, `${rel} references apis.google.com`);
     if (rel !== 'extension/src/popup/rpc.js') {
@@ -215,6 +220,88 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
       assert.doesNotMatch(src, /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b/, `${rel} makes network calls`);
     }
   }
+});
+
+function sharedSession({ time = { now: 0 }, minutes = 5 } = {}) {
+  const seen = { awake: 0, announced: 0, alarms: [], locked: 0 };
+  const sessions = createSessionManager({
+    alarms: { create: async (_name, info) => { seen.alarms.push(info.when); }, clear: async () => {} },
+    now: () => time.now,
+    initialAutoLockMinutes: minutes,
+    crypto: {
+      initWasm: async () => {}, lockSession: vault => { if (vault) seen.locked++; }, openName: async () => '',
+      unlockSession: async () => ({ isUnlocked: () => true }),
+    },
+    keepAwake: () => { seen.awake++; return () => { seen.awake--; }; },
+    announce: () => { seen.announced++; },
+  });
+  return { sessions, seen, time };
+}
+
+test('the worker stays awake only while the vault is open, and every change is announced', async () => {
+  const { sessions, seen } = sharedSession();
+  assert.equal(seen.awake, 0);
+  await sessions.unlock('fixture', { vaultId: 'v' });
+  await sessions.unlock('fixture', { vaultId: 'v' });
+  assert.equal(seen.awake, 1);
+  const announced = seen.announced;
+  assert.ok(announced >= 2);
+  await sessions.lock('manual');
+  assert.equal(seen.awake, 0);
+  assert.equal(seen.announced, announced + 1);
+  await sessions.lock('manual');
+  assert.equal(seen.announced, announced + 1);
+});
+
+test('the auto-lock time counts even when the alarm is late', async () => {
+  const { sessions, seen, time } = sharedSession({ minutes: 5 });
+  await sessions.unlock('fixture', { vaultId: 'v' });
+  time.now = 5 * 60_000 - 1;
+  assert.equal(sessions.isUnlocked(), true);
+  time.now += 1;
+  assert.equal(sessions.isUnlocked(), false);
+  assert.equal(sessions.getStatus().lockReason, 'timeout');
+  // Neither activity nor a longer time brings an expired session back.
+  assert.equal(await sessions.touchActivity(), false);
+  await sessions.setAutoLockMinutes(30);
+  assert.equal(sessions.isUnlocked(), false);
+  assert.equal(seen.alarms.length, 1);
+  assert.equal(seen.locked, 1);
+  assert.equal(seen.awake, 0);
+});
+
+test('only the last closed window locks the vault', async t => {
+  const { sessions } = sharedSession();
+  const before = globalThis.chrome;
+  t.after(() => { globalThis.chrome = before; });
+  let windows = [{ id: 2 }];
+  globalThis.chrome = { windows: { getAll: async () => windows } };
+  const controller = createBackgroundController({ sessionManager: sessions, clearClipboard: async () => true });
+  await sessions.unlock('fixture', { vaultId: 'v' });
+  await controller.handleWindowRemoved(1);
+  assert.equal(sessions.isUnlocked(), true);
+  windows = [];
+  await controller.handleWindowRemoved(2);
+  assert.equal(sessions.isUnlocked(), false);
+});
+
+test('a failed fingerprint unlock logs the type of the error, never its message', async t => {
+  assert.equal(errorType(new DOMException('secret detail', 'NotAllowedError')), 'NotAllowedError');
+  assert.equal(errorType(new Error('secret detail')), 'Error');
+  assert.equal(errorType(new Error('passkey.failed')), 'passkey.failed');
+  assert.equal(errorType(Object.assign(new Error('x'), { name: 'my secret' })), 'Error');
+  assert.equal(errorType(null), 'Error');
+  const lines = [];
+  t.mock.method(console, 'warn', line => lines.push(line));
+  const answers = {
+    'hirz:getBiometricParams': { ok: true, provider: 'native' },
+    'hirz:unlockBiometricInline': { ok: false, errorKey: 'passkey.failed', errorType: 'passkey.windowsFailed' },
+  };
+  const asked = [];
+  const result = await unlockWithFingerprint(async action => { asked.push(action); return answers[action]; });
+  assert.deepEqual(result, { ok: false, errorKey: 'passkey.failed' });
+  assert.deepEqual(asked, Object.keys(answers));
+  assert.deepEqual(lines, ['HirzPass fingerprint unlock: passkey.windowsFailed']);
 });
 
 test('storage.js rejects plaintext/forbidden secret keys in cache, outbox, and prefs', async () => {
@@ -2264,13 +2351,14 @@ test('Native Messaging biometric readiness caching, concurrent unlock deduplicat
   await controller.handleMessage({ action: 'hirz:lockVault' });
   hostMode = 'cancel';
   const cancelRes = await controller.handleMessage({ action: 'hirz:unlockBiometricInline' }, contentSender);
-  assert.deepEqual(cancelRes, { ok: false, errorKey: 'passkey.canceled' });
+  assert.deepEqual(cancelRes, { ok: false, errorKey: 'passkey.canceled', errorType: 'passkey.canceled' });
   assert.equal(bridgeLaunches, 0);
 
   // When native host is unavailable (disconnected), mark unavailable and skip popup bridge
   hostMode = 'missing';
   const missingRes = await controller.handleMessage({ action: 'hirz:unlockBiometricInline' }, contentSender);
-  assert.deepEqual(missingRes, { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true });
+  assert.deepEqual(missingRes, { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true,
+    errorType: 'NoAnswerFromWindowsApp' });
   assert.equal(bridgeLaunches, 0);
 
   const afterMissing = await controller.handleMessage({ action: 'hirz:getMatchesForTab' }, contentSender);
