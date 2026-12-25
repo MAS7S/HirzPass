@@ -1,11 +1,11 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { VaultUiError } from '../errors.js';
-import { initializeApp } from 'firebase/app';
+import { deleteApp, initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence, browserPopupRedirectResolver, connectAuthEmulator, createUserWithEmailAndPassword, deleteUser, GoogleAuthProvider,
-  EmailAuthProvider, getMultiFactorResolver, indexedDBLocalPersistence, initializeAuth, multiFactor, onAuthStateChanged,
+  EmailAuthProvider, getMultiFactorResolver, indexedDBLocalPersistence, initializeAuth, inMemoryPersistence, multiFactor, onAuthStateChanged,
   reauthenticateWithCredential, reload, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword,
-  signInWithCredential, signInWithPopup, signOut, TotpMultiFactorGenerator,
+  signInWithCredential, signInWithPopup, signOut, TotpMultiFactorGenerator, updateCurrentUser,
 } from 'firebase/auth';
 import {
   Bytes, Timestamp, collection, connectFirestoreEmulator, doc, documentId, getDocFromServer,
@@ -94,34 +94,62 @@ const newVault = (candidate, nameEnvelope, recovery) => ({
 const isTotp = factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID;
 
 // Looks for the account that Firebase keeps on this device. Unlike Firebase, it waits for slow storage.
+// The answer is undefined when the storage gives none.
 function hasSavedAccount(key) {
   const search = new Promise(resolve => {
     const request = indexedDB.open('firebaseLocalStorageDb');
-    request.onupgradeneeded = () => request.transaction.abort(); // Nothing was saved. Do not create the database.
-    request.onerror = () => resolve(false);
+    let missing;
+    request.onupgradeneeded = () => {
+      missing = false;
+      request.transaction.abort(); // Nothing was saved. Do not create the database.
+    };
+    request.onerror = () => resolve(missing);
     request.onsuccess = () => {
       const database = request.result;
       const done = found => { database.close(); resolve(found); };
       try {
         const saved = database.transaction('firebaseLocalStorage').objectStore('firebaseLocalStorage').getKey(key);
         saved.onsuccess = () => done(saved.result !== undefined);
-        saved.onerror = () => done(false);
+        saved.onerror = () => done(undefined);
       } catch {
         done(false);
       }
     };
   });
-  return Promise.race([search, new Promise(resolve => setTimeout(resolve, 10_000, false))]);
+  return Promise.race([search, new Promise(resolve => setTimeout(resolve, 10_000))]);
 }
 
-export function firebaseConnection(options, emulators) {
-  const app = initializeApp(options);
-  const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
-  const db = getFirestore(app);
-  if (emulators) {
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-    connectFirestoreEmulator(db, '127.0.0.1', 8187);
+// Firebase keeps one session per app name. The account that was here first uses the unnamed app.
+function openAuth(options, emulators, scope, persistence = [indexedDBLocalPersistence, browserLocalPersistence]) {
+  const app = initializeApp(options, scope || undefined);
+  const auth = initializeAuth(app, { persistence });
+  if (emulators && !auth.emulatorConfig) connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  return { app, auth };
+}
+
+/** Ends the session of one account on this device and leaves the others alone. */
+export async function endSession(options, emulators, scope) {
+  const { app, auth } = openAuth(options, emulators, scope);
+  try {
+    await auth.authStateReady();
+    await signOut(auth);
+  } finally {
+    await deleteApp(app);
   }
+}
+
+let signIns = 0;
+
+/**
+ * The connection of one account. A `temporary` one keeps its session in memory only, so a sign-in that is
+ * canceled or fails leaves nothing on this device.
+ */
+export function firebaseConnection(options, emulators, { scope = '', temporary = false } = {}) {
+  const { app, auth } = temporary
+    ? openAuth(options, emulators, `sign-in-${++signIns}`, inMemoryPersistence)
+    : openAuth(options, emulators, scope);
+  const db = getFirestore(app);
+  if (emulators) connectFirestoreEmulator(db, '127.0.0.1', 8187);
   const headerRef = uid => doc(db, 'users', uid, 'vault', 'header');
   const deletedRef = (uid, vaultId) => doc(db, 'users', uid, 'deletedVaults', vaultId);
   async function getVault(uid) {
@@ -242,6 +270,13 @@ export function firebaseConnection(options, emulators) {
     setAccess: (id, active, legacy = false) => setDoc(doc(db, legacy ? 'approvedUsers' : 'invitations', id),
       legacy ? { active } : { active, updatedAt: serverTimestamp() }, { merge: true }),
     signOut: account => !account || auth.currentUser === account ? signOut(auth) : Promise.resolve(),
+    /** Keeps the session of a user who has just signed in here, next to the sessions of the other accounts. */
+    saveSession: async (scope, user) => {
+      const saved = openAuth(options, emulators, scope).auth;
+      await saved.authStateReady();
+      await updateCurrentUser(saved, user);
+    },
+    close: () => deleteApp(app),
     deleteAccount: account => {
       if (auth.currentUser?.uid !== account.uid) throw new VaultUiError('access.required');
       return deleteUser(auth.currentUser);

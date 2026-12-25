@@ -1,0 +1,25 @@
+      <form id="email-sign-in">
+        <label><span data-i18n="sync.email">Email address</span>
+          <input name="email" type="email" autocomplete="username" required maxlength="254">
+        </label>
+        <label><span data-i18n="sync.password">Sync account password</span>
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p class="muted" data-i18n="sync.separate">Use a separate password for your sync account.</p>
+        <div class="auth-actions">
+          <button class="primary" value="login" data-i18n="sync.signIn" disabled>Sign in</button>
+          <button class="plain" value="register" data-i18n="sync.register" disabled>Create sync account</button>
+          <button class="link" value="reset" formnovalidate data-i18n="sync.reset" disabled>Reset sync password</button>
+        </div>
+      </form>
+      <form id="second-step" hidden>
+        <label><span data-i18n="mfa.codeHelp">Enter the code from your authenticator app.</span>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" dir="ltr" required>
+        </label>
+        <p class="muted" data-i18n="mfa.lost">Lost your phone? Add your saved setup key to any authenticator app to get your codes back.</p>
+        <div class="auth-actions">
+          <button class="primary" type="submit" data-i18n="sync.signIn">Sign in</button>
+          <button id="second-step-cancel" class="plain" type="button" data-i18n="action.cancel">Cancel</button>
+        </div>
+      </form>
+      <p id="auth-error" class="form-message" role="status"></p>

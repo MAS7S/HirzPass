@@ -9,14 +9,16 @@ const STEP = 'hirzStep';
 const MAX_PAGES = 30;
 const GO_TIMEOUT = 1000;
 
-const HOME = { tab: 'home', collection: '', folder: '', record: '', passwords: '', notifications: false };
+const HOME = { tab: 'home', collection: '', folder: '', record: '', passwords: '', notifications: false, accounts: '' };
+const ACCOUNTS_BEHIND = { switch: '', manage: 'switch', add: 'switch', password: 'add' };
 
 function samePage(first, second) {
   return Object.keys(HOME).every(key => (first[key] || HOME[key]) === (second[key] || HOME[key]));
 }
 
 /** The page that Back opens when there is no previous page. Home has none. */
-export function parentPage({ tab, collection = '', folder = '', record = '', passwords = '', notifications = false }) {
+export function parentPage({ tab, collection = '', folder = '', record = '', passwords = '', notifications = false, accounts = '' }) {
+  if (accounts) return { ...HOME, tab: 'profile', accounts: ACCOUNTS_BEHIND[accounts] };
   if (passwords && record) return { ...HOME, tab, collection, folder, record };
   if (passwords || record || notifications) return { ...HOME, tab, collection, folder };
   if (folder) return { ...HOME, tab: 'browse', collection: 'folder' };

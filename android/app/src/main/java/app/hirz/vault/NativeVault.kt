@@ -74,19 +74,13 @@ internal class NativeVault(private val context: Context) {
             X509EncodedKeySpec(store.getCertificate(WRAP_ALIAS).publicKey.encoded)
         )
 
-    fun clear() = synchronized(queueLock) {
-        FillMemory.clear()
-        val edit = prefs.edit()
-        for (name in prefs.all.keys) {
-            if (!name.startsWith("passkey.") && !name.startsWith("passkey-index.")) {
-                edit.remove(name)
-            }
-        }
-        check(edit.commit())
-        ComponentExposure.syncQuickFillTile(context)
-    }
-
-    fun replace(profile: String, index: JSONArray, records: JSONArray) = synchronized(queueLock) {
+    @JvmOverloads
+    fun replace(
+        profile: String,
+        index: JSONArray,
+        records: JSONArray,
+        account: String = "",
+    ) = synchronized(queueLock) {
         FillMemory.beginSnapshot(context)
         ensureIndexKey()
         ensureWrapKey()
@@ -95,6 +89,7 @@ internal class NativeVault(private val context: Context) {
         check(
             prefs.edit()
                 .putString("profile", profile)
+                .putString("account", account)
                 .putString("keys", encryptedIndex)
                 .putString("records", sealedRecords)
                 .putString("wrapped", wrapped)
@@ -375,8 +370,43 @@ internal class NativeVault(private val context: Context) {
                 envelope.optString("wrapped").isNotEmpty() &&
                 envelope.optString("data").isNotEmpty()
 
+        /** The vault that a waiting login or passkey belongs to. Its secrets stay sealed. */
+        private fun owner(value: Any?): String? =
+            (value as? String)?.let { runCatching { JSONObject(it) }.getOrNull() }?.optString("profile")
+
+        /** Whether logins or passkeys saved outside the app still wait for this vault to be unlocked. */
+        fun isWaiting(context: Context, profile: String): Boolean =
+            profile.isNotEmpty() && context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).all.any { (name, value) ->
+                (name.startsWith("pending.") || name.startsWith("passkey.")) && owner(value) == profile
+            }
+
+        /** Forget the snapshot and the waiting logins, except those of the vaults of other accounts in [keep]. */
+        fun clear(context: Context, keep: Set<String>) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(queueLock) {
+                val snapshot = prefs.all
+                val keepsSnapshot = (snapshot["profile"] as? String) in keep
+                if (!keepsSnapshot) FillMemory.clear()
+                val edit = prefs.edit()
+                for ((name, value) in snapshot) {
+                    val kept = when {
+                        name.startsWith("passkey.") || name.startsWith("passkey-index.") -> true
+                        name.startsWith("pending.") -> owner(value) in keep
+                        else -> keepsSnapshot
+                    }
+                    if (!kept) edit.remove(name)
+                }
+                check(edit.commit())
+            }
+            ComponentExposure.syncQuickFillTile(context)
+        }
+
         fun activeProfile(context: Context): String? =
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("profile", null)
+
+        /** Whose vault the snapshot holds. Empty for the account that was on this device first. */
+        fun activeAccount(context: Context): String =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("account", null).orEmpty()
 
         @JvmOverloads
         fun invalidateSnapshot(context: Context, profile: String, forget: Boolean = false) {
@@ -388,7 +418,7 @@ internal class NativeVault(private val context: Context) {
                 var changed = false
                 if (active == profile) {
                     FillMemory.clear()
-                    edit.remove("profile").remove("keys").remove("records").remove("wrapped")
+                    edit.remove("profile").remove("account").remove("keys").remove("records").remove("wrapped")
                     changed = true
                 }
                 if (forget) {

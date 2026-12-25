@@ -31,6 +31,7 @@
       <header class="app-bar">
         <div class="brand compact-brand"><img src="./icons/logo.svg" width="38" height="38" alt=""><b data-i18n="app.name">HirzPass</b></div>
         <div class="top-actions">
+          <button class="action-icon" id="accounts-open" type="button" data-i18n-label="profile.switch" data-i18n-title="profile.switch" aria-label="Switch account" hidden><span class="icon icon-symbol-switch-account" aria-hidden="true"></span></button>
           <button class="action-icon" id="cloud" type="button" data-i18n-label="sync.title" data-i18n-title="sync.title" aria-label="Cloud sync"><span class="icon icon-cloud" aria-hidden="true"></span></button>
           <button id="notifications-open" class="action-icon" type="button" data-i18n-label="notifications.title" aria-label="Notifications" hidden><span class="icon icon-bell" aria-hidden="true"></span></button>
           <button id="home-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options" hidden><span class="icon icon-options" aria-hidden="true"></span></button>
@@ -75,6 +76,32 @@
               <span><i class="icon icon-device" aria-hidden="true"></i><b data-i18n="vault.offlineReady">Works offline</b></span>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section id="accounts" class="accounts-page" aria-labelledby="accounts-title" hidden>
+        <button id="accounts-back" class="accounts-back" type="button" data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
+        <h1 id="accounts-title" tabindex="-1">Switch account</h1>
+        <div id="accounts-listed">
+          <p id="accounts-help" class="accounts-help" data-i18n="accounts.manageHelp">Log out or remove accounts from this device</p>
+          <ul id="accounts-list" class="profile-card"></ul>
+          <div id="accounts-actions" class="profile-card">
+            <button id="accounts-add" type="button"><span class="icon icon-symbol-add" aria-hidden="true"></span><span data-i18n="accounts.add">Add account</span></button>
+            <button id="accounts-manage" type="button"><span class="icon icon-symbol-manage-accounts" aria-hidden="true"></span><span data-i18n="accounts.manage">Manage accounts</span></button>
+          </div>
+          <button id="accounts-done" class="accounts-done" type="button" data-i18n="accounts.done">Done</button>
+        </div>
+        <div id="account-add-page" hidden>
+          <img class="accounts-logo" src="./icons/logo.svg" width="86" height="86" alt="">
+          <div id="account-ways">
+            <button id="google-sign-in" class="google-button" type="button" disabled><img src="./__ASSETS__/icon-google.svg" width="20" height="20" alt=""><span data-i18n="access.google">Continue with Google</span></button>
+            <p class="accounts-or"><span data-i18n="accounts.or">or</span></p>
+            <form id="account-email">
+              <label class="account-email"><span class="icon icon-symbol-mail" aria-hidden="true"></span><input name="email" type="email" autocomplete="username" required maxlength="254" data-i18n-placeholder="accounts.email" data-i18n-label="accounts.email" placeholder="Email" aria-label="Email"></label>
+              <button class="primary" data-i18n="mfa.continue">Continue</button>
+            </form>
+          </div>
+          <!-- sign-in-forms -->
         </div>
       </section>
 
@@ -869,6 +896,28 @@
       <p class="muted" data-i18n="vault.forgetNotice">This removes the vault and its quick unlock setup from this device only. Any synced cloud copy remains available.</p>
       <p class="form-message" role="status"></p>
       <div class="dialog-actions"><button type="submit" class="danger" data-i18n="vault.forget">Sign out of vault</button><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="account-sheet" class="action-sheet account-sheet" aria-labelledby="account-sheet-name">
+    <header class="account-row">
+      <div id="account-sheet-name"></div>
+      <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-symbol-cancel" aria-hidden="true"></span></button>
+    </header>
+    <div class="profile-card">
+      <button id="account-log-out" type="button" data-i18n="profile.logout">Log out</button>
+      <button id="account-remove" type="button" class="account-remove" data-i18n="accounts.remove">Remove</button>
+    </div>
+  </dialog>
+
+  <dialog id="remove-account-dialog" aria-labelledby="remove-account-title">
+    <form>
+      <div class="dialog-title"><h2 id="remove-account-title" data-i18n="accounts.removeTitle">Remove account from this device?</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+      <p id="remove-account-email" dir="auto"></p>
+      <div id="remove-account-warning" class="remove-warning" role="alert" hidden></div>
+      <p class="muted" data-i18n="accounts.removeNotice">This deletes the vault, settings and quick unlock of this account from this device only. Your cloud vault and your account stay.</p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button type="submit" class="danger" data-i18n="accounts.remove">Remove</button><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button></div>
     </form>
   </dialog>
 

@@ -838,5 +838,17 @@
   "generator.historyWriteError": "The generated password could not be added to history.",
   "generator.clearHistory": "Clear history",
   "generator.clearPrompt": "Delete all generated passwords from this device’s history?",
-  "generator.removeEntry": "Remove password from history"
+  "generator.removeEntry": "Remove password from history",
+  "accounts.add": "Add account",
+  "accounts.manage": "Manage accounts",
+  "accounts.manageHelp": "Log out or remove accounts from this device",
+  "accounts.loggedOut": "Logged out",
+  "accounts.done": "Done",
+  "accounts.or": "or",
+  "accounts.email": "Email",
+  "accounts.remove": "Remove",
+  "accounts.removeTitle": "Remove account from this device?",
+  "accounts.removeNotice": "This deletes the vault, settings and quick unlock of this account from this device only. Your cloud vault and your account stay.",
+  "accounts.removeUnsynced": "This account has changes that are not synced yet. They exist only on this device. If you remove the account now, they are lost forever.",
+  "accounts.removeLocalOnly": "This account has a vault that was never synced. It exists only on this device. If you remove the account now, that vault is lost forever."
 }

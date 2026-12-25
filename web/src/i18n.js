@@ -1,8 +1,8 @@
 import english from './locales/en.json';
 import arabic from './locales/ar.json';
+import { settingName } from './accounts.js';
 
 const messages = { en: english, ar: arabic };
-const preferenceKey = 'hirz.language';
 let current = 'en';
 
 export function language() {
@@ -13,7 +13,7 @@ export function setLanguage(locale) {
   if (!Object.hasOwn(messages, locale)) return;
   current = locale;
   try {
-    localStorage.setItem(preferenceKey, current);
+    localStorage.setItem(settingName('language'), current);
   } catch {
     // The selection still works for the current session.
   }
@@ -21,7 +21,7 @@ export function setLanguage(locale) {
 
 export function loadLanguage() {
   try {
-    const saved = localStorage.getItem(preferenceKey);
+    const saved = localStorage.getItem(settingName('language'));
     if (Object.hasOwn(messages, saved)) current = saved;
   } catch {
     // English remains available even when preference storage is blocked.

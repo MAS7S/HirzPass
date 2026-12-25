@@ -838,5 +838,17 @@
   "generator.historyWriteError": "تعذّرت إضافة كلمة المرور المولّدة إلى السجل.",
   "generator.clearHistory": "مسح السجل",
   "generator.clearPrompt": "هل تريد حذف جميع كلمات المرور المولّدة من سجل هذا الجهاز؟",
-  "generator.removeEntry": "إزالة كلمة المرور من السجل"
+  "generator.removeEntry": "إزالة كلمة المرور من السجل",
+  "accounts.add": "إضافة حساب",
+  "accounts.manage": "إدارة الحسابات",
+  "accounts.manageHelp": "سجّل الخروج من الحسابات أو أزِلها من هذا الجهاز",
+  "accounts.loggedOut": "تم تسجيل الخروج",
+  "accounts.done": "تم",
+  "accounts.or": "أو",
+  "accounts.email": "البريد الإلكتروني",
+  "accounts.remove": "إزالة",
+  "accounts.removeTitle": "هل تريد إزالة الحساب من هذا الجهاز؟",
+  "accounts.removeNotice": "يحذف هذا خزنة الحساب وإعداداته والفتح السريع من هذا الجهاز فقط. تبقى خزنتك السحابية وحسابك كما هما.",
+  "accounts.removeUnsynced": "في هذا الحساب تغييرات لم تتم مزامنتها بعد، وهي موجودة على هذا الجهاز فقط. إذا أزلت الحساب الآن فستفقدها نهائياً.",
+  "accounts.removeLocalOnly": "في هذا الحساب خزنة لم تتم مزامنتها قط، وهي موجودة على هذا الجهاز فقط. إذا أزلت الحساب الآن فستفقدها نهائياً."
 }
