@@ -495,7 +495,6 @@ def account_actions(browser, url):
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
         page.locator('[data-tab=profile]').click()
         expect(page.locator('#active-account')).to_have_text(email)
-        expect(page.locator('#active-account')).to_have_css('color', 'rgb(244, 244, 246)')
         assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
         expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
         screenshots = os.getenv('HIRZ_UI_SCREENSHOTS')

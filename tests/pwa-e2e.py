@@ -3047,6 +3047,8 @@ CHECKS = {
     # The press effect ends by itself and nothing stays lit after coming back.
     "press effect": ["press-effect.py"],
     "accounts": ["settings-ui.py", "--accounts"],
+    # The layout of the Profile page and every button on it, in the web, Android and Windows versions.
+    "profile page": ["profile-page.py"],
     "two-step": ["two-step.py"],
     # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
     "extension unlock": ["extension-unlock.py"],
@@ -3055,7 +3057,7 @@ CHECKS = {
 PARTS = [
     ["local", "totp", "cloud", "accounts"],
     ["old recovery code", "language", "shared recovery"],
-    ["slow storage", "settings"],
+    ["slow storage", "settings", "profile page"],
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],

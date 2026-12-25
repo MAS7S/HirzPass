@@ -110,17 +110,18 @@
         <div id="tools-panel" class="collection-grid" hidden></div>
         <section id="profile-panel" class="profile-panel" data-i18n-label="tab.profile" aria-label="Profile" hidden>
           <div class="profile-hero">
-            <img id="profile-cover" alt="" hidden>
             <button type="button" id="profile-edit-photo" data-i18n-label="avatar.edit" aria-label="Change photo">
-              <span id="profile-avatar"></span><span class="profile-camera" aria-hidden="true"></span>
+              <span id="profile-avatar"></span><span class="profile-camera" aria-hidden="true"><span class="icon icon-symbol-photo-camera"></span></span>
             </button>
             <div class="profile-identity" id="active-account" dir="auto"></div>
           </div>
           <div class="profile-menu">
-            <button id="switch-account" type="button"><span class="icon icon-users" aria-hidden="true"></span><span data-i18n="profile.switch">Switch account</span></button>
-            <button id="profile-settings" type="button"><span class="icon icon-settings" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
-            <button id="profile-lock" type="button"><span class="icon icon-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span></button>
-            <button id="profile-logout" type="button" class="profile-logout"><span class="icon icon-logout" aria-hidden="true"></span><span data-i18n="profile.logout">Log out</span></button>
+            <button id="switch-account" type="button" class="profile-card"><span class="icon icon-symbol-switch-account" aria-hidden="true"></span><span data-i18n="profile.switch">Switch account</span></button>
+            <button id="profile-settings" type="button" class="profile-card"><span class="icon icon-symbol-settings" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
+            <div class="profile-card">
+              <button id="profile-lock" type="button"><span class="icon icon-symbol-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span></button>
+              <button id="profile-logout" type="button"><span class="icon icon-symbol-logout" aria-hidden="true"></span><span data-i18n="profile.logout">Log out</span></button>
+            </div>
           </div>
         </section>
         <section id="note-view" aria-labelledby="note-view-title" hidden>

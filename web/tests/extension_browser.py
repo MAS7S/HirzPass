@@ -36,31 +36,41 @@ def serve(folder):
             server.shutdown()
 
 
+def sign_in(page, url, email):
+    form = page.locator('#email-sign-in')
+    form.locator('[name=email]').fill(email)
+    form.locator('[name=password]').fill(PASSWORD)
+    form.get_by_role('button', name='Sign in', exact=True).click()
+    expect(page).to_have_url(url, timeout=20000)
+
+
+def register(page, url, email):
+    """Creates a verified, invited account and signs in with it."""
+    page.goto(url + 'auth.html')
+    form = page.locator('#email-sign-in')
+    form.locator('[name=email]').fill(email)
+    form.locator('[name=password]').fill(PASSWORD)
+    form.get_by_role('button', name='Create sync account').click()
+    expect(page.locator('#auth-error')).to_contain_text('verification link', timeout=20000)
+    with urlopen(f'http://127.0.0.1:9099/emulator/v1/projects/{PROJECT}/oobCodes', timeout=10) as response:
+        codes = json.load(response)['oobCodes']
+    with urlopen(next(code['oobLink'] for code in codes if code['email'] == email), timeout=10) as response:
+        assert response.status == 200
+    request = Request(
+        f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents/invitations/{email}',
+        json.dumps({'fields': {'active': {'booleanValue': True}, 'updatedAt': {'timestampValue': '2026-12-13T00:00:00Z'}}}).encode(),
+        headers={'Authorization': 'Bearer owner', 'Content-Type': 'application/json'}, method='PATCH')
+    with urlopen(request, timeout=10) as response:
+        assert response.status == 200
+    sign_in(page, url, email)
+
+
 def create_account(browser, title):
-    """A verified, invited account whose synced vault holds one login."""
+    """An account whose synced vault holds one login."""
     email = f'extension-{uuid.uuid4().hex[:8]}@example.test'
     with serve('dist-emulator') as url, browser.new_context(viewport={'width': 390, 'height': 844}) as context:
         page = context.new_page()
-        page.goto(url + 'auth.html')
-        form = page.locator('#email-sign-in')
-        form.locator('[name=email]').fill(email)
-        form.locator('[name=password]').fill(PASSWORD)
-        form.get_by_role('button', name='Create sync account').click()
-        expect(page.locator('#auth-error')).to_contain_text('verification link', timeout=20000)
-        with urlopen(f'http://127.0.0.1:9099/emulator/v1/projects/{PROJECT}/oobCodes', timeout=10) as response:
-            codes = json.load(response)['oobCodes']
-        with urlopen(next(code['oobLink'] for code in codes if code['email'] == email), timeout=10) as response:
-            assert response.status == 200
-        request = Request(
-            f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents/invitations/{email}',
-            json.dumps({'fields': {'active': {'booleanValue': True}, 'updatedAt': {'timestampValue': '2026-12-13T00:00:00Z'}}}).encode(),
-            headers={'Authorization': 'Bearer owner', 'Content-Type': 'application/json'}, method='PATCH')
-        with urlopen(request, timeout=10) as response:
-            assert response.status == 200
-        form.locator('[name=email]').fill(email)
-        form.locator('[name=password]').fill(PASSWORD)
-        form.get_by_role('button', name='Sign in', exact=True).click()
-        expect(page).to_have_url(url, timeout=20000)
+        register(page, url, email)
         page.locator('#master').fill(MASTER)
         page.locator('#master-confirm').fill(MASTER)
         page.locator('#unlock-submit').click()
