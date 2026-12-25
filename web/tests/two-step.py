@@ -64,6 +64,11 @@ class AuthenticatorServer:
     def serve(self, context):
         context.route(re.compile(r'^http://127\.0\.0\.1:9099/.*(accounts[:/]|mfa)'), self.handle)
 
+    def close(self, context):
+        """The app asks for the account in the background. A context that closes during an answer fails the next step."""
+        context.unroute_all(behavior='wait')
+        context.close()
+
     def info(self):
         return [{'mfaEnrollmentId': self.factor, 'enrolledAt': '2026-12-24T00:00:00Z', 'totpInfo': {}}]
 
@@ -266,6 +271,7 @@ def add_protected_account(browser, url, server, email):
         expect(rows).to_have_count(2)
         expect(rows.nth(0)).to_contain_text(other)
         expect(rows.nth(1).locator('[aria-current=true]')).to_contain_text(email)
+        server.close(context)
 
 
 def password_account(browser, url):
@@ -437,7 +443,7 @@ def password_account(browser, url):
     expect(switch).to_be_disabled()
     expect(switch).to_be_checked()
     assert not errors, errors
-    context.close()
+    server.close(context)
     print('Two-step sign-in: setup, lock during setup, sign-in, wrong and expired codes, turning off, old session and offline passed')
 
 
@@ -522,7 +528,7 @@ def google_account(browser, url, installed):
     expect(page.locator('#mfa-dialog')).to_be_hidden(timeout=20000)
     expect(page.locator('#notice')).to_have_text(EN['mfa.turnedOff'])
     assert server.factor is None
-    context.close()
+    server.close(context)
     print(f'Two-step sign-in with Google ({"installed app" if installed else "web"}): setup, confirmation and turning off passed')
 
 
