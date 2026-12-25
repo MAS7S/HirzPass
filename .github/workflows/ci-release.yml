@@ -883,6 +883,13 @@ jobs:
                 echo "::error::Not published: main has the newer commit ${head:0:7}, but its message turns its own run off. Start this workflow by hand on main."
                 exit 1
               fi
+              # A newer run that already failed or was cancelled will not publish this change.
+              # If GitHub does not answer this question, the newer run is trusted as before.
+              ended="$(gh api "repos/$GH_REPO/actions/workflows/ci-release.yml/runs?branch=main&head_sha=$head&per_page=1" --jq '.workflow_runs[0].conclusion // empty')" || ended=""
+              if [ -n "$ended" ] && [ "$ended" != success ]; then
+                echo "::error::Not published: the run of the newer commit ${head:0:7} has ended without success ($ended). Run that one again."
+                exit 1
+              fi
               echo "publish=false" >> "$GITHUB_OUTPUT"
               echo "::notice::Not published here: main has the newer commit ${head:0:7}. Its run publishes this change too."
               ;;
@@ -960,7 +967,7 @@ jobs:
           latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
           changes="$(gh api "repos/$GH_REPO/compare/$latest...$GITHUB_SHA" --jq '.commits[] | "- \(.sha[0:7]) \(.commit.message | split("\n")[0])"')"
           if [ -z "$changes" ]; then
-            echo "::warning::${latest} already contains every change of this run, but a step after publishing failed."
+            echo "::warning::${latest} already contains every change of this run, so no change is missing."
             exit 0
           fi
           echo "::error::This run did not publish a release. Its summary lists the changes that are still missing."

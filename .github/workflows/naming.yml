@@ -1,0 +1,31 @@
+name: Naming rule
+
+# Separate from the main workflow on purpose. This one must run again when the title or the
+# description is edited. There, `edited` would repeat every build, and jobs skipped for that
+# event would count as passed.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: naming-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  naming:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # All branches and their history, to find the commits that are new in the pull request.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the check with good and bad examples
+        run: node --test tests/check-naming.test.mjs
+      # The script reads the pull request from the event file. Never put its text in a `run` line.
+      - name: Check the branch, title, description and new commits
+        run: node scripts/check-naming.mjs

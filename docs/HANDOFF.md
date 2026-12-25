@@ -1,8 +1,10 @@
 # HirzPass handoff
 
 - Active goal: an outdated run on `main` leaves publishing to the newer run. Next model tier: 4, to review the workflow.
-- `release` in `ci-release.yml` publishes only while its commit is the newest on `main`. The release of #149 failed with HTTP 403 after #148 changed the workflow file on `main` in the meantime; v0.2.96 then published both with the same permissions. `unpublished` runs only when no release came out: it fails with a list of the missing changes in its summary. Keep it out of the required checks.
+- `release` in `ci-release.yml` publishes only while its commit is the newest on `main`. The release of #149 failed with HTTP 403 after #148 changed the workflow file on `main` in the meantime; v0.2.96 then published both with the same permissions. It stops with an error when the newer run already failed or was cancelled. `unpublished` runs when `release` did not succeed: it fails with a list of the missing changes in its summary, or only warns when nothing is missing. Cancelling the newer run after the outdated one has finished reports nothing. Keep it out of the required checks.
 - Only publishing is skipped: an outdated run still deploys the website, and running an old run again would put its older website back.
+- Previous goal: a check that keeps the name of the AI tool and its company out of pull requests (`naming.yml`, `scripts/check-naming.mjs`). Next model tier: 4, to review the workflow.
+- `naming` is a workflow of its own because it also runs when a title or description is edited. Do not add `edited` to `ci-release.yml`: skipped jobs count as passed. It is not a required check until the owner adds it to "Protect main". Tests: `tests/check-naming.test.mjs`.
 - Previous goal: faster CI with the same tests (`ci-release.yml`, `tests/pwa-e2e.py`). Next model tier: 4, to review the workflow.
 - `verify` and `test_windows` are required checks that only confirm the jobs behind them. Keep their `if: always()`: GitHub counts a skipped required check as passed. Add a new test job to the `needs` of one of them.
 - The browser tests run in five parts, listed in `PARTS` in `tests/pwa-e2e.py`. A new check goes into `CHECKS` and one part. To add a part, also add one to the matrix of `browser_tests`; the script stops if the two differ. `npm run test:e2e` alone still runs everything.

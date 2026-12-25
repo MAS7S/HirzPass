@@ -1,0 +1,50 @@
+// Fails a pull request that carries the name of the AI tool or its company.
+// Everything read here is untrusted: it is only compared, never run and never printed.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+// Joined from pieces, so that neither name is written in this repository.
+const blocked = new RegExp([['cla', 'ude'], ['anth', 'ropic']].map(parts => parts.join('')).join('|'), 'i');
+
+export function findProblems({ branch, title, description, commits }) {
+  const problems = [];
+  const check = (value, place) => { if (blocked.test(value ?? '')) problems.push(place); };
+  check(branch, 'the branch name');
+  check(title, 'the title');
+  check(description, 'the description');
+  for (const commit of commits) {
+    const id = commit.id.slice(0, 10);
+    check(commit.message, `the message or a co-author of commit ${id}`);
+    check(commit.author, `the author of commit ${id}`);
+    check(commit.committer, `the committer of commit ${id}`);
+  }
+  return problems;
+}
+
+// Commits that the pull request adds to its target branch, read from Git because the GitHub API
+// stops at 250 commits.
+export function newCommits(base, head, cwd) {
+  const output = execFileSync('git', [
+    'log', '-z', '--no-show-signature', '--encoding=UTF-8',
+    '--format=%H%x1f%an <%ae>%x1f%cn <%ce>%x1f%B', '--end-of-options', `${base}..${head}`,
+  ], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return output.split('\0').filter(Boolean).map(entry => {
+    const [id, author, committer, ...message] = entry.split('\x1f');
+    return { id, author, committer, message: message.join('\x1f') };
+  });
+}
+
+function run() {
+  const { pull_request: pull } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  const commits = newCommits(`refs/remotes/origin/${pull.base.ref}`, pull.head.sha);
+  if (!commits.length) throw new Error('No new commits were found, so nothing could be checked.');
+  const problems = findProblems({
+    branch: pull.head.ref, title: pull.title, description: pull.body, commits,
+  });
+  for (const place of problems) console.log(`::error title=Naming rule::A blocked name is in ${place}.`);
+  if (problems.length) process.exitCode = 1;
+  else console.log(`The branch, title, description and ${commits.length} new commit(s) follow the naming rule.`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) run();
