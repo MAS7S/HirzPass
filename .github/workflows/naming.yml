@@ -18,6 +18,10 @@ jobs:
   naming:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Only to remove the generated line from the description. Forks still get a read-only token.
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +29,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Test the check with good and bad examples
-        run: node --test tests/check-naming.test.mjs
-      # The script reads the pull request from the event file. Never put its text in a `run` line.
+        run: node --test tests/check-naming.test.mjs tests/clean-description.test.mjs
+      # Both scripts read the pull request as data. Never put its text in a `run` line.
+      # An edit made with this token starts no new run, so this cannot loop.
+      - name: Remove the generated line at the end of the description
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DESCRIPTION_FILE: ${{ runner.temp }}/description.json
+        run: node scripts/clean-description.mjs
       - name: Check the branch, title, description and new commits
+        env:
+          DESCRIPTION_FILE: ${{ runner.temp }}/description.json
         run: node scripts/check-naming.mjs
