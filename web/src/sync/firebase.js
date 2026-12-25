@@ -172,7 +172,8 @@ export function firebaseConnection(options, emulators) {
       return {
         key: secret.secretKey,
         url: secret.generateQrCodeUrl(encodeURIComponent(account.email), 'HirzPass'),
-        finish: code => multiFactor(account).enroll(TotpMultiFactorGenerator.assertionForEnrollment(secret, code)),
+        // Firebase refuses a second factor without a name.
+        finish: code => multiFactor(account).enroll(TotpMultiFactorGenerator.assertionForEnrollment(secret, code), 'Authenticator app'),
       };
     },
     removeSecondFactor: (account, factor) => multiFactor(account).unenroll(factor),

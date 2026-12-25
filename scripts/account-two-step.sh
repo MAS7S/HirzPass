@@ -77,7 +77,7 @@ try:
         else:
             code = code_at(key)
         print(f'Answer to a {name}:', send('v2/accounts/mfaEnrollment:finalize', {'idToken': login,
-              'totpVerificationInfo': {'sessionInfo': setup['sessionInfo'], 'verificationCode': code}})[1])
+              'displayName': 'Authenticator app', 'totpVerificationInfo': {'sessionInfo': setup['sessionInfo'], 'verificationCode': code}})[1])
 finally:
     print('Temporary account deleted:', send(f'v1/projects/{project}/accounts:delete', {'localId': account}, owner=True)[1])
 PYTHON

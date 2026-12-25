@@ -86,6 +86,8 @@ class AuthenticatorServer:
                 'sessionInfo': 'enrolment', 'finalizeEnrollmentTime': '2099-01-01T00:00:00Z'}})
         if name == 'mfaEnrollment:finalize':
             assert body['totpVerificationInfo']['sessionInfo'] == 'enrolment'
+            if not body.get('displayName'):
+                return fail('MISSING_DISPLAY_NAME : display name cannot be empty')
             if self.answer:
                 return fail(self.answer)
             if not self.accepts(body['totpVerificationInfo']['verificationCode']):
