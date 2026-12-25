@@ -2,6 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { readGoogleClientId } from './extension-google-client.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -49,11 +50,7 @@ if (options) {
   }
 }
 
-const rawGoogleClientId = (process.env.GOOGLE_OAUTH_CLIENT_ID ?? process.env.HIRZ_EXTENSION_GOOGLE_CLIENT_ID ?? '').trim();
-if (rawGoogleClientId && !/^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(rawGoogleClientId)) {
-  throw new Error('GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth client ID.');
-}
-const googleClientId = rawGoogleClientId || null;
+const googleClientId = await readGoogleClientId();
 
 const firebaseConfigPlugin = {
   name: 'firebase-web-config',
@@ -98,6 +95,10 @@ try {
     target: ['es2022'],
     legalComments: 'linked',
   });
+
+  if (!(await readFile(join(staging, 'background.js'), 'utf8')).includes(googleClientId)) {
+    throw new Error('The built extension does not contain the Google OAuth client ID.');
+  }
 
   await cp('extension/passkey.html', join(staging, 'passkey.html'));
   await cp('extension/passkey.css', join(staging, 'passkey.css'));

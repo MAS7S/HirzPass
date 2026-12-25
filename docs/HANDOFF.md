@@ -1,6 +1,9 @@
 # HirzPass handoff
 
-- Active goal: the new logo on the web, Android, Windows and the browser extension. Next model tier: 1.
+- Active goal: every extension build contains the Google client ID. Next model tier: 1.
+- It is in `extension/google-oauth.json` (public ID only, never a secret) and `scripts/extension-google-client.mjs` stops the build without it. Before, it came only from an environment variable, so a build without the variable broke Google sign-in without an error.
+- Google accepts only the extension ID of the owner's main `dist-extension` folder. The ID comes from the folder path: do not add a `key` to the manifest, and do not load the extension from a worktree. GitHub releases have no extension file.
+- Previous goal: the new logo on the web, Android, Windows and the browser extension. Next model tier: 1.
 - The logo files are in `web/icons/logo/`. `python scripts/build-icons.py` renders every icon from them; never edit the rendered files. 16 px shows the lock alone, by the owner's choice, because the lines blur there.
 - Give changed web icons a new file name: installed web apps only reload an icon when its address changes. `set_window_icons` in `src-tauri/src/windows.rs` gives the title bar and the taskbar their own layer.
 - Not seen on a physical phone or in the Windows taskbar yet.
