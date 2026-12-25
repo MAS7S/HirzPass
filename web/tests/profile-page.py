@@ -12,7 +12,8 @@ from extension_browser import MASTER, ROOT, register, serve
 
 ANDROID = '''window.androidBridge = {};
     window.Capacitor = { PluginHeaders: [{name:'HirzDevice', methods:
-        ['autofillStatus','setCaptureAllowed','autofillPending','clearClipboard','removeListener','keyboardSettings','autofillTarget']
+        ['autofillStatus','setCaptureAllowed','autofillPending','clearClipboard','removeListener','keyboardSettings','autofillTarget',
+         'autofillSuggestions','keepAutofillSnapshot']
         .map(name => ({name,rtype:'promise'})).concat([{name:'addListener',rtype:'callback'}])}],
         nativeCallback: () => 'fixture-listener',
         nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };'''

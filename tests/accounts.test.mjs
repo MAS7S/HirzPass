@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { isVaultOwnedBy, vaultOwner } from '../web/src/crypto/quick-unlock.js';
 
 let saved;
 globalThis.window = new EventTarget();
@@ -29,10 +30,9 @@ test('an update keeps the names of the only account', async () => {
   assert.equal(page.settingName('autolock'), 'hirz.autolock');
   assert.equal(page.settingName('theme'), 'hirz-theme');
   assert.equal(page.accountScope(ahmed.uid), '');
-  assert.equal(page.ownsOldVaults(), true);
 });
 
-test('a second account has its own names and never gets old vaults', async () => {
+test('a second account has its own names', async () => {
   let page = await start({ 'hirz.autolock': '15', 'hirz-theme': 'dark', 'hirz.language': 'ar' });
   page.rememberAccount(ahmed);
   assert.equal(page.scopeForSignIn(sami.uid), sami.uid);
@@ -45,9 +45,7 @@ test('a second account has its own names and never gets old vaults', async () =>
   assert.equal(saved.get(page.settingName('theme')), 'dark');
   assert.equal(saved.get(page.settingName('language')), 'ar');
   assert.equal(saved.get(page.settingName('autolock')), undefined);
-  assert.equal(page.ownsOldVaults(), false);
   page.forgetAccount(ahmed.uid);
-  assert.equal(page.ownsOldVaults(), false);
   assert.equal(page.scopeForSignIn('lina-id'), '', 'the free names go to the next account');
 });
 
@@ -96,6 +94,51 @@ test('somebody else under the first names pushes the first account out, logged o
   page.rememberAccount(sami);
   assert.deepEqual(page.savedAccounts(), [{ ...ahmed, out: true }, { ...sami, first: true }]);
   assert.equal(page.accountScope(ahmed.uid), ahmed.uid);
+});
+
+test('a page sees the account that another tab made the current one', async () => {
+  const page = await start();
+  page.rememberAccount(ahmed);
+  const other = await open();
+  other.activateAccount(sami);
+  assert.equal(page.currentAccount().uid, ahmed.uid);
+  assert.equal(page.activeAccount().uid, sami.uid);
+});
+
+test('only sessions of listed accounts are expected, and before the first list also the old one', async () => {
+  let page = await start();
+  assert.equal(page.hasAccountList(), false);
+  assert.equal(page.expectsSession(''), true, 'an update signs nobody out');
+  assert.equal(page.expectsSession(sami.uid), false);
+  page.rememberAccount(ahmed);
+  page.activateAccount(sami);
+  assert.deepEqual(['', sami.uid, 'lina-id'].map(page.expectsSession), [true, true, false]);
+  page.markLoggedOut(sami.uid);
+  assert.equal(page.expectsSession(sami.uid), false);
+  page.forgetAccount(ahmed.uid);
+  page.forgetAccount(sami.uid);
+  page = await open();
+  assert.equal(page.hasAccountList(), true);
+  assert.equal(page.expectsSession(''), false, 'a removed account never comes back by itself');
+});
+
+test('a list that cannot be saved is reported and adds nothing', async () => {
+  const page = await start();
+  page.rememberAccount(ahmed);
+  const { set } = saved;
+  saved.set = () => { throw new Error('Full'); };
+  assert.throws(() => page.activateAccount(sami));
+  saved.set = set;
+  assert.deepEqual(page.savedAccounts().map(item => item.uid), [ahmed.uid]);
+});
+
+test('the owner of a vault is the same everywhere, and may be unknown', () => {
+  assert.equal(vaultOwner({ owner: 'a' }), 'a');
+  assert.equal(vaultOwner({ cloud: 'a' }), 'a');
+  assert.equal(vaultOwner({ linking: 'a' }), 'a');
+  assert.equal(vaultOwner({}), '');
+  assert.equal(isVaultOwnedBy({}, 'a'), false);
+  assert.equal(isVaultOwnedBy({ linking: 'a' }, 'a'), true);
 });
 
 test('a broken list starts empty and holds no secret', async () => {

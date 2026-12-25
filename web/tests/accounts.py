@@ -28,7 +28,15 @@ QUICK_UNLOCK = '''const secretOf = id => Array.from({ length: 32 }, (_, at) => i
 ANDROID = '(() => {' + QUICK_UNLOCK + '''window.androidBridge = {};
     const methods = ['autofillStatus','setCaptureAllowed','autofillPending','clearClipboard','removeListener','keyboardSettings',
         'autofillTarget','vaultUnlock','removeVaultUnlock','autofillSuggestions','invalidateFillSnapshot','autofillWaiting',
-        'forgetAutofillAccount','autofillDomains','lockFillMemory'];
+        'forgetAutofillAccount','autofillDomains','lockFillMemory','keepAutofillSnapshot'];
+    // What Android keeps for autofill: the vault of the snapshot, and the vaults that saved logins wait for.
+    // AccountSeparationTest.kt checks the same rules in the real code. An older app sends `keep` with `clear`.
+    const autofill = change => {
+        const kept = { profile: null, waiting: [], ...JSON.parse(localStorage.getItem('fixture.autofill') || '{}') };
+        change(kept);
+        localStorage.setItem('fixture.autofill', JSON.stringify(kept));
+        return kept;
+    };
     window.Capacitor = { PluginHeaders: [
         {name:'HirzDevice', methods: methods.map(name => ({name,rtype:'promise'})).concat([{name:'addListener',rtype:'callback'}])},
         {name:'HirzGoogle', methods: [{name:'signIn',rtype:'promise'}]}],
@@ -39,18 +47,32 @@ ANDROID = '(() => {' + QUICK_UNLOCK + '''window.androidBridge = {};
                 if (!idToken) throw Object.assign(new Error('Canceled'), { code: 'auth/popup-closed-by-user' });
                 return { idToken };
             }
+            if (localStorage.getItem('fixture.fail') === method) throw new Error('Not possible now');
+            if (method === 'autofillSuggestions') autofill(kept => {
+                if (!options.clear) kept.profile = options.profile;
+                else {
+                    if (!options.keep?.includes(kept.profile)) kept.profile = null;
+                    if (options.keep) kept.waiting = kept.waiting.filter(id => options.keep.includes(id));
+                }
+            });
+            if (method === 'keepAutofillSnapshot') autofill(kept => { if (!options.profiles.includes(kept.profile)) kept.profile = null; });
+            if (method === 'invalidateFillSnapshot') autofill(kept => {
+                if (kept.profile === options.profile) kept.profile = null;
+                if (options.forget) kept.waiting = kept.waiting.filter(id => id !== options.profile);
+            });
             if (method === 'vaultUnlock') return { secret: btoa(String.fromCharCode(...secretOf(options.id))) };
             if (['autofillSuggestions', 'invalidateFillSnapshot', 'forgetAutofillAccount'].includes(method)) {
                 record(method, { ...options, records: undefined, rows: options.rows?.length });
             }
-            if (method === 'autofillWaiting') return { waiting: localStorage.getItem('fixture.waiting') === options.profile };
+            if (method === 'autofillWaiting') return { waiting: autofill(() => {}).waiting.includes(options.profile) };
             if (method === 'autofillDomains') return { domains: [] };
             return {supported:true,enabled:true,changes:[]};
         } };
 })();'''
 WINDOWS = '(() => {' + QUICK_UNLOCK + '''globalThis.isTauri = true;
     globalThis.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
-        if (command === 'legacy_available') return false;
+        if (localStorage.getItem('fixture.fail') === command) throw 'Not possible now';
+        if (command === 'legacy_available') return localStorage.getItem('fixture.legacy') === '1';
         if (command === 'sign_in_google') {
             const token = localStorage.getItem('fixture.google');
             if (!token) throw 'access.windowsGoogleCanceled';
@@ -416,12 +438,10 @@ def switching_keeps_accounts_apart(device, first, second, ids):
     assert device.current_settings() == ['dark', '15', True], device.current_settings()
     if device.platform == 'android':
         calls = json.loads(page.evaluate("localStorage.getItem('fixture.calls')"))
-        # Autofill stops with the switch, and what waits for the second account stays.
-        assert ['invalidateFillSnapshot', {'profile': owners[f'{PROJECT}:{ids[second]}']}] in calls, calls
+        # Autofill stops with the switch. web/tests/account-safety.py checks when, and that waiting logins stay.
+        assert ['autofillSuggestions', {'clear': True}] in calls, calls
         filled = [options for name, options in calls if name == 'autofillSuggestions' and not options.get('clear')]
         assert filled and all(item['profile'] == owners[f'{PROJECT}:{ids[first]}'] and item['account'] == '' for item in filled), filled
-        assert all(owners[f'{PROJECT}:{ids[second]}'] in options.get('keep', []) for name, options in calls
-                   if name == 'autofillSuggestions'), calls
     device.save('Ahmed second login')
     device.sync()
     assert cloud(ids[first]) == counts[first] + 1 and cloud(ids[second]) == counts[second]
@@ -531,13 +551,15 @@ def log_out_and_remove(device, first, second, ids):
     device.switch_page()
     page.locator('#accounts-manage').click()
     if device.platform == 'android':  # A login that Android saved while the vault was locked counts as well.
-        page.evaluate("id => localStorage.setItem('fixture.waiting', id)",
+        page.evaluate('''id => localStorage.setItem('fixture.autofill', JSON.stringify(
+            { ...JSON.parse(localStorage.getItem('fixture.autofill')), waiting: [id] }))''',
                       next(item['id'] for item in device.vaults() if item['owner'].endswith(ids[second])))
         device.sheet(second)
         page.locator('#account-remove').click()
         expect(warning).to_contain_text('not synced yet')
         page.locator('#remove-account-dialog').get_by_role('button', name='Cancel').click()
-        page.evaluate("localStorage.removeItem('fixture.waiting')")
+        page.evaluate('''() => localStorage.setItem('fixture.autofill', JSON.stringify(
+            { ...JSON.parse(localStorage.getItem('fixture.autofill')), waiting: [] }))''')
     device.sheet(second)
     page.locator('#account-remove').click()
     expect(page.locator('#remove-account-dialog')).to_be_visible()

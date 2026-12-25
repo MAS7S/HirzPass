@@ -32,25 +32,32 @@ class AccountSeparationTest {
             .commit()
     }
 
+    private val waitingLogins = setOf("pending.a", "pending.b", "pending.old", "passkey.b")
+
     @Test
-    fun loggingOutOfTheCurrentAccountKeepsWhatWaitsForTheOther() {
-        NativeVault.clear(context, setOf("vault-b"))
-        assertEquals(setOf("pending.b", "passkey.b"), prefs.all.keys)
+    fun loggingOutStopsAutofillAndDeletesNoWaitingLogin() {
+        NativeVault.clear(context)
+        assertEquals(waitingLogins, prefs.all.keys)
     }
 
     @Test
-    fun loggingOutOfTheOtherAccountKeepsTheCurrentSnapshot() {
-        NativeVault.clear(context, setOf("vault-a"))
-        assertEquals(
-            setOf("profile", "account", "keys", "records", "wrapped", "pending.a", "passkey.b"),
-            prefs.all.keys,
-        )
+    fun aStartKeepsTheSnapshotOfTheCurrentAccount() {
+        val before = prefs.all
+        NativeVault.keepSnapshotOf(context, setOf("vault-a", "vault-c"))
+        assertEquals(before, prefs.all)
     }
 
     @Test
-    fun clearingWithoutOtherAccountsLeavesOnlyPasskeysAsBefore() {
-        NativeVault.clear(context, emptySet())
-        assertEquals(setOf("passkey.b"), prefs.all.keys)
+    fun aStartDropsTheSnapshotOfAnotherAccount() {
+        NativeVault.keepSnapshotOf(context, setOf("vault-b"))
+        assertEquals(waitingLogins, prefs.all.keys)
+        assertEquals(null, NativeVault.activeProfile(context))
+    }
+
+    @Test
+    fun aStartWithoutAnAccountDropsTheSnapshot() {
+        NativeVault.keepSnapshotOf(context, emptySet())
+        assertEquals(waitingLogins, prefs.all.keys)
     }
 
     @Test

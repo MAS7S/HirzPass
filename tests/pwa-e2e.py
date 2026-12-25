@@ -3056,6 +3056,11 @@ CHECKS = {
     "switch account windows": ["accounts.py", "windows"],
     # What an older version saved stays, with no new sign-in.
     "switch account update": ["accounts.py", "--upgrade"],
+    # The same accounts when something goes wrong: vaults without an owner, slow or broken storage, a list that
+    # cannot be saved, two tabs at once, and autofill or a fingerprint key that fails.
+    "account safety web": ["account-safety.py", "web"],
+    "account safety android": ["account-safety.py", "android"],
+    "account safety windows": ["account-safety.py", "windows"],
     # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
     "extension unlock": ["extension-unlock.py"],
 }
@@ -3068,9 +3073,9 @@ PARTS = [
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
     ["extension unlock", "switch account update"],
-    ["switch account web"],
-    ["switch account android"],
-    ["switch account windows"],
+    ["switch account web", "account safety web"],
+    ["switch account android", "account safety android"],
+    ["switch account windows", "account safety windows"],
 ]
 assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
 
