@@ -4,6 +4,7 @@
 - `verify` and `test_windows` are required checks that only confirm the jobs behind them. Keep their `if: always()`: GitHub counts a skipped required check as passed. Add a new test job to the `needs` of one of them.
 - The browser tests run in five parts, listed in `PARTS` in `tests/pwa-e2e.py`. A new check goes into `CHECKS` and one part. To add a part, also add one to the matrix of `browser_tests`; the script stops if the two differ. `npm run test:e2e` alone still runs everything.
 - `build_windows` compiles the Google client into the app, so it saves its cache before that step. Never use a plain `actions/cache` there: pull requests can read the caches of `main`.
+- After the merge, delete the two old `Windows-X64-cargo-windows-` caches on `main`, once the owner says yes. The first run on `main` is slow (about 24 minutes) because it fills the new caches.
 - Previous goal: the new logo on the web, Android, Windows and the browser extension. Next model tier: 1.
 - The logo files are in `web/icons/logo/`. `python scripts/build-icons.py` renders every icon from them; never edit the rendered files. 16 px shows the lock alone, by the owner's choice, because the lines blur there.
 - Give changed web icons a new file name: installed web apps only reload an icon when its address changes. `set_window_icons` in `src-tauri/src/windows.rs` gives the title bar and the taskbar their own layer.
