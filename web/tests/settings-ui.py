@@ -36,7 +36,7 @@ CARDS = [
     [('fill-settings', 'forms')],
     [('settings-language', 'language'), ('theme-picker', 'device-desktop')],
     [('open-authenticator', None)],
-    [('open-password-recovery', 'shield-check'), ('mfa-switch', 'shield-lock'), ('biometric-switch', 'fingerprint')],
+    [('open-password-recovery', 'symbol-password'), ('mfa-switch', 'shield-lock'), ('biometric-switch', 'fingerprint')],
     [('autolock-minutes', 'clock'), ('lock-on-hide', 'lock')],
     [('allow-screenshots', 'screenshot'), ('hide-identifiers', 'users')],
     [('site-icons', 'photo')],
@@ -169,6 +169,46 @@ def sheet_motion(page):
     page.emulate_media(reduced_motion='no-preference')
 
 
+# Background, line, icons and labels, and the selected tab of the bottom bar.
+BAR = {'dark': ['rgb(16, 16, 18)', 'rgb(43, 43, 46)', 'rgb(162, 162, 170)', 'rgb(255, 255, 255)'],
+       'light': ['rgb(255, 255, 255)', 'rgb(227, 233, 239)', 'rgb(94, 109, 123)', 'rgb(18, 87, 153)']}
+SYSTEM_BARS = {'dark': '#000000', 'light': '#ffffff'}
+
+
+def bar_follows_theme(page, android):
+    """The bottom bar and the bars of the phone change in the same moment as the theme."""
+    look = """() => {
+        const style = item => getComputedStyle(item), bar = document.querySelector('.bottom-bar');
+        return { theme: document.documentElement.dataset.theme, scheme: style(bar).colorScheme,
+            bar: [style(bar).backgroundColor, style(bar).borderTopColor, style(bar.querySelector('[data-tab=tools] .icon')).backgroundColor,
+                style(bar.querySelector('[aria-current=page] .icon')).backgroundColor],
+            labels: [...bar.querySelectorAll('button')].map(tab => [tab.hasAttribute('aria-current'), style(tab.lastElementChild).color]),
+            meta: document.querySelector('meta[name=theme-color]').content };
+    }"""
+
+    def check(seen, theme):
+        assert seen['theme'] == seen['scheme'] == theme and seen['bar'] == BAR[theme], (theme, seen)
+        assert all(color == BAR[theme][3 if selected else 2] for selected, color in seen['labels']), (theme, seen)
+        assert seen['meta'] == SYSTEM_BARS[theme], (theme, seen)
+        if android:  # The call to Android leaves the page a moment later.
+            page.wait_for_function('color => window.systemBars.at(-1) === color', arg=SYSTEM_BARS[theme])
+
+    page.locator('[data-tab=home]').click()
+    for theme in ('dark', 'light', 'dark', 'light'):
+        # Read in the same step as the switch: no reload and no waiting.
+        check(page.evaluate(f'''theme => {{ const select = document.querySelector('#theme-picker');
+            ({SELECT})(select, theme); return ({look})(); }}''', theme), theme)
+    page.locator('#theme-picker').evaluate(SELECT, 'system')
+    for theme in ('dark', 'light', 'dark', 'light'):
+        page.emulate_media(color_scheme=theme)
+        expect(page.locator('html')).to_have_attribute('data-theme', theme)
+        check(page.evaluate(look), theme)
+    if android:  # Android reports the change even when its WebView does not.
+        for theme in ('dark', 'light'):
+            page.evaluate('dark => window.deviceEvents.nightModeChanged({ dark })', theme == 'dark')
+            check(page.evaluate(look), theme)
+
+
 def menu_and_bar(page):
     """Create new and the bottom bar have the same shape in every theme, language and size."""
     mask = "getComputedStyle(item).maskImage.match(/icon-([a-z-]+)[.]svg/)?.[1]"
@@ -186,16 +226,19 @@ def menu_and_bar(page):
                     bar = page.locator('.workspace-nav button').evaluate_all("""tabs => tabs.map(tab => {
                         const [icon, label] = tab.children;
                         const image = icon.getBoundingClientRect(), text = label.getBoundingClientRect();
-                        return { tab: tab.dataset.tab, open: tab.hasAttribute('aria-current'), color: getComputedStyle(tab).color,
+                        return { tab: tab.dataset.tab, icon: getComputedStyle(icon).maskImage.match(/icon-([a-z-]+)[.]svg/)?.[1],
+                            open: tab.hasAttribute('aria-current'), color: getComputedStyle(tab).color,
                             ring: icon.id && [getComputedStyle(icon).borderTopColor, getComputedStyle(icon).borderTopWidth],
                             size: [image.width, image.height], top: image.top, base: text.bottom,
                             tall: tab.getBoundingClientRect().height, left: image.left };
                     })""")
                     assert [item['tab'] for item in bar] == ['home', 'browse', 'tools', 'profile']
+                    assert [item['icon'] for item in bar[:3]] == ['nav-home', 'nav-browse', 'nav-tools'], bar
                     assert all(item['size'] == [28, 28] and item['tall'] >= 44 for item in bar), bar
                     assert len({item['top'] for item in bar}) == len({item['base'] for item in bar}) == 1, bar
                     assert [item['open'] for item in bar] == [item['tab'] == name for item in bar], bar
-                    assert all(item['color'] == ('rgb(255, 255, 255)' if item['open'] else 'rgb(162, 162, 170)') for item in bar), bar
+                    ink, selected = BAR[theme][2:]
+                    assert all(item['color'] == (selected if item['open'] else ink) for item in bar), bar
                     assert bar[3]['ring'] == [bar[3]['color'], '2px'], bar
                     assert (bar[0]['left'] > bar[3]['left']) == rtl
                 page.locator('[data-tab=home]').click()
@@ -300,10 +343,16 @@ def run(browser, url, android=False):
     if android:
         page.add_init_script('''window.androidBridge = {};
             window.Capacitor = { PluginHeaders: [{name:'HirzDevice', methods:
-                ['autofillStatus','setCaptureAllowed','autofillPending','clearClipboard','removeListener']
+                ['autofillStatus','setCaptureAllowed','setSystemBarColor','autofillPending','clearClipboard','removeListener']
                 .map(name => ({name,rtype:'promise'})).concat([{name:'addListener',rtype:'callback'}])}],
-                nativeCallback: () => 'fixture-listener',
-                nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };''')
+                nativeCallback: (plugin, method, options, callback) => {
+                    if (method === 'addListener') (window.deviceEvents ??= {})[options.eventName] = callback;
+                    return 'fixture-listener';
+                },
+                nativePromise: async (plugin, method, options) => {
+                    if (method === 'setSystemBarColor') (window.systemBars ??= []).push(options.color);
+                    return {supported:true,enabled:true,changes:[]};
+                } };''')
     page.goto(url)
     page.locator('#master').fill(MASTER)
     page.locator('#master-confirm').fill(MASTER)
@@ -318,8 +367,8 @@ def run(browser, url, android=False):
             expect(page.locator('#vault-header-bar')).to_be_hidden()
             expect(page.locator('#shared-empty-import')).to_be_hidden()
             expect(page.locator('#workspace-heading')).to_have_text(tab.title())
-            expect(page.locator('#workspace-heading')).to_have_css('color', 'rgb(255, 255, 255)')
-            expect(page.locator('#main')).to_have_css('background-color', 'rgb(0, 0, 0)')
+            expect(page.locator('#workspace-heading')).to_have_css('color', 'rgb(27, 42, 55)')
+            expect(page.locator('#main')).to_have_css('background-color', 'rgb(255, 255, 255)')
             expect(page.locator(f'#{tab}-panel button')).to_have_count(count)
             screenshots = os.getenv('HIRZ_UI_SCREENSHOTS')
             if screenshots and size == (390, 844) and not android:
@@ -327,19 +376,20 @@ def run(browser, url, android=False):
                 page.screenshot(path=str(Path(screenshots) / f'{tab}.png'))
             if tab == 'browse':
                 panel = page.locator('#browse-panel')
-                expect(panel).to_have_css('background-color', 'rgb(17, 17, 20)')
+                expect(panel).to_have_css('background-color', 'rgb(243, 246, 249)')
                 bounds = panel.bounding_box()
                 nav_bounds = page.locator('#sidebar').bounding_box()
                 assert bounds['x'] == 0 and bounds['width'] == size[0], (size, bounds)
                 assert abs(bounds['y'] + bounds['height'] - nav_bounds['y']) <= 1, (size, bounds, nav_bounds)
                 for card in page.locator('#browse-panel button').all():
-                    expect(card).to_have_css('background-color', 'rgb(34, 34, 40)')
-                    expect(card).to_have_css('color', 'rgb(255, 255, 255)')
+                    expect(card).to_have_css('background-color', 'rgb(255, 255, 255)')
+                    expect(card).to_have_css('color', 'rgb(27, 42, 55)')
                 assert panel.evaluate('(p) => getComputedStyle(p).gridTemplateColumns.split(" ").length') == 2
                 trash = page.locator('#browse-panel button').last
                 box = trash.bounding_box()
                 nav = page.locator('#sidebar').bounding_box()
                 assert box['y'] + box['height'] <= nav['y'], (size, box, nav)
+    bar_follows_theme(page, android)
     menu_and_bar(page)
     page.locator('[data-tab=home]').click()
     sheet_motion(page)

@@ -24,6 +24,9 @@ applyLanguage();
 const mode = localStorage.getItem(settingName('theme'));
 const system = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 document.documentElement.dataset.theme = ['light', 'dark'].includes(mode) ? mode : system;
+if (document.documentElement.dataset.theme === 'light') { // The bars of the phone around an installed web app.
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--system-bars').trim();
+}
 
 const google = document.getElementById('google-sign-in');
 const form = document.getElementById('email-sign-in');

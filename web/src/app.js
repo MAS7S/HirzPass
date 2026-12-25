@@ -4698,19 +4698,36 @@ async function endUnlistedSessions() {
 
 void start().then(() => { if (!firebaseOptions) void resumeVault(); }).catch(error => { finishInitialAccess(false); showSplash(false); message(errorKey(error, 'error.setup')); });
 
+const deviceTheme = window.matchMedia('(prefers-color-scheme: dark)');
+let nightMode = null; // Android reports a change itself, because its WebView may keep the old answer.
+
 function applyThemeMode(mode) {
-  const resolved = mode === 'system'
-    ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-    : mode;
+  const resolved = mode === 'system' ? (nightMode ?? deviceTheme.matches ? 'dark' : 'light') : mode;
   document.documentElement.dataset.theme = resolved;
   localStorage.setItem(settingName('theme'), mode);
+  showSystemBars();
+}
+
+// The bars of the phone are outside the page: Android paints them, and an installed web app reads theme-color.
+function showSystemBars() {
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--system-bars').trim()
+    .replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
+  document.querySelector('meta[name="theme-color"]').content = color;
+  if (android) void devicePlugin.setSystemBarColor({ color }).catch(() => {});
 }
 
 const savedTheme = localStorage.getItem(settingName('theme')) || 'system';
 applyThemeMode(savedTheme);
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+const followDevice = () => {
   if ((localStorage.getItem(settingName('theme')) || 'system') === 'system') applyThemeMode('system');
-});
+};
+deviceTheme.addEventListener('change', followDevice);
+if (android) {
+  void devicePlugin.addListener('nightModeChanged', ({ dark }) => {
+    nightMode = dark;
+    followDevice();
+  }).catch(() => {});
+}
 
 const themePicker = document.getElementById('theme-picker');
 if (themePicker) {
