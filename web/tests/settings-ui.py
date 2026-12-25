@@ -36,7 +36,7 @@ CARDS = [
     [('fill-settings', 'forms')],
     [('settings-language', 'language'), ('theme-picker', 'device-desktop')],
     [('open-authenticator', None)],
-    [('open-password-recovery', 'shield-check'), ('mfa-switch', 'shield-lock'), ('biometric-switch', 'fingerprint')],
+    [('open-password-recovery', 'symbol-password'), ('mfa-switch', 'shield-lock'), ('biometric-switch', 'fingerprint')],
     [('autolock-minutes', 'clock'), ('lock-on-hide', 'lock')],
     [('allow-screenshots', 'screenshot'), ('hide-identifiers', 'users')],
     [('site-icons', 'photo')],
@@ -186,12 +186,14 @@ def menu_and_bar(page):
                     bar = page.locator('.workspace-nav button').evaluate_all("""tabs => tabs.map(tab => {
                         const [icon, label] = tab.children;
                         const image = icon.getBoundingClientRect(), text = label.getBoundingClientRect();
-                        return { tab: tab.dataset.tab, open: tab.hasAttribute('aria-current'), color: getComputedStyle(tab).color,
+                        return { tab: tab.dataset.tab, icon: getComputedStyle(icon).maskImage.match(/icon-([a-z-]+)[.]svg/)?.[1],
+                            open: tab.hasAttribute('aria-current'), color: getComputedStyle(tab).color,
                             ring: icon.id && [getComputedStyle(icon).borderTopColor, getComputedStyle(icon).borderTopWidth],
                             size: [image.width, image.height], top: image.top, base: text.bottom,
                             tall: tab.getBoundingClientRect().height, left: image.left };
                     })""")
                     assert [item['tab'] for item in bar] == ['home', 'browse', 'tools', 'profile']
+                    assert [item['icon'] for item in bar[:3]] == ['nav-home', 'nav-browse', 'nav-tools'], bar
                     assert all(item['size'] == [28, 28] and item['tall'] >= 44 for item in bar), bar
                     assert len({item['top'] for item in bar}) == len({item['base'] for item in bar}) == 1, bar
                     assert [item['open'] for item in bar] == [item['tab'] == name for item in bar], bar

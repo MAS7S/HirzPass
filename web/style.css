@@ -1028,6 +1028,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .icon-symbol-manage-accounts { --icon: url("./icon-symbol-manage-accounts.svg"); }
 .icon-symbol-cancel { --icon: url("./icon-symbol-cancel.svg"); }
 .icon-symbol-mail { --icon: url("./icon-symbol-mail.svg"); }
+.icon-symbol-password { --icon: url("./icon-symbol-password.svg"); }
 .shell[data-view="unlocked"].profile-layout .app-bar {
   position: absolute;
   inset: 0 0 auto;
@@ -1479,7 +1480,6 @@ section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .icon-tabler-photo { --icon: url("./icon-tabler-photo.svg"); }
 .icon-tabler-device-desktop { --icon: url("./icon-tabler-device-desktop.svg"); }
 .icon-tabler-device-mobile { --icon: url("./icon-tabler-device-mobile.svg"); }
-.icon-tabler-shield-check { --icon: url("./icon-tabler-shield-check.svg"); }
 .icon-tabler-key { --icon: url("./icon-tabler-key.svg"); }
 .icon-tabler-square-key { --icon: url("./icon-tabler-square-key.svg"); }
 .icon-tabler-refresh { --icon: url("./icon-tabler-refresh.svg"); }

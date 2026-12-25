@@ -239,7 +239,8 @@ def run(browser, url, platform):
         pictures(page, platform)
         buttons(page, url, email)
     icons = [address for address in addresses if 'icon-symbol-' in address]
-    assert len(icons) == 5 + 4 and all(address.startswith(url) for address in icons), icons
+    # The Profile page, the account pages and the Password & recovery row of Settings.
+    assert len(icons) == 5 + 4 + 1 and all(address.startswith(url) for address in icons), icons
     outside = [address for address in addresses if not address.startswith(('http://127.0.0.1:', 'data:', 'blob:'))]
     assert not outside, outside
     assert not errors, errors
