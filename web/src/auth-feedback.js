@@ -11,6 +11,9 @@ const secondStepErrors = {
   'auth/invalid-multi-factor-session': 'mfa.expired',
   'auth/missing-multi-factor-session': 'mfa.expired',
   'auth/multi-factor-info-not-found': 'mfa.expired',
+  'auth/code-expired': 'mfa.expired',
+  'auth/invalid-verification-id': 'mfa.expired',
+  'auth/totp-challenge-timeout': 'mfa.expired', // Firebase has no code of its own for this server answer.
   'auth/user-mismatch': 'mfa.wrongAccount',
   'auth/operation-not-allowed': 'mfa.unavailable',
   'auth/too-many-requests': 'access.rateLimited',

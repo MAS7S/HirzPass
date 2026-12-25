@@ -54,6 +54,8 @@ class AuthenticatorServer:
 
     def __init__(self, page):
         self.enabled = True
+        self.answer = None  # What the service says instead of finishing the setup.
+        self.lost = False  # The setup is saved, but the answer about it fails.
         self.key = self.factor = None
         self.held = {}
         self.calls = []
@@ -84,10 +86,14 @@ class AuthenticatorServer:
                 'sessionInfo': 'enrolment', 'finalizeEnrollmentTime': '2099-01-01T00:00:00Z'}})
         if name == 'mfaEnrollment:finalize':
             assert body['totpVerificationInfo']['sessionInfo'] == 'enrolment'
+            if self.answer:
+                return fail(self.answer)
             if not self.accepts(body['totpVerificationInfo']['verificationCode']):
                 return fail('INVALID_CODE')
             self.factor = uuid.uuid4().hex
             self.owner = self.signed_in
+            if self.lost:
+                return fail('INTERNAL_ERROR')
             return route.fulfill(json={'idToken': body['idToken'], 'refreshToken': self.refresh, 'totpAuthInfo': {}})
         if name == 'mfaEnrollment:withdraw':
             assert body['mfaEnrollmentId'] == self.factor
@@ -255,6 +261,27 @@ def password_account(browser, url):
         document.dispatchEvent(new Event('visibilitychange'));
     }""")
     unlock(page)
+
+    # A setup that ran out of time says so and starts again with a new key. An unknown answer shows its code.
+    setup, confirm = page.locator('#mfa-setup'), page.locator('#mfa-confirm')
+    for answer in ('TOTP_CHALLENGE_TIMEOUT : TOTP challenge timeout.', 'SESSION_EXPIRED', 'CREDENTIAL_TOO_OLD_LOGIN_AGAIN'):
+        old, server.answer = server.key, answer
+        setup.locator('[name=saved]').check()
+        setup.locator('[name=code]').fill(code_at(server.key))
+        setup.locator('[type=submit]').click()
+        expect(confirm.locator('.form-message')).to_have_text(EN['mfa.expired'], timeout=20000)
+        assert old not in page.content()
+        confirm.locator('[name=password]').fill(PASSWORD)
+        confirm.locator('[type=submit]').click()
+        expect(setup).to_be_visible(timeout=20000)
+        assert server.key != old
+    server.answer = 'SOMETHING_NEW'
+    setup.locator('[name=saved]').check()
+    setup.locator('[name=code]').fill(code_at(server.key))
+    setup.locator('[type=submit]').click()
+    expect(setup.locator('.form-message')).to_contain_text('(auth/something-new)', timeout=20000)
+    server.answer, key = None, server.key
+    setup.locator('[name=saved]').uncheck()
     set_up(page, server)
     assert server.key == key
     settings(page)
@@ -327,7 +354,13 @@ def password_account(browser, url):
     expect(confirm).to_be_visible(timeout=20000)
     confirm.locator('[name=password]').fill(PASSWORD)
     confirm.locator('[type=submit]').click()
-    set_up(page, server)
+    # The switch follows the account even when the last answer is lost.
+    server.lost = True
+    expect(setup).to_be_visible(timeout=20000)
+    setup.locator('[name=saved]').check()
+    setup.locator('[name=code]').fill(code_at(server.key))
+    setup.locator('[type=submit]').click()
+    expect(page.locator('#mfa-dialog')).to_be_hidden(timeout=20000)
     expect(switch).to_be_checked()
     close(page)
     context.set_offline(True)

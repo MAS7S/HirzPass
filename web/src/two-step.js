@@ -38,7 +38,12 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
   const isEnabled = () => {
     try { return Boolean(account()) && localStorage.getItem(ENABLED_KEY) === account().uid; } catch { return false; }
   };
-  const describe = error => t(typeof error === 'string' ? error : secondStepFeedback(error.code) ?? errorKey(error));
+  const describe = error => {
+    if (typeof error === 'string') return t(error);
+    const key = secondStepFeedback(error.code) ?? errorKey(error);
+    // An answer the app does not know keeps its code, so that it can be reported.
+    return key === 'error.generic' && error.code ? `${t(key)} \u2068(${error.code})\u2069` : t(key);
+  };
 
   function remember(user, enabled) {
     try {
@@ -194,7 +199,20 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
     const field = forms.setup.elements.code;
     const code = field.value;
     field.value = '';
-    await current.setup.finish(code);
+    try {
+      await current.setup.finish(code);
+    } catch (error) {
+      // Firebase may have saved the change before the error.
+      const saved = await getConnection().secondFactor(account()).catch(() => undefined);
+      if (current !== flow) return;
+      if (!saved) {
+        const old = error.code === 'auth/requires-recent-login';
+        if (!old && secondStepFeedback(error.code) !== 'mfa.expired') throw error;
+        // This setup key can no longer be used. Confirming again makes a new one.
+        flow.signInAgain = flow.google && !googleToken;
+        return show('confirm', t('mfa.expired'));
+      }
+    }
     if (current === flow) done(true);
   });
 
