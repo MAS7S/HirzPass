@@ -2240,6 +2240,8 @@ dialog #notice { inset-block-end: 12px; }
   overflow-wrap: anywhere;
 }
 #editor-note-slot textarea { resize: none; overflow: hidden; }
+/* The text starts where the hint is. Not `display: none`: the hint is also the name of the field. */
+#editor-note-slot:has(textarea:not(:placeholder-shown)) #editor-note-caption { opacity: 0; }
 #editor-note-slot textarea:focus-visible { outline-offset: -2px; }
 #editor-note-measure { visibility: hidden; }
 #editor-other-note #editor-note-measure { display: none; }

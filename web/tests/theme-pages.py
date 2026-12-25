@@ -70,6 +70,12 @@ AUDIT = '''theme => {
 }'''
 
 
+def note_hint(page, shown):
+    """The hint of a secure note is only there while the note is empty. It always names the field."""
+    expect(page.locator('#editor-note-caption')).to_have_css('opacity', '1' if shown else '0')
+    expect(page.locator('#editor').get_by_role('textbox', name='Type a Note')).to_have_count(1)
+
+
 def still(page):
     page.wait_for_function('document.getAnimations().every(item => item.playState === "finished" || item.effect.getTiming().iterations === Infinity)')
 
@@ -92,6 +98,13 @@ def screens(page):
             yield 'choose document'
             page.locator('[data-document-type=passport]').click()
         yield f'add {kind}'
+        if kind == 'note':
+            text = page.locator('#editor [name=notes]')
+            note_hint(page, True)
+            text.press_sequentially('A')
+            note_hint(page, False)
+            text.press('Backspace')
+            note_hint(page, True)
         page.locator('#editor [name=title]').fill(f'Test {kind}')
         for name, value in ITEMS[kind].items():
             page.locator(f'#editor [name={name}]').first.fill(value)
@@ -148,6 +161,11 @@ def screens(page):
             page.locator('#note-more').click()
             yield f'menu {kind}'
             close(page)
+            if kind == 'note':
+                page.locator('#note-edit').click()
+                expect(page.locator('#editor [name=notes]')).to_have_value('A test note')
+                yield 'edit note'
+                page.locator('#editor .browse-back').click()
             page.locator('#note-back').click()
         else:
             close(page)
@@ -224,6 +242,8 @@ def check(page, platform, name, found):
         use(page, theme)
         seen = page.evaluate(AUDIT, theme)
         assert seen['seen'] or name == 'start', (platform, name)
+        if name in ('filled note', 'edit note'):
+            note_hint(page, False)
         if name == 'start':
             expect(page.locator('#unlock-splash')).to_be_visible()
             shown = page.locator('#unlock-splash').evaluate('item => getComputedStyle(item).backgroundColor')
