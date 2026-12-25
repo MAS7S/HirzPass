@@ -19,6 +19,11 @@
   --shadow: 0 18px 58px #22374c16;
   --press: #0000000f;
   --hover: #0000000a;
+  --bar: var(--surface);
+  --bar-line: var(--line);
+  --bar-ink: var(--muted);
+  --bar-selected: var(--accent);
+  --system-bars: var(--surface); /* The bars of the phone: showSystemBars in app.js. */
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -38,6 +43,11 @@
   --danger: #f87171;
   --press: #ffffff14;
   --hover: #ffffff0f;
+  --bar: #101012;
+  --bar-line: #2b2b2e;
+  --bar-ink: #a2a2aa;
+  --bar-selected: #fff;
+  --system-bars: #000000;
 }
 
 /* Screens that stay dark in the light theme set their own color-scheme. */
@@ -109,7 +119,7 @@ button:disabled { cursor: wait; opacity: .65; }
 :where(:has(> .press-effect)) { position: relative; }
 :where(button, summary, label) { border-radius: 10px; }
 :where(.setting-group, .sheet-group, .field-sheet-options, .settings-privacy, .profile-card, .profile-card > li) > :where(button, summary, label), :where(.notification-entry) { border-radius: 0; }
-:is(.bottom-bar, .overview-layout main, .notifications-view) { color-scheme: dark; }
+:is(.overview-layout main, .notifications-view) { color-scheme: dark; }
 :is(.empty-add, .sheet-close, .field-sheet .close) { color-scheme: light; }
 .item-action-menu .item-view-header .sheet-close { color-scheme: dark; }
 .press-effect {
@@ -1944,8 +1954,8 @@ dialog #notice { inset-block-end: 12px; }
   inset: auto 0 0;
   z-index: 7;
   padding: 3px max(8px, env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
-  background: #101012;
-  border-block-start: 1px solid #2b2b2e;
+  background: var(--bar);
+  border-block-start: 1px solid var(--bar-line);
 }
 .workspace-nav {
   display: grid;
@@ -1963,12 +1973,12 @@ dialog #notice { inset-block-end: 12px; }
   height: 55px;
   padding: 3px;
   border-radius: 14px;
-  color: #a2a2aa;
+  color: var(--bar-ink);
   font-size: .78rem;
   line-height: 1.4;
 }
 .workspace-nav .icon { width: 28px; height: 28px; }
-.workspace-nav button[aria-current="page"] { color: #fff; }
+.workspace-nav button[aria-current="page"] { color: var(--bar-selected); }
 .keyboard-navigation .workspace-nav button:focus-visible { outline: none; }
 .keyboard-navigation .workspace-nav button:focus-visible::after {
   content: "";

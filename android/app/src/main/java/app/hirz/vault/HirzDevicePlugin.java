@@ -6,7 +6,9 @@ import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.UriPermission;
+import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.tech.IsoDep;
@@ -604,6 +606,34 @@ public final class HirzDevicePlugin extends Plugin {
         if (SensitiveClipboard.clearOwnedClip(getContext(), clipboardMark, allowMissingDescription)) {
             clipboardMark = null;
         }
+    }
+
+    private Integer systemBarColor;
+
+    /** The page sends the color of its theme, because Android paints the system bars outside the WebView. */
+    @PluginMethod
+    public void setSystemBarColor(PluginCall call) {
+        String color = call.getString("color", "");
+        if (!color.matches("#[0-9a-fA-F]{6}")) {
+            call.reject("Invalid system bar color");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            systemBarColor = Color.parseColor(color);
+            SystemBarColor.paint(getActivity().getWindow(), systemBarColor);
+            call.resolve();
+        });
+    }
+
+    @Override
+    protected void handleOnConfigurationChanged(Configuration configuration) {
+        super.handleOnConfigurationChanged(configuration);
+        // Capacitor paints the bars with its start colors on every change. Paint after it.
+        getActivity().getWindow().getDecorView().post(() -> {
+            if (systemBarColor != null) SystemBarColor.paint(getActivity().getWindow(), systemBarColor);
+        });
+        boolean dark = (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        notifyListeners("nightModeChanged", new JSObject().put("dark", dark));
     }
 
     @PluginMethod
