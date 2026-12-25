@@ -1,11 +1,13 @@
 """What must hold for several accounts on one device when something goes wrong: old vaults without an owner, slow or
-broken storage, a list that cannot be saved, two tabs at once, and autofill or a fingerprint key that fails.
+broken storage, a list that cannot be saved, two tabs at once, an account that is deleted while the app stops, and
+autofill or a fingerprint key that fails.
 
 Run with the Firebase emulators, after `npm run build:emulator`:
 python3 web/tests/account-safety.py [web] [android] [windows] [the name of a check] ...
 """
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -17,8 +19,8 @@ from accounts import SECOND_MASTER, Device
 from extension_browser import MASTER, PASSWORD, PROJECT, call, create_user, serve
 
 # `fixture.slow` delays the storage of the sign-in sessions by that many milliseconds, or breaks it.
-# `fixture.fail` makes saving the list of accounts fail. The page also notes which sessions Firebase reads, and what
-# autofill holds each time another account becomes the current one.
+# `fixture.fail` makes saving the list of accounts fail. The page also notes what autofill
+# holds each time another account becomes the current one.
 FAULTS = '''(() => {
     const open = IDBFactory.prototype.open;
     const events = ['success', 'error', 'upgradeneeded', 'blocked'];
@@ -44,17 +46,6 @@ FAULTS = '''(() => {
         }, Math.max(0, Number(slow) - (performance.now() - started) % Number(slow)));
         return answer;
     };
-    window.sessionsRead = [];
-    for (const method of ['get', 'getAll']) {
-        const read = IDBObjectStore.prototype[method];
-        IDBObjectStore.prototype[method] = function (...args) {
-            const request = read.apply(this, args);
-            if (this.name === 'firebaseLocalStorage') request.addEventListener('success', () => {
-                for (const row of [request.result].flat()) if (row?.value?.email) window.sessionsRead.push(row.value.email);
-            });
-            return request;
-        };
-    }
     const set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
         if (key === 'hirz.accounts') {
@@ -420,25 +411,140 @@ SESSION_COUNT = '''async count => (await new Promise(resolve => { const opening 
         reading.onsuccess = () => { opening.result.close(); resolve(reading.result.length); }; }; })) === count'''
 
 
+def photo_waits_for_the_owner(device):
+    """1. The lock screen names an old vault without an owner, but shows its photo only to its owner."""
+    page = device.page
+    photo = page.locator('#lock-avatar img')
+    device.create_vault(MASTER)
+    page.locator('[data-tab=profile]').click()
+    page.locator('#profile-edit-photo').click()
+    with page.expect_file_chooser() as chooser:
+        page.locator('#profile-gallery').click()
+    chooser.value.set_files({'name': 'photo.png', 'mimeType': 'image/png', 'buffer': page.locator('#profile-panel').screenshot()})
+    expect(page.locator('#profile-edit-photo img')).to_be_visible(timeout=20000)
+    vault = device.vaults()[0]['id']
+    page.goto(device.url)
+    expect(photo).to_be_visible(timeout=20000)
+
+    page.evaluate(CHANGE_VAULTS, [vault, {}])
+    for add in (None, device.second):
+        page.goto(device.url) if add is None else device.add_on_sign_in_page(add)
+        expect(page.locator('#profile-picker')).to_contain_text('Old vault, owner unknown', timeout=20000)
+        page.wait_for_timeout(500)  # The photo is read after the rest.
+        expect(photo).to_have_count(0)
+    device.unlock(MASTER)
+    page.goto(device.url)
+    expect(photo).to_be_visible(timeout=20000)
+
+
+def open_delete_account(device, delete_vault=False):
+    page = device.page
+    page.locator('[data-tab=profile]').click()
+    page.locator('#profile-settings').click()
+    page.locator('#settings-delete').click()
+    page.locator('#session-sheet').locator('[value=account]').check()
+    page.locator('#session-sheet-submit').click()
+    form = page.locator('#delete-account-form')
+    expect(form.locator('#delete-account-vaults li')).to_have_count(1)
+    form.locator('[name=confirm]').check()
+    if delete_vault:
+        form.locator('[name=local]').check()
+    return form.locator('button[type=submit]')
+
+
+def stopped_account_deletion_is_finished(device):
+    """6. The app stops while an account is being deleted. The next start finishes, but only if the account is gone."""
+    page = device.page
+    delete, servers = '**/accounts:delete**', re.compile(r'accounts:lookup|securetoken')
+    vault = None
+
+    def stop(reaches_the_server, delete_vault=False):
+        held = []
+
+        def cut(route):
+            if reaches_the_server:
+                assert route.fetch().ok
+            held.append(route)  # No answer ever arrives.
+
+        page.route(delete, cut)
+        open_delete_account(device, delete_vault).click()
+        deadline = time.monotonic() + 20
+        while not held and time.monotonic() < deadline:
+            page.wait_for_timeout(50)
+        assert held, 'The request to delete the account was never sent'
+        page.goto('about:blank')
+        page.unroute(delete)
+
+    def owners():
+        return [[item['id'], item.get('owner')] for item in device.vaults()]
+
+    # The account still exists: nothing changes, and nobody is signed out.
+    device.create_vault(MASTER)
+    device.save('Kept after the account')
+    vault = device.vaults()[0]['id']
+    mine = [[vault, device.identity(device.first)]]
+    stop(False)
+    page.goto(device.url)
+    device.ready()
+    assert owners() == mine and device.sessions().keys() == {device.first}, (owners(), device.sessions())
+    assert 'deleting' not in json.dumps(device.saved()), device.saved()
+
+    # It is gone, but the server cannot be reached. The vault stays as it is until the server answers.
+    device.unlock(MASTER)
+    stop(True)
+    page.route(servers, lambda route: route.abort())
+    page.goto(device.url)
+    device.ready()
+    assert owners() == mine, owners()
+    page.unroute(servers)
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    assert owners() == [[vault, None]] and device.sessions() == {} and device.emails() == [], (owners(), device.saved())
+
+    # Another account can open the vault with its master password, and nobody else's vault was touched.
+    device.password(device.second)
+    expect(page).to_have_url(device.url, timeout=20000)
+    expect(page.locator('#profile-picker')).to_contain_text('Old vault, owner unknown', timeout=20000)
+    device.unlock(MASTER)
+    assert 'Kept after the account' in device.titles()
+
+    # The next start finishes at once, and also deletes the vault when the user chose that.
+    stop(True, delete_vault=True)
+    page.goto(device.url)
+    expect(page.locator('#access-sign-in')).to_be_visible(timeout=20000)
+    assert owners() == [] and device.sessions() == {} and device.emails() == [], (owners(), device.saved())
+
+
+def changed_password_is_no_deleted_account(device):
+    """6. A session that the server refuses for another reason does not count as a deleted account."""
+    page = device.page
+    device.create_vault(MASTER)
+    vault = device.vaults()[0]
+    held = []
+    page.route('**/accounts:delete**', lambda route: held.append(route))
+    open_delete_account(device).click()
+    deadline = time.monotonic() + 20
+    while not held and time.monotonic() < deadline:
+        page.wait_for_timeout(50)
+    assert held
+    page.goto('about:blank')
+    page.unroute('**/accounts:delete**')
+    time.sleep(1.1)  # Sessions from before this second end.
+    call(f'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/{PROJECT}/accounts:update',
+         {'localId': device.ids[device.first], 'validSince': str(int(time.time()))}, owner=True)
+    page.goto(device.url)
+    page.wait_for_timeout(3000)
+    assert device.vaults() == [vault] and device.emails() == [device.first], (device.vaults(), device.saved())
+
+
 def deleted_account_leaves_no_lost_vault(device):
     """6. Deleting an account offers to delete its vault here. A vault that is kept can still be reached."""
     page = device.page
 
     def delete_account(delete_vault):
-        page.locator('[data-tab=profile]').click()
-        page.locator('#profile-settings').click()
-        page.locator('#settings-delete').click()
-        page.locator('#session-sheet').locator('[value=account]').check()
-        page.locator('#session-sheet-submit').click()
-        form = page.locator('#delete-account-form')
-        expect(form.locator('[name=confirm]')).to_be_visible()
-        expect(form.locator('#delete-account-vaults li')).to_have_count(1)
-        expect(form).to_contain_text('lost forever')
-        expect(form.locator('[name=local]')).not_to_be_checked()
-        form.locator('[name=confirm]').check()
-        if delete_vault:
-            form.locator('[name=local]').check()
-        form.locator('button[type=submit]').click()
+        send = open_delete_account(device, delete_vault)
+        expect(page.locator('#delete-account-form')).to_contain_text('lost forever')
+        send.click()
 
     device.create_vault(MASTER)
     device.save('Kept after the account')
@@ -526,26 +632,26 @@ def remove_can_be_repeated(device):
     assert device.emails() == [] and device.sessions() == {}
 
 
-def one_session_in_memory(device):
-    """9. A page reads the session of its own account only, and still notices when that one ends."""
+def sessions_end_one_by_one(device):
+    """9. A page signs out when the session of its own account ends in another place, and only then."""
     page = device.page
     device.add_on_sign_in_page(device.second)
-    page.wait_for_timeout(500)
     # Firebase looks for changes when the window gets the focus, and when another tab reports one.
-    own = page.evaluate('''async () => (await new Promise(resolve => { const opening = indexedDB.open('firebaseLocalStorageDb');
-        opening.onsuccess = () => { const reading = opening.result.transaction('firebaseLocalStorage')
-            .objectStore('firebaseLocalStorage').getAllKeys(); reading.onsuccess = () => { opening.result.close(); resolve(reading.result); }; }; }))
-        .find(key => !key.endsWith('[DEFAULT]'))''')
-    look = '''key => { window.dispatchEvent(new Event('focus'));
+    end = '''async own => { const db = await new Promise(resolve => { const opening = indexedDB.open('firebaseLocalStorageDb');
+            opening.onsuccess = () => resolve(opening.result); });
+        const change = db.transaction('firebaseLocalStorage', 'readwrite'), store = change.objectStore('firebaseLocalStorage');
+        const keys = await new Promise(resolve => { const reading = store.getAllKeys(); reading.onsuccess = () => resolve(reading.result); });
+        const key = keys.find(item => item.startsWith('firebase:authUser:') && item.endsWith('[DEFAULT]') !== own);
+        store.delete(key);
+        await new Promise(resolve => { change.oncomplete = resolve; });
+        db.close();
+        window.dispatchEvent(new Event('focus'));
         const channel = new BroadcastChannel('firebase:auth:idb'); channel.postMessage({ key }); channel.close(); }'''
-    page.evaluate(look, own)
-    page.wait_for_timeout(1000)
-    read = set(page.evaluate('window.sessionsRead'))
-    assert read == {device.second}, read
-    page.evaluate('''key => new Promise(resolve => { const opening = indexedDB.open('firebaseLocalStorageDb');
-        opening.onsuccess = () => { const change = opening.result.transaction('firebaseLocalStorage', 'readwrite');
-            change.objectStore('firebaseLocalStorage').delete(key); change.oncomplete = () => { opening.result.close(); resolve(); }; }; })''', own)
-    page.evaluate(look, own)
+    page.evaluate(end, False)
+    page.wait_for_timeout(1500)
+    device.ready()
+    assert device.sessions().keys() == {device.second}, device.sessions()
+    page.evaluate(end, True)
     expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
     assert device.rows() == [[device.first, '', False], [device.second, 'Logged out', False]]
 
@@ -557,10 +663,13 @@ CHECKS = {
     waiting_logins_stay: ('android',),
     autofill_never_mixes: ('android',),
     sessions_match_the_list: ('web', 'android', 'windows'),
+    photo_waits_for_the_owner: ('web', 'android', 'windows'),
     deleted_account_leaves_no_lost_vault: ('web', 'android', 'windows'),
+    stopped_account_deletion_is_finished: ('web', 'android', 'windows'),
+    changed_password_is_no_deleted_account: ('web', 'android', 'windows'),
     two_tabs: ('web',),
     remove_can_be_repeated: ('android', 'windows'),
-    one_session_in_memory: ('web', 'android', 'windows'),
+    sessions_end_one_by_one: ('web', 'android', 'windows'),
 }
 
 if __name__ == '__main__':

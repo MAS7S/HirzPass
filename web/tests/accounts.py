@@ -103,6 +103,7 @@ TEXT = {
 # Page, cards, text and Remove: the colors of the Profile page.
 COLORS = {'dark': ['#1b1b1d', '#2c2c2e', '#ffffff', '#ff8a85'], 'light': ['#f3f6f9', '#ffffff', '#1b2a37', '#d93848']}
 
+# Firebase also writes a row for a moment to test its storage. That is not a session.
 SESSIONS = '''async () => {
     const names = (await indexedDB.databases()).map(item => item.name);
     if (!names.includes('firebaseLocalStorageDb')) return {};
@@ -111,7 +112,7 @@ SESSIONS = '''async () => {
     const all = await new Promise(resolve => { const reading = db.transaction('firebaseLocalStorage')
         .objectStore('firebaseLocalStorage').getAll(); reading.onsuccess = () => resolve(reading.result); });
     db.close();
-    return Object.fromEntries(all.map(item => [item.value.email, item.fbase_key.split(':').pop()]));
+    return Object.fromEntries(all.filter(item => item.fbase_key.startsWith('firebase:authUser:')).map(item => [item.value.email, item.fbase_key.split(':').pop()]));
 }'''
 VAULTS = '''async () => {
     if (localStorage.getItem('fixture.store')) return JSON.parse(localStorage.getItem('fixture.store')).data.vaults

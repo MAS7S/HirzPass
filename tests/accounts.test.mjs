@@ -149,3 +149,18 @@ test('a broken list starts empty and holds no secret', async () => {
     assert.equal(saved.get('hirz.accounts').includes('secret'), false);
   }
 });
+
+test('a note about a deletion that has begun stays until it is taken back or the account signs in again', async () => {
+  const page = await start();
+  page.rememberAccount(ahmed);
+  page.noteDeletion(ahmed.uid, { vaults: ['one'] });
+  const next = await open();
+  next.rememberAccount(ahmed); // A start with the saved session proves nothing.
+  assert.deepEqual(next.savedAccount(ahmed.uid).deleting, { vaults: ['one'] });
+  next.noteDeletion(ahmed.uid, undefined);
+  assert.equal(next.savedAccount(ahmed.uid).deleting, undefined);
+  next.noteDeletion(ahmed.uid, { vaults: [] });
+  next.activateAccount(ahmed);
+  assert.equal(next.savedAccount(ahmed.uid).deleting, undefined);
+  assert.throws(() => next.noteDeletion(sami.uid, { vaults: [] }), 'without a note, nothing may be deleted');
+});
