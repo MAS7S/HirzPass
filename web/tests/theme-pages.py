@@ -203,9 +203,8 @@ def screens(page):
     page.locator('#profile-lock').click()
     expect(page.locator('#locked')).to_be_visible()
     yield 'locked'
-    page.evaluate("document.querySelector('#unlock-splash').style.display = 'grid'")
+    page.add_style_tag(content='#unlock-splash { display: grid !important; }')  # The app hides it by itself.
     yield 'start'
-    page.evaluate("document.querySelector('#unlock-splash').style.display = 'none'")
 
 
 def use(page, theme):
@@ -226,6 +225,7 @@ def check(page, platform, name, found):
         seen = page.evaluate(AUDIT, theme)
         assert seen['seen'] or name == 'start', (platform, name)
         if name == 'start':
+            expect(page.locator('#unlock-splash')).to_be_visible()
             shown = page.locator('#unlock-splash').evaluate('item => getComputedStyle(item).backgroundColor')
             assert shown == {'light': 'rgb(246, 249, 251)', 'dark': 'rgb(0, 0, 0)'}[theme], shown
         if seen['scheme'] != theme:
