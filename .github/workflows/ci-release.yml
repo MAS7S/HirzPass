@@ -862,7 +862,44 @@ jobs:
         with:
           name: HirzPass-Android
           path: release-assets
+      # GitHub can refuse a release of an older commit, and it would only delay the newer one.
+      # The run of the newer commit waits for this one and then publishes both changes.
+      - name: Check that this commit is still the newest on main
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          status="$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...$head" --jq .status)"
+          case "$status" in
+            identical)
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              ;;
+            ahead)
+              message="$(gh api "repos/$GH_REPO/commits/$head" --jq .commit.message)"
+              if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: *true' <<< "$message"; then
+                echo "::error::Not published: main has the newer commit ${head:0:7}, but its message turns its own run off. Start this workflow by hand on main."
+                exit 1
+              fi
+              # Runs of the newer commit that all failed or were cancelled will not publish this change.
+              # If GitHub does not answer this question, the newer run is trusted as before.
+              ended="$(gh api "repos/$GH_REPO/actions/workflows/ci-release.yml/runs?branch=main&head_sha=$head" --jq '[.workflow_runs[] | select(.event != "pull_request") | .conclusion] | if length > 0 and all(. != null and . != "success") then .[0] else empty end')" || ended=""
+              if [ -n "$ended" ] && [ "$ended" != success ]; then
+                echo "::error::Not published: the run of the newer commit ${head:0:7} has ended without success ($ended). Run that one again."
+                exit 1
+              fi
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Not published here: main has the newer commit ${head:0:7}. Its run publishes this change too."
+              ;;
+            *)
+              echo "::error::Not published: ${GITHUB_SHA:0:7} is no longer part of main ($status)."
+              exit 1
+              ;;
+          esac
       - name: Publish unified 3-platform release and prune old releases
+        if: steps.newest.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -914,3 +951,33 @@ jobs:
               gh release delete "$old_tag" --yes --cleanup-tag
             fi
           done
+
+  # An outdated run leaves publishing to the newer one, so a newer run that fails must say what is still missing.
+  unpublished:
+    needs: [verify, audit, deploy_web, build_windows, build_android, release]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release.result != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: List the changes that are not published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          changes="$(gh api "repos/$GH_REPO/compare/$latest...$GITHUB_SHA" --jq '.commits[] | "- \(.sha[0:7]) \(.commit.message | split("\n")[0])"')"
+          if [ -z "$changes" ]; then
+            echo "::warning::${latest} already contains every change of this run, so no change is missing."
+            exit 0
+          fi
+          echo "::error::This run did not publish a release. Its summary lists the changes that are still missing."
+          {
+            echo "## Not published"
+            echo
+            echo "The newest release is still **${latest}**. These changes on main are not in it:"
+            echo
+            echo "$changes"
+            echo
+            echo "Fix the failed job, or run it again if this is still the newest commit on main."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
