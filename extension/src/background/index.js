@@ -6,6 +6,7 @@ import { isWeakPassword } from '../../../web/src/crypto/password-strength.js';
 import { VaultUiError } from '../../../web/src/errors.js';
 import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.js';
 import { parseTotp } from '../../../web/src/totp.js';
+import { errorType } from '../popup/biometric.js';
 import { translate } from '../popup/i18n.js';
 import { googleClientId } from '../core/config.js';
 import {
@@ -399,15 +400,16 @@ export function createBackgroundController({
         unlockTimeout, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
       if (!result || result.errorKey === 'passkey.windowsUnavailable') {
         nativeAvailabilityCache = { available: false, checkedAt: now() };
-        return { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true };
+        return { ok: false, errorKey: 'passkey.failed', nativeUnavailable: true,
+          errorType: errorType({ key: result?.errorKey, name: 'NoAnswerFromWindowsApp' }) };
       }
       if (result.ok && (payload.action === 'enroll' || (typeof result.secret === 'string' && result.secret))) {
         nativeAvailabilityCache = { available: true, checkedAt: now() };
         return result;
       }
       const key = result.errorKey === 'passkey.windowsCanceled' ? 'passkey.canceled' : result.errorKey;
-      return { ok: false, errorKey: ['passkey.canceled', 'passkey.windowsBusy', 'passkey.timeout'].includes(key)
-        ? key : 'passkey.failed' };
+      return { ok: false, errorType: errorType({ key: result.errorKey }),
+        errorKey: ['passkey.canceled', 'passkey.windowsBusy', 'passkey.timeout'].includes(key) ? key : 'passkey.failed' };
     } finally { nativePrompt = null; }
   }
 
@@ -561,6 +563,7 @@ export function createBackgroundController({
     }
     await verifyApprovedAccess(fb, user);
     await syncVaultForUser(user);
+    sessionManager.announce();
     return { ok: true, state: await buildState(user) };
   }
 
@@ -796,6 +799,7 @@ export function createBackgroundController({
     await fb.signOut(user).catch(() => {});
     const cache = await vaultStorage.loadVaultCache();
     if (!cache?.outbox?.length || ownsCache(fb, user, cache)) await storage.clearVaultCache();
+    sessionManager.announce();
   }
 
   async function verifyApprovedAccess(fb, user) {
@@ -983,6 +987,7 @@ export function createBackgroundController({
     await fb.signOut(user);
     await storage.clearVaultCache();
     nativeAvailabilityCache = null;
+    sessionManager.announce();
     return { ok: true, state: await buildState(null) };
   }
 
@@ -1379,7 +1384,7 @@ export function createBackgroundController({
         );
         return { ok: true, state: await buildState() };
       } catch (error) {
-        return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed') };
+        return { ok: false, errorKey: mapErrorKey(error, 'passkey.failed'), errorType: errorType(error) };
       }
     },
 
@@ -1474,7 +1479,8 @@ export function createBackgroundController({
       }
     },
 
-    async 'hirz:listItems'() {
+    // A page that only shows the vault is `passive`: opening it is not activity and leaves the auto-lock time alone.
+    async 'hirz:listItems'({ passive } = {}) {
       if (!sessionManager.isUnlocked()) {
         return { ok: false, errorKey: 'error.locked' };
       }
@@ -1483,7 +1489,7 @@ export function createBackgroundController({
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
         const { folders, trash, otherItems } = listVaultExtras(session, cache);
-        await sessionManager.touchActivity();
+        if (!passive) await sessionManager.touchActivity();
         return { ok: true, items, otherItems, folders, trash, hasSyncConflict: cache.records.some(row => row.conflict) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
@@ -2465,13 +2471,16 @@ export function createBackgroundController({
     connectPasskey,
     handleAlarm,
     handleTabRemoved: tabId => clearPendingSave(tabId),
-    handleWindowRemoved: windowId => {
+    handleWindowRemoved: async windowId => {
       for (const [req, entry] of pendingBiometricBridges.entries()) {
         if (entry.windowId === windowId) {
           entry.windowId = undefined;
           entry.resolve({ ok: false, errorKey: 'passkey.canceled' });
         }
       }
+      // The browser can keep running in the background after its last window closes. The vault must not.
+      const left = await globalThis.chrome?.windows?.getAll?.();
+      if (left?.length === 0) await lockForTransition('manual');
     },
     ensurePrefsLoaded,
     isUnlocked: () => sessionManager.isUnlocked(),
@@ -2503,7 +2512,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
   });
 
   chrome.windows?.onRemoved?.addListener(windowId => {
-    controller.handleWindowRemoved(windowId);
+    void controller.handleWindowRemoved(windowId).catch(() => {});
   });
 
   chrome.commands?.onCommand?.addListener(command => {

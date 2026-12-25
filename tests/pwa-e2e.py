@@ -3048,6 +3048,8 @@ CHECKS = {
     "press effect": ["press-effect.py"],
     "accounts": ["settings-ui.py", "--accounts"],
     "two-step": ["two-step.py"],
+    # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
+    "extension unlock": ["extension-unlock.py"],
 }
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
@@ -3057,6 +3059,7 @@ PARTS = [
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
+    ["extension unlock"],
 ]
 assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
 

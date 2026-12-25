@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -103,6 +103,12 @@ try {
   await cp('extension/passkey.html', join(staging, 'passkey.html'));
   await cp('extension/passkey.css', join(staging, 'passkey.css'));
   await cp('extension/manifest.json', join(staging, 'manifest.json'));
+  if (emulator) {
+    // Only the test build may reach the local Firebase emulators.
+    const manifest = await readFile('extension/manifest.json', 'utf8');
+    await writeFile(join(staging, 'manifest.json'),
+      manifest.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8187"));
+  }
   await cp('extension/popup.html', join(staging, 'popup.html'));
   await cp('extension/popup.css', join(staging, 'popup.css'));
   await cp('extension/vault.html', join(staging, 'vault.html'));

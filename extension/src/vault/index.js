@@ -5,7 +5,9 @@ import {
   loadLastUsed,
   saveLastUsed,
   clearLastUsed,
+  onSessionChanged,
 } from '../popup/rpc.js';
+import { unlockWithFingerprint } from '../popup/biometric.js';
 import { normalizeLanguage, translate, formatSyncTime } from '../popup/i18n.js';
 import { parseMatchUrl } from '../core/domain-match.js';
 import { generatePassphrase } from '../popup/passphrase.js';
@@ -37,6 +39,8 @@ const state = {
   autoCopyTotp: false,
   biometricAvailable: false,
   biometricEnabled: false,
+  biometricProvider: null,
+  biometricReady: false,
   detailItem: null,
   detailPassword: null,
   detailRevealed: false,
@@ -272,10 +276,14 @@ function pingActivity() {
   const now = Date.now();
   if (now - state.lastActivityPing < 15000) return;
   state.lastActivityPing = now;
-  void sendBackgroundMessage('hirz:touchActivity');
+  void sendBackgroundMessage('hirz:touchActivity').then((res) => {
+    if (res?.ok && !res.unlocked) void refreshState({ onlyChanges: true });
+  });
 }
 
+let shell = 'loading';
 function setShellState(mode) {
+  shell = mode;
   $('state-loading').hidden = mode !== 'loading';
   $('state-signed-out').hidden = mode !== 'signed-out';
   $('state-locked').hidden = mode !== 'locked';
@@ -287,6 +295,15 @@ function setShellState(mode) {
     state.selectedIds.clear();
     $('vault-table-body')?.replaceChildren();
     closeAllOverlays();
+    // The page stays open behind the lock screen, so nothing of the vault may stay in it.
+    state.view = 'vault';
+    state.activeFolderId = null;
+    state.search = '';
+    $('vault-search').value = '';
+    $('item-editor-form').reset();
+    for (const id of ['folder-list', 'detail-websites', 'detail-move-select', 'detail-initial', 'detail-title',
+      'detail-host', 'detail-username']) $(id).replaceChildren();
+    updateHeading();
     clearSensitiveDom();
     clearAvatarAndFavicons();
   }
@@ -694,6 +711,7 @@ async function openDetail(item) {
   $('detail-notes-card').hidden = !item.hasNotes;
   if (item.hasNotes) {
     const notesRes = await sendBackgroundMessage('hirz:getItemField', { id: item.id, field: 'notes' });
+    if (state.detailItem !== item) return;
     $('detail-notes').textContent = notesRes?.ok ? (notesRes.value || '') : '';
   }
 
@@ -724,6 +742,7 @@ async function openDetail(item) {
   $('detail-row-totp').hidden = !item.hasTotp;
   if (item.hasTotp) {
     await refreshTotp(item.id);
+    if (state.detailItem !== item) return;
     state.totpTimer = setInterval(() => {
       if (!state.detailItem || state.detailItem.id !== item.id) {
         stopTotpTimer();
@@ -757,6 +776,7 @@ async function openEditor(itemId = null) {
 
   if (itemId) {
     const res = await sendBackgroundMessage('hirz:getItemForEdit', { id: itemId });
+    if (shell !== 'unlocked') return;
     if (!res?.ok || !res.item) {
       showToast(t(res?.errorKey || 'error.generic'));
       return;
@@ -900,13 +920,12 @@ async function loadAvatar() {
 }
 
 async function loadVaultItems() {
-  const res = await sendBackgroundMessage('hirz:listItems');
+  const res = await sendBackgroundMessage('hirz:listItems', { passive: true });
   if (!res?.ok) {
-    if (res?.errorKey === 'error.locked') {
-      setShellState('locked');
-    }
+    if (res?.errorKey === 'error.locked') void refreshState({ onlyChanges: true });
     return;
   }
+  if (shell !== 'unlocked') return;
   const pwItems = Array.isArray(res.items) ? res.items : [];
   const otherItems = Array.isArray(res.otherItems) ? res.otherItems : [];
   state.items = [...pwItems, ...otherItems];
@@ -933,6 +952,8 @@ function applyState(s) {
   if (Number.isFinite(s.autoLockMinutes)) state.autoLockMinutes = s.autoLockMinutes;
   state.biometricEnabled = Boolean(s.biometricEnabled);
   state.biometricAvailable = Boolean(s.biometricAvailable);
+  state.biometricProvider = s.biometricProvider ?? null;
+  state.biometricReady = state.biometricEnabled && (state.biometricProvider !== 'native' || Boolean(s.nativeBiometricReady));
   $('locked-email').textContent = state.userEmail;
   $('btn-biometric-unlock').hidden = !state.biometricEnabled;
 }
@@ -951,26 +972,80 @@ function showCodeStep(on) {
   }
 }
 
-async function refreshState() {
-  const res = await sendBackgroundMessage('hirz:getState');
-  if (!res?.ok) {
-    setShellState('signed-out');
+async function askState() {
+  // The worker may only just be starting. Until it answers, nobody is known to be signed out.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await sendBackgroundMessage('hirz:getState');
+    if (res?.ok) return res.state || res;
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+  }
+  return null;
+}
+
+// One fingerprint prompt appears by itself when the page opens locked, and one after the auto-lock time ran out.
+let promptDue = false;
+let refreshing = Promise.resolve();
+
+/**
+ * Show what the shared session says, whichever page changed it. Calls wait for each other.
+ * With `onlyChanges` an open vault is left as it is.
+ */
+function refreshState({ onlyChanges = false } = {}) {
+  refreshing = refreshing.then(() => drawState(onlyChanges)).catch(() => {});
+  return refreshing;
+}
+
+async function drawState(onlyChanges) {
+  const s = await askState();
+  const before = shell;
+  const mode = !s?.signedIn ? 'signed-out' : s.unlocked ? 'unlocked' : 'locked';
+  if (s) applyState(s);
+  showCodeStep(mode === 'signed-out' && Boolean(s?.needsCode));
+  if (onlyChanges && mode === before) {
+    if (mode === 'unlocked' && state.view === 'settings') renderSettings();
     return;
   }
-  const s = res.state || res;
-  applyState(s);
-  showCodeStep(!s.signedIn && Boolean(s.needsCode));
-  if (!s.signedIn) {
-    setShellState('signed-out');
-    return;
+  setShellState(mode);
+  if (mode === 'locked') {
+    promptDue = before === 'loading' || (before === 'unlocked' && ['timeout', null].includes(s.lockReason));
+    if (before === 'loading') promptFingerprint();
   }
-  if (!s.unlocked) {
-    setShellState('locked');
-    return;
+  if (mode === 'unlocked') {
+    setBanner($('unlock-error'), '');
+    await loadVaultItems();
+    if (shell === 'unlocked') applyHashView();
   }
-  setShellState('unlocked');
-  await loadVaultItems();
-  applyHashView();
+}
+
+/** After a timeout this waits for a sign of the person, so the prompt does not end before they are back. */
+function promptFingerprint() {
+  if (!promptDue || shell !== 'locked' || !state.biometricReady || !document.hasFocus()) return;
+  promptDue = false;
+  void handleBiometricUnlock();
+}
+
+let unlocking = null;
+function handleBiometricUnlock() {
+  unlocking ??= (async () => {
+    const button = $('btn-biometric-unlock');
+    const label = button.querySelector('[data-label]');
+    setBanner($('unlock-error'), '');
+    button.disabled = true;
+    label.textContent = t('unlock.biometricBusy');
+    try {
+      const res = await unlockWithFingerprint(sendBackgroundMessage, state.biometricProvider);
+      if (res.ok) await refreshState({ onlyChanges: true });
+      else if (shell === 'locked') {
+        setBanner($('unlock-error'), t(res.errorKey));
+        $('unlock-password').focus();
+      }
+    } finally {
+      button.disabled = false;
+      label.textContent = t('unlock.biometricBtn');
+      unlocking = null;
+    }
+  })();
+  return unlocking;
 }
 
 function bindEvents() {
@@ -1006,6 +1081,23 @@ function bindEvents() {
       $('btn-cat-more')?.setAttribute('aria-expanded', 'false');
     }
   });
+
+  // The popup, the auto-lock time and this page share one session.
+  onSessionChanged(() => void refreshState({ onlyChanges: true }));
+  const comeBack = async () => {
+    if (document.visibilityState !== 'visible') return;
+    await refreshState({ onlyChanges: true });
+    promptFingerprint();
+  };
+  globalThis.addEventListener('focus', comeBack);
+  document.addEventListener('visibilitychange', comeBack);
+  document.addEventListener('pointermove', promptFingerprint);
+  for (const type of ['pointerdown', 'keydown']) {
+    document.addEventListener(type, () => {
+      if (shell === 'unlocked') pingActivity();
+      else promptFingerprint();
+    }, true);
+  }
 
   globalThis.addEventListener('hashchange', applyHashView);
   globalThis.addEventListener('pagehide', () => { clearSensitiveDom(); clearAvatarAndFavicons(); });
@@ -1074,14 +1166,12 @@ function bindEvents() {
     const res = await sendBackgroundMessage('hirz:unlockVault', { masterPassword });
     $('unlock-password').value = '';
     if (!res?.ok) return setBanner($('unlock-error'), t(res?.errorKey || 'error.wrongMaster'));
-    await refreshState();
+    await refreshState({ onlyChanges: true });
   });
 
-  $('btn-biometric-unlock').addEventListener('click', async () => {
-    setBanner($('unlock-error'), '');
-    const res = await sendBackgroundMessage('hirz:unlockWithBiometric');
-    if (!res?.ok) return setBanner($('unlock-error'), t(res?.errorKey || 'passkey.failed'));
-    await refreshState();
+  $('btn-biometric-unlock').addEventListener('click', () => {
+    promptDue = false;
+    void handleBiometricUnlock();
   });
 
   const handleSignOut = async () => {
@@ -1131,7 +1221,7 @@ function bindEvents() {
   $('btn-top-lock').addEventListener('click', async () => {
     await sendBackgroundMessage('hirz:lockVault');
     clearSensitiveDom();
-    await refreshState();
+    await refreshState({ onlyChanges: true });
   });
   $('btn-notifications').addEventListener('click', () => {
     const pop = $('notifications-popover');

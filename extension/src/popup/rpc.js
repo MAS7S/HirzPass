@@ -1,3 +1,4 @@
+export const SESSION_CHANGED = 'hirz:sessionChanged';
 const POPUP_PREFS_KEY = 'hirz:popupPrefs';
 const ALLOWED_LANGUAGES = new Set(['en', 'ar']);
 const ALLOWED_THEMES = new Set(['system', 'light', 'dark']);
@@ -19,6 +20,16 @@ export async function sendBackgroundMessage(action, payload = {}) {
   } catch {
     return { ok: false, errorKey: 'error.generic' };
   }
+}
+
+/**
+ * Call back when the shared session changed: another page of the extension or the auto-lock time did it.
+ * Only the background worker counts, so a website cannot trigger it through a content script.
+ */
+export function onSessionChanged(listener) {
+  globalThis.chrome?.runtime?.onMessage?.addListener?.((message, sender) => {
+    if (message?.action === SESSION_CHANGED && !sender?.tab) listener();
+  });
 }
 
 function sanitizePopupPrefs(raw) {
