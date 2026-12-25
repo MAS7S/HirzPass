@@ -31,6 +31,7 @@ def picture(page, platform, name):
     if not folder:
         return
     Path(folder).mkdir(parents=True, exist_ok=True)
+    page.mouse.move(0, 0)  # A row under the mouse has another color.
     for size, (width, height) in SIZES.items():
         page.set_viewport_size({'width': width, 'height': height})
         for color in ('dark', 'light'):
@@ -160,6 +161,7 @@ def run(device):
         assert page.evaluate('document.documentElement.scrollHeight <= innerHeight')
     page.set_viewport_size({'width': 390, 'height': 844})
     picture(page, platform, 'empty-vault')
+    expect(page.locator('#empty-vault-art .icon-layers')).to_be_visible()
     page.locator('#empty-add').click()
     expect(page.locator('#create-item')).to_be_visible()
     picture(page, platform, 'create-new')
@@ -172,6 +174,7 @@ def run(device):
     expect(page.locator('#import-data').get_by_role('heading')).to_have_text('Import data into your vault')
     expect(page.locator('#import-data')).to_contain_text('Transfer over existing passwords and other items into HirzPass')
     picture(page, platform, 'import')
+    expect(page.locator('svg#import-art')).to_be_visible()
     for source, title, steps in (('chrome', 'Import from Google Chrome', CHROME_STEPS), ('other', 'Import from another app', OTHER_STEPS)):
         page.locator('#import-data').get_by_role('button', name=title).click()
         guide = page.locator('#import-guide')

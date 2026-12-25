@@ -2759,11 +2759,13 @@ dialog.tool-screen {
 :is(.main-button, .side-button) .icon { width: 23px; height: 23px; }
 
 .icon-add-item { --icon: url("./icon-add-item.svg"); }
-.icon-import-circle { --icon: url("./icon-import-circle.svg"); }
+.icon-layers { --icon: url("./icon-layers.svg"); }
+.icon-import { --icon: url("./icon-import.svg"); }
 .icon-transfer-arrow { --icon: url("./transfer-arrow.svg"); }
 .icon-external-link { --icon: url("./icon-external-link.svg"); }
 .icon-chrome-filled { --icon: url("./icon-chrome-filled.svg"); }
-.icon-world { --icon: url("./icon-globe.svg"); }
+.icon-world { --icon: url("./icon-world.svg"); }
+.icon-globe-line { --icon: url("./icon-globe.svg"); }
 .icon-chevron { --icon: url("./icon-chevron.svg"); }
 .icon-eye-filled { --icon: url("./icon-eye-filled.svg"); }
 
@@ -2814,27 +2816,32 @@ dialog.tool-screen {
 
 .vault-empty { display: grid; flex: 1; justify-items: center; align-content: center; gap: 0; padding: 24px; text-align: center; }
 .vault-empty[hidden] { display: none; }
-#empty-vault-art { width: 72px; height: 72px; margin-block-end: 26px; }
-.vault-empty h2 { font-size: 1.32rem; line-height: 1.4; }
+.empty-art { display: grid; place-items: center; width: 69px; height: 69px; margin-block-end: 26px; border-radius: 19px; color: #111; background: #d4ee4b; }
+.empty-art .icon { width: 36px; height: 39px; }
+.vault-empty h2 { font-size: 1.41rem; line-height: 1.4; }
 .vault-empty p { font-size: 1rem; color: var(--soft); }
-.vault-empty :is(.main-button, .side-button) { width: min(100%, 390px); font-size: 1.04rem; }
+.vault-empty :is(.main-button, .side-button) { width: min(100%, 390px); min-height: 51px; gap: 10px; font-size: 1.04rem; }
+.vault-empty :is(.main-button, .side-button) .icon { width: 26px; height: 26px; }
 .vault-empty .main-button { margin-block: 26px 16px; }
 .vault-empty-layout.home-layout :is(#cloud, #home-options, #add, .list-meta, #records, .compact-brand img) { display: none; }
 .vault-empty-layout.home-layout .app-bar { border-color: transparent; box-shadow: none; }
-.vault-empty-layout.home-layout .compact-brand b { font-size: 1.58rem; font-weight: 700; }
+.vault-empty-layout.home-layout .compact-brand b { font-size: 1.69rem; font-weight: 700; }
 .vault-empty-layout.home-layout #search, :root[data-theme] .vault-empty-layout.home-layout #search { border-color: var(--side-line); background: var(--field); font-size: 1.07rem; font-weight: 400; }
 .vault-empty-layout.home-layout #search::placeholder { color: var(--soft); font-weight: 400; }
-.vault-empty-layout.home-layout .search .icon { width: 20px; height: 20px; }
+.vault-empty-layout.home-layout .search .icon { --icon: url("./icon-search-line.svg"); inset-inline-start: 10px; width: 24px; height: 24px; color: var(--soft); }
+.vault-empty-layout.home-layout #search { padding-inline-start: 44px; }
+.vault-empty-layout.home-layout #notifications-open .icon { width: 31px; height: 31px; }
 /* The panel goes from edge to edge and down to the bottom bar. */
 .vault-empty-layout.home-layout main { display: flex; flex-direction: column; }
-.vault-empty-layout.home-layout .accounts-view { display: flex; flex: 1; flex-direction: column; width: 100%; max-width: none; margin: 0; padding: 12px 0 0; }
+.vault-empty-layout.home-layout .accounts-view { display: flex; flex: 1; flex-direction: column; width: 100%; max-width: none; margin: 0; padding: 7px 0 0; }
 .vault-empty-layout.home-layout .accounts-view[hidden] { display: none; }
-.vault-empty-layout.home-layout #workspace-toolbar { padding-inline: 14px; }
+.vault-empty-layout.home-layout #workspace-toolbar { padding-inline: 16px; padding-block-end: 17px; }
 .vault-empty-layout.home-layout :is(#workspace-records, .records-content) { display: flex; flex: 1; flex-direction: column; }
 .vault-empty-layout.home-layout .records-content { border: 0; border-block-start: 1px solid var(--panel-line); border-radius: 18px 18px 0 0; background: var(--panel); }
 
 .art-card { position: relative; overflow: hidden; flex: none; width: 100%; aspect-ratio: 938 / 633; border-radius: 20px; background: var(--art); }
-#import-art { display: block; width: 100%; height: 100%; object-fit: contain; }
+#import-art { position: absolute; inset: 0; width: 100%; height: 100%; }
+#import-data .art-card::before { content: ''; position: absolute; inset: 0; background: var(--side-line); opacity: .32; mask: url("./art-lines.svg") center / 100% 100%; }
 /* The lines are very faint in the file itself. */
 .import-route::before { content: ''; position: absolute; inset-block-end: 0; right: 0; width: 82%; aspect-ratio: 360 / 220; background: var(--ink); mask: url("./import-bg.svg") center / contain no-repeat; }
 .import-page, :root[data-theme] .import-page { background: var(--canvas); }
@@ -2846,12 +2853,14 @@ dialog.tool-screen {
 .import-panel h2 { margin-block-start: 16px; font-size: 1.57rem; font-weight: 600; line-height: 1.3; }
 .import-panel > p { margin-block-start: -4px; font-size: 1.07rem; color: var(--soft); }
 #import-data :is(h2, p) { text-align: center; }
+#import-data h2 { font-size: 1.66rem; }
+#import-data .import-panel > p { margin-block-start: -9px; padding-inline: 3px; font-size: 1.12rem; }
 .import-panel .setting-group, :root[data-theme] .import-panel .setting-group { margin-block-start: 10px; border: 0; border-radius: 13px; background: var(--side); }
-.import-panel .setting-group > button { min-height: 61px; padding-inline: 16px; font-size: 1.08rem; font-weight: 500; }
-.import-panel .setting-group > button + button { border-block-start: 1px solid var(--side-line); }
-.import-panel .setting-group > button::after { content: ''; width: 17px; height: 17px; background: currentColor; mask: url("./icon-chevron.svg") center / contain no-repeat; transform: scaleX(-1); }
+.import-panel .setting-group > button { min-height: 65px; padding-inline: 17px; font-size: 1.13rem; font-weight: 500; }
+.import-panel .setting-group > button + button { box-shadow: inset 0 1px 0 var(--side-line); }
+.import-panel .setting-group > button::after { content: ''; width: 15px; height: 15px; background: currentColor; mask: url("./icon-chevron.svg") center / contain no-repeat; transform: scaleX(-1); }
 [dir="rtl"] .import-panel .setting-group > button::after { content: ''; transform: none; }
-.import-row-tile { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--tile); }
+.import-row-tile { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: var(--tile); }
 .import-row-tile .icon { width: 20px; height: 20px; }
 /* The drawing goes from the other app to HirzPass. Places and sizes are parts of the card. */
 .import-route > .import-frame { position: absolute; left: 9.3%; top: 26.2%; width: 32%; aspect-ratio: 1; border-radius: 29%; background: linear-gradient(90deg, var(--tile), transparent); opacity: .85; }
