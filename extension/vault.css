@@ -217,7 +217,7 @@ button {
 }
 
 .brand-logo-lg {
-  border-radius: 12px;
+  border-radius: 21%;
   display: block;
 }
 
@@ -476,7 +476,7 @@ button {
 .topbar-start { display: flex; align-items: center; min-width: calc(var(--sidebar-w) - 36px); }
 .brand-home { display: inline-flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 6px 8px; border-radius: 10px; color: var(--ink); }
 .brand-home:hover { background: var(--row-hover); }
-.brand-logo { border-radius: 7px; display: block; }
+.brand-logo { border-radius: 21%; display: block; }
 .brand-name { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.02em; }
 .topbar-search { flex: 1; max-width: 560px; }
 .search-box { display: flex; align-items: center; gap: 10px; height: 40px; padding-inline: 12px; background: var(--search-bg); border: 1px solid var(--input-border); border-radius: 10px; transition: border-color 0.15s ease, box-shadow 0.15s ease; }

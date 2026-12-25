@@ -213,7 +213,7 @@ button:disabled, input:disabled, select:disabled { cursor: not-allowed; opacity:
 .brand-logo {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: 21%;
   flex: none;
 }
 
@@ -366,7 +366,7 @@ button:disabled, input:disabled, select:disabled { cursor: not-allowed; opacity:
 .hero-logo {
   width: 56px;
   height: 56px;
-  border-radius: 16px;
+  border-radius: 21%;
   box-shadow: 0 10px 26px #1f324514;
   margin-block-end: 6px;
 }

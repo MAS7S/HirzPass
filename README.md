@@ -1,3 +1,5 @@
+<img src="web/icons/logo/icon.svg" width="96" height="96" alt="">
+
 # HirzPass
 
 **HirzPass (Hirz)** is a password and passkey vault that encrypts everything on your own device, works offline, and can sync an encrypted copy between your devices.
@@ -144,6 +146,8 @@ npm run build:extension
 ```
 
 Open `chrome://extensions` or `edge://extensions`, turn on Developer mode, choose **Load unpacked**, and select the `dist-extension` folder. The extension needs an approved account.
+
+Google sign-in uses the public client ID in `extension/google-oauth.json`; the build stops if it is missing. Never add a client secret to that file. Google accepts only the extension ID registered for that client, and Chrome derives the ID from the folder, so keep loading the extension from the same folder.
 
 ### Windows
 

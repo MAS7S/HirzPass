@@ -2,6 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { readGoogleClientId } from './extension-google-client.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -49,11 +50,7 @@ if (options) {
   }
 }
 
-const rawGoogleClientId = (process.env.GOOGLE_OAUTH_CLIENT_ID ?? process.env.HIRZ_EXTENSION_GOOGLE_CLIENT_ID ?? '').trim();
-if (rawGoogleClientId && !/^[0-9]+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(rawGoogleClientId)) {
-  throw new Error('GOOGLE_OAUTH_CLIENT_ID must be a valid Google OAuth client ID.');
-}
-const googleClientId = rawGoogleClientId || null;
+const googleClientId = await readGoogleClientId();
 
 const firebaseConfigPlugin = {
   name: 'firebase-web-config',
@@ -99,6 +96,10 @@ try {
     legalComments: 'linked',
   });
 
+  if (!(await readFile(join(staging, 'background.js'), 'utf8')).includes(googleClientId)) {
+    throw new Error('The built extension does not contain the Google OAuth client ID.');
+  }
+
   await cp('extension/passkey.html', join(staging, 'passkey.html'));
   await cp('extension/passkey.css', join(staging, 'passkey.css'));
   await cp('extension/manifest.json', join(staging, 'manifest.json'));
@@ -111,7 +112,10 @@ try {
   await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));
 
   await mkdir(join(staging, 'icons'), { recursive: true });
-  await cp('web/icons/vault-192.png', join(staging, 'icons', 'vault-192.png'));
+  for (const icon of ['icon-16.png', 'icon-32.png', 'icon-48.png', 'icon-128.png']) {
+    await cp(join('web/icons', icon), join(staging, 'icons', icon));
+  }
+  await cp('web/icons/logo/icon.svg', join(staging, 'icons', 'logo.svg'));
 
   const output = emulator ? 'dist-extension-emulator' : 'dist-extension';
   await rm(output, { recursive: true, force: true });

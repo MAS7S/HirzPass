@@ -55,14 +55,18 @@ function Assert-Installed([string]$ExpectedVersion) {
   }
 }
 
-function Assert-NavyIcon([string]$Path) {
+function Assert-LogoIcon([string]$Path) {
   Add-Type -AssemblyName System.Drawing
   $bitmap = [System.Drawing.Icon]::ExtractAssociatedIcon($Path).ToBitmap()
   $last = $bitmap.Width - 1
   foreach ($point in @(@(0, 0), @($last, 0), @(0, $last), @($last, $last))) {
     $c = $bitmap.GetPixel($point[0], $point[1])
-    Assert ($c.A -eq 255 -and $c.R -eq 11 -and $c.G -eq 35 -and $c.B -eq 69) "$Path icon is not solid navy at $point ($c)"
+    Assert ($c.A -lt 128) "$Path icon has a filled corner at $point ($c)"
   }
+  $c = $bitmap.GetPixel([int]($last * 0.2), [int]($last * 0.2))
+  Assert ($c.A -eq 255 -and $c.B -gt $c.R + 80) "$Path icon background is not blue ($c)"
+  $c = $bitmap.GetPixel([int]($last * 0.72), [int]($last * 0.6))
+  Assert ($c.A -eq 255 -and [Math]::Min($c.R, [Math]::Min($c.G, $c.B)) -gt 200) "$Path icon has no white lock ($c)"
 }
 
 # Leftovers of the pre-release Hirz.exe app, as found on a real computer.
@@ -76,9 +80,9 @@ if ($PreviousSetup) {
 }
 Install $Setup
 Assert-Installed $Version
-Assert-NavyIcon $Setup
-Assert-NavyIcon $exe
-Assert-NavyIcon "$dir\uninstall.exe"
+Assert-LogoIcon $Setup
+Assert-LogoIcon $exe
+Assert-LogoIcon "$dir\uninstall.exe"
 Assert (-not (Test-Path $legacyDir)) 'The old Hirz app was left behind'
 Assert (-not (Test-Path $legacyMenu)) 'The old Hirz shortcut was left behind'
 Assert (Test-Path $legacyData) 'Old vault data must be kept'
