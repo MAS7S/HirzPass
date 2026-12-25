@@ -97,8 +97,10 @@ def settings_layout(page, android):
     icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
         'items => items.map(item => getComputedStyle(item).maskImage)')
     assert len(icons) == len(set(icons)) == 26, icons  # No icon stands for two options.
-    # Every full page starts with the same back button.
-    assert page.locator('.feature-settings-dialog').evaluate_all('''pages => pages.length > 10 && pages.every(page => {
+    # Every full page starts with the same back button. The import pages have a drawing in place of the title bar.
+    assert page.locator('.import-page').evaluate_all('''pages => pages.length === 2 && pages.every(page =>
+        page.querySelector('.dialog-content').firstElementChild.matches('.import-back[data-close][data-i18n-label="action.back"]'))''')
+    assert page.locator('.feature-settings-dialog:not(.import-page)').evaluate_all('''pages => pages.length > 10 && pages.every(page => {
         const first = page.querySelector('.settings-title').firstElementChild;
         return first.matches('.close[data-close][data-i18n-label="action.back"]') && first.textContent === '‹';
     })''')
@@ -141,7 +143,7 @@ def still(page):
 
 def sheet_motion(page):
     """The menu sinks and fades while the document types rise in its place, open from the first moment."""
-    page.locator('#add').click()
+    page.locator('#add:visible, #empty-add:visible').click()
     still(page)
     state = page.evaluate("""() => {
         document.querySelector('[data-create-item=document]').click();
@@ -163,7 +165,7 @@ def sheet_motion(page):
     page.locator('#choose-document [data-close]').click()
     expect(page.locator('#choose-document')).to_be_hidden()
     page.emulate_media(reduced_motion='reduce')
-    page.locator('#add').click()
+    page.locator('#add:visible, #empty-add:visible').click()
     assert page.evaluate('document.getAnimations().filter(item => item.transitionProperty).length') == 0
     page.locator('#create-item [data-close]').click()
     page.emulate_media(reduced_motion='no-preference')
@@ -242,7 +244,7 @@ def menu_and_bar(page):
                     assert bar[3]['ring'] == [bar[3]['color'], '2px'], bar
                     assert (bar[0]['left'] > bar[3]['left']) == rtl
                 page.locator('[data-tab=home]').click()
-                page.locator('#add').click()
+                page.locator('#add:visible, #empty-add:visible').click()
                 still(page)
                 sheet = page.locator('#create-item').evaluate("""(sheet) => {
                     const box = item => { const { left, right, top, bottom, width, height } = item.getBoundingClientRect();
@@ -323,7 +325,6 @@ def session_sheet(page, *, account):
     page.locator('#settings-delete').click()
     page.keyboard.press('Enter')
     expect(sheet).to_be_hidden()
-    expect(page.locator('#delete-vault-dialog [name=master]')).to_have_value('')
     expect(page.locator('#delete-vault-dialog [name=confirm]')).not_to_be_checked()
     page.locator('#delete-vault-dialog [data-close]').click()
     if account:
@@ -427,7 +428,7 @@ def run(browser, url, android=False):
                             ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet'),
                             ('fill-settings', 'autofill-settings'),
                             *PAGES.items(),
-                            ('settings-import', 'import-passwords-dialog')]:
+                            ('settings-import', 'import-data')]:
         if not page.locator(f'#{trigger}').is_visible():
             continue
         for system_back in ([False, True] if android else [False]):

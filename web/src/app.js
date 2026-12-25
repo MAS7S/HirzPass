@@ -536,6 +536,7 @@ credentialChanges?.addEventListener('message', () => {
   }
 });
 
+let lockInitials = '';
 function renderLocked() {
   const blocked = Boolean((desktop || firebaseOptions) && !user);
   const migrating = offersLegacy();
@@ -546,22 +547,17 @@ function renderLocked() {
   el('access-sign-in').hidden = !blocked;
   el('access-sign-in').disabled = !connection || (desktop && accessPending);
   el('desktop-check-access').hidden = !(desktop && blocked && authUser && !accessPending);
-  const authPanel = el('locked').querySelector('.auth-panel');
-  if (authPanel) authPanel.dataset.quickUnlock = quickUnlock ? 'true' : 'false';
   el('unlock-form').hidden = blocked;
-  const unlockKey = desktop ? 'passkey.unlockWindows' : android ? 'passkey.unlockAndroid' : 'passkey.unlockWeb';
-  const unlockLabel = el('passkey-unlock-label');
-  if (unlockLabel) {
-    unlockLabel.dataset.i18n = unlockKey;
-    unlockLabel.textContent = t(unlockKey);
-  } else {
-    el('passkey-unlock').dataset.i18n = unlockKey;
-    el('passkey-unlock').textContent = t(unlockKey);
-  }
   el('passkey-unlock').hidden = !quickUnlock;
   el('import').hidden = blocked;
   el('recover-vault').hidden = blocked || !recoveryProfile?.recovery || Boolean(recoveryProfile.rotation);
-  void lockedPhoto(recoveryProfile, blocked);
+  const unlocking = !blocked && !creating && !migrating;
+  const account = currentAccount()?.email || user?.email || '';
+  el('shell').classList.toggle('unlock-layout', unlocking && !session);
+  // The unlock screen keeps its other choices on Switch account. The other lock screens show them.
+  const choices = ['access-management', 'new-vault', 'import'].map(el);
+  el(unlocking ? 'lock-options' : 'lock-actions').append(...choices);
+  for (const choice of choices) choice.classList.toggle('link', !unlocking);
   el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t(migrating ? 'vault.legacyTitle' : 'vault.new');
   const options = el('profile-options');
   options.replaceChildren(button(t('vault.new'), () => { legacySkipped = true; selectVault(''); }, 'plain'));
@@ -580,19 +576,33 @@ function renderLocked() {
     row.append(choose, menu);
     options.append(row);
   }
-  el('profile-field').hidden = blocked || !(profiles.length || (desktop && legacyPending));
+  const onlyVault = unlocking && profiles.length === 1 && !legacyPending && !isOwnerless(recoveryProfile);
+  el('profile-field').hidden = blocked || onlyVault || !(profiles.length || (desktop && legacyPending));
   el('lock-title').textContent = blocked ? t('access.title') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
   el('lock-caption').textContent = blocked ? t(desktop && accessPending ? 'access.checking' : 'access.description') : migrating ? t('vault.legacyDescription') : creating
-    ? t('vault.createDescription')
-    : t('vault.unlockDescription');
-  el('unlock-submit').textContent = migrating ? t('vault.legacyImport') : creating ? t('vault.create') : t('vault.unlock');
+    ? t('vault.createDescription') : '';
+  el('lock-caption').hidden = unlocking;
+  el('master-label').dataset.i18n = unlocking ? 'unlock.master' : 'vault.master';
+  el('master-label').textContent = t(el('master-label').dataset.i18n);
+  el('unlock-submit').textContent = migrating ? t('vault.legacyImport') : creating ? t('vault.create') : t('unlock.submit');
+  el('unlock-submit').hidden = blocked;
   el('vault-name-field').hidden = !creating;
   el('vault-name').disabled = !creating;
   el('confirm-field').hidden = !creating;
   el('master-confirm').required = creating;
   el('master').autocomplete = creating ? 'new-password' : 'current-password';
   el('new-vault').hidden = blocked || !(profiles.length || migrating) || creating;
-  el('accounts-open').hidden = Boolean(session) || savedAccounts().length < 2;
+  const accounts = savedAccounts();
+  el('accounts-open').hidden = !accounts.length && !unlocking;
+  // Two letters of the address stand in for a photo.
+  const [first = '', second = ''] = account;
+  lockInitials = first.toUpperCase() + second;
+  void lockedPhoto(recoveryProfile, blocked);
+  el('lock-email').textContent = account || (unlocking && recoveryProfile ? profileLabel(recoveryProfile) : '');
+  el('lock-account').hidden = !unlocking && accounts.length < 2;
+  for (const control of el('locked').querySelectorAll('.eye-button')) {
+    showPassword(control, control.getAttribute('aria-pressed') === 'true');
+  }
 }
 
 function renderConnection() {
@@ -627,6 +637,7 @@ function activate(worker, item) {
   selectedId = item.id;
   ++generation;
   el('shell').dataset.view = 'unlocked';
+  el('shell').classList.remove('unlock-layout');
   showAccountsPage('');
   el('unlock-form').reset();
   showVaultName(item.name);
@@ -687,6 +698,7 @@ function lock(reason = '') {
   el('history-list').replaceChildren();
   el('history-empty').hidden = true;
   el('shared-filters').hidden = true;
+  el('vault-empty').hidden = true;
   el('shared-empty').hidden = true;
   el('documents-empty').hidden = true;
   el('trash-empty').hidden = true;
@@ -738,7 +750,7 @@ function lock(reason = '') {
   const adding = ['add', 'password'].includes(accountsPage);
   for (const form of document.forms) if (!adding || !el('account-add-page').contains(form)) form.reset();
   el('shell').dataset.view = 'locked';
-  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout', 'tool-record-layout', 'profile-layout');
+  el('shell').classList.remove('collection-layout', 'home-layout', 'overview-layout', 'browse-overview', 'folder-layout', 'notifications-layout', 'tool-record-layout', 'profile-layout', 'vault-empty-layout');
   renderLocked();
   renderConnection();
   showAccountsPage(adding ? accountsPage : mustChooseAccount() ? 'switch' : '');
@@ -875,6 +887,15 @@ function selectVault(id) {
     void runAutoQuickUnlock();
   }
 }
+// Each of these choices belongs to the unlock screen, so it goes back there first.
+el('lock-options').addEventListener('click', event => {
+  if (event.target.closest('button')) navigation.back();
+}, { capture: true });
+el('lock-cloud').onclick = () => el('cloud').click();
+el('lock-forget').onclick = () => {
+  const item = profiles.find(value => value.id === selectedId);
+  if (item) openForgetVault(item);
+};
 el('new-vault').onclick = () => {
   legacySkipped = true;
   selectedId = '';
@@ -954,6 +975,65 @@ el('unlock-form').onsubmit = event => {
   }, el('unlock-submit'));
 };
 
+function showPassword(control, visible) {
+  const input = control.parentElement.querySelector('input');
+  input.type = visible ? 'text' : 'password';
+  const field = input.closest('label').querySelector('span').textContent;
+  control.setAttribute('aria-label', t(visible ? 'editor.hideNamed' : 'editor.showNamed', { field }));
+  control.setAttribute('aria-pressed', String(visible));
+}
+function hidePasswords(root) {
+  for (const control of root.querySelectorAll('.eye-button')) showPassword(control, false);
+}
+for (const control of document.querySelectorAll('.eye-button')) {
+  control.onclick = () => showPassword(control, control.getAttribute('aria-pressed') !== 'true');
+}
+for (const id of ['unlock-form', 'master-prompt-form']) {
+  for (const type of ['submit', 'reset']) el(id).addEventListener(type, () => hidePasswords(el(id)));
+}
+
+const masterDialog = el('master-prompt');
+const masterForm = el('master-prompt-form');
+let answerMaster;
+/**
+ * Asks for the master password of the open vault. Gives its checked bytes, which the caller must clear,
+ * or nothing when the user cancels or the vault locks.
+ */
+function askMaster() {
+  if (!session || masterDialog.open) return Promise.resolve();
+  masterForm.reset();
+  hidePasswords(masterForm);
+  masterDialog.showModal();
+  masterForm.elements.password.focus();
+  return new Promise(resolve => { answerMaster = resolve; });
+}
+masterForm.onsubmit = event => {
+  event.preventDefault();
+  void action(masterForm, async () => {
+    const worker = session;
+    const answer = answerMaster;
+    if (!worker || !answer) return;
+    const password = encoder.encode(masterForm.elements.password.value);
+    masterForm.elements.password.value = '';
+    let checked = false;
+    try {
+      await worker.call('verifyPassword', password.slice(), profile.header);
+      checked = session === worker && masterDialog.open && answerMaster === answer;
+    } finally {
+      if (!checked) password.fill(0);
+    }
+    if (!checked) return;
+    answerMaster = undefined;
+    masterDialog.close();
+    answer(password);
+  }, event.submitter);
+};
+masterDialog.addEventListener('close', () => {
+  if (masterDialog.open) return;
+  answerMaster?.();
+  answerMaster = undefined;
+});
+
 const securityDialog = el('security-settings');
 const twoStep = createTwoStep({
   el, t, action, message, errorKey, openSignIn,
@@ -963,9 +1043,7 @@ const twoStep = createTwoStep({
   // Google's sign-in window cannot open inside the web app page, only on the sign-in page.
   googleToken: desktop ? () => invoke('sign_in_google') : android ? () => undefined : null,
 });
-const passkeyForm = el('passkey-form');
 
-let enrollingBiometrics = false;
 function renderSecurity() {
   const supported = supportsPasskeys();
   const registration = profile?.passkey;
@@ -979,16 +1057,9 @@ function renderSecurity() {
     switchLabel.dataset.i18n = enableKey;
     switchLabel.textContent = t(enableKey);
   }
-  const passkeySubmit = el('passkey-submit');
-  if (passkeySubmit) {
-    passkeySubmit.dataset.i18n = enableKey;
-    passkeySubmit.textContent = t(enableKey);
-  }
-  if (enabled) enrollingBiometrics = false;
-  el('biometric-switch').checked = enabled || enrollingBiometrics;
+  el('biometric-switch').checked = enabled;
   el('totp-verification').checked = requireTotpVerification();
   el('biometric-switch').disabled = !supported && !registration;
-  passkeyForm.hidden = enabled || !supported || !enrollingBiometrics;
   el('passkey-remove').hidden = !registration || enabled;
   twoStep.render();
 }
@@ -1005,17 +1076,13 @@ el('biometric-switch').onchange = () => {
   if (isVaultPasskeyUsable(profile?.passkey)) {
     el('passkey-remove').click();
   } else {
-    enrollingBiometrics = el('biometric-switch').checked;
-    if (!enrollingBiometrics) passkeyRequest?.abort();
-    renderSecurity();
-    if (enrollingBiometrics) passkeyForm.elements.master.focus();
+    el('biometric-switch').checked = false; // Until the vault has it.
+    void enrollQuickUnlock();
   }
 };
 el('profile-settings').onclick = () => {
   if (!session) return;
   hideRecordCode?.();
-  enrollingBiometrics = false;
-  passkeyForm.reset();
   renderSecurity();
   renderBackupSettings();
   securityDialog.showModal();
@@ -1024,51 +1091,47 @@ el('profile-settings').onclick = () => {
 
 securityDialog.addEventListener('close', () => {
   passkeyRequest?.abort();
-  passkeyForm.reset();
 });
 
-passkeyForm.onsubmit = event => {
-  event.preventDefault();
-  void action(passkeyForm, async () => {
-    const worker = session;
-    const current = profile;
-    if (!worker || !current || passkeyRequest) return;
-    const password = encoder.encode(passkeyForm.elements.master.value);
-    passkeyForm.reset();
-    const controller = new AbortController();
-    passkeyRequest = controller;
-    let secret, registration, registered = false;
-    try {
-      await worker.call('verifyPassword', password.slice(), current.header);
-      const result = await createVaultPasskey(current.id, controller.signal).catch(error => {
-        throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
-      });
-      secret = result.secret;
-      registration = result.registration;
-      if (controller.signal.aborted || session !== worker) return;
-      const envelope = await worker.call('wrapPasskey', secret, password, current.header);
-      if (controller.signal.aborted || session !== worker) return;
-      const next = await store.updateProfile(current.id, stored => {
-        if (!sameHeader(current.header, stored.header) || stored.rotation || isVaultPasskeyUsable(stored.passkey)) {
-          throw new VaultUiError('passkey.failed');
-        }
-        return { passkey: { ...registration, envelope } };
-      });
-      registered = true;
-      if ((android || desktop) && current.passkey) await removeVaultPasskey(current.passkey, current.id).catch(() => {});
-      if (session === worker) {
-        profile = next;
-        profiles = profiles.map(item => item.id === next.id ? next : item);
-        renderSecurity();
+const enrollQuickUnlock = () => action(null, async () => {
+  const worker = session;
+  if (!worker || passkeyRequest) return;
+  const password = await askMaster();
+  if (!password) return;
+  const current = profile;
+  if (session !== worker || !current || passkeyRequest || !securityDialog.open) return void password.fill(0);
+  const controller = new AbortController();
+  passkeyRequest = controller;
+  let secret, registration, registered = false;
+  try {
+    const result = await createVaultPasskey(current.id, controller.signal).catch(error => {
+      throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
+    });
+    secret = result.secret;
+    registration = result.registration;
+    if (controller.signal.aborted || session !== worker) return;
+    const envelope = await worker.call('wrapPasskey', secret, password, current.header);
+    if (controller.signal.aborted || session !== worker) return;
+    const next = await store.updateProfile(current.id, stored => {
+      if (!sameHeader(current.header, stored.header) || stored.rotation || isVaultPasskeyUsable(stored.passkey)) {
+        throw new VaultUiError('passkey.failed');
       }
-    } finally {
-      if (secret?.byteLength) secret.fill(0);
-      if (password.byteLength) password.fill(0);
-      if (!registered && registration) await removeVaultPasskey(registration, current.id).catch(() => {});
-      passkeyRequest = undefined;
+      return { passkey: { ...registration, envelope } };
+    });
+    registered = true;
+    if ((android || desktop) && current.passkey) await removeVaultPasskey(current.passkey, current.id).catch(() => {});
+    if (session === worker) {
+      profile = next;
+      profiles = profiles.map(item => item.id === next.id ? next : item);
+      renderSecurity();
     }
-  }, event.submitter);
-};
+  } finally {
+    if (secret?.byteLength) secret.fill(0);
+    if (password.byteLength) password.fill(0);
+    if (!registered && registration) await removeVaultPasskey(registration, current.id).catch(() => {});
+    passkeyRequest = undefined;
+  }
+});
 
 el('passkey-remove').onclick = () => void action(null, async () => {
   const worker = session;
@@ -1274,15 +1337,26 @@ changeForm.onsubmit = event => {
   event.preventDefault();
   void action(changeForm, async () => {
     const worker = session;
-    const item = profile;
     const account = user;
-    if (!worker || !item || maintenance) return;
+    if (!worker || maintenance) return;
     if (changeForm.elements.next.value !== changeForm.elements.confirm.value) {
       throw new VaultUiError('error.masterMismatch');
     }
-    if (item.cloud || item.linking) requireCloudAccount(item, account);
-    if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
-    const currentPassword = encoder.encode(changeForm.elements.current.value);
+    const requireLink = item => {
+      if (item.cloud || item.linking) requireCloudAccount(item, account);
+      if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
+    };
+    requireLink(profile);
+    const currentPassword = await askMaster();
+    if (!currentPassword) return;
+    const item = profile;
+    try {
+      if (session !== worker || maintenance || !changeDialog.open) throw new VaultUiError('error.locked');
+      requireLink(item);
+    } catch (error) {
+      currentPassword.fill(0);
+      throw error;
+    }
     const nextPassword = encoder.encode(changeForm.elements.next.value);
     changeForm.reset();
     maintenance = worker;
@@ -1321,17 +1395,18 @@ deleteForm.onsubmit = event => {
   event.preventDefault();
   void action(deleteForm, async () => {
     const worker = session;
-    const item = profile;
     const account = user;
-    if (!worker || !item || maintenance || !deleteForm.elements.confirm.checked) return;
+    if (!worker || maintenance || !deleteForm.elements.confirm.checked) return;
     const scope = deleteForm.elements.scope.value;
+    if (scope !== 'local') requireCloudAccount(profile, account);
+    const secret = await askMaster();
+    if (!secret) return;
+    secret.fill(0); // Already checked, and nothing else needs it.
+    const item = profile;
+    if (session !== worker || maintenance || !deleteDialog.open) return;
     if (scope !== 'local') requireCloudAccount(item, account);
-    const secret = encoder.encode(deleteForm.elements.master.value);
-    deleteForm.elements.master.value = '';
     maintenance = worker;
     try {
-      await worker.call('verifyPassword', secret, item.header);
-      if (session !== worker) return;
       const snapshot = scope === 'cloud' ? await store.list(item.id) : [];
       const retained = scope === 'cloud' ? await worker.call('reseed', snapshot) : [];
       if (session !== worker) return;
@@ -1356,7 +1431,6 @@ deleteForm.onsubmit = event => {
       await reloadProfiles(true);
       lock(scope === 'cloud' ? 'vault.cloudDeleted' : 'vault.deleted');
     } finally {
-      if (secret.byteLength) secret.fill(0);
       if (maintenance === worker) maintenance = undefined;
     }
   }, event.submitter);
@@ -1588,11 +1662,16 @@ function renderRows() {
   const cleanHeader = collection === 'shared' || isDocsEmpty || isContactEmpty;
   el('section-options').hidden = tab !== 'browse';
   el('add').hidden = tab === 'browse' && (cleanHeader || ['trash', 'passkey'].includes(collection));
+  // A record that cannot be read is an item too, and its owner needs the buttons of the header.
+  const isVaultEmpty = tab === 'home' && !view.length
+    && rows.every(({ info, conflict }) => info && !conflict);
+  el('shell').classList.toggle('vault-empty-layout', isVaultEmpty);
+  el('vault-empty').hidden = !isVaultEmpty;
   el('shared-empty').hidden = !isSharedEmpty;
   el('documents-empty').hidden = !isDocsEmpty;
   el('contact-empty').hidden = !isContactEmpty;
   el('trash-empty').hidden = !isTrashEmpty;
-  if (isSharedEmpty || isDocsEmpty || isContactEmpty || isTrashEmpty) {
+  if (isVaultEmpty || isSharedEmpty || isDocsEmpty || isContactEmpty || isTrashEmpty) {
     el('records').replaceChildren();
     return;
   }
@@ -2571,7 +2650,7 @@ function renderPhoto(data) {
 async function lockedPhoto(item, blocked = Boolean((desktop || firebaseOptions) && !user)) {
   const ticket = ++previewVersion;
   const region = el('lock-avatar');
-  region.replaceChildren(node('span', '', 'icon icon-lock'));
+  region.replaceChildren(lockInitials ? node('span', lockInitials) : node('span', '', 'icon icon-users'));
   if (!item || session || blocked || isOwnerless(item)) return; // The photo could be of somebody else.
   const data = await loadPreview(item.id).catch(() => '');
   if (ticket === previewVersion && !session && selectedId === item.id && data.startsWith('data:image/webp;base64,')) {
@@ -2861,7 +2940,7 @@ function addItem() {
   else if (collection === 'document' && !folder) el('choose-document').showModal();
   else void openEditor();
 }
-el('add').onclick = addItem;
+el('add').onclick = el('empty-add').onclick = addItem;
 for (const control of el('create-item').querySelectorAll('[data-create-item]')) {
   control.onclick = () => {
     el('create-item').close();
@@ -4047,6 +4126,8 @@ function renderAccounts() {
     canGoBack: accountsPage !== 'switch' || !mustChooseAccount(),
     title: { switch: 'profile.switch', manage: 'accounts.manage' }[accountsPage] ?? accountsTitle,
   });
+  el('lock-options').hidden = Boolean(session) || accountsPage !== 'switch' || mustChooseAccount()
+    || !el('shell').classList.contains('unlock-layout');
   renderAddAccount();
 }
 
@@ -5604,7 +5685,7 @@ sessionForm.onsubmit = event => {
 };
 el('settings-sign-out').onclick = () => openSessionSheet('signOut');
 el('settings-delete').onclick = () => openSessionSheet('delete');
-el('settings-import').onclick = () => openExternalImport();
+el('settings-import').onclick = openImportPage;
 el('settings-export').onclick = () => exportBackup();
 el('backup-reminder-export').onclick = () => exportBackup();
 el('backup-reminder-verify').onclick = () => openVerifyBackup();
@@ -5644,6 +5725,14 @@ el('clipboard-seconds').onchange = event => {
 el('allow-screenshots').onchange = async event => {
   const input = event.target;
   const allowed = input.checked;
+  if (allowed) {
+    const worker = session;
+    input.checked = false;
+    const password = await askMaster();
+    password?.fill(0);
+    if (!password || session !== worker) return;
+    input.checked = true;
+  }
   input.disabled = true;
   try {
     await applyScreenshotPreference(allowed);
@@ -5731,7 +5820,6 @@ function clearRecoveryCode() {
   el('recovery-code').textContent = '';
   el('recovery-result').hidden = true;
   el('recovery-copy-hint').textContent = '';
-  el('recovery-password').hidden = false;
   el('recovery-reset-submit').hidden = false;
 }
 
@@ -5754,7 +5842,6 @@ async function showRecoveryCode(replacement, code) {
   replacementCode = replacement;
   if (el('recovery-reason').dataset.i18n !== 'recovery.used') el('recovery-reason').hidden = true;
   el('recovery-code').textContent = code;
-  el('recovery-password').hidden = true;
   el('recovery-reset-submit').hidden = true;
   el('recovery-result').hidden = false;
   el('recovery-copy').focus();
@@ -5846,15 +5933,23 @@ el('recovery-reset-form').onsubmit = event => {
   const form = event.currentTarget;
   void action(form, async () => {
     const worker = session;
-    const item = profile;
-    if (!worker || !item || maintenance || replacementCode) return;
-    if (item.cloud || item.linking) requireCloudAccount(item, user);
-    if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
-    const fresh = await freshUnlockProfile(item.id, true);
-    if (session !== worker || !el('recovery-reset-dialog').open) return;
-    if (!sameUnlockState(item, fresh)) throw new VaultUiError('vault.credentialsChanged');
-    const password = encoder.encode(form.elements.password.value);
-    form.elements.password.value = '';
+    if (!worker || maintenance || replacementCode) return;
+    const current = async () => {
+      const item = profile;
+      if (item.cloud || item.linking) requireCloudAccount(item, user);
+      if (item.linking && !item.cloud) throw new VaultUiError('error.cloudMismatch');
+      const fresh = await freshUnlockProfile(item.id, true);
+      if (session !== worker || !el('recovery-reset-dialog').open) return;
+      if (!sameUnlockState(item, fresh)) throw new VaultUiError('vault.credentialsChanged');
+      return item;
+    };
+    if (!await current()) return;
+    const password = await askMaster();
+    if (!password) return;
+    // Another device can change the vault while the question is open.
+    let item;
+    try { item = await current(); } finally { if (!item) password.fill(0); }
+    if (!item) return;
     const { code, replacement } = await issueRecoveryCode(worker, item, password);
     if (session === worker && el('recovery-reset-dialog').open) await showRecoveryCode(replacement, code);
   }, event.submitter);
@@ -6006,18 +6101,53 @@ function resetEncryptedImport() {
   el('import-format-field').hidden = false;
 }
 
-function openExternalImport() {
+function openImportPage() {
+  if (session) el('import-data').showModal();
+}
+el('empty-import').onclick = openImportPage;
+
+const IMPORT_STEPS = {
+  chrome: ['settings', 'manager', 'export', 'save', 'upload', 'delete'],
+  other: ['csv', 'upload', 'delete'],
+};
+function openImportGuide(source) {
   if (!session) return;
-  const dialog = el('import-passwords-dialog');
-  const form = el('import-passwords-form');
-  clearParsedImports(pendingImportEntries);
-  resetEncryptedImport();
-  form.reset();
-  el('import-preview-list').replaceChildren();
-  el('import-preview').hidden = true;
-  el('import-confirm-btn').hidden = true;
-  el('import-summary').textContent = '';
-  dialog.showModal();
+  const guide = el('import-guide');
+  const chrome = source === 'chrome';
+  el('import-guide-title').textContent = t(`import.${source}`);
+  for (const part of guide.querySelectorAll('[data-import-source]')) part.hidden = part.dataset.importSource !== source;
+  el('import-steps').replaceChildren(...IMPORT_STEPS[source].map(step => {
+    const line = node('span');
+    // Stars mark the names to look for: every second part.
+    line.append(...t(`import.step.${step}`).split('*').map((text, at) => node(at % 2 ? 'b' : 'span', text)));
+    const item = node('li');
+    item.append(line);
+    return item;
+  }));
+  el('import-upload').className = chrome ? 'side-button' : 'main-button';
+  // A web page cannot open another browser.
+  el('import-open-chrome').hidden = !chrome || !(android || desktop);
+  guide.querySelector('.form-message').textContent = '';
+  guide.showModal();
+}
+for (const control of document.querySelectorAll('[data-import-from]')) {
+  control.onclick = () => openImportGuide(control.dataset.importFrom);
+}
+el('import-open-chrome').onclick = async () => {
+  const opened = desktop ? await invoke('open_chrome').then(() => true, () => false)
+    : (await devicePlugin.openAutofillBrowser({ browser: 'chrome' }).catch(() => ({}))).opened;
+  if (!opened) el('import-guide').querySelector('.form-message').textContent = t('autofill.browserUnavailable');
+};
+el('import-upload').onclick = () => el('import-passwords-file').click();
+
+function closeImport() {
+  for (const id of ['import-passwords-dialog', 'import-guide', 'import-data']) el(id).close();
+}
+
+/** Opens the page that reads the file and shows what is in it. */
+function openImportFile() {
+  if (!session || el('import-passwords-dialog').open) return;
+  el('import-passwords-dialog').showModal();
 }
 
 function renderExternalImportPreview(skippedUnsupported = 0) {
@@ -6128,7 +6258,11 @@ async function parseSelectedImportFile() {
   }
 }
 
-el('import-passwords-file').onchange = () => void parseSelectedImportFile();
+el('import-passwords-file').onchange = () => {
+  if (!el('import-passwords-file').files?.length) return;
+  openImportFile();
+  void parseSelectedImportFile();
+};
 el('import-passwords-format').onchange = () => {
   if (el('import-passwords-file').files?.length) void parseSelectedImportFile();
 };
@@ -6161,7 +6295,7 @@ el('import-passwords-form').onsubmit = event => {
         if (session !== worker || profile?.id !== item.id) return;
         if (records.length) await store.append(item.id, records);
         if (session !== worker) return;
-        el('import-passwords-dialog').close();
+        closeImport();
         await refresh();
         message('settings.itemsImported');
         void runSync();
@@ -6297,7 +6431,7 @@ el('import-passwords-form').onsubmit = event => {
       }
       committed = true;
       if (session !== worker) return;
-      el('import-passwords-dialog').close();
+      closeImport();
       await refresh();
       message();
       notice.textContent = t('import.done', {

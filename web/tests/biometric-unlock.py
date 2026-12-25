@@ -12,6 +12,8 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+from extension_browser import confirm_master
+
 ROOT = Path(__file__).resolve().parents[2]
 MASTER = 'This is the local vault passphrase'
 LOCKOUT = 'Too many tries. Use your master password or try again later.'
@@ -103,10 +105,9 @@ def run(page, platform):
     unlocked(page)
     page.locator('[data-tab=profile]').click()
     page.locator('#profile-settings').click()
-    page.locator('#biometric-switch').check()
-    page.locator('#passkey-form [name=master]').fill(MASTER)
-    page.locator('#passkey-form button[type=submit]').click()
-    expect(page.locator('#passkey-form')).to_be_hidden(timeout=20000)
+    page.locator('#biometric-switch').click()
+    confirm_master(page, MASTER)
+    expect(page.locator('#biometric-switch')).to_be_checked(timeout=20000)
 
     # The app opens the prompt once. A failed read reports nothing, so the prompt stays for the next try.
     page.evaluate("localStorage.setItem('fixture.hold', 'yes')")

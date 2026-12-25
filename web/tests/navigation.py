@@ -120,7 +120,7 @@ def seed(page):
     page.locator('#security-settings [data-close]').click()
     shows(page, 'profile')
     tab(page, 'home')
-    page.locator('#add').click()
+    page.locator('#add:visible, #empty-add:visible').click()
     page.locator('[data-create-item=document]').click()
     page.locator('[data-document-type=passport]').click()
     page.locator('#editor [name=title]').fill('Old passport')
@@ -163,7 +163,7 @@ def every_settings_page(page, control):
     opened = 0
     for row, dialog in [('fill-settings', 'autofill-settings'), ('open-authenticator', 'authenticator-settings'),
                         ('open-password-recovery', 'password-recovery'), ('open-device-backup', 'device-backup'),
-                        ('settings-import', 'import-passwords-dialog'), ('rename-vault', 'rename-vault-dialog'),
+                        ('settings-import', 'import-data'), ('rename-vault', 'rename-vault-dialog'),
                         ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet')]:
         if not page.locator(f'#{row}').is_visible():
             continue

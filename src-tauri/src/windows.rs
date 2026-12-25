@@ -39,11 +39,11 @@ use windows_sys::Win32::{
         },
     },
     UI::{
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW},
         WindowsAndMessaging::{
             GetSystemMetrics, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
-            LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_NCDESTROY, WM_SETICON,
-            WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            LoadImageW, SM_CXICON, SM_CXSMICON, SW_SHOWNORMAL, SendMessageW, WM_NCDESTROY,
+            WM_SETICON, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -88,6 +88,30 @@ fn open_website(address: &str) -> Result<(), &'static str> {
         return Err("error.generic");
     }
     webbrowser::open(url.as_str()).map_err(|_| "error.generic")
+}
+
+/// Windows finds Chrome by its registered name. The page cannot choose what is opened.
+#[tauri::command]
+fn open_chrome() -> Result<(), &'static str> {
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (operation, file) = (wide("open"), wide("chrome.exe"));
+    // SAFETY: both strings end with a zero and live until the call returns.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Windows reports success with a value above 32.
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err("error.generic")
+    }
 }
 
 #[tauri::command]
@@ -905,6 +929,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_website,
+            open_chrome,
             read_store,
             write_store,
             legacy_available,
