@@ -107,6 +107,7 @@ def go_home(page):
 
 def open_sync(page):
     """Cloud sync. The unlock screen has it on Switch account, and an empty vault on Profile."""
+    expect(page.locator("#unlock-splash")).to_be_hidden(timeout=20000)
     from_unlock = page.locator(".unlock-layout #accounts-open:visible")
     empty = page.locator(".vault-empty-layout [data-tab=profile]:visible")
     expect(page.locator("#cloud:visible").or_(from_unlock).or_(empty).first).to_be_visible()
@@ -136,7 +137,17 @@ def log_out(page):
         page.locator('#sync').get_by_role('button', name='Sign out', exact=True).click()
 
 
+def choose_new(page):
+    """Leads to the page that creates a vault. Right after a sign-in the user chooses first."""
+    choice, form = page.locator("#choose-new"), page.locator("#master-confirm")
+    expect(choice.or_(form).filter(visible=True).first).to_be_visible(timeout=20000)
+    if choice.is_visible():
+        choice.click()
+
+
 def open_vault(page, *, create=False):
+    if create:
+        choose_new(page)
     page.locator("#master").fill(MASTER)
     if create:
         page.locator("#master-confirm").fill(MASTER)
@@ -280,7 +291,7 @@ def google_login(page, url, email, *, approved=True):
         expect(page).to_have_url(url + "auth.html")
         return
     expect(page).to_have_url(url, timeout=20000)
-    expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
+    expect(page.locator("#unlock-form, #vault-choice").filter(visible=True)).to_be_visible(timeout=20000)
     open_sync(page)
 
 
@@ -322,7 +333,7 @@ def local_test(browser, url):
     page.locator("#theme-picker").select_option("system")
     page.locator("#rename-vault").click()
     page.locator("#rename-vault-dialog [name=name]").fill("Renamed vault")
-    page.locator("#rename-vault-dialog button[type=submit], #rename-vault-dialog button.primary").click()
+    page.locator("#rename-vault-dialog .main-button").click()
     expect(page.locator("#current-vault-name")).to_have_text("Renamed vault")
     close_settings(page)
     save_record(page, "Offline fixture", username="plaintext-sentinel", generate=True)
@@ -681,7 +692,7 @@ def passkey_test(browser, url):
         open_settings(page)
         turn_on_quick_unlock(page)
         close_settings(page)
-        forget_vault(page, "Passkey vault")
+        forget_vault(page, "Passkey vault", then="Create your vault")  # Without an account there is nothing to choose or download.
     print("WebAuthn: local enrollment, offline passkey unlock, removal, and password fallback passed")
 
 
@@ -715,7 +726,7 @@ def delete_vault_copy(page, scope, password):
     expect(page.locator("#locked")).to_be_visible(timeout=30000)
 
 
-def forget_vault(page, label):
+def forget_vault(page, label, then="Choose a vault"):
     lock_app(page)
     if page.locator("#profile-picker").is_visible() and page.locator("#profile-picker").inner_text() != label:
         page.locator("#profile-field").click()
@@ -726,7 +737,7 @@ def forget_vault(page, label):
     expect(dialog).to_contain_text("from this device only")
     dialog.get_by_role("button", name="Sign out of vault").click()
     expect(page.locator("#profile-field")).to_be_hidden()
-    expect(page.locator("#lock-title")).to_have_text("Create your vault")  # The forgotten vault was the last one here.
+    expect(page.locator("#lock-title")).to_have_text(then)  # The forgotten vault was the last one here.
     expect(page.locator("#passkey-unlock")).to_be_hidden()
 
 
@@ -765,6 +776,7 @@ def password_test(browser, url, admin):
         expect(page.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
         assert page.get_by_role("button", name="Manage access").count() == 0
         page.locator("#sync").get_by_role("button", name="Back").click()
+        choose_new(page)
         page.locator("#vault-name").fill("Shared maintenance vault")
         open_vault(page, create=True)
         for index in range(10):
@@ -822,7 +834,7 @@ def password_test(browser, url, admin):
             expect(other.locator("#profile-picker")).to_have_text("Shared maintenance vault")
             delete_vault_copy(page, "both", new_password)
             other.reload()
-            expect(other.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
+            expect(other.locator("#lock-title")).to_have_text("Choose a vault", timeout=20000)
             expect(other.locator("#profile-field")).to_be_hidden()
         open_sync(page)
         page.get_by_role("button", name="Download cloud vault").click()
@@ -910,7 +922,7 @@ def windows_sign_in_test(browser, url, admin):
         expect(admin.locator(".access-row").filter(has_text=email)).to_be_visible()
         page.locator("#google-sign-in").click()
         expect(page).to_have_url(url, timeout=20000)
-        expect(page.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
+        expect(page.locator("#lock-title")).to_have_text("Choose a vault", timeout=20000)
         open_vault(page, create=True)
         open_settings(page)
         turn_on_quick_unlock(page)
@@ -1000,6 +1012,7 @@ def cloud_test(browser, url):
     admin.get_by_role("button", name="Refresh statuses").click()
     expect(invitation_row).to_contain_text("First sign-in recorded")
     a.locator("#sync").get_by_role("button", name="Back").click()
+    choose_new(a)
     a.locator("#vault-name").fill("Hirz · خزنة العمل")
     open_vault(a, create=True)
     save_record(a, "Shared baseline", username="cloud-fixture")
@@ -1086,7 +1099,7 @@ def cloud_test(browser, url):
     open_settings(a)
     a.locator("#rename-vault").click()
     a.locator("#rename-vault-dialog [name=name]").fill("Hirz · خزنة الفريق")
-    a.locator("#rename-vault-dialog button.primary").click()
+    a.locator("#rename-vault-dialog .main-button").click()
     expect(a.locator("#current-vault-name")).to_have_text("Hirz · خزنة الفريق")
     close_settings(a)
     one.set_offline(False)
@@ -1126,9 +1139,9 @@ def cloud_test(browser, url):
     windows_sign_in_test(browser, url, admin)
     two.set_offline(False)
     expect(b.locator("#unlocked")).to_be_hidden(timeout=45000)
-    expect(b.locator("#lock-title")).to_have_text("Invitation required")
-    expect(b.locator("#unlock-form")).to_be_hidden()
-    expect(b.locator("#records")).to_be_empty()
+    # The refusal closes the vault at once and leads back to the sign-in page, which says why. The vault stays.
+    expect(b).to_have_url(url + "auth.html", timeout=20000)
+    expect(b.locator("#auth-error")).to_contain_text("needs an invitation")
     admin.locator("#manage-access").get_by_role("button", name="Back", exact=True).click()
     open_vault(admin, create=True)
     expect(admin.locator("#access-management")).to_be_hidden()
@@ -1222,17 +1235,17 @@ def slow_storage_test(browser, url):
 
         page = start(context, always=False)
         page.wait_for_timeout(3000)
-        expect(page.locator("#access-sign-in")).not_to_be_enabled()  # Still looking for the account.
+        expect(page.locator("#unlock-splash")).to_be_visible()  # Still looking for the account.
         expect(page.locator("#unlock-form")).to_be_visible(timeout=30000)
-        expect(page.locator("#access-sign-in")).to_be_hidden()
         assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "2"
         page.close()
 
         # Storage that stays slow must not start the app over and over.
         page = start(context, always=True)
-        expect(page.locator("#access-sign-in")).to_be_enabled(timeout=40000)
+        expect(page).to_have_url(url + "auth.html", timeout=40000)
         page.wait_for_timeout(1000)
-        assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "2"
+        # Two starts of the app, then the sign-in page.
+        assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "3"
         page.close()
 
         # After signing out there is nothing to find, so the app asks at once.
@@ -1313,30 +1326,20 @@ def workspace_test(browser, url):
         expect(page.locator("#workspace-heading")).to_have_text(section)
         expect(page.locator(".app-bar, #vault-header-bar, .list-meta").filter(visible=True)).to_have_count(0)
         expect(page.locator("#search")).to_have_attribute("placeholder", "Search")
-        expect(page.locator(".records-content")).to_have_css("background-color", "rgb(246, 249, 251)")
+        expect(page.locator(".records-content")).to_have_css("background-color", "rgb(255, 255, 255)")
         panel = page.locator(".records-content").bounding_box()
         assert abs(panel["y"] + panel["height"] - page.locator("#sidebar").bounding_box()["y"]) <= 1
-        expect(page.locator("#section-options")).to_be_visible()
-        if section in ("Passwords", "Secure Notes", "Credit Cards", "Folders"):
-            expect(page.locator("#add")).to_be_visible()
-        else:
-            expect(page.locator("#add")).to_be_hidden()
+        expect(page.locator("#section-options, #add").filter(visible=True)).to_have_count(0)  # The empty page has its own buttons.
         if section == "Documents":
-            expect(page.locator("#documents-empty-add")).to_have_css("background-color", "rgb(18, 87, 153)")
+            expect(page.locator("#documents-empty-add")).to_have_css("background-color", "rgb(17, 17, 17)")
             page.locator("#documents-empty-add").click()
             expect(page.locator("#choose-document")).to_be_visible()
             page.locator("#choose-document [data-close]").click()
-        if section == "Passkeys":
-            page.locator("#section-options").click()
-            expect(page.locator("#collection-options")).to_be_visible()
-            expect(page.locator("#collection-select")).to_be_disabled()
-            page.keyboard.press("Escape")
-            expect(page.locator("#collection-options")).to_be_hidden()
         page.locator("#browse-back").click()
     home.click()
 
     def add_item(title, kind, **values):
-        page.locator("#add:visible, #empty-add:visible").click()
+        page.locator("#add:visible, #empty-add:visible, #folder-empty-add:visible").click()
         if kind != "folder":
             page.locator(f"[data-create-item={kind}]").click()
         editor = page.locator("#editor")
@@ -1627,7 +1630,7 @@ def workspace_test(browser, url):
     page.locator("#note-edit").click()
     expect(page.locator("#editor-title")).to_have_text("Edit Secure Note")
     expect(page.locator("#editor-favorite-field")).to_have_count(0)
-    expect(page.locator("#editor-note-caption")).to_have_text("Type a Note")
+    expect(page.locator("#editor-note-caption")).to_have_text("Secure Note")
     textarea = page.locator("#editor [name=notes]")
     initial_height = textarea.bounding_box()["height"]
     long_note = "ملاحظة طويلة باللغة العربية\n" + "A long line with enough words to wrap. " * 70 + "\n"
@@ -3075,6 +3078,10 @@ CHECKS = {
     "two-step": ["two-step.py"],
     # Unlock, create, empty vault and import, and the box that asks for the master password.
     "unlock and import": ["unlock-import.py"],
+    # After a sign-in: the page for choosing a vault, or the only vault at once. A vault opens before the server answers.
+    "choose vault web": ["choose-vault.py", "web"],
+    "choose vault android": ["choose-vault.py", "android"],
+    "choose vault windows": ["choose-vault.py", "windows"],
     # Several accounts on one device: the five screens, adding, switching, logging out and removing.
     "switch account web": ["accounts.py", "web"],
     "switch account android": ["accounts.py", "android"],
@@ -3092,8 +3099,8 @@ CHECKS = {
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
-    ["old recovery code", "language", "shared recovery"],
-    ["slow storage", "settings", "profile page", "theme android", "unlock and import"],
+    ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows"],
+    ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],

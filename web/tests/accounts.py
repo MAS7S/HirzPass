@@ -16,7 +16,8 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-from extension_browser import MASTER, confirm_master, PASSWORD, PROJECT, ROOT, QuietHandler, call, create_user, invite, serve
+from extension_browser import (MASTER, PASSWORD, PROJECT, ROOT, QuietHandler, call, choose_new, confirm_master, create_user, invite,
+                               no_vault_here, serve)
 
 # The secret behind quick unlock belongs to one enrollment, like the real ones. `fixture.google` is the account
 # that the Google window of the system returns.
@@ -197,7 +198,7 @@ class Device:
 
     def create_vault(self, master):
         page = self.page
-        expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+        choose_new(page)
         page.locator('#master').fill(master)
         page.locator('#master-confirm').fill(master)
         page.locator('#unlock-submit').click()
@@ -400,7 +401,7 @@ def add_second(device, first, second):
     page.locator('#account-email button').click()
     device.new_page_after(lambda: device.password(second))
     # The second account starts empty, and the first is still signed in under its old name.
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     expect(page.locator('#profile-field')).to_be_hidden()
     expect(page.locator('#passkey-unlock')).to_be_hidden()
     sessions = device.sessions()
@@ -410,7 +411,7 @@ def add_second(device, first, second):
     page.locator('#accounts-open').click()
     assert device.rows() == [[first, '', False]]
     page.locator('#accounts-back').click()
-    expect(page.locator('#master-confirm')).to_be_visible()
+    choose_new(page)
 
 
 def watch(page, needles):
@@ -630,7 +631,7 @@ def google(device, first, ids):
     device.switch_page()
     page.locator('#accounts-add').click()
     device.new_page_after(choose)
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     assert set(device.sessions()) == {first, third}
     device.create_vault(MASTER)
     # Adding the first account once more only switches to it.

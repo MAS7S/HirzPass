@@ -4,8 +4,9 @@ import { openRecordSummary } from '../extension/src/core/crypto.js';
 import { formatRecoveryCode } from '../web/src/recovery-code.js';
 import { usesUndeliveredEmail } from '../web/src/tools/undelivered-email.js';
 import { test } from 'node:test';
-import init, { VaultSession, generatePassword, newRecordId } from '../web/wasm/vault.js';
+import init, { RecordList, VaultSession, generatePassword, newRecordId } from '../web/wasm/vault.js';
 import { verificationCode } from '../web/src/totp.js';
+import { groupLetter } from '../web/src/storage/list-order.js';
 
 const moduleBytes = await readFile(new URL('../web/wasm/vault_bg.wasm', import.meta.url));
 await init({ module_or_path: moduleBytes });
@@ -198,4 +199,29 @@ test('TOTP follows RFC 6238 time steps with six digits and preserves leading zer
   assert.equal(await verificationCode(seed.toLowerCase(), 1_111_111_109_000), '081804');
   assert.equal(await verificationCode(seed, 1_111_111_111_000), '050471');
   await assert.rejects(verificationCode('X'));
+});
+
+test('the list has the same order and search results as the browser gives', () => {
+  const titles = ['Zoo', 'apple', 'Apple', 'Äpfel', 'item 10', 'item 2', 'Item 1', 'école', 'Ecole', '1Bank', '10 Downing', '9 Lives', '_draft', '',
+    'بنك', 'أحمد', 'احمد', 'إيميل', 'تجربة', 'ثلاجة', 'مُحمّد', 'محمد', 'ياسر', 'Ünal', 'über', 'straße', 'Strasse', 'ñandu', 'Nandu', '東京', 'Ωmega', 'я', 'a-b', 'a b', 'ab', '😀 fun'];
+  for (const language of ['en', 'ar']) {
+    const collator = new Intl.Collator(language, { sensitivity: 'base', numeric: true });
+    const rows = titles.map(title => ({ letter: groupLetter(title, language), title, text: title, identifiers: 'Person@Example.test' }));
+    const list = new RecordList();
+    const bytes = encode(JSON.stringify(rows));
+    const places = list.replace(bytes, language === 'ar');
+    assert.ok(bytes.every(byte => byte === 0));
+    for (const [one, first] of rows.entries()) for (const [two, second] of rows.entries()) {
+      const expected = collator.compare(first.letter, second.letter) || collator.compare(first.title, second.title);
+      assert.equal(Math.sign(places[one] - places[two]), Math.sign(expected), `${language}: "${first.title}" and "${second.title}"`);
+    }
+    const found = (terms, hide) => [...list.search(terms, hide)].map(at => titles[at]);
+    for (const term of ['APPLE', 'item', 'محمد', 'ü', '1']) {
+      assert.deepEqual(found([term], true), titles.filter(title => title.toLowerCase().includes(term.toLowerCase())));
+    }
+    assert.deepEqual(found(['item', '1'], true), ['item 10', 'Item 1']);
+    assert.equal(found(['example.test'], false).length, titles.length);
+    assert.equal(found(['example.test'], true).length, 0);
+    list.free();
+  }
 });

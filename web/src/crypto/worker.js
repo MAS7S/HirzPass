@@ -9,12 +9,14 @@ import { nativeSiteKey, signSiteKey } from './site-passkey.js';
 import { parseRangeResponse, sha1Hex, splitSha1Hash } from './hibp.js';
 import { sanitizePasswordHistory, trimRecordToSizeLimit } from './password-history.js';
 import { isWeakPassword } from './password-strength.js';
-import init, { VaultSession, generatePassword, newRecordId } from '../../wasm/vault.js';
+import { groupLetter } from '../storage/list-order.js';
+import init, { RecordList, VaultSession, generatePassword, newRecordId } from '../../wasm/vault.js';
 
 const ready = init();
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 let vault;
+let list, listed = []; // The text that a search looks through. It is wiped together with the open vault.
 
 function seal(id, revision, account) {
   const { account: fitted } = trimRecordToSizeLimit(account);
@@ -64,8 +66,10 @@ function sanitizeSharedWith(list) {
   return out;
 }
 
-function read(id, envelope, source = vault) {
-  const bytes = source.openRecord(id, JSON.stringify(envelope));
+const read = (id, envelope, source = vault) => decode(source.openRecord(id, JSON.stringify(envelope)));
+
+/** The record in opened bytes, which are cleared. A deletion has none. */
+function decode(bytes) {
   if (!bytes) return null;
   try {
     const value = JSON.parse(decoder.decode(bytes));
@@ -159,11 +163,61 @@ function read(id, envelope, source = vault) {
 }
 
 function close() {
+  list?.free();
+  list = undefined;
+  listed = [];
   if (vault) {
     vault.lock();
     vault.free();
     vault = undefined;
   }
+}
+
+/** What a list may show of a record. */
+function summarize(account) {
+  if (!account) return null;
+  if (account.type === 'attachmentChunk') {
+    return { type: 'attachmentChunk', title: account.title, parentId: account.parentId, attachmentId: account.attachmentId, index: account.index };
+  }
+  const {
+    type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
+    documentKind, documentIssueDate, documentExpiry, reminderDaysBefore, reminderDate,
+    attachments, sharedWith,
+  } = account;
+  return {
+    hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp),
+    androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner,
+    type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
+    ...(type === 'contact' ? { email: account.email } : {}),
+    documentKind, documentIssueDate, documentExpiry, reminderDaysBefore, reminderDate,
+    attachmentCount: attachments?.length ?? 0,
+    sharedCount: sharedWith?.filter(s => s.status === 'active').length ?? 0,
+    ...(type === 'sharedItem' ? {
+      direction: account.direction,
+      sourceRecordId: account.sourceRecordId,
+      sourceType: account.sourceType,
+      shareId: account.shareId,
+      senderEmail: account.senderEmail,
+      recipientEmail: account.recipientEmail,
+      permission: account.permission,
+      status: account.status,
+      expiresAt: account.expiresAt,
+    } : {}),
+    ...(type === 'emailMask' ? {
+      alias: account.alias,
+      forwardTo: account.forwardTo,
+      website: account.website,
+      active: account.active,
+    } : {}),
+    ...(type === 'emergencyContact' ? {
+      contactEmail: account.contactEmail,
+      permission: account.permission,
+      waitDays: account.waitDays,
+      status: account.status,
+      grantRequestedAt: account.grantRequestedAt,
+      grantAfterAt: account.grantAfterAt,
+    } : {}),
+  };
 }
 
 const operations = {
@@ -314,52 +368,40 @@ const operations = {
       bytes?.fill(0);
     }
   },
-  summary: (id, envelope) => {
-    const account = read(id, envelope);
-    if (!account) return null;
-    if (account.type === 'attachmentChunk') {
-      return { type: 'attachmentChunk', title: account.title, parentId: account.parentId, attachmentId: account.attachmentId, index: account.index };
-    }
-    const {
-      type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
-      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore, reminderDate,
-      attachments, sharedWith,
-    } = account;
-    return {
-      hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp),
-      androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner,
-      type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
-      ...(type === 'contact' ? { email: account.email } : {}),
-      documentKind, documentIssueDate, documentExpiry, reminderDaysBefore, reminderDate,
-      attachmentCount: attachments?.length ?? 0,
-      sharedCount: sharedWith?.filter(s => s.status === 'active').length ?? 0,
-      ...(type === 'sharedItem' ? {
-        direction: account.direction,
-        sourceRecordId: account.sourceRecordId,
-        sourceType: account.sourceType,
-        shareId: account.shareId,
-        senderEmail: account.senderEmail,
-        recipientEmail: account.recipientEmail,
-        permission: account.permission,
-        status: account.status,
-        expiresAt: account.expiresAt,
-      } : {}),
-      ...(type === 'emailMask' ? {
-        alias: account.alias,
-        forwardTo: account.forwardTo,
-        website: account.website,
-        active: account.active,
-      } : {}),
-      ...(type === 'emergencyContact' ? {
-        contactEmail: account.contactEmail,
-        permission: account.permission,
-        waitDays: account.waitDays,
-        status: account.status,
-        grantRequestedAt: account.grantRequestedAt,
-        grantAfterAt: account.grantAfterAt,
-      } : {}),
-    };
+  summary: (id, envelope) => summarize(read(id, envelope)),
+  // The whole list in one call: what each row shows, and its place by title. Also what a search looks through.
+  list: (rows, avatarId, language) => {
+    let photo = '';
+    const items = vault.openRecords(JSON.stringify(rows)).map((bytes, at) => {
+      try {
+        if (bytes === undefined) return { unreadable: true };
+        const account = decode(bytes);
+        if (rows[at].id !== avatarId) return { info: summarize(account) };
+        photo = account?.photo || '';
+        return { avatar: true };
+      } catch {
+        return { unreadable: true };
+      }
+    });
+    const folders = new Map(items.flatMap(({ info }, at) => info?.type === 'folder' && !info.trashed ? [[rows[at].id, info.title]] : []));
+    const text = encoder.encode(JSON.stringify(items.map(({ info }) => ({
+      letter: groupLetter(info?.title, language),
+      title: info?.title || '',
+      text: [info?.title, ...(info?.categories ?? []), folders.get(info?.folderId), info?.notes].join(' '),
+      identifiers: [info?.username, info?.email, info?.url, ...(info?.websites ?? []), info?.senderEmail, info?.recipientEmail].join(' '),
+    }))));
+    list ??= new RecordList();
+    listed = rows.map(row => row.id);
+    list.replace(text, language === 'ar').forEach((place, at) => { items[at].place = place; });
+    return { items, photo };
   },
+  search: (terms, hideIdentifiers) => Array.from(list?.search(terms, hideIdentifiers) ?? [], at => listed[at]),
+  // What Android needs to fill these logins, in one call.
+  autofill: rows => Promise.all(rows.map(async ({ id, envelope }) => {
+    const { title, username, password, totp, siteKey, url, websites, androidApps, androidPackage, androidSigner } = read(id, envelope);
+    return { id, title, username, password, totp, siteKey, url, websites, androidApps, androidPackage, androidSigner,
+      nativeKey: siteKey ? await nativeSiteKey(vault, siteKey) : null };
+  })),
   exportRecordsForEmergency: (rows) => {
     const exported = [];
     for (const row of rows) {

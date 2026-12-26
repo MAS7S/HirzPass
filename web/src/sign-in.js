@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { activateAccount, activeAccount, noteRefusal, savedAccount, scopeForSignIn, withAccountsLock } from './accounts.js';
+import { activateAccount, activeAccount, leaveNote, noteApproval, noteRefusal, savedAccount, scopeForSignIn, withAccountsLock } from './accounts.js';
 import { credentialFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
 import { firebaseOptions } from './config.js';
 import { VaultUiError } from './errors.js';
@@ -39,6 +39,8 @@ export async function keepSignIn(connection, user, isCurrent, leave) {
       } while (scopeForSignIn(user.uid) !== scope);
       if (activeAccount()?.uid !== user.uid) await leave();
       activateAccount(user);
+      noteApproval(user.uid, firebaseOptions.projectId);
+      leaveNote('hirz.signed-in', '1');
     } catch (error) {
       // No session stays behind for an account that is not in the list or is logged out.
       if (!known || known.out) await endSession(firebaseOptions.apiKey, scope);
@@ -52,7 +54,8 @@ export async function keepSignIn(connection, user, isCurrent, leave) {
  * The one sign-in of the app, for the sign-in page and for "Add account": Google, or an email with the
  * password of the sync account, each followed by the second step when the account has one.
  *
- * `connect` opens a temporary connection for each attempt. Nothing is saved before `signedIn`.
+ * `connect` opens a temporary connection for each attempt. Nothing is saved before `signedIn`, which tells
+ * whether the app opens now.
  */
 export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoogle }) {
   const el = id => document.getElementById(id);
@@ -75,12 +78,12 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
   // Shows the code form in place of the sign-in form until the code is accepted or the user cancels.
   function askForCode(finish) {
     secondStep.hidden = false;
+    secondStep.querySelector('[type=submit]').disabled = false;
     askingForCode(true);
     report();
     secondStep.elements.code.focus();
     return new Promise((resolve, reject) => {
       cancelCode = () => reject({ code: 'canceled' });
-      el('second-step-cancel').onclick = cancelCode;
       secondStep.onsubmit = async event => {
         event.preventDefault();
         const submit = secondStep.querySelector('[type=submit]');
@@ -90,21 +93,25 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
         submit.disabled = true;
         try {
           resolve(await finish(code));
+          return;
         } catch (error) {
           const key = secondStepFeedback(error.code);
           if (!key || key === 'mfa.expired') return reject(error);
           report(key);
           secondStep.elements.code.focus();
-        } finally {
-          submit.disabled = false;
         }
+        submit.disabled = false;
       };
     }).finally(() => {
       cancelCode = undefined;
       secondStep.reset();
-      secondStep.hidden = true;
-      askingForCode(false);
     });
+  }
+
+  function closeCode() {
+    if (secondStep.hidden) return;
+    secondStep.hidden = true;
+    askingForCode(false);
   }
 
   /** Runs one attempt. Leaving the page with `cancel` makes its result count for nothing. */
@@ -114,6 +121,7 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
     report();
     setBusy(true);
     let connection;
+    let done = false;
     try {
       connection = await connect();
       const withSecondStep = async start => {
@@ -126,15 +134,20 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
         }
       };
       const user = await work(connection, withSecondStep, isCurrent);
-      if (user && isCurrent()) await signedIn(connection, user, isCurrent);
+      // The page for the code stays until the app opens, or until there is a refusal to show on the first one.
+      if (user && isCurrent()) done = await signedIn(connection, user, isCurrent);
     } catch (error) {
       if (!isCurrent()) return;
+      closeCode();
       if (error.code === 'canceled') return report();
       report(error instanceof VaultUiError ? error.key
         : secondStepFeedback(error.code) === 'mfa.expired' ? 'mfa.expired' : describe(error));
     } finally {
       await connection?.close().catch(() => {});
-      if (isCurrent()) setBusy(false);
+      if (isCurrent() && !done) {
+        closeCode();
+        setBusy(false);
+      }
     }
   }
 
@@ -179,10 +192,12 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
   setBusy(false);
 
   return {
+    report,
     /** Gives up the attempt in progress, if any, and forgets what was typed. */
     cancel() {
       attempt++;
       cancelCode?.();
+      closeCode();
       form.reset();
       report();
       setBusy(false);
