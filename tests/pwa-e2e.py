@@ -812,7 +812,8 @@ def password_test(browser, url, admin):
                 }""")
             expect(other.locator("#unlocked")).to_be_hidden(timeout=10000)
             expect(other.locator("#unlock-form")).to_be_hidden()
-            expect(other.locator("#profile-logout")).to_be_hidden()
+            expect(other).to_have_url(url + "auth.html", timeout=20000)  # The session has ended, so the sign-in page opens.
+            expect(other.locator("#sign-in-back")).to_be_hidden()
             assert other.evaluate("localStorage.getItem('hirz.approval.demo-password-vault')") is None
 
         with browser.new_context(storage_state=context.storage_state(indexed_db=True)) as peer:
