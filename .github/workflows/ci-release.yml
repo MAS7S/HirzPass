@@ -101,7 +101,7 @@ jobs:
           path: web/wasm/
       - run: npm ci
       - run: npm run test:totp
-      - run: node --test tests/android-csp.test.mjs
+      - run: node --test tests/android-csp.test.mjs tests/release-needed.test.mjs
       - name: Check native host drift guards (behavioural checks run in test_windows)
         run: npm run test:windows-native-host
       - name: Test native Rust and browser-target WebAssembly
@@ -379,9 +379,41 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
           jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null
 
-  deploy_web:
-    needs: [verify, audit]
+  # Tests and documents are not part of the app. A run that only brings those publishes nothing.
+  # The runs on main wait for each other, so the release of the run before this one is already there.
+  release_needed:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      needed: ${{ steps.compare.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare with the newest release
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" || latest=""
+          needed=true # Also for a run that was started by hand.
+          if [ "$EVENT_NAME" = push ]; then
+            needed="$(bash scripts/release-needed.sh "$latest" "$GITHUB_SHA")"
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          if [ "$needed" = false ]; then
+            echo "::notice::Nothing is published: since ${latest} only tests or documents changed."
+          fi
+
+  deploy_web:
+    needs: [verify, audit, release_needed]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     permissions:
       contents: read
       id-token: write
@@ -427,8 +459,8 @@ jobs:
         run: npx --no-install firebase deploy --non-interactive --only firestore:rules,hosting --project "$FIREBASE_PROJECT_ID"
 
   build_windows:
-    needs: [verify, test_windows]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [verify, test_windows, release_needed]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: windows-2022
     permissions:
       contents: read
@@ -677,8 +709,8 @@ jobs:
           dependency-graph: download-and-submit
 
   build_android:
-    needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [verify, release_needed]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -842,8 +874,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [verify, audit, deploy_web, build_windows, build_android]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [verify, audit, release_needed, deploy_web, build_windows, build_android]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -955,8 +987,8 @@ jobs:
 
   # An outdated run leaves publishing to the newer one, so a newer run that fails must say what is still missing.
   unpublished:
-    needs: [verify, audit, deploy_web, build_windows, build_android, release]
-    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release.result != 'success'
+    needs: [verify, audit, release_needed, deploy_web, build_windows, build_android, release]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release.result != 'success' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-latest
     steps:
       - name: List the changes that are not published
