@@ -20,6 +20,9 @@ from playwright.sync_api import expect, sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "web/tests"))
+from extension_browser import open_google
+
 MASTER = "This is the local vault passphrase"
 EMAIL = "session@example.test"
 PASSWORD_EMAIL = "password@example.test"
@@ -78,10 +81,6 @@ def open_settings_page(page, row, dialog):
 
 def open_password_recovery(page):
     open_settings_page(page, "open-password-recovery", "password-recovery")
-
-
-def open_device_backup(page):
-    open_settings_page(page, "open-device-backup", "device-backup")
 
 
 def close_settings_page(page):
@@ -154,6 +153,11 @@ def open_vault(page, *, create=False):
     page.locator("#unlock-submit").click()
     expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
     postpone_recovery_code(page)
+    if create:  # A new vault starts without these. vault-settings.py checks that; the checks here use them.
+        page.evaluate("""() => { for (const id of ['lock-on-hide', 'site-icons', 'authenticator-switch']) {
+            const control = document.getElementById(id);
+            if (!control.checked) control.click();
+        } }""")
 
 
 def postpone_recovery_code(page):
@@ -183,7 +187,8 @@ def new_recovery_code(page, password):
 
 
 def hide_app(page):
-    """Hide the page as switching to another app does."""
+    """Hide the page as switching to another app does, with "Lock when leaving the app" on for the open vault."""
+    page.evaluate("""() => { const lock = document.getElementById('lock-on-hide'); if (!lock.checked) lock.click(); }""")
     page.evaluate("""() => {
         Object.defineProperty(document, 'hidden', { configurable: true, value: true });
         document.dispatchEvent(new Event('visibilitychange'));
@@ -281,11 +286,7 @@ def google_login(page, url, email, *, approved=True):
     page.goto(url)
     expect(page).to_have_url(url + "auth.html", timeout=20000)
     expect(page.locator("#google-sign-in img")).to_be_visible()
-    with page.expect_popup() as result:
-        page.locator("#google-sign-in").click()
-    popup = result.value
-    popup.wait_for_load_state()
-    popup.locator(".js-reuse-account").filter(has_text=email.lower()).evaluate("(account) => account.click()")
+    open_google(page).locator(".js-reuse-account").filter(has_text=email.lower()).evaluate("(account) => account.click()")
     if not approved:
         expect(page.locator("#auth-error")).to_contain_text("needs an invitation", timeout=20000)
         expect(page).to_have_url(url + "auth.html")
@@ -488,7 +489,7 @@ def device_backup_test(browser, url):
         page.add_init_script("window.showDirectoryPicker = () => navigator.storage.getDirectory()")
         page.goto(url)
         open_vault(page, create=True)
-        open_device_backup(page)
+        open_settings(page)
         page.locator("#device-backup-choose").click()
         wait_until(page, """async () => {
           const request = indexedDB.open('password-vault', 1);
@@ -523,8 +524,8 @@ def device_backup_test(browser, url):
         }""")
         assert len(json.loads(backup["old"])["records"]) == 0
         assert "Automatic backup fixture" not in backup["current"]
-        open_device_backup(page)
-        expect(page.locator("#device-backup-choose")).to_be_visible()
+        open_settings(page)
+        expect(page.locator("#device-backup-switch")).to_be_checked()
 
     with browser.new_context() as restored:
         page = restored.new_page()
@@ -948,12 +949,11 @@ def windows_sign_in_test(browser, url, admin):
         expect(page.locator("#passkey-unlock")).to_be_visible()
         page.locator("#passkey-unlock").click()
         expect(page.locator("#unlocked")).to_be_visible()
-        open_device_backup(page)
+        open_settings(page)
         page.locator("#device-backup-choose").click()
         page.wait_for_function("() => JSON.parse(localStorage.getItem('fixture.deviceBackups') || '{}')['hirz-backup-1.json']", timeout=20000)
         assert json.loads(page.evaluate("localStorage.getItem('fixture.deviceBackups')"))["hirz-backup-1.json"]
-        expect(page.locator("#device-backup-choose")).to_be_visible()
-        close_settings_page(page)
+        expect(page.locator("#device-backup-switch")).to_be_checked()
         page.evaluate("localStorage.setItem('fixture.cancelSaveBackup', 'true')")
         page.locator("#settings-export").click()
         expect(page.locator("#settings-export")).to_be_enabled(timeout=20000)
@@ -1966,7 +1966,7 @@ def workspace_test(browser, url):
     page.locator("#verify-backup-dialog [name=password]").fill(MASTER)
     page.locator("#verify-backup-dialog button[type=submit]").click()
     expect(page.locator("#verify-backup-result")).to_contain_text("Backup verified:")
-    page.locator("#verify-backup-dialog button.close[data-close]").click()
+    page.locator("#verify-backup-dialog .accounts-back").click()
 
     open_password_recovery(page)
     page.locator("#reset-recovery").click()
@@ -3076,6 +3076,10 @@ CHECKS = {
     # The layout of the Profile page and every button on it, in the web, Android and Windows versions.
     "profile page": ["profile-page.py"],
     "two-step": ["two-step.py"],
+    # The latest page design, and the switch and folder window of the device backup.
+    "latest pages web": ["latest-pages.py", "web"],
+    "latest pages android": ["latest-pages.py", "android"],
+    "latest pages windows": ["latest-pages.py", "windows"],
     # Unlock, create, empty vault and import, and the box that asks for the master password.
     "unlock and import": ["unlock-import.py"],
     # After a sign-in: the page for choosing a vault, or the only vault at once. A vault opens before the server answers.
@@ -3088,6 +3092,9 @@ CHECKS = {
     "switch account windows": ["accounts.py", "windows"],
     # What an older version saved stays, with no new sign-in.
     "switch account update": ["accounts.py", "--upgrade"],
+    "vault settings web": ["vault-settings.py", "web"],
+    "vault settings android": ["vault-settings.py", "android"],
+    "vault settings windows": ["vault-settings.py", "windows"],
     # The same accounts when something goes wrong: vaults without an owner, slow or broken storage, a list that
     # cannot be saved, two tabs at once, and autofill or a fingerprint key that fails.
     "account safety web": ["account-safety.py", "web"],
@@ -3104,10 +3111,11 @@ PARTS = [
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
-    ["extension unlock", "switch account update", "theme windows"],
-    ["switch account web", "account safety web"],
-    ["switch account android", "account safety android"],
-    ["switch account windows", "account safety windows"],
+    ["extension unlock", "switch account update", "theme windows",
+     "latest pages web", "latest pages android", "latest pages windows"],
+    ["switch account web", "account safety web", "vault settings web"],
+    ["switch account android", "account safety android", "vault settings android"],
+    ["switch account windows", "account safety windows", "vault settings windows"],
 ]
 assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
 

@@ -35,9 +35,10 @@ import {
   sameUnlockState, shownCodeStatus,
 } from './crypto/vault-revision.js';
 import { bindRecoveryInput } from './recovery-code.js';
+import { earlierSettings, settingOf } from './vault-settings.js';
 import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
 import {
-  backupLock, chooseBackupDirectory, exportEncryptedSnapshot, saveDeviceBackup,
+  backupLock, chooseBackupDirectory, requestBackupPermission, exportEncryptedSnapshot, saveDeviceBackup,
   supportsDeviceBackup,
 } from './storage/device-backup.js';
 import { synchronize } from './sync/replica.js';
@@ -129,13 +130,16 @@ async function resumeVault() {
   automaticUnlock = false;
   await runAutoQuickUnlock();
 }
-const preference = (key, fallback) => localStorage.getItem(settingName(key)) ?? fallback;
-const savePreference = (key, value) => localStorage.setItem(settingName(key), value);
-const authenticatorEnabled = () => preference('authenticator', 'true') === 'true';
+// The settings of the open vault. Without one, every setting has its default.
+let vaultSettings;
+let settingsBeingSaved = 0;
+const preference = name => settingOf(vaultSettings, name);
+const settingChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-settings') : undefined;
+const authenticatorEnabled = () => preference('authenticator') === 'true';
 const autolockChoices = [1, 5, 15, 30];
 const clipboardChoices = [5, 15, 30, 60];
 function duration(key, choices, fallback) {
-  const value = Number(preference(key, fallback));
+  const value = Number(preference(key));
   return choices.includes(value) ? value : fallback;
 }
 const idleMs = () => duration('autolock', autolockChoices, 5) * 60_000;
@@ -200,6 +204,39 @@ const noticeHome = notice.parentElement;
 let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode;
 let cloudRepair, cloudLinkActive = false;
 let watchedAccount, stopVaultWatch;
+/** Uses the saved settings of a vault, here and in the copies of its entry that this page holds. */
+function useVaultSettings(id, settings) {
+  profiles = profiles.map(item => item.id === id ? { ...item, settings } : item);
+  if (profile?.id !== id || settingsBeingSaved) return; // A newer change is already in use, and is saved next.
+  profile = { ...profile, settings };
+  vaultSettings = settings;
+}
+
+/** Changes one setting of the open vault, and of no other. */
+async function savePreference(name, value) {
+  if (!profile) return;
+  const { id } = profile;
+  const before = vaultSettings;
+  vaultSettings = { ...before, [name]: String(value) };
+  settingsBeingSaved++;
+  const saving = store.updateProfile(id, current => ({ settings: { ...current.settings, [name]: String(value) } }))
+    .finally(() => { settingsBeingSaved--; });
+  try {
+    const next = await saving;
+    useVaultSettings(id, next.settings);
+    settingChanges?.postMessage({ id, settings: next.settings });
+  } catch {
+    if (profile?.id !== id) return;
+    vaultSettings = { ...vaultSettings, [name]: settingOf(before, name) };
+    renderVaultSettings();
+    message('error.generic');
+  }
+}
+
+/** A vault from before it had its own settings keeps those that it used until now. */
+const keepEarlierSettings = item => store.updateProfile(item.id, current => current.settings ? {}
+  : { settings: earlierSettings(vaultOwner(current)?.split(':').pop()) });
+
 const credentialChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-credentials') : undefined;
 const attemptUnlock = vaultAttempts(() => localStorage, navigator.locks);
 let totpRequest, hideRecordCode, hideItemCode;
@@ -208,7 +245,7 @@ let breachedAccounts = new Map();
 let pendingImportEntries = [];
 let trashPurgeActive = false;
 let emptyTrashMode = false;
-const requireTotpVerification = () => preference('totpVerification', 'true') === 'true';
+const requireTotpVerification = () => preference('totpVerification') === 'true';
 
 function node(tag, text, className) {
   const result = document.createElement(tag);
@@ -435,6 +472,7 @@ async function reconcileDeletedVaults(account) {
     if (profile?.id === item.id || selectedId === item.id && !session) lock('error.vaultDeleted');
     const removed = await store.removeProfileIf(item.id, current =>
       current.header.vaultId === id && (current.cloud ?? current.linking) === cloud);
+    if (removed) removeLocalVaultActivity(item.id);
     if (removed) await removePreview(item.id).catch(() => {});
     if (removed) await removeVaultPasskey(removed.passkey, removed.id).catch(() => {});
     if (removed && android) await devicePlugin.invalidateFillSnapshot({ profile: item.id, forget: true }).catch(() => {});
@@ -563,7 +601,7 @@ credentialChanges?.addEventListener('message', () => {
   const current = profile;
   if (current && !maintenance) {
     void verifyUnlockState(current).catch(error => {
-      if (profile === current && error.key === 'vault.credentialsChanged') lock(error.key);
+      if (profile?.id === current.id && error.key === 'vault.credentialsChanged') lock(error.key);
     });
   } else if (!current) {
     void reloadProfiles().catch(() => {});
@@ -704,6 +742,12 @@ async function readLocalName(worker, item) {
 function activate(worker, item) {
   session = worker;
   profile = item;
+  vaultSettings = item.settings ?? earlierSettings(vaultOwner(item)?.split(':').pop());
+  if (!item.settings) {
+    void keepEarlierSettings(item).then(next => useVaultSettings(item.id, next.settings)).catch(() => {});
+  }
+  renderVaultSettings();
+  void applyScreenshotPreference().catch(() => message('preference.screenshotsFailed'));
   try {
     lastUsed = JSON.parse(localStorage.getItem('hirz.last-used.' + item.id)) ?? {};
     readGeneratorHistory(item.id);
@@ -748,6 +792,8 @@ function lock(reason = '') {
   backupIssue = undefined;
   session = undefined;
   profile = undefined;
+  if (preference('screenshots') === 'true') void applyScreenshotPreference(false).catch(() => {});
+  vaultSettings = undefined;
   ++generation;
   ++renderVersion;
   rows = [];
@@ -926,7 +972,7 @@ document.addEventListener('visibilitychange', () => {
     hideRecordCode?.(true);
     hideItemCode?.(true);
   }
-  if (document.hidden && session && preference('lockOnHide', 'true') === 'true' && !passkeyRequest && !totpRequest && !filePickerPending) {
+  if (document.hidden && session && preference('lockOnHide') === 'true' && !passkeyRequest && !totpRequest && !filePickerPending) {
     lock('vault.locked');
   } else {
     checkIdle();
@@ -1050,7 +1096,7 @@ el('unlock-form').onsubmit = event => {
         const header = await worker.call('create', password);
         const nameEnvelope = name ? await worker.call('sealName', header.vaultId, 1, name) : undefined;
         const vaultStore = await ensureStore();
-        item = { id: crypto.randomUUID(), header, created: Date.now(), owner, name, nameEnvelope };
+        item = { id: crypto.randomUUID(), header, created: Date.now(), owner, name, nameEnvelope, settings: {} };
         await vaultStore.install(item);
         await reloadProfiles();
       } else {
@@ -1077,7 +1123,7 @@ el('unlock-form').onsubmit = event => {
 };
 
 bindEyes();
-for (const form of [el('unlock-form'), el('master-prompt-form'), el('change-master-dialog').querySelector('form')]) {
+for (const form of [el('unlock-form'), el('master-prompt-form'), el('recover-form'), el('change-master-dialog').querySelector('form')]) {
   for (const type of ['submit', 'reset']) form.addEventListener(type, () => hidePasswords(form));
 }
 
@@ -1152,6 +1198,16 @@ function renderSecurity() {
   el('passkey-remove').hidden = !registration || enabled;
   twoStep.render();
 }
+
+settingChanges?.addEventListener('message', ({ data }) => {
+  useVaultSettings(data.id, data.settings);
+  if (profile?.id !== data.id) return;
+  renderVaultSettings();
+  if (securityDialog.open) renderSecurity();
+  void applyScreenshotPreference().catch(() => {});
+  activity();
+  renderRows();
+});
 
 el('totp-verification').onchange = event => {
   if (!session) return;
@@ -1517,8 +1573,13 @@ deleteForm.onsubmit = event => {
   }, event.submitter);
 };
 
+const backupIsOn = item => Boolean(item?.deviceBackup && !item.deviceBackup.off);
+
 function renderBackupSettings() {
   el('device-backup-choose').disabled = !supportsDeviceBackup();
+  const input = el('device-backup-switch');
+  input.disabled = !supportsDeviceBackup();
+  input.checked = backupIsOn(profile);
 }
 
 function renderBackupReminder() {
@@ -1545,7 +1606,7 @@ function setDeviceBackup(backup) {
 function queueDeviceBackup() {
   const worker = session;
   const item = profile;
-  if (!worker || !item?.deviceBackup || !supportsDeviceBackup()) return;
+  if (!worker || !backupIsOn(item) || !supportsDeviceBackup()) return;
   if (backupTask?.worker === worker) {
     backupTask.again = true;
     return backupTask.promise;
@@ -1576,22 +1637,61 @@ function queueDeviceBackup() {
   return task.promise;
 }
 
-el('device-backup-choose').onclick = () => void action(null, async () => {
-  const worker = session;
-  const item = profile;
-  if (!worker || !item) return;
-  const directory = await chooseBackupDirectory().catch(error => {
-    if (error.name !== 'AbortError') throw new VaultUiError('backup.deviceFailed');
-  });
-  if (!directory || session !== worker) return;
+/** Saves the backup setting of the open vault. A folder that was chosen before is kept while the switch is off. */
+async function saveBackupSetting(worker, item, change) {
   const next = await navigator.locks.request(backupLock(item.id), () =>
-    store.updateProfile(item.id, () => ({ deviceBackup: { directory } })));
-  if (session !== worker) return;
+    store.updateProfile(item.id, current => ({ deviceBackup: change(current.deviceBackup) })));
+  if (session !== worker) return false;
   setDeviceBackup(next.deviceBackup);
   backupIssue = undefined;
   renderBackupSettings();
-  await queueDeviceBackup();
-}, el('device-backup-choose'));
+  return true;
+}
+
+/** Runs a system folder window. Leaving the app for it does not lock the vault. */
+async function withFolderWindow(run) {
+  markFilePickerPending();
+  try {
+    return await run();
+  } catch (error) {
+    if (error.name !== 'AbortError') throw error instanceof VaultUiError ? error : new VaultUiError('backup.deviceFailed');
+  } finally {
+    clearFilePickerPendingSoon();
+  }
+}
+
+/** Opens the folder window. Closing it without a folder changes nothing. */
+async function chooseDeviceBackup(worker, item) {
+  const directory = await withFolderWindow(() => chooseBackupDirectory());
+  if (!directory || session !== worker) return;
+  if (await saveBackupSetting(worker, item, () => ({ directory }))) await queueDeviceBackup();
+}
+
+function changeDeviceBackup(run, control) {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item) return renderBackupSettings();
+  void action(null, () => run(worker, item), control).finally(renderBackupSettings);
+}
+
+el('device-backup-choose').onclick = event => changeDeviceBackup(chooseDeviceBackup, event.currentTarget);
+el('device-backup-switch').onchange = event => {
+  const input = event.currentTarget;
+  const on = input.checked;
+  renderBackupSettings(); // The switch moves only after the change is saved.
+  changeDeviceBackup(async (worker, item) => {
+    const saved = item.deviceBackup;
+    if (!on) return void await saveBackupSetting(worker, item, backup => backup && ({ ...backup, off: true }));
+    if (!saved?.directory) return chooseDeviceBackup(worker, item);
+    let directory = saved.directory;
+    const state = await withFolderWindow(() => requestBackupPermission(directory, value => { directory = value; }));
+    if (state !== 'granted' || session !== worker) return;
+    const moved = directory !== saved.directory;
+    if (await saveBackupSetting(worker, item, backup => moved || !backup ? { directory } : { ...backup, off: undefined })) {
+      await queueDeviceBackup();
+    }
+  }, input);
+};
 
 function categorySeparator() {
   return language() === 'ar' ? '\u060c ' : ', ';
@@ -1644,7 +1744,7 @@ const INTERNAL_VAULT_TYPES = new Set(['folder', 'file', 'sharedItem', 'emailMask
 const searches = new Map();
 function searchResult(terms) {
   const worker = session;
-  const hidden = preference('hideIdentifiers', 'false') === 'true';
+  const hidden = preference('hideIdentifiers') === 'true';
   const key = JSON.stringify([hidden, terms]);
   if (!searches.has(key)) {
     const asked = {};
@@ -1915,8 +2015,8 @@ function itemIcon(info) {
       sharedItem: 'browse-shared',
     }[type] || 'key');
   box.append(node('i', '', 'icon icon-' + glyph));
-  if (type === 'password' && preference('siteIcons', 'true') === 'true' &&
-      preference('hideIdentifiers', 'false') !== 'true') {
+  if (type === 'password' && preference('siteIcons') === 'true' &&
+      preference('hideIdentifiers') !== 'true') {
     void showAccountIcon(box, info);
   }
   return box;
@@ -1945,7 +2045,7 @@ function renderRecord(row, folderCount) {
   const name = node('span', title, 'record-name');
   name.dir = 'auto';
   body.append(name);
-  const identifier = preference('hideIdentifiers', 'false') !== 'true' && (info?.email || info?.username);
+  const identifier = preference('hideIdentifiers') !== 'true' && (info?.email || info?.username);
   if (info?.type === 'folder') {
     body.append(node('small', folderCountLabel(folderCount), 'folder-item-count'));
   }
@@ -2444,12 +2544,12 @@ async function showItem(row, menu, update = false) {
     const caption = node('div');
     caption.append(title);
     if (item.type === 'document') caption.append(node('small', t('document.' + item.documentKind)));
-    if (menu && item.username && preference('hideIdentifiers', 'false') !== 'true') {
+    if (menu && item.username && preference('hideIdentifiers') !== 'true') {
       const user = node('small', item.username);
       bindFieldCopy(user, row, 'username');
       caption.append(user);
     }
-    if (menu && item.type === 'contact' && item.fullName && preference('hideIdentifiers', 'false') !== 'true') {
+    if (menu && item.type === 'contact' && item.fullName && preference('hideIdentifiers') !== 'true') {
       const fullName = node('small', item.fullName);
       fullName.dir = 'auto';
       bindFieldCopy(fullName, row, 'fullName');
@@ -2471,7 +2571,8 @@ async function showItem(row, menu, update = false) {
     dialog.classList.toggle('folder-menu', menu && item.type === 'folder' && !item.trashed);
     const referenceMenu = menu && !item.trashed && ['password', 'card', 'note', 'contact'].includes(item.type);
     dialog.classList.toggle('item-action-menu', referenceMenu);
-    const close = button(menu ? '×' : t('action.back'), closeItem, menu ? 'sheet-close' : 'plain');
+    const close = button(menu ? '×' : '', closeItem, menu ? 'sheet-close' : 'accounts-back');
+    if (!menu) close.append(node('span', '', 'icon icon-symbol-back'));
     if (referenceMenu) close.replaceChildren(node('span', '', 'icon icon-menu-close'));
     close.setAttribute('aria-label', t(menu ? 'action.close' : 'action.back'));
     const headerIcon = itemIcon(item);
@@ -2499,7 +2600,7 @@ async function showItem(row, menu, update = false) {
     }
     // The editor opens over the page of the item, so Back returns to it.
     const edit = menu ? go('account.edit', () => void openEditor(row), '', 'edit')
-      : button(t('account.edit'), () => void openEditor(row));
+      : button(t('account.edit'), () => void openEditor(row), 'main-button');
     const passkey = item.type === 'password' && Boolean(item.siteKey?.id);
     const site = safeWebsite(passkey && item.siteKey.rp ? 'https://' + item.siteKey.rp : item.url);
     if (row.info.trashed) {
@@ -2561,7 +2662,7 @@ async function showItem(row, menu, update = false) {
           go('item.shareAccess', () => void openManageShareDialog(row), '', 'manage-person'),
         );
         group(
-          go('item.attach', () => void openAttachmentsDialog(row), '', 'paperclip'),
+          go('item.attach', () => void openAttachmentsDialog(row), '', 'clip-line'),
           item.type === 'password' && !passkey && go('history.view', () => void openPasswordHistoryScreen(row), '', 'clock-history'),
         );
         group(go('item.moveTrash', () => confirmRemove(row), '', 'trash-solid'));
@@ -2691,10 +2792,13 @@ async function showItem(row, menu, update = false) {
             group(section);
           }
         }
-        group(edit);
+        const end = node('div', '', 'form-end');
+        end.append(edit);
+        content.append(end);
       }
     }
     dialog.classList.toggle('action-sheet', menu);
+    dialog.classList.toggle('form-page', !menu);
     if (update) dialog.scrollTop = scrollTop;
     else dialog.showModal();
   });
@@ -2877,7 +2981,7 @@ async function refresh(takeChanges = true) {
     const records = logins.map(({ nativeKey, id, title, username, password, totp }) =>
       ({ ...(nativeKey ? { siteKey: nativeKey } : {}), id, title, username, password, totp }));
     await devicePlugin.autofillSuggestions({
-      profile: item.id, account: currentScope(), rows: index, records,
+      profile: item.id, account: currentScope(), earlier: Boolean(vaultSettings?.earlier), rows: index, records,
     }).catch(() => {});
     if (worker !== session || ticket !== renderVersion) return;
   }
@@ -3818,7 +3922,7 @@ el('restore-form').onsubmit = event => {
       if (ticket !== generation) return;
       const vaultStore = await ensureStore();
       if (ticket !== generation) return;
-      const item = { id: crypto.randomUUID(), header, created: Date.now(), owner };
+      const item = { id: crypto.randomUUID(), header, created: Date.now(), owner, settings: {} };
       await vaultStore.install(item, records);
       if (ticket !== generation) return;
       el('restore').close();
@@ -4020,20 +4124,20 @@ function renderCloud() {
   }
   if (authUser && !user) {
     el('sync-status').textContent = t(accessPending ? 'access.checking' : 'access.pending');
-    if (!accessPending) region.append(button(t('access.check'), () => void checkAccess(authUser), 'plain'));
-    region.append(button(t('sync.signOut'), signOutAccount, 'link'));
+    if (!accessPending) region.append(button(t('access.check'), () => void checkAccess(authUser), 'main-button'));
+    region.append(button(t('sync.signOut'), signOutAccount, 'side-button'));
     return;
   }
   if (!user) {
     el('sync-status').textContent = t('access.description');
-    region.append(button(t('sync.signIn'), openSignIn, 'primary'));
+    region.append(button(t('sync.signIn'), openSignIn, 'main-button'));
     return;
   }
   const matching = profile && profile.cloud === connection.identity(user);
   el('sync-status').textContent = `${user.email ?? ''} · ${t(matching ? 'sync.linked' : 'sync.signedIn')}`;
-  if (matching) region.append(button(t('sync.now'), () => void syncFromDialog(), 'primary'));
+  if (matching) region.append(button(t('sync.now'), () => void syncFromDialog(), 'main-button'));
   else if (profile && !profile.cloud) {
-    region.append(button(t('sync.link'), event => void attach(event.currentTarget), 'primary'));
+    region.append(button(t('sync.link'), event => void attach(event.currentTarget), 'main-button'));
     if (cloudRepair?.ticket === generation && cloudRepair.account === user && cloudRepair.id === profile.id) {
       region.append(button(t('sync.replaceBroken'), () => {
         if (cloudLinkActive) return;
@@ -4042,8 +4146,8 @@ function renderCloud() {
       }, 'danger'));
     }
   }
-  else if (!profile) region.append(button(t('sync.download'), () => void downloadVault(), 'primary'));
-  region.append(button(t('sync.signOut'), signOutAccount, 'link'));
+  else if (!profile) region.append(button(t('sync.download'), () => void downloadVault(), 'main-button'));
+  region.append(button(t('sync.signOut'), signOutAccount, 'side-button'));
 }
 
 async function signOutAccount() {
@@ -4605,7 +4709,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
       if (!sameHeader(await connection.getHeader(current.uid), header)) throw new VaultUiError('error.cloudMismatch');
       if (!isCurrent()) return;
       local = await store.installCloud({
-        id: crypto.randomUUID(), header, nameEnvelope, recovery, created: Date.now(), cloud,
+        id: crypto.randomUUID(), header, nameEnvelope, recovery, created: Date.now(), cloud, settings: {},
       }, records);
     } else {
       const previous = local.header;
@@ -4844,6 +4948,8 @@ async function start() {
   loadLanguage();
   updateInterfaceLanguage();
   await ensureStore();
+  // Before anything can remove an account, because its settings go with it.
+  for (const item of await store.profiles()) if (!item.settings) await keepEarlierSettings(item).catch(() => {});
   if (desktop) {
     await listen('hirz-session-lock', () => {
       windowsSessionLocked = true;
@@ -5516,7 +5622,7 @@ el('keyboard-shizuku').onclick = event => void action(null, async () => {
 el('site-credentials').onclick = () => void action(null, () => devicePlugin.configureSiteCredentials());
 el('fill-settings').onclick = () => {
   for (const browser of ['chrome', 'brave']) {
-    el(`${browser}-autofill`).checked = preference(`browserAutofill.${browser}`, 'false') === 'true';
+    el(`${browser}-autofill`).checked = preference(`browserAutofill.${browser}`) === 'true';
   }
   el('autofill-settings').showModal();
   void refreshFillSettings().catch(() => {});
@@ -5580,7 +5686,9 @@ el('open-autofill-domains').onclick = async () => {
     .flatMap(({ info }) => [info.url, ...(info.websites ?? [])])
     .map(safeWebsite).filter(Boolean).map(url => url.hostname))];
   try {
-    const { domains } = await devicePlugin.autofillDomains({ hosts, account: currentScope() });
+    const { domains } = await devicePlugin.autofillDomains({
+      hosts, account: currentScope(), profile: profile.id, earlier: Boolean(vaultSettings?.earlier),
+    });
     if (session !== worker || !dialog.open) return;
     status.textContent = domains.length ? '' : t('autofill.noDomains');
     for (const { domain, enabled } of domains) {
@@ -5594,7 +5702,7 @@ el('open-autofill-domains').onclick = async () => {
         const enabled = toggle.checked;
         toggle.disabled = true;
         status.textContent = '';
-        try { await devicePlugin.setAutofillDomain({ domain, enabled, account: currentScope() }); }
+        try { await devicePlugin.setAutofillDomain({ domain, enabled, profile: profile.id }); }
         catch {
           toggle.checked = !enabled;
           if (toggle.isConnected && dialog.open) status.textContent = t('error.generic');
@@ -5628,7 +5736,12 @@ function renderAuthenticatorState() {
 function renderPreferences() {
   void refreshFillSettings().catch(() => {});
   if (session) renderPhoto(currentPhoto);
-  el('site-icons').checked = preference('siteIcons', 'true') === 'true';
+  renderVaultSettings();
+}
+
+/** Shows the settings of the open vault. */
+function renderVaultSettings() {
+  el('site-icons').checked = preference('siteIcons') === 'true';
   renderAuthenticatorState();
   for (const [id, key, choices, fallback, label] of [
     ['autolock-minutes', 'autolock', autolockChoices, 5, 'preference.minutes'],
@@ -5639,18 +5752,43 @@ function renderPreferences() {
     el(id).value = String(duration(key, choices, fallback));
   }
   el('allow-screenshots').disabled = !desktop && !android;
-  el('allow-screenshots').checked = preference('screenshots', 'false') === 'true';
+  el('allow-screenshots').checked = preference('screenshots') === 'true';
   el('screenshots-help').hidden = desktop || android;
-  el('lock-on-hide').checked = preference('lockOnHide', 'true') === 'true';
-  el('hide-identifiers').checked = preference('hideIdentifiers', 'false') === 'true';
+  el('lock-on-hide').checked = preference('lockOnHide') === 'true';
+  el('hide-identifiers').checked = preference('hideIdentifiers') === 'true';
 }
 
-async function applyScreenshotPreference(allowed = preference('screenshots', 'false') === 'true') {
+async function applyScreenshotPreference(allowed = preference('screenshots') === 'true') {
   if (desktop) await invoke('set_capture_allowed', { allowed });
   else if (android) await devicePlugin.setCaptureAllowed({ allowed });
 }
 
 let lastHealthFindings = [];
+/** One row of Password Health and of the Data breach scanner. */
+function findingRow(row, title, lines, open) {
+  const item = node('li');
+  const control = button('', open, 'finding-row');
+  const copy = node('span', '', 'finding-copy');
+  copy.append(node('bdi', title), ...lines.filter(Boolean).map(line => {
+    const text = node('small', line);
+    text.dir = 'auto';
+    return text;
+  }));
+  const icon = itemIcon(row?.info ?? { type: 'password', title });
+  if (icon.querySelector('i')) { // The icon of the website replaces this letter when there is one.
+    icon.classList.add('item-icon-letter');
+    icon.textContent = Array.from(title.trim())[0]?.toLocaleUpperCase() ?? '';
+  }
+  control.append(icon, copy);
+  if (row) {
+    const arrow = node('span', '', 'icon icon-chevron sheet-more');
+    arrow.setAttribute('aria-hidden', 'true');
+    control.append(arrow);
+  }
+  item.append(control);
+  return item;
+}
+
 function renderHealthFindings() {
   const results = el('health-results');
   const filtersEl = el('health-filters');
@@ -5669,26 +5807,21 @@ function renderHealthFindings() {
     const b = button(`${t(labelKey)} (${number(count)})`, () => {
       healthFilter = key;
       renderHealthFindings();
-    }, 'plain');
+    }, 'side-button');
     b.setAttribute('aria-pressed', String(healthFilter === key));
     return b;
   }));
-  const list = node('ul', '', 'health-list');
+  const list = node('ul', '', 'form-card');
   for (const result of filtered) {
-    const item = node('li');
     const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result[key]).map(key => t(`health.${key}`));
-    const openBtn = button('', () => {
+    const row = rows.find(r => r.id === result.id && !r.info?.trashed);
+    list.append(findingRow(row, result.title, [badges.join(' · ')], () => {
       const target = rows.find(r => r.id === result.id && !r.info?.trashed);
       const dialog = el('password-health');
       const place = { filter: healthFilter, scroll: dialog.scrollTop };
       if (!target) dialog.close();
       else void openRecordView(target, true, { dialog, reopen: () => void inspectPasswords(place) });
-    }, 'breach-item-btn');
-    const copyCol = node('span', '', 'tool-row-info');
-    copyCol.append(node('bdi', result.title), node('small', badges.join(' · '), 'muted'));
-    openBtn.append(copyCol);
-    item.append(openBtn);
-    list.append(item);
+    }));
   }
   results.replaceChildren(filtered.length ? list : node('p', t('health.clear')));
 }
@@ -5730,7 +5863,7 @@ el('editor-add-totp').onclick = () => {
   field.focus();
 };
 for (const [row, page] of [['open-authenticator', 'authenticator-settings'],
-  ['open-password-recovery', 'password-recovery'], ['open-device-backup', 'device-backup']]) {
+  ['open-password-recovery', 'password-recovery']]) {
   el(row).onclick = () => el(page).showModal();
 }
 el('authenticator-switch').onchange = event => {
@@ -5912,10 +6045,12 @@ el('allow-screenshots').onchange = async event => {
     if (!password || session !== worker) return;
     input.checked = true;
   }
+  const id = profile?.id;
   input.disabled = true;
   try {
     await applyScreenshotPreference(allowed);
-    savePreference('screenshots', allowed);
+    if (id && profile?.id === id) await savePreference('screenshots', allowed);
+    await applyScreenshotPreference(); // Another vault may be open now, or none.
   } catch {
     input.checked = !allowed;
     message('preference.screenshotsFailed');
@@ -6644,29 +6779,17 @@ function renderBreachResults(compromised) {
   }
   status.textContent = t('breach.found', { count: number(compromised.length) });
   status.className = 'breach-alert';
-  const list = node('ul', '', 'health-list');
+  const list = node('ul', '', 'form-card');
   for (const item of compromised) {
-    const li = node('li');
     const row = rows.find(entry => entry.id === item.id);
-    const btn = button('', () => {
+    const username = preference('hideIdentifiers') === 'true' ? '' : item.username;
+    const exposures = t('breach.exposures', { count: number(item.count) });
+    list.append(findingRow(row, item.title, [username, exposures], () => {
       const dialog = el('breach-scanner');
       const { scrollTop } = dialog;
       if (!row) dialog.close();
       else void openRecordView(row, true, { dialog, reopen: () => { openBreachScanner(); dialog.scrollTop = scrollTop; } });
-    }, 'breach-item-btn');
-    const info = node('div', '', 'import-preview-info');
-    const title = node('strong', item.title);
-    title.dir = 'auto';
-    info.append(title);
-    if (item.username && preference('hideIdentifiers', 'false') !== 'true') {
-      const sub = node('small', item.username, 'muted');
-      sub.dir = 'auto';
-      info.append(sub);
-    }
-    const badge = node('span', t('breach.exposures', { count: number(item.count) }), 'breach-count-badge');
-    btn.append(info, badge);
-    li.append(btn);
-    list.append(li);
+    }));
   }
   results.replaceChildren(list);
 }
@@ -7296,7 +7419,7 @@ async function openAttachmentsDialog(row) {
       infoCol.append(node('strong', att.name), node('small', `${Math.max(1, Math.round(att.size / 1024))} KB`, 'muted'));
       const actionsCol = node('div', '', 'tool-row-actions');
       actionsCol.append(
-        button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain'),
+        button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'side-button'),
         button(t('attach.remove'), async () => {
           await removeAttachmentFromRecord(row, att);
           const refreshed = rows.find(r => r.id === row.id);
@@ -7353,7 +7476,7 @@ function renderOldEmails() {
     details.append(address);
     for (const text of [website, forwardTo]) if (text) details.append(node('small', text, 'muted'));
     const actions = node('div', '', 'tool-row-actions');
-    actions.append(button(t('oldEmail.copy'), () => void copySecret(session, Promise.resolve(alias), 'item.copied'), 'plain'));
+    actions.append(button(t('oldEmail.copy'), () => void copySecret(session, Promise.resolve(alias), 'item.copied'), 'side-button'));
     entry.append(details, actions);
     return entry;
   }));
@@ -7405,7 +7528,7 @@ function renderEmergencyContactsList() {
         passInput.placeholder = t('emergency.kitPassphrase');
         const confirmBtn = document.createElement('button');
         confirmBtn.type = 'submit';
-        confirmBtn.className = 'primary';
+        confirmBtn.className = 'main-button';
         confirmBtn.textContent = t('emergency.exportKit');
         formEl.append(passInput, confirmBtn);
         formEl.onsubmit = event => {
@@ -7416,13 +7539,13 @@ function renderEmergencyContactsList() {
         };
         rowEl.append(formEl);
         passInput.focus();
-      }, 'plain'),
+      }, 'side-button'),
       state.effectiveStatus !== 'revoked' && state.effectiveStatus !== 'pending_grant'
         ? button(t('emergency.requestAccess'), () => void action(null, () => {
           const next = initiateEmergencyGrantRequest(info, Date.now());
           return changeItem(row, { status: next.status, grantRequestedAt: next.grantRequestedAt, grantAfterAt: next.grantAfterAt })
             .then(renderEmergencyContactsList);
-        }), 'plain')
+        }), 'side-button')
         : null,
       state.effectiveStatus !== 'revoked'
         ? button(t('emergency.revoke'), () => void action(null, () => changeItem(row, { status: 'revoked' }).then(renderEmergencyContactsList)), 'danger')

@@ -30,7 +30,8 @@ function change(update) {
 
 const find = (list, uid) => list.accounts.find(item => item.uid === uid);
 const scopeOf = item => !item || item.first ? '' : item.uid;
-const nameIn = (scope, name) => scope ? `${OWN}${scope}.${name}` : name === 'theme' ? 'hirz-theme' : `hirz.${name}`;
+/** The name under which a setting of the account with this scope is saved. */
+export const nameIn = (scope, name) => scope ? `${OWN}${scope}.${name}` : name === 'theme' ? 'hirz-theme' : `hirz.${name}`;
 
 // A page keeps the account it was opened with. Another account always means a new page, so no vault, key or
 // setting of the previous one can stay in memory. Firebase reads the saved sessions of all accounts.

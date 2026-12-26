@@ -118,7 +118,7 @@ export function saveDeviceBackup(store, item, worker, isCurrent) {
     if (!isCurrent()) return;
     const current = (await store.profiles()).find(row => row.id === item.id);
     const backup = current?.deviceBackup;
-    if (!backup || current.rotation || !sameHeader(current.header, item.header) || !isCurrent()) return;
+    if (!backup || backup.off || current.rotation || !sameHeader(current.header, item.header) || !isCurrent()) return;
     if (await backupPermission(backup.directory) !== 'granted') {
       throw new VaultUiError('backup.devicePermission');
     }

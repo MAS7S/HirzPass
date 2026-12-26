@@ -169,7 +169,7 @@ def every_settings_page(page, control):
     page.locator('#profile-settings').click()
     opened = 0
     for row, dialog in [('fill-settings', 'autofill-settings'), ('open-authenticator', 'authenticator-settings'),
-                        ('open-password-recovery', 'password-recovery'), ('open-device-backup', 'device-backup'),
+                        ('open-password-recovery', 'password-recovery'),
                         ('settings-import', 'import-data'), ('rename-vault', 'rename-vault-dialog'),
                         ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet')]:
         if not page.locator(f'#{row}').is_visible():
@@ -179,7 +179,7 @@ def every_settings_page(page, control):
         back(page, control)
         shows(page, 'profile > security-settings')
         opened += 1
-    assert opened >= 7
+    assert opened >= 6
     back(page, control)
     shows(page, 'profile')
     page.locator('#cloud').click()
@@ -362,6 +362,7 @@ def lock_clears(page, control):
     page.get_by_role('button', name='Passwords', exact=True).click()
     record(page, 'Account 03').click()
     shows(page, 'record')
+    page.evaluate("() => { const c = document.querySelector('#lock-on-hide'); if (!c.checked) c.click(); }")  # Off in a new vault.
     page.locator('#note-share').click()
     shows(page, 'record > share-dialog')
     assert steps_match(page) == 4

@@ -51,6 +51,7 @@ import {
   init as initPopup,
   popupState,
 } from '../extension/src/popup/index.js';
+import { SESSION_CHANGED } from '../extension/src/popup/rpc.js';
 
 const ROOT = new URL('../', import.meta.url);
 const encoder = new TextEncoder();
@@ -4081,6 +4082,35 @@ test('Popup automatically triggers Native Messaging Windows Hello on open, suppr
     await click('pending-cancel');
     assert.equal(dialog.open, false);
     assert.equal(getEl('view-unlock').hidden, false);
+
+    // A sign-out in the full view sends two messages: locked, then signed out. The last one always wins, also when
+    // they arrive close together or the answer to the first one comes last.
+    const signedIn = { signedIn: true, unlocked: false, hasCachedVault: true, language: 'en' };
+    const answers = { open: { ...signedIn, unlocked: true }, locked: signedIn, out: { signedIn: false, unlocked: false, language: 'en' } };
+    let current;
+    let delay;
+    let changed;
+    chrome.runtime.onMessage = { addListener: listener => { changed = () => listener({ action: SESSION_CHANGED }, {}); } };
+    chrome.runtime.sendMessage = async msg => {
+      if (msg.action !== 'hirz:getState') return { ok: true, items: [], folders: [], trash: [] };
+      const answer = answers[current];
+      await new Promise(resolve => setTimeout(resolve, delay));
+      return { ok: true, state: answer };
+    };
+    for (const [first, second, gap] of [[20, 20, 5], [40, 5, 5], [5, 40, 0], [5, 5, 30]]) {
+      [current, delay] = ['open', 0];
+      await initPopup();
+      assert.equal(getEl('view-vault').hidden, false);
+      [current, delay] = ['locked', first];
+      changed();
+      await new Promise(resolve => setTimeout(resolve, gap));
+      [current, delay] = ['out', second];
+      changed();
+      await new Promise(resolve => setTimeout(resolve, 90));
+      assert.equal(getEl('view-signin').hidden, false, `answers after ${first} and ${second} ms, messages ${gap} ms apart`);
+      assert.equal(getEl('view-unlock').hidden, true);
+      assert.equal(getEl('view-vault').hidden, true);
+    }
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

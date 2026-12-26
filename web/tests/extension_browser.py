@@ -71,6 +71,27 @@ def no_vault_here(page):
     expect(page.locator('#vault-choice-here')).to_be_hidden()
 
 
+def open_google(page):
+    """Presses Continue with Google and returns the window of the emulator.
+
+    The emulator answers through a hidden frame. When that frame loads just after the window opens, Playwright can leave
+    it waiting forever; a browser without Playwright does not. Only then, when the frame itself never loaded, this starts again."""
+    for _ in range(5):
+        loaded = []
+        page.on('requestfinished', lambda request, loaded=loaded: '/emulator/auth/iframe' in request.url and loaded.append(request))
+        with page.expect_popup() as result:
+            page.locator('#google-sign-in').click()
+        result.value.wait_for_load_state()
+        for _ in range(100):
+            if loaded:
+                return result.value
+            page.wait_for_timeout(50)
+        print('The frame of the Google window did not load, so the window opens again', flush=True)
+        result.value.close()
+        page.reload()
+    raise AssertionError('The frame of the Google window never loaded')
+
+
 def choose_new(page):
     """Leads to the page that creates a vault, also from the page for choosing one."""
     choice, create = page.locator('#choose-new'), page.locator('#master-confirm')

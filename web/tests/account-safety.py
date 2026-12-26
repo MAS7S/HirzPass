@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import expect, sync_playwright
 
 from accounts import SECOND_MASTER, Device
-from extension_browser import MASTER, PASSWORD, PROJECT, call, choose_new, create_user, no_vault_here, serve
+from extension_browser import MASTER, PASSWORD, PROJECT, call, choose_new, create_user, no_vault_here, open_google, serve
 
 # `fixture.slow` delays the storage of the sign-in sessions by that many milliseconds, or breaks it.
 # `fixture.fail` makes saving the list of accounts fail. The page also notes what autofill
@@ -1030,10 +1030,7 @@ def manage_access(device):
     device.set('google', token)
     page.goto(device.url + 'auth.html')
     if device.platform == 'web':
-        with page.expect_popup() as result:
-            page.locator('#google-sign-in').click()
-        result.value.wait_for_load_state()
-        result.value.locator('.js-reuse-account').filter(has_text=owner).evaluate('account => account.click()')
+        open_google(page).locator('.js-reuse-account').filter(has_text=owner).evaluate('account => account.click()')
     else:
         page.locator('#google-sign-in').click()
     expect(page).to_have_url(device.url, timeout=20000)
