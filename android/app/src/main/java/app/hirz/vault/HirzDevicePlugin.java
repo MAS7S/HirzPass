@@ -182,6 +182,7 @@ public final class HirzDevicePlugin extends Plugin {
             String profile = call.getString("profile", "");
             boolean forget = Boolean.TRUE.equals(call.getBoolean("forget", false));
             NativeVault.Companion.invalidateSnapshot(getContext(), profile, forget);
+            if (forget) AutofillDomains.INSTANCE.forgetVault(getContext(), profile);
             ComponentExposure.INSTANCE.syncQuickFillTile(getContext());
             call.resolve();
         } catch (Exception error) {
@@ -194,8 +195,10 @@ public final class HirzDevicePlugin extends Plugin {
         if (Build.VERSION.SDK_INT >= 26 && !(getActivity() instanceof FillPicker)) {
             try {
                 if (call.getBoolean("clear", false)) NativeVault.Companion.clear(getContext());
-                else if (call.getArray("records") != null)
+                else if (call.getArray("records") != null) {
+                    startAutofillDomains(call);
                     new NativeVault(getContext()).replace(call.getString("profile", ""), call.getArray("rows"), call.getArray("records"), call.getString("account", ""));
+                }
             } catch (Exception error) {
                 try { NativeVault.Companion.clear(getContext()); } catch (Exception ignored) { /* The next start tries again. */ }
                 call.reject("Autofill snapshot unavailable");
@@ -390,16 +393,22 @@ public final class HirzDevicePlugin extends Plugin {
         call.resolve(state);
     }
 
+    private void startAutofillDomains(PluginCall call) {
+        AutofillDomains.INSTANCE.start(getContext(), call.getString("profile", ""), call.getString("account", ""),
+            Boolean.TRUE.equals(call.getBoolean("earlier", false)));
+    }
+
     @PluginMethod
     public void autofillDomains(PluginCall call) {
         try {
+            startAutofillDomains(call);
             var hosts = call.getArray("hosts", new JSArray());
             var domains = new java.util.TreeSet<String>();
             for (int i = 0; i < hosts.length(); i++) {
                 String domain = AutofillDomains.INSTANCE.root(hosts.getString(i));
                 if (domain != null) domains.add(domain);
             }
-            var subdomains = AutofillDomains.INSTANCE.subdomainDomains(getContext(), call.getString("account", ""));
+            var subdomains = AutofillDomains.INSTANCE.subdomainDomains(getContext(), call.getString("profile", ""), call.getString("account", ""));
             var result = new JSArray();
             for (String domain : domains) result.put(new JSObject().put("domain", domain).put("enabled", subdomains.contains(domain)));
             call.resolve(new JSObject().put("domains", result));
@@ -409,7 +418,7 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void setAutofillDomain(PluginCall call) {
         String domain = call.getString("domain", "");
-        if (AutofillDomains.INSTANCE.setEnabled(getContext(), domain, call.getBoolean("enabled", false), call.getString("account", ""))) call.resolve();
+        if (AutofillDomains.INSTANCE.setEnabled(getContext(), domain, call.getBoolean("enabled", false), call.getString("profile", ""))) call.resolve();
         else call.reject("Unable to save autofill domain");
     }
 

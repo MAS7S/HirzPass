@@ -71,19 +71,30 @@ class AccountSeparationTest {
     }
 
     @Test
-    fun domainChoicesBelongToOneAccountAndTheFirstKeepsItsOldOnes() {
-        context.getSharedPreferences("autofill-domain-settings", Context.MODE_PRIVATE).edit().clear()
-            .putStringSet("subdomain_domains", setOf("amazon.com")).commit()
+    fun domainChoicesBelongToOneVault() {
+        val saved = context.getSharedPreferences("autofill-domain-settings", Context.MODE_PRIVATE)
+        saved.edit().clear().putStringSet("subdomain_domains", setOf("amazon.com"))
+            .putStringSet("subdomain_domains.second", setOf("example.org")).commit()
+        // A vault that was not opened since the update.
         assertEquals(setOf("amazon.com"), AutofillDomains.subdomainDomains(context))
-        assertTrue(AutofillDomains.subdomainDomains(context, "second").isEmpty())
 
-        assertTrue(AutofillDomains.setEnabled(context, "example.org", true, "second"))
-        prefs.edit().putString("account", "second").commit()
-        assertEquals(setOf("example.org"), AutofillDomains.subdomainDomains(context))
-        assertEquals(setOf("amazon.com"), AutofillDomains.subdomainDomains(context, ""))
+        AutofillDomains.start(context, "vault-a", "", true)
+        AutofillDomains.start(context, "vault-new", "", false)
+        AutofillDomains.start(context, "vault-b", "second", true)
+        assertEquals(setOf("amazon.com"), AutofillDomains.subdomainDomains(context, "vault-a", ""))
+        assertTrue(AutofillDomains.subdomainDomains(context, "vault-new", "").isEmpty())
+        assertEquals(setOf("example.org"), AutofillDomains.subdomainDomains(context, "vault-b", "second"))
 
-        assertTrue(AutofillDomains.forget(context, "second"))
+        assertTrue(AutofillDomains.setEnabled(context, "example.net", true, "vault-new"))
+        assertTrue(AutofillDomains.setEnabled(context, "amazon.com", false, "vault-a"))
+        AutofillDomains.start(context, "vault-a", "", true)
         assertTrue(AutofillDomains.subdomainDomains(context).isEmpty())
-        assertEquals(setOf("amazon.com"), AutofillDomains.subdomainDomains(context, ""))
+        assertEquals(setOf("example.net"), AutofillDomains.subdomainDomains(context, "vault-new", ""))
+        assertEquals(setOf("example.org"), AutofillDomains.subdomainDomains(context, "vault-b", "second"))
+
+        assertTrue(AutofillDomains.forgetVault(context, "vault-new"))
+        assertFalse(saved.contains("subdomain_domains.vault.vault-new"))
+        assertTrue(AutofillDomains.forget(context, "second"))
+        assertEquals(setOf("example.org"), AutofillDomains.subdomainDomains(context, "vault-b", "second"))
     }
 }

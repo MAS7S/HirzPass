@@ -123,6 +123,13 @@ export async function removeVaultPasskey(registration, profileId) {
   if (isAndroid() && registration?.native) {
     if ([androidMethod, 'android-keystore'].includes(registration.method)) return device.removeVaultUnlock({ id: registration.credentialId });
     await NativeBiometric.deleteCredentials({ server: registration.server ?? 'app.hirz.vault' });
+    return;
+  }
+  // A page cannot delete a passkey itself. It can only tell the browser that nothing uses this one any more.
+  if (!isAndroid() && registration?.credentialId && !registration.native && !registration.method) {
+    const credentialId = btoa(String.fromCharCode(...new Uint8Array(registration.credentialId)))
+      .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    await window.PublicKeyCredential?.signalUnknownCredential?.({ rpId: relyingParty(), credentialId }).catch(() => {});
   }
 }
 

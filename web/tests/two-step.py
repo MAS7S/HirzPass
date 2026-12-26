@@ -254,6 +254,7 @@ def add_protected_account(browser, url, server, email):
         page.locator('#accounts-back').click()
         expect(page.locator('#accounts-list li')).to_have_count(1)
         first_step()
+        page.evaluate("() => { const c = document.querySelector('#lock-on-hide'); if (!c.checked) c.click(); }")  # Off in a new vault.
         page.evaluate("""() => {
             Object.defineProperty(document, 'hidden', { configurable: true, value: true });
             document.dispatchEvent(new Event('visibilitychange'));
@@ -328,6 +329,7 @@ def password_account(browser, url):
     assert (link.scheme, link.netloc, unquote(link.path)) == ('otpauth', 'totp', f'/HirzPass:{email}'), link
     assert parse_qs(link.query)['secret'] == [key] and parse_qs(link.query)['issuer'] == ['HirzPass']
     shot(page, 'setup')
+    page.evaluate("() => { const c = document.querySelector('#lock-on-hide'); if (!c.checked) c.click(); }")  # Off in a new vault.
     page.evaluate("""() => {
         Object.defineProperty(document, 'hidden', { configurable: true, value: true });
         document.dispatchEvent(new Event('visibilitychange'));

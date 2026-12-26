@@ -39,32 +39,49 @@ internal fun matchesAutofillHost(
     return domain in subdomainDomains && domain == registrableAutofillDomain(savedHost)
 }
 
-/** Each account has its own choices. The first account on the device keeps the name used before there were several. */
+/**
+ * Each vault has its own choices. Before, they belonged to the account, whose set a vault from that time takes over
+ * once. The first account on the device keeps the name used before there were several.
+ */
 object AutofillDomains {
     private fun prefs(context: Context) = context.getSharedPreferences("autofill-domain-settings", Context.MODE_PRIVATE)
 
-    private fun key(account: String) = if (account.isEmpty()) SUBDOMAIN_DOMAINS else "$SUBDOMAIN_DOMAINS.$account"
+    private fun accountKey(account: String) =
+        if (account.isEmpty()) SUBDOMAIN_DOMAINS else "$SUBDOMAIN_DOMAINS.$account"
 
-    /** Autofill uses the choices of the account whose vault it can fill from. */
+    private fun vaultKey(profile: String) = "$SUBDOMAIN_DOMAINS.vault.$profile"
+
+    private fun read(context: Context, key: String): Set<String> =
+        prefs(context).getStringSet(key, emptySet()).orEmpty().toSet()
+
+    /** Autofill uses the choices of the vault it can fill from. One that was not opened since the update has those of its account. */
     @JvmOverloads
-    fun subdomainDomains(context: Context, account: String = NativeVault.activeAccount(context)): Set<String> =
-        prefs(context).getStringSet(key(account), emptySet()).orEmpty().toSet()
+    fun subdomainDomains(
+        context: Context,
+        profile: String = NativeVault.activeProfile(context).orEmpty(),
+        account: String = NativeVault.activeAccount(context),
+    ): Set<String> =
+        read(context, if (prefs(context).contains(vaultKey(profile))) vaultKey(profile) else accountKey(account))
+
+    /** Gives a vault its own choices once: those of its account when it is from before, otherwise none. */
+    @Synchronized fun start(context: Context, profile: String, account: String, earlier: Boolean) {
+        if (profile.isEmpty() || prefs(context).contains(vaultKey(profile))) return
+        val choices = if (earlier) read(context, accountKey(account)) else emptySet()
+        check(prefs(context).edit().putStringSet(vaultKey(profile), choices).commit())
+    }
 
     fun root(host: String): String? = registrableAutofillDomain(host)
 
-    @JvmOverloads
-    @Synchronized fun setEnabled(
-        context: Context,
-        domain: String,
-        enabled: Boolean,
-        account: String = NativeVault.activeAccount(context),
-    ): Boolean {
-        if (root(domain) != domain) return false
-        val updated = subdomainDomains(context, account).toMutableSet()
+    @Synchronized fun setEnabled(context: Context, domain: String, enabled: Boolean, profile: String): Boolean {
+        if (profile.isEmpty() || root(domain) != domain) return false
+        val updated = subdomainDomains(context, profile).toMutableSet()
         if (enabled) updated.add(domain) else updated.remove(domain)
-        return prefs(context).edit().putStringSet(key(account), updated).commit()
+        return prefs(context).edit().putStringSet(vaultKey(profile), updated).commit()
     }
 
+    @Synchronized fun forgetVault(context: Context, profile: String): Boolean =
+        prefs(context).edit().remove(vaultKey(profile)).commit()
+
     @Synchronized fun forget(context: Context, account: String): Boolean =
-        prefs(context).edit().remove(key(account)).commit()
+        prefs(context).edit().remove(accountKey(account)).commit()
 }
