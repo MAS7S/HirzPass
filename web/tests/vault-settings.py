@@ -191,6 +191,7 @@ def settings_on(browser, url, platform):
     open_vault(device, 'Personal')
     assert settings(device) == personal, settings(device)
     assert not leave(page), 'And here it is on'
+    page.reload()
     device.unlocked()  # The fingerprint opens it again.
 
     # Another account: again the defaults, and its changes stay its own.
