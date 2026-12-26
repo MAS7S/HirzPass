@@ -40,19 +40,17 @@
       <section id="locked" class="locked-view">
         <div class="auth-layout">
           <div class="auth-panel">
+            <button id="create-back" class="accounts-back" type="button" data-i18n-label="action.back" aria-label="Back" hidden><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
             <img class="auth-logo" src="./icons/logo.svg" width="72" height="72" alt="">
             <h1 id="lock-title" data-i18n="vault.createTitle">Create your vault</h1>
-            <p class="muted" id="lock-caption" data-i18n="vault.createDescription">Choose a master password with at least 15 characters to protect your vault.</p>
+            <p class="muted" id="lock-caption" data-i18n="vault.createDescription">Use at least 15 characters</p>
             <button id="access-sign-in" class="primary" type="button" data-i18n="sync.signIn" hidden>Sign in</button>
             <button id="desktop-check-access" class="plain" type="button" data-i18n="access.check" hidden>Check access</button>
-            <details id="profile-field" hidden>
-              <summary id="profile-picker"></summary>
-              <div id="profile-options"></div>
-            </details>
             <form id="unlock-form" hidden>
-              <label id="vault-name-field"><span data-i18n="vault.name">Vault name</span><input id="vault-name" maxlength="60" dir="auto"></label>
+              <button id="profile-field" class="vault-field" type="button" aria-haspopup="dialog" hidden><span data-i18n="vault.field">Vault</span><b id="profile-picker" dir="auto"></b><span class="icon icon-chevron" aria-hidden="true"></span></button>
+              <div id="vault-name-field" class="eye-field"><label><span data-i18n="vault.name">Vault name</span><input id="vault-name" placeholder=" " maxlength="60" dir="auto"></label></div>
               <div class="eye-field"><label><span id="master-label" data-i18n="vault.master">Master password</span><input id="master" type="password" placeholder=" " required dir="auto" spellcheck="false" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
-              <div id="confirm-field" class="eye-field" hidden><label><span data-i18n="vault.confirmMaster">Confirm master password</span><input id="master-confirm" type="password" dir="auto" autocomplete="new-password" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
+              <div id="confirm-field" class="eye-field" hidden><label><span id="confirm-label" data-i18n="vault.confirmMaster">Confirm master password</span><input id="master-confirm" type="password" placeholder=" " dir="auto" autocomplete="new-password" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
               <button type="button" class="link" id="recover-vault" data-i18n="unlock.forgot" hidden>Forgot your Master Password?</button>
               <button type="button" id="passkey-unlock" class="side-button" hidden><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span data-i18n="unlock.fingerprint">Use fingerprint</span></button>
             </form>
@@ -61,11 +59,11 @@
                 <div id="lock-avatar" class="lock-avatar"></div>
                 <span id="lock-email" dir="auto"></span>
                 <button id="accounts-open" class="link" type="button" data-i18n="profile.switch">Switch account</button>
+                <button id="access-management" class="link" type="button" hidden data-i18n="admin.title">Manage access</button>
               </div>
               <button type="submit" form="unlock-form" class="primary" id="unlock-submit" data-i18n="vault.create">Create vault</button>
             </div>
             <div id="lock-actions" class="lock-actions">
-              <button class="link" id="access-management" type="button" hidden data-i18n="admin.title">Manage access</button>
               <button class="link" id="new-vault" type="button" hidden data-i18n="vault.createAnother">Create another vault</button>
               <button class="link" id="import" type="button" hidden data-i18n="backup.importTitle">Import encrypted backup</button>
             </div>
@@ -111,6 +109,20 @@
               <button class="primary" data-i18n="mfa.continue">Continue</button>
             </form>
           </div>
+          <form id="email-sign-in">
+            <label><span data-i18n="sync.email">Email address</span>
+              <input name="email" type="email" autocomplete="username" required maxlength="254">
+            </label>
+            <label><span data-i18n="sync.password">Sync account password</span>
+              <input name="password" type="password" autocomplete="current-password" required>
+            </label>
+            <p class="muted" data-i18n="sync.separate">Use a separate password for your sync account.</p>
+            <div class="auth-actions">
+              <button class="primary" value="login" data-i18n="sync.signIn" disabled>Sign in</button>
+              <button class="plain" value="register" data-i18n="sync.register" disabled>Create sync account</button>
+              <button class="link" value="reset" formnovalidate data-i18n="sync.reset" disabled>Reset sync password</button>
+            </div>
+          </form>
           <!-- sign-in-forms -->
         </div>
       </section>
@@ -277,6 +289,9 @@
     </main>
   </div>
 
+  <dialog id="vault-picker" class="action-sheet vault-menu" aria-label="Vault" data-i18n-label="vault.field">
+    <div id="profile-options" class="sheet-group"></div>
+  </dialog>
   <dialog id="collection-options" class="action-sheet vault-menu" aria-label="Section options" data-i18n-label="browse.options">
     <div class="sheet-group">
       <button id="collection-select" type="button" class="sheet-action"><span class="icon icon-select" aria-hidden="true"></span><span data-i18n="collection.select">Select items</span></button>

@@ -266,17 +266,21 @@ def cloud_header_fixture(uid, method, fields=None, *, suffix=""):
         return json.load(response)
 
 
-def google_login(page, url, email):
+def google_login(page, url, email, *, approved=True):
     page.goto(url)
-    page.locator("#access-sign-in").click()
-    expect(page).to_have_url(url + "auth.html")
+    expect(page).to_have_url(url + "auth.html", timeout=20000)
     expect(page.locator("#google-sign-in img")).to_be_visible()
     with page.expect_popup() as result:
         page.locator("#google-sign-in").click()
     popup = result.value
     popup.wait_for_load_state()
     popup.locator(".js-reuse-account").filter(has_text=email.lower()).evaluate("(account) => account.click()")
+    if not approved:
+        expect(page.locator("#auth-error")).to_contain_text("needs an invitation", timeout=20000)
+        expect(page).to_have_url(url + "auth.html")
+        return
     expect(page).to_have_url(url, timeout=20000)
+    expect(page.locator("#unlock-form")).to_be_visible(timeout=20000)
     open_sync(page)
 
 
@@ -410,7 +414,7 @@ def language_test(browser, url):
     page = context.new_page()
     page.goto(url)
     expect(page.locator("#settings-language")).to_have_value("en")
-    expect(page.locator(".vault-art")).to_be_visible()
+    expect(page.locator(".auth-logo")).to_be_visible()
 
     page.evaluate("localStorage.setItem('hirz.language', 'ar')")
     page.reload()
@@ -713,18 +717,16 @@ def delete_vault_copy(page, scope, password):
 
 def forget_vault(page, label):
     lock_app(page)
-    if page.locator("#profile-picker").is_visible():
-        page.locator("#profile-picker").click()
-        page.get_by_label(f"Options for {label}", exact=True).click()
-        page.locator("#profile-options").get_by_role("button", name="Sign out of vault").click()
-    else:  # The only vault on this device.
-        page.locator("#accounts-open").click()
-        page.locator("#lock-forget").click()
+    if page.locator("#profile-picker").is_visible() and page.locator("#profile-picker").inner_text() != label:
+        page.locator("#profile-field").click()
+        page.locator("#profile-options").get_by_role("button", name=label, exact=True).click()
+    page.locator("#accounts-open").click()
+    page.locator("#lock-forget").click()
     dialog = page.locator("#forget-vault-dialog")
     expect(dialog).to_contain_text("from this device only")
     dialog.get_by_role("button", name="Sign out of vault").click()
     expect(page.locator("#profile-field")).to_be_hidden()
-    expect(page.locator(".unlock-layout")).to_have_count(0)  # The forgotten vault was the last one here.
+    expect(page.locator("#lock-title")).to_have_text("Create your vault")  # The forgotten vault was the last one here.
     expect(page.locator("#passkey-unlock")).to_be_hidden()
 
 
@@ -732,7 +734,7 @@ def password_test(browser, url, admin):
     with browser.new_context() as context:
         page = context.new_page()
         page.goto(url)
-        page.locator("#access-sign-in").click()
+        expect(page).to_have_url(url + "auth.html", timeout=20000)
         form = page.locator("#email-sign-in")
         form.locator("[name=email]").fill(PASSWORD_EMAIL)
         form.locator("[name=password]").fill("Password fixture for Hirz")
@@ -750,15 +752,16 @@ def password_test(browser, url, admin):
             assert response.status == 200
         form.locator("[name=password]").fill("Password fixture for Hirz")
         form.get_by_role("button", name="Sign in", exact=True).click()
-        expect(page).to_have_url(url, timeout=20000)
-        open_sync(page)
-        recheck = page.get_by_role("button", name="Check access")
-        expect(recheck).to_be_visible(timeout=20000)
-        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#auth-error")).to_contain_text("needs an invitation", timeout=20000)
+        expect(page).to_have_url(url + "auth.html")
         admin.locator("#manage-form [name=email]").fill(PASSWORD_EMAIL)
         admin.get_by_role("button", name="Approve email").click()
         expect(admin.locator("#access-list")).to_contain_text(PASSWORD_EMAIL)
-        recheck.click()
+        form.locator("[name=password]").fill("Password fixture for Hirz")
+        form.get_by_role("button", name="Sign in", exact=True).click()
+        expect(page).to_have_url(url, timeout=20000)
+        expect(page.locator("#accounts-open")).to_be_visible(timeout=20000)
+        open_sync(page)
         expect(page.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
         assert page.get_by_role("button", name="Manage access").count() == 0
         page.locator("#sync").get_by_role("button", name="Back").click()
@@ -809,7 +812,8 @@ def password_test(browser, url, admin):
                 }""")
             expect(other.locator("#unlocked")).to_be_hidden(timeout=10000)
             expect(other.locator("#unlock-form")).to_be_hidden()
-            expect(other.locator("#profile-logout")).to_be_hidden()
+            expect(other).to_have_url(url + "auth.html", timeout=20000)  # The session has ended, so the sign-in page opens.
+            expect(other.locator("#sign-in-back")).to_be_hidden()
             assert other.evaluate("localStorage.getItem('hirz.approval.demo-password-vault')") is None
 
         with browser.new_context(storage_state=context.storage_state(indexed_db=True)) as peer:
@@ -886,33 +890,26 @@ def windows_sign_in_test(browser, url, admin):
         })();''')
         page = context.new_page()
         page.goto(url)
-        expect(page.locator("#lock-title")).to_have_text("Invitation required")
-        expect(page.locator("#unlock-form")).to_be_hidden()
-        expect(page.locator("#access-sign-in")).to_be_enabled()
-        open_sync(page)
-        expect(page).to_have_url(url + "auth.html")
+        expect(page).to_have_url(url + "auth.html", timeout=20000)
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
         for label in ("Continue with Google", "Sign in", "Create sync account", "Reset sync password"):
             expect(page.get_by_role("button", name=label, exact=True)).to_be_visible()
         expect(page.get_by_label("Email address")).to_be_visible()
-        expect(page.get_by_label("Sync account password")).to_be_visible()
-        page.get_by_role("link", name="Back to HirzPass").click()
-        expect(page.locator("#lock-title")).to_have_text("Invitation required")
-        page.locator("#access-sign-in").click()
+        expect(page.get_by_label("Sync account password", exact=True)).to_be_visible()
+        expect(page.locator("#sign-in-back")).to_be_hidden()
         page.locator("#google-sign-in").click()
         expect(page.locator("#auth-error")).to_contain_text("administrator must configure")
         assert len(context.pages) == 1
         page.evaluate("(token) => localStorage.setItem('fixture.desktopToken', token)", token)
         page.locator("#google-sign-in").click()
-        expect(page).to_have_url(url, timeout=20000)
-        expect(page.locator("#desktop-check-access")).to_be_visible(timeout=20000)
-        expect(page.locator("#unlock-form")).to_be_hidden()
-        expect(page.locator("#sync")).to_be_hidden()
+        expect(page.locator("#auth-error")).to_contain_text("needs an invitation", timeout=20000)
+        expect(page).to_have_url(url + "auth.html")
 
         admin.locator("#manage-form [name=email]").fill(email)
         admin.get_by_role("button", name="Approve email").click()
         expect(admin.locator(".access-row").filter(has_text=email)).to_be_visible()
-        page.locator("#desktop-check-access").click()
+        page.locator("#google-sign-in").click()
+        expect(page).to_have_url(url, timeout=20000)
         expect(page.locator("#lock-title")).to_have_text("Create your vault", timeout=20000)
         open_vault(page, create=True)
         open_settings(page)
@@ -962,9 +959,9 @@ def windows_sign_in_test(browser, url, admin):
         close_settings(page)
         log_out(page)
         expect(page).to_have_url(url + "auth.html")
-        page.get_by_role("link", name="Back to HirzPass").click()
-        expect(page.locator("#lock-title")).to_have_text("Invitation required")
-        expect(page.locator("#unlock-form")).to_be_hidden()
+        expect(page.locator("#sign-in-back")).to_be_hidden()
+        page.goto(url)
+        expect(page).to_have_url(url + "auth.html", timeout=20000)
     print("Windows renderer: invitation gate, full sign-in, Desktop Google credential, approval, Windows Hello and sign-out passed")
 
 
@@ -983,11 +980,7 @@ def cloud_test(browser, url):
     two = browser.new_context()
     owner = browser.new_context()
     a, b, admin = one.new_page(), two.new_page(), owner.new_page()
-    google_login(a, url, EMAIL)
-    expect(a.locator("#unlock-splash")).to_be_hidden()
-    expect(a.get_by_role("button", name="Check access")).to_be_visible(timeout=20000)
-    expect(a.locator("#unlock-form")).not_to_be_visible()
-    expect(a.get_by_role("button", name="Manage access")).to_have_count(0)
+    google_login(a, url, EMAIL, approved=False)
 
     google_login(admin, url, OWNER_EMAIL)
     expect(admin.locator("#sync").get_by_role("button", name="Manage access")).to_have_count(0)
@@ -998,7 +991,9 @@ def cloud_test(browser, url):
     invitation_row = admin.locator(".access-row").filter(has_text=EMAIL)
     expect(invitation_row).to_contain_text("Invitation pending")
     expect(admin.get_by_role("button", name="Revoke access")).to_be_visible()
-    a.get_by_role("button", name="Check access").click()
+    google_login(a, url, EMAIL)
+    expect(a.locator("#unlock-splash")).to_be_hidden()
+    expect(a.get_by_role("button", name="Manage access")).to_have_count(0)
     expect(a.get_by_role("button", name="Download cloud vault")).to_be_visible(timeout=20000)
     a.get_by_role("button", name="Download cloud vault").click()
     expect(a.locator("#sync .form-message")).to_contain_text("No cloud vault is saved")
@@ -1112,9 +1107,8 @@ def cloud_test(browser, url):
     expect(a.locator("#google-sign-in")).to_be_enabled()
     expect(a.locator("#email-sign-in")).to_be_visible()
     a.goto(url)
-    expect(a.locator("#access-sign-in")).to_be_enabled()
-    expect(a.locator("#profile-logout")).to_be_hidden()
-    expect(a.locator("#unlock-form")).to_be_hidden()
+    expect(a).to_have_url(url + "auth.html", timeout=20000)
+    expect(a.locator("#sign-in-back")).to_be_hidden()
     b.wait_for_function("() => localStorage.getItem('hirz.approval.demo-password-vault') !== null")
     b.wait_for_function("() => navigator.serviceWorker.controller !== null", timeout=20000)
     two.set_offline(True)
@@ -1139,7 +1133,6 @@ def cloud_test(browser, url):
     open_vault(admin, create=True)
     expect(admin.locator("#access-management")).to_be_hidden()
     lock_app(admin)
-    admin.locator("#accounts-open").click()
     expect(admin.locator("#access-management")).to_be_visible()
 
     deleting_email = "delete-fixture@example.test"
@@ -1250,8 +1243,8 @@ def slow_storage_test(browser, url):
         expect(page).to_have_url(url + "auth.html", timeout=20000)
         page.close()
         page = start(context, always=False)
-        expect(page.locator("#access-sign-in")).to_be_enabled(timeout=30000)
-        assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "1"
+        expect(page).to_have_url(url + "auth.html", timeout=30000)
+        assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "2"  # The app and the sign-in page, once each.
     print("Slow storage: a saved sign-in is found again, without restarts in a loop or after signing out")
 
 

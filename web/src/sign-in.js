@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { activateAccount, activeAccount, savedAccount, scopeForSignIn, withAccountsLock } from './accounts.js';
+import { activateAccount, activeAccount, noteRefusal, savedAccount, scopeForSignIn, withAccountsLock } from './accounts.js';
 import { credentialFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
 import { firebaseOptions } from './config.js';
 import { VaultUiError } from './errors.js';
@@ -14,29 +14,29 @@ const emailErrors = {
 };
 
 /**
- * Saves the user of a temporary connection on this device as the current account. `leave` ends the use of the
+ * Saves the user of a temporary connection on this device as the current account, only when it is approved. `leave` ends the use of the
  * account before it, for example its autofill, and runs before the new one counts as the current one.
  */
 export async function keepSignIn(connection, user, isCurrent, leave) {
-  let answer;
-  // An account that cannot open anything yet must not take the place of one that can.
-  const checkApproval = async () => {
-    const current = activeAccount();
-    if (!current || current.out || current.uid === user.uid) return;
-    answer ??= connection.access(user).catch(error => {
-      if (error.code === 'permission-denied') return { approved: false };
-      throw error;
-    });
-    if (!(await answer).approved) throw new VaultUiError('access.pending');
-  };
-  await checkApproval(); // Without holding up the other tabs. They may still change the account meanwhile.
+  // The server decides first, and nothing is saved before its answer. Without an answer this fails too.
+  const { approved } = await connection.access(user).catch(error => {
+    if (error.code === 'permission-denied') return {};
+    throw error;
+  });
+  if (!approved) {
+    if (approved === false) await withAccountsLock(() => noteRefusal(user.uid));
+    throw new VaultUiError('access.pending');
+  }
   return withAccountsLock(async () => {
-    await checkApproval();
     if (!isCurrent()) return false;
     const known = savedAccount(user.uid);
-    const scope = scopeForSignIn(user.uid);
+    let scope;
     try {
-      await connection.saveSession(scope, user);
+      // Another tab can have added the first account just before. The browser may pass on its lock faster than its list.
+      do {
+        scope = scopeForSignIn(user.uid);
+        await connection.saveSession(scope, user);
+      } while (scopeForSignIn(user.uid) !== scope);
       if (activeAccount()?.uid !== user.uid) await leave();
       activateAccount(user);
     } catch (error) {
@@ -60,7 +60,7 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
   const form = el('email-sign-in');
   const feedback = el('auth-error');
   const secondStep = el('second-step');
-  const buttons = [google, ...form.querySelectorAll('button')];
+  const buttons = [google, ...form.querySelectorAll('button:not([type=button])')];
   let attempt = 0;
   let cancelCode;
 

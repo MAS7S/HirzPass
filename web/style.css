@@ -377,13 +377,6 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
 .auth-panel h1 { margin-block-end: 12px; }
 .auth-panel > .muted { max-width: 44ch; margin-block-end: 23px; }
 .auth-panel > label { margin-block-end: 14px; }
-#profile-field { margin-block-end: 14px; }
-#profile-picker { cursor: pointer; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
-#profile-options { display: grid; gap: 4px; padding-block-start: 6px; }
-.vault-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; }
-.vault-option > button { text-align: start; overflow-wrap: anywhere; }
-.vault-option summary { cursor: pointer; list-style: none; text-align: center; min-width: 40px; padding: 8px; }
-.vault-option summary::-webkit-details-marker { display: none; }
 #unlock-submit { width: 100%; margin-block-start: 16px; }
 
 .lock-actions {
@@ -782,19 +775,6 @@ input[type="file"]::file-selector-button {
   font-weight: 650;
 }
 .google-button img { flex: none; object-fit: contain; }
-.auth-entry { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
-.auth-entry-panel {
-  display: grid;
-  gap: 18px;
-  width: min(100%, 450px);
-  padding: clamp(22px, 6vw, 46px);
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.auth-entry-panel h1 { font-size: clamp(1.8rem, 6vw, 2.7rem); }
-.auth-entry-panel .link { min-height: auto; }
 .access-row {
   display: flex;
   flex-wrap: wrap;
@@ -2754,7 +2734,7 @@ dialog.tool-screen {
   display: inline-flex; align-items: center; justify-content: center; gap: 11px;
   min-height: 49px; padding: 9px 18px; border: 1px solid transparent; border-radius: 13px; font-size: 1.1rem; font-weight: 500; text-align: center;
 }
-.main-button, .unlock-layout #unlock-submit { color: var(--main-ink); background: var(--main); box-shadow: none; }
+.main-button, .unlock-layout :is(#unlock-submit, .lock-submit) { color: var(--main-ink); background: var(--main); box-shadow: none; }
 .side-button { color: var(--side-ink); background: var(--side); border-color: var(--side-line); }
 :is(.main-button, .side-button) .icon { width: 23px; height: 23px; }
 
@@ -2785,6 +2765,15 @@ dialog.tool-screen {
 :is(.unlock-layout, #master-prompt) .eye-field label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
 :is(.unlock-layout, #master-prompt) .eye-button { width: 50px; height: 57px; }
 
+/* The chosen vault, in a field like the others, with an arrow in place of the eye. */
+.vault-field, :root[data-theme] .vault-field { position: relative; display: block; width: 100%; min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); text-align: start; }
+.vault-field[hidden] { display: none; }
+.vault-field > span:first-child { position: absolute; inset-block-start: 1px; inset-inline-start: 11px; font-size: .84rem; font-weight: 400; line-height: 27px; color: var(--soft); }
+.vault-field > b { display: block; overflow: hidden; font-weight: 400; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
+.vault-field > .icon { position: absolute; inset-block-start: 50%; inset-inline-end: 15px; width: 20px; height: 20px; translate: 0 -50%; rotate: -90deg; }
+#profile-options { max-height: 60dvh; overflow-y: auto; }
+#profile-options .sheet-action > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
 .auth-logo { display: block; width: 72px; height: 72px; margin-block-end: 22px; }
 .shell[data-view="locked"] .compact-brand { visibility: hidden; }
 #recover-vault { justify-self: center; text-align: center; }
@@ -2799,17 +2788,45 @@ dialog.tool-screen {
 .unlock-layout .auth-layout { display: block; width: min(100%, 390px); max-height: 800px; margin-block: auto; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
 .unlock-layout .auth-layout, .unlock-layout .auth-panel { height: 100%; }
 .unlock-layout .auth-panel { display: flex; flex-direction: column; padding: 0; }
-.unlock-layout .auth-logo { width: 81px; height: 81px; margin-inline: auto; margin-block: 7vh 36px; }
+.unlock-layout .auth-logo { flex: none; width: 81px; height: 81px; margin-inline: auto; margin-block: 7vh 36px; }
 .unlock-layout #lock-title { text-align: center; margin-block-end: 28px; font-size: 1.68rem; font-weight: 600; letter-spacing: normal; line-height: 1.25; }
 .unlock-layout #unlock-form { gap: 18px; margin-block-end: auto; }
 .unlock-layout #passkey-unlock { width: 100%; }
 .unlock-layout .lock-account { margin-block-end: 0; padding-block-end: 13px; }
 .unlock-layout .auth-end::after { content: none; }
-.unlock-layout #unlock-submit { position: relative; width: 100%; margin: 17px 0 0; min-height: 49px; border-radius: 13px; font-size: 1.1rem; font-weight: 500; }
+.unlock-layout :is(#unlock-submit, .lock-submit) { position: relative; width: 100%; margin: 17px 0 0; min-height: 49px; border-radius: 13px; font-size: 1.1rem; font-weight: 500; }
 /* The line above the button crosses the whole screen. */
-.unlock-layout #unlock-submit::before { content: ''; position: absolute; inset-block-start: -18px; inset-inline-start: 50%; width: 100vw; margin-inline-start: -50vw; border-block-start: 1px solid var(--panel-line); pointer-events: none; }
+.unlock-layout :is(#unlock-submit, .lock-submit)::before { content: ''; position: absolute; inset-block-start: -18px; inset-inline-start: 50%; width: 100vw; margin-inline-start: -50vw; border-block-start: 1px solid var(--panel-line); pointer-events: none; }
 .unlock-layout { overflow-x: clip; }
-.unlock-layout :is(#accounts-open, #recover-vault) { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; font-size: 1.07rem; font-weight: 500; }
+.unlock-layout :is(#accounts-open, #access-management, #recover-vault), .create-layout #import, :root[data-theme] .sign-in-page .link { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; font-size: 1.07rem; font-weight: 500; }
+
+
+/* Create your vault and Sign in to HirzPass: the unlock screen with a line under the title and more fields. */
+.unlock-layout .auth-panel { position: relative; }
+.unlock-layout .auth-panel > .accounts-back { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
+.unlock-layout #lock-title:has(+ #lock-caption:not([hidden])) { margin-block-end: 4px; }
+.unlock-layout #lock-caption { max-width: none; margin-block-end: 16px; color: var(--soft); font-size: 1rem; text-align: center; }
+.create-layout .auth-logo { margin-block: 22px 24px; }
+/* The vault field makes the page longer, so the logo gives way and a phone still shows all of it. */
+.create-layout:has(#profile-field:not([hidden])) .auth-logo { width: 54px; height: 54px; margin-block: 6px 14px; }
+.create-layout #unlock-form { gap: 12px; }
+.create-layout #import, .sign-in-page .link { justify-self: center; align-self: center; text-align: center; }
+.create-layout #import { margin-block-start: 8px; }
+.create-layout .lock-account { gap: 2px; }
+
+.sign-in-page .auth-panel { padding-block-end: 14px; }
+.sign-in-page .auth-logo { margin-block: 44px 24px; }
+.sign-in-page #lock-caption { margin-block-end: 22px; }
+.sign-in-page #google-sign-in { flex: none; width: 100%; }
+.sign-in-page #auth-error { order: 1; margin-block: 14px 0; text-align: center; }
+.sign-in-page #auth-error:empty { margin: 0; }
+.sign-in-page form { order: 2; }
+.sign-in-page #email-sign-in { display: flex; flex: 1; flex-direction: column; gap: 12px; margin-block-start: 33px; }
+.sign-in-page #auth-error:not(:empty) ~ form, .sign-in-page form:has(~ #auth-error:not(:empty)) { margin-block-start: 14px; }
+.sign-in-page #email-sign-in[hidden] { display: none; }
+.sign-in-page .auth-end { display: grid; margin-block-start: auto; }
+.sign-in-page #email-sign-in > .link { margin-block-start: 6px; }
+.sign-in-page .auth-end .link { margin-block: 0 18px; }
 
 #lock-options { margin-block-start: 14px; }
 #lock-options[hidden] { display: none; }

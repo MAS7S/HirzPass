@@ -13,6 +13,8 @@ import sys
 import time
 import traceback
 import uuid
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -81,13 +83,21 @@ CHANGE_VAULTS = '''async ([id, change]) => {
 class Case(Device):
     """A device with two accounts of its own. The first one signs in at the start."""
 
-    def __init__(self, browser, url, platform):
+    def __init__(self, browser, url, platform, signed_in=True):
         name = uuid.uuid4().hex[:8]
         self.first, self.second = (f'{who}-{name}@example.test' for who in ('ahmed', 'sami'))
         self.ids = {email: create_user(email) for email in (self.first, self.second)}
         super().__init__(browser, url, platform)
         self.context.add_init_script(FAULTS)
-        self.sign_in_first(self.first)
+        if signed_in:
+            self.sign_in_first(self.first)
+            self.saved_before()
+
+    def saved_before(self):
+        """The accounts as versions up to v0.2.103 saved them: also without a vault."""
+        self.page.evaluate('''() => { const list = JSON.parse(localStorage.getItem('hirz.accounts'));
+            for (const item of list.accounts) delete item.fresh;
+            localStorage.setItem('hirz.accounts', JSON.stringify(list)); }''')
 
     def identity(self, email):
         return f'{PROJECT}:{self.ids[email]}'
@@ -101,11 +111,17 @@ class Case(Device):
         self.page.goto(self.url + 'auth.html')
         self.password(email)
         expect(self.page).to_have_url(self.url, timeout=30000)
+        self.saved_before()
         self.ready()
 
     def ready(self):
         """The current account is signed in and its lock screen is there."""
         expect(self.page.locator('#unlock-form')).to_be_visible(timeout=30000)
+
+    def chooses(self):
+        """The list to choose from, because the current account is logged out or gone."""
+        expect(self.page.locator('#accounts-title')).to_be_visible(timeout=20000)
+        expect(self.page.locator('#accounts-title')).to_have_text('Switch account')
 
     def lock(self):
         self.page.locator('[data-tab=profile]').click()
@@ -193,18 +209,15 @@ def old_vaults(device):
     page.evaluate(CHANGE_VAULTS, [vault, {'name': 'Family'}])
     page.reload()
     expect(page.locator('#profile-picker')).to_have_text('Old vault, owner unknown · Family', timeout=20000)
-    page.locator('#profile-picker').click()
-    page.get_by_label('Options for Old vault, owner unknown · Family').click()
-    page.locator('#profile-options').get_by_role('button', name='Delete old vault').click()
+    page.locator('#accounts-open').click()
+    page.locator('#lock-options').get_by_role('button', name='Delete old vault').click()
     dialog = page.locator('#forget-vault-dialog')
     expect(dialog).to_contain_text('Family')
     expect(dialog).to_contain_text('may belong to another person')
     dialog.get_by_role('button', name='Cancel').click()
     assert len(device.vaults()) == 1
-    page.get_by_label('Options for Old vault, owner unknown · Family').click()
-    if not page.locator('#profile-options').get_by_role('button', name='Delete old vault').is_visible():
-        page.get_by_label('Options for Old vault, owner unknown · Family').click()
-    page.locator('#profile-options').get_by_role('button', name='Delete old vault').click()
+    page.locator('#accounts-open').click()
+    page.locator('#lock-options').get_by_role('button', name='Delete old vault').click()
     dialog.get_by_role('button', name='Delete old vault').click()
     expect(dialog).to_be_hidden()
     assert device.vaults() == []
@@ -216,9 +229,99 @@ def old_vaults(device):
         expect(page.locator('#lock-title')).to_have_text('Open your existing Windows vault', timeout=20000)
         page.locator('#new-vault').click()
         expect(page.locator('#master-confirm')).to_be_visible()
-        page.locator('#profile-picker').click()
-        page.locator('#profile-options').get_by_role('button', name='Open your existing Windows vault').click()
+        expect(page.locator('#profile-field')).to_be_hidden()
+        page.locator('#create-back').click()
         expect(page.locator('#lock-title')).to_have_text('Open your existing Windows vault')
+
+
+def vault_picker(device):
+    """With several vaults a field above the password names the chosen one and lists only the vaults of this account."""
+    page = device.page
+    field, picker, sheet = page.locator('#profile-field'), page.locator('#profile-picker'), page.locator('#vault-picker')
+    title = page.locator('#lock-title')
+    rows = sheet.get_by_role('button')
+
+    def chosen(screen, name):
+        expect(title).to_have_text(screen)
+        expect(picker).to_have_text(name)
+        expect(sheet).to_be_hidden()
+        field.click()
+        expect(sheet.locator('[aria-current]')).to_have_text(name)
+        back()
+        expect(sheet).to_be_hidden()
+        expect(title).to_have_text(screen)
+
+    def back():
+        page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
+
+    def pick(name):
+        field.click()
+        rows.filter(has_text=name).click()
+
+    def create(name, master):
+        page.locator('#vault-name').fill(name)
+        device.create_vault(master)
+        device.lock()
+
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    expect(field).to_be_hidden()
+    create('Personal', MASTER)
+    expect(title).to_have_text('Unlock your vault')
+    expect(field).to_be_hidden()  # One vault.
+    page.locator('#accounts-open').click()
+    page.locator('#new-vault').click()
+    expect(title).to_have_text('Create your vault')
+    expect(field).to_be_hidden()
+    create('Work', SECOND_MASTER)
+    kept = device.vaults()
+    assert len(kept) == 2, kept
+
+    # The field is above the password and looks like it.
+    chosen('Unlock your vault', 'Work')
+    look = """item => { const { width, height } = item.getBoundingClientRect(), css = getComputedStyle(item);
+        return [width, height, css.backgroundColor, css.borderTopColor, css.borderTopWidth, css.borderRadius, css.color]; }"""
+    for color in ('light', 'dark'):
+        page.evaluate('color => { document.documentElement.dataset.theme = color; document.activeElement.blur(); }', color)
+        page.wait_for_function('document.getAnimations().every(item => item.playState === "finished")')
+        assert field.evaluate(look) == page.locator('#master').evaluate(look), color
+    assert field.bounding_box()['y'] < page.locator('#master').bounding_box()['y']
+
+    field.click()
+    assert sorted(rows.all_inner_texts()) == ['New vault', 'Personal', 'Work'] and rows.last.inner_text() == 'New vault'
+    rows.filter(has_text='Work').click()  # The one that is already chosen.
+    chosen('Unlock your vault', 'Work')
+    page.locator('#master').fill('left behind')
+    pick('Personal')
+    chosen('Unlock your vault', 'Personal')
+    expect(page.locator('#master')).to_have_value('')
+
+    # New vault, and back to the vault that was chosen before, or to another one.
+    pick('New vault')
+    chosen('Create your vault', 'New vault')
+    assert field.bounding_box()['y'] < page.locator('#vault-name').bounding_box()['y']
+    back()
+    chosen('Unlock your vault', 'Personal')
+    pick('New vault')
+    page.locator('#create-back').click()
+    chosen('Unlock your vault', 'Personal')
+    pick('New vault')
+    pick('Work')
+    chosen('Unlock your vault', 'Work')
+    expect(page.locator('#create-back')).to_be_hidden()
+    pick('Personal')
+    device.unlock(MASTER)
+    device.lock()
+    pick('Work')
+    device.unlock(SECOND_MASTER)
+    assert device.vaults() == kept
+
+    # Another account sees none of them.
+    device.add_on_sign_in_page(device.second)
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    expect(field).to_be_hidden()
+    expect(page.locator('#profile-options')).not_to_contain_text('Personal')
+    expect(page.locator('#profile-options')).not_to_contain_text('Work')
+    assert device.vaults() == kept
 
 
 def sessions_really_end(device):
@@ -226,7 +329,9 @@ def sessions_really_end(device):
     page = device.page
     device.add_on_sign_in_page(device.second)
     device.log_out(device.second)
-    expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    page.locator('#sign-in-back').click()
+    device.chooses()
 
     # Storage that gives no answer: nothing is claimed, and the account stays.
     device.set('slow', 'broken')
@@ -247,18 +352,19 @@ def sessions_really_end(device):
     expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
     if device.platform == 'web':  # The same code on every platform. The wait is long, so one of them is enough.
         device.log_out(device.first)
-        expect(device.row(device.first)).to_contain_text('Logged out', timeout=40000)
+        expect(page).to_have_url(device.url + 'auth.html', timeout=40000)
         assert device_sessions(device) == {}, 'Logged out, but the session is still saved'
+        page.goto(device.url)
+        device.chooses()
     device.remove(device.first)
     assert device_sessions(device) == {}, 'Removed, but the session is still saved'
     device.remove(device.second)
     expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
-    page.goto(device.url)
     device.set('slow', None)
-    page.reload()
-    expect(page.locator('#access-sign-in')).to_be_enabled(timeout=20000)
+    page.goto(device.url)
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
     page.wait_for_timeout(1000)
-    expect(page.locator('#access-sign-in')).to_be_visible()
+    expect(page.locator('#sign-in-back')).to_be_hidden()
     assert device.saved()['accounts'] == [], device.saved()
 
 
@@ -309,7 +415,10 @@ def waiting_logins_stay(device):
     page.wait_for_timeout(300)
     assert held() == {'profile': second, 'waiting': [first, second]}, held()
     device.log_out(device.second)
-    expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    expect(page.locator('#sign-in-back')).to_be_hidden()
+    page.goto(device.url)
+    device.chooses()
     page.wait_for_timeout(300)
     assert held() == {'profile': None, 'waiting': [first, second]}, held()
     # Remove warns about them first, and deletes only those of its account.
@@ -402,7 +511,7 @@ def sessions_match_the_list(device):
     # The first account was removed from the list, but its session is still there.
     page.evaluate('''localStorage.setItem('hirz.accounts', '{"active":"","accounts":[]}')''')
     page.reload()
-    expect(page.locator('#access-sign-in')).to_be_enabled(timeout=20000)
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
     assert device.sessions() == {} and device.emails() == []
 
 
@@ -560,7 +669,7 @@ def stopped_account_deletion_is_finished(device):
     # The next start finishes at once, and also deletes the vault when the user chose that.
     stop(True, delete_vault=True)
     page.goto(device.url)
-    expect(page.locator('#access-sign-in')).to_be_visible(timeout=20000)
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
     assert owners() == [] and device.sessions() == {} and device.emails() == [], (owners(), device.saved())
 
 
@@ -644,12 +753,17 @@ def two_tabs(device):
         route.continue_()
     for tab in (page, other):
         expect(tab).to_have_url(device.url, timeout=40000)
-    page.wait_for_timeout(1500)
-    sessions = device_sessions(device)
-    accounts = device.saved()['accounts']
-    expected = {item['email']: '[DEFAULT]' if item.get('first') else item['uid'] for item in accounts}
-    assert sessions == expected and len(sessions) == 2, (sessions, accounts)
-    assert [bool(item.get('first')) for item in accounts].count(True) == 1, accounts
+    # Neither has a vault yet, so the later sign-in takes the place of the other one, which leaves nothing.
+    deadline = time.monotonic() + 30
+    while True:
+        page.wait_for_timeout(500)
+        sessions, accounts = device_sessions(device), device.saved()['accounts']
+        expected = {item['email']: '[DEFAULT]' if item.get('first') else item['uid'] for item in accounts}
+        if sessions == expected and len(sessions) == 1:
+            break
+        assert time.monotonic() < deadline, (sessions, accounts)
+    for tab in (page, other):
+        expect(tab.locator('#lock-email')).to_have_text(accounts[0]['email'], timeout=20000)
     other.close()
 
 
@@ -701,12 +815,236 @@ def sessions_end_one_by_one(device):
     device.ready()
     assert device.sessions().keys() == {device.second}, device.sessions()
     page.evaluate(end, True)
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    page.locator('#sign-in-back').click()
     expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
     assert device.rows() == [[device.first, '', False], [device.second, 'Logged out', False]]
 
 
+def nothing_saved(device, where):
+    assert device.sessions() == {} and device.vaults() == [], (where, device.sessions(), device.vaults())
+    saved = device.page.evaluate("localStorage.getItem('hirz.accounts')")
+    assert not saved or json.loads(saved)['accounts'] == [], (where, saved)
+    names = device.page.evaluate("Object.keys(localStorage).filter(key => key.startsWith('hirz.@') || key.startsWith('hirz.approval'))")
+    assert names == [], (where, names)
+
+
+def approval(email, active):
+    call(f'{DOCUMENTS}/invitations/{email}?updateMask.fieldPaths=active', {'fields': {'active': {'booleanValue': active}}}, 'PATCH', owner=True)
+
+
+def first_start_and_log_out(device):
+    """The first start and every log out open the sign-in page. A sign-in without a vault leaves nothing behind."""
+    page, url = device.page, device.url
+    error, back = page.locator('#auth-error'), page.locator('#sign-in-back')
+    stranger = 'stranger-' + device.first
+    create_user(stranger, invited=False)
+
+    def sign_in_page():
+        expect(page).to_have_url(url + 'auth.html', timeout=20000)
+        expect(page.locator('#google-sign-in')).to_be_enabled(timeout=20000)
+
+    page.goto(url)
+    sign_in_page()
+    expect(back).to_be_hidden()
+    shown = [line.strip() for line in page.locator('main').inner_text().split('\n') if line.strip()]
+    assert shown == ['Sign in to HirzPass', 'Sign in with an account approved by HirzPass', 'Continue with Google', 'Email address',
+                     'Sync account password', 'Reset sync password', 'Create sync account', 'Sign in'], shown
+    # Refused.
+    device.password(stranger)
+    expect(error).to_contain_text('needs an invitation', timeout=20000)
+    nothing_saved(device, 'refused')
+    # No network, before and after the password was accepted.
+    for servers in ('**/identitytoolkit.googleapis.com/**', '**/127.0.0.1:8187/**'):
+        page.goto(url)
+        sign_in_page()
+        page.route(servers, lambda route: route.abort())
+        device.password(device.first)
+        expect(error).to_contain_text('Could not complete the request', timeout=30000)
+        nothing_saved(device, servers)
+        page.unroute(servers)
+    # Canceled: Google, and leaving while the server still decides.
+    if device.platform == 'web':
+        with page.expect_popup() as popup:
+            page.locator('#google-sign-in').click()
+        popup.value.close()
+    else:
+        page.locator('#google-sign-in').click()
+    expect(error).not_to_have_text('', timeout=20000)
+    nothing_saved(device, 'Google canceled')
+    held = []
+    page.route('**/accounts:signInWithPassword**', lambda route: held.append(route))
+    device.password(device.first)
+    page.wait_for_timeout(300)
+    assert held
+    page.goto(url)
+    page.unroute('**/accounts:signInWithPassword**')
+    sign_in_page()
+    nothing_saved(device, 'left while waiting')
+
+    # Approved: the page for the first vault. No list shows the account yet, and a restart keeps the page.
+    def approved():
+        device.password(device.first)
+        expect(page).to_have_url(url, timeout=20000)
+        expect(page.locator('#lock-title')).to_have_text('Create your vault', timeout=20000)
+        expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+
+    approved()
+    page.reload()
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    page.locator('#accounts-open').click()
+    expect(page.locator('#accounts-list li')).to_have_count(0)
+    page.locator('#lock-cloud').click()  # Given up there.
+    page.locator('#sync').get_by_role('button', name='Sign out', exact=True).click()
+    sign_in_page()
+    expect(back).to_be_hidden()
+    nothing_saved(device, 'given up')
+
+    # With a vault the account is saved, and it stays in the list when it is logged out.
+    approved()
+    device.create_vault(MASTER)
+    vault = device.vaults()
+    page.locator('[data-tab=profile]').click()
+    page.locator('#profile-logout').click()
+    sign_in_page()
+    expect(back).to_be_hidden()
+    for _ in range(2):  # Its vault never opens again without a new sign-in.
+        page.goto(url)
+        sign_in_page()
+        expect(back).to_be_hidden()
+    assert device.emails() == [device.first] and device.saved()['accounts'][0]['out'] and device.sessions() == {}
+    assert device.vaults() == vault
+
+    # Another account that gives up leaves the first one as it is.
+    device.password(device.second)
+    expect(page).to_have_url(url, timeout=20000)
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    page.locator('#accounts-open').click()
+    assert device.rows() == [[device.first, 'Logged out', False]]
+    device.row(device.first).locator('button').click()
+    page.locator('#account-email button').click()
+    device.new_page_after(lambda: device.password(device.first))
+    device.unlock(MASTER)
+    page.wait_for_function(SESSION_COUNT, arg=1, timeout=20000)
+    assert device.emails() == [device.first] and set(device.sessions()) == {device.first} and device.vaults() == vault
+
+
+def refused_accounts_go(device):
+    """An update takes refused accounts without a vault out of the list, and no other account."""
+    page, name = device.page, uuid.uuid4().hex[:8]
+    device.create_vault(MASTER)
+    refused, waiting, away, held = (f'{who}-{name}@example.test' for who in ('refused', 'waiting', 'away', 'held'))
+    for email in (away, waiting, refused, held):
+        device.ids[email] = create_user(email)
+        device.add_on_sign_in_page(email)
+        if email == held:
+            device.create_vault(SECOND_MASTER)
+        if email == away:
+            device.log_out(away)
+            expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    vaults = device.vaults()
+    for email in (refused, held, away):  # `away` is logged out, so nobody can tell. It stays.
+        approval(email, False)
+    # Without an answer nothing changes.
+    page.route('**/127.0.0.1:8187/**', lambda route: route.abort())
+    page.goto(device.url)
+    page.wait_for_timeout(6000)
+    assert device.emails() == [device.first, away, waiting, refused, held], device.emails()
+    page.unroute('**/127.0.0.1:8187/**')
+    page.goto(device.url)
+    page.wait_for_function("email => !localStorage.getItem('hirz.accounts').includes(email)", arg=refused, timeout=30000)
+    page.wait_for_timeout(2000)
+    assert device.emails() == [device.first, away, waiting, held], device.emails()
+    assert set(device.sessions()) == {device.first, waiting, held} and device.vaults() == vaults
+
+    # The account in use, refused and without a vault.
+    device.add_on_sign_in_page(waiting)
+    approval(waiting, False)
+    page.goto(device.url)
+    device.chooses()
+    assert device.emails() == [device.first, away, held] and device.vaults() == vaults
+    # A logged-out one, when it tries to sign in again.
+    page.goto(device.url + 'auth.html')
+    device.password(away)
+    expect(page.locator('#auth-error')).to_contain_text('needs an invitation', timeout=20000)
+    page.locator('#sign-in-back').click()
+    page.wait_for_function("email => !localStorage.getItem('hirz.accounts').includes(email)", arg=away, timeout=30000)
+    assert device.emails() == [device.first, held] and device.vaults() == vaults
+    expect(device.row(away)).to_have_count(0)
+
+
+def manage_access(device):
+    """Only the account of the owner sees Manage access, under Switch account, and the server refuses everybody else."""
+    page, link = device.page, device.page.locator('#access-management')
+    owner = 'owner-' + device.first
+    token = json.dumps({'sub': owner, 'email': owner, 'email_verified': True})
+    made = call('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-api-key', {
+        'requestUri': 'http://localhost', 'returnSecureToken': True, 'postBody': f'providerId=google.com&id_token={token}'})
+    call(f'{DOCUMENTS}/accessAdmin/owner', {'fields': {'uid': {'stringValue': made['localId']}}}, 'PATCH', owner=True)
+
+    def both_screens(master, seen):
+        expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+        for screen in ('Create your vault', 'Unlock your vault'):
+            expect(page.locator('#lock-title')).to_have_text(screen, timeout=20000)
+            expect(page.locator('#accounts-open')).to_be_visible(timeout=20000)
+            if seen:
+                expect(link).to_be_visible()
+                above, below = page.locator('#accounts-open').bounding_box(), link.bounding_box()
+                assert above['y'] + above['height'] <= below['y'], (above, below)
+                folder = os.getenv('HIRZ_UI_SCREENSHOTS')
+                for color in ('light', 'dark') if folder else ():
+                    page.evaluate('color => { document.documentElement.dataset.theme = color; }', color)
+                    page.wait_for_timeout(400)
+                    page.screenshot(path=f'{folder}/{device.platform}-{color}-owner-{screen.split()[0].lower()}.png')
+                link.click()
+                expect(page.locator('#manage-access')).to_be_visible()
+                expect(page.locator('#access-list')).to_contain_text(device.first, timeout=20000)
+                page.locator('#manage-access [data-close]').first.click()
+            else:
+                page.wait_for_timeout(1000)
+                expect(link).to_be_hidden()
+            page.locator('#accounts-open').click()
+            expect(page.locator('#accounts').get_by_role('button', name='Manage access')).to_have_count(0)
+            page.locator('#accounts-back').click()
+            if screen == 'Create your vault':
+                device.create_vault(master)
+                device.lock()
+
+    both_screens(MASTER, False)
+    device.set('google', token)
+    page.goto(device.url + 'auth.html')
+    if device.platform == 'web':
+        with page.expect_popup() as result:
+            page.locator('#google-sign-in').click()
+        result.value.wait_for_load_state()
+        result.value.locator('.js-reuse-account').filter(has_text=owner).evaluate('account => account.click()')
+    else:
+        page.locator('#google-sign-in').click()
+    expect(page).to_have_url(device.url, timeout=20000)
+    both_screens(SECOND_MASTER, True)
+
+    # The server, asked directly with the session of the other account.
+    session = call('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-api-key',
+                   {'email': device.first, 'password': PASSWORD, 'returnSecureToken': True})
+    for method, path, body in (('GET', 'invitations', None), ('GET', 'accessAdmin/owner', None),
+                               ('PATCH', f'invitations/new-{device.first}', {'fields': {'active': {'booleanValue': True}}})):
+        request = Request(f'{DOCUMENTS}/{path}', json.dumps(body).encode() if body else None,
+                          {'Authorization': 'Bearer ' + session['idToken'], 'Content-Type': 'application/json'}, method=method)
+        try:
+            urlopen(request, timeout=10)
+            raise AssertionError(f'The server allowed {method} {path}')
+        except HTTPError as error:
+            assert error.code == 403, (method, path, error.code)
+
+
+DOCUMENTS = f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents'
+WITHOUT_ACCOUNT = {first_start_and_log_out}
 CHECKS = {
+    first_start_and_log_out: ('web', 'android', 'windows'),
+    refused_accounts_go: ('web', 'android', 'windows'),
+    manage_access: ('web', 'android', 'windows'),
     old_vaults: ('web', 'android', 'windows'),
+    vault_picker: ('web', 'android', 'windows'),
     sessions_really_end: ('web', 'android', 'windows'),
     current_log_out_waits: ('web', 'android', 'windows'),
     waiting_logins_stay: ('android',),
@@ -733,7 +1071,7 @@ if __name__ == '__main__':
                 started = time.monotonic()
                 device = None
                 try:
-                    device = Case(chromium, address, name)
+                    device = Case(chromium, address, name, check not in WITHOUT_ACCOUNT)
                     check(device)
                     device.close()
                     print(f'Passed on {name}: {check.__name__} ({time.monotonic() - started:.0f} s)', flush=True)

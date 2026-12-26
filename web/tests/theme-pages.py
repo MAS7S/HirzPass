@@ -219,12 +219,33 @@ def screens(page):
             page.locator('[data-import-from=chrome]').dispatch_event('click')
         else:
             page.evaluate('id => document.getElementById(id).showModal()', name)
+        if name == 'manage-access':
+            # The app closes it at its next access check, once a minute, because this account may not use it.
+            page.evaluate("document.getElementById('manage-access').close = () => {}")
         yield f'dialog {name}'
+        if name == 'manage-access':
+            page.evaluate("delete document.getElementById('manage-access').close")
         close(page)
     page.locator('[data-tab=profile]').click()
     page.locator('#profile-lock').click()
     expect(page.locator('#locked')).to_be_visible()
     yield 'locked'
+    page.locator('#accounts-open').click()
+    page.locator('#new-vault').click()
+    page.locator('#vault-name').fill('Second')
+    page.locator('#master').fill(MASTER)
+    page.locator('#master-confirm').fill(MASTER)
+    page.locator('#unlock-submit').click()
+    expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
+    page.locator('[data-tab=profile]').click()
+    page.locator('#profile-lock').click()
+    expect(page.locator('#profile-picker')).to_have_text('Second')
+    yield 'locked with two vaults'
+    page.locator('#profile-field').click()
+    yield 'vault list'
+    page.locator('#vault-picker').get_by_role('button', name='New vault').click()
+    expect(page.locator('#profile-picker')).to_have_text('New vault')
+    yield 'create another vault'
     page.add_style_tag(content='#unlock-splash { display: grid !important; }')  # The app hides it by itself.
     yield 'start'
 
@@ -269,10 +290,12 @@ def every_screen(browser, url, platform):
     page.set_default_timeout(10000)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    if platform == 'web':  # Android and Windows sign in inside the app.
-        page.goto(url + 'auth.html')
-        yield page, 'sign in'
+    page.goto(url)
+    expect(page).to_have_url(url + 'auth.html', timeout=20000)
+    yield page, 'sign in'
     register(page, url, f'theme-{uuid.uuid4().hex[:8]}@example.test')
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    yield page, 'create vault'
     page.locator('#master').fill(MASTER)
     page.locator('#master-confirm').fill(MASTER)
     page.locator('#unlock-submit').click()

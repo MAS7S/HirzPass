@@ -199,7 +199,6 @@ def open_windows(browser, url):
     context.add_init_script(WINDOWS.replace('TOKEN', json.dumps(token)))
     page = context.new_page()
     page.goto(url)
-    page.locator('#access-sign-in').click()
     page.locator('#google-sign-in').click()
     expect(page).to_have_url(url, timeout=20000)
     expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)

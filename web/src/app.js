@@ -1,8 +1,9 @@
 import {
-  accountScope, activateAccount, currentAccount, currentScope, expectsSession, forgetAccount, hasAccountList,
-  isOtherAccountActive, markLoggedOut, mustChooseAccount, noteDeletion, onAccountsChanged, rememberAccount, savedAccount,
+  accountScope, activateAccount, activeAccount, currentAccount, currentScope, expectsSession, forgetAccount, hasAccountList,
+  isAnySignedIn, isOtherAccountActive, keepAccount, markLoggedOut, mustChooseAccount, noteDeletion, onAccountsChanged, rememberAccount, savedAccount,
   savedAccounts, settingName, withAccountsLock,
 } from './accounts.js';
+import { bindEyes, hidePasswords, showPassword } from './eye-field.js';
 import { createAccountPages } from './account-pages.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
@@ -327,6 +328,7 @@ async function checkAccess(account) {
   }
   if (!user && el('sync').open) renderCloud();
   let allowed = false;
+  let refused = false;
   let admin = false;
   try {
     if (navigator.onLine) {
@@ -339,6 +341,7 @@ async function checkAccess(account) {
       }
       const access = await accessRequest.result;
       allowed = access.approved;
+      refused = access.approved === false;
       admin = access.admin;
       if (ticket !== accessCheck || account !== authUser) return false;
       cachedApproval(account, allowed);
@@ -359,6 +362,12 @@ async function checkAccess(account) {
     } else if (['unavailable', 'auth/network-request-failed'].includes(error.code) || !navigator.onLine) {
       allowed = Boolean(cachedApproval(account));
     }
+  }
+  if (ticket !== accessCheck || account !== authUser) return false;
+  if (refused && await dropRefused(account.uid).catch(() => false)) {
+    finishInitialAccess(false);
+    chooseOrSignIn();
+    return false;
   }
   if (ticket !== accessCheck || account !== authUser) return false;
   accessPending = false;
@@ -537,10 +546,33 @@ credentialChanges?.addEventListener('message', () => {
 });
 
 let lockInitials = '';
+// The user asked for another vault, so Back returns to the one that was chosen before.
+let creatingAnother = false;
+let vaultBefore; // Empty for the vault of the first Windows version.
+
+/** One line of the list that the vault field opens. */
+function vaultOption(name, chosen, choose) {
+  const row = button('', () => {
+    el('vault-picker').close();
+    if (!chosen) choose();
+  }, 'sheet-action');
+  const label = node('span', name);
+  label.dir = 'auto';
+  row.append(label);
+  if (chosen) {
+    row.setAttribute('aria-current', 'true');
+    const mark = node('span', '', 'icon icon-symbol-check-circle');
+    mark.setAttribute('aria-hidden', 'true');
+    row.append(mark);
+  }
+  return row;
+}
+
 function renderLocked() {
   const blocked = Boolean((desktop || firebaseOptions) && !user);
   const migrating = offersLegacy();
   const creating = !selectedId && !migrating;
+  if (!creating) creatingAnother = false;
   const recoveryProfile = profiles.find(item => item.id === selectedId);
   const quickUnlock = !blocked && !creating && !migrating && supportsPasskeys()
     && !recoveryProfile?.rotation && canQuickUnlock(recoveryProfile);
@@ -553,37 +585,33 @@ function renderLocked() {
   el('recover-vault').hidden = blocked || !recoveryProfile?.recovery || Boolean(recoveryProfile.rotation);
   const unlocking = !blocked && !creating && !migrating;
   const account = currentAccount()?.email || user?.email || '';
-  el('shell').classList.toggle('unlock-layout', unlocking && !session);
+  el('shell').classList.toggle('unlock-layout', (unlocking || creating && !blocked) && !session);
+  el('shell').classList.toggle('create-layout', creating && !blocked && !session);
   // The unlock screen keeps its other choices on Switch account. The other lock screens show them.
-  const choices = ['access-management', 'new-vault', 'import'].map(el);
+  const choices = ['new-vault', 'import'].map(el);
   el(unlocking ? 'lock-options' : 'lock-actions').append(...choices);
   for (const choice of choices) choice.classList.toggle('link', !unlocking);
+  if (creating) el('unlock-form').append(el('import'));
+  el('lock-forget').hidden = !recoveryProfile;
+  el('lock-forget').dataset.i18n = recoveryProfile && isOwnerless(recoveryProfile) ? 'vault.deleteOld' : 'vault.forget';
+  el('lock-forget').textContent = t(el('lock-forget').dataset.i18n);
+  const here = profiles.length + Number(desktop && legacyPending);
+  el('create-back').hidden = blocked || !creating || !here;
   el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t(migrating ? 'vault.legacyTitle' : 'vault.new');
   const options = el('profile-options');
-  options.replaceChildren(button(t('vault.new'), () => { legacySkipped = true; selectVault(''); }, 'plain'));
-  if (desktop && legacyPending) {
-    options.append(button(t('vault.legacyTitle'), () => { legacySkipped = false; selectVault(''); }, 'plain'));
-  }
-  for (const item of profiles) {
-    const row = node('div', '', 'vault-option');
-    const choose = button(profileLabel(item), () => selectVault(item.id), 'plain');
-    choose.dir = 'auto';
-    choose.setAttribute('aria-pressed', String(item.id === selectedId));
-    const menu = node('details');
-    const dots = node('summary', '⋮');
-    dots.setAttribute('aria-label', t('vault.options', { name: profileLabel(item) }));
-    menu.append(dots, button(t(isOwnerless(item) ? 'vault.deleteOld' : 'vault.forget'), () => openForgetVault(item), 'plain'));
-    row.append(choose, menu);
-    options.append(row);
-  }
-  const onlyVault = unlocking && profiles.length === 1 && !legacyPending && !isOwnerless(recoveryProfile);
-  el('profile-field').hidden = blocked || onlyVault || !(profiles.length || (desktop && legacyPending));
+  options.replaceChildren(...profiles.map(item => vaultOption(profileLabel(item), item.id === selectedId, () => selectVault(item.id))));
+  if (desktop && legacyPending) options.append(vaultOption(t('vault.legacyTitle'), migrating, () => selectVault('')));
+  options.append(vaultOption(t('vault.new'), creating, openNewVault));
+  // One vault needs no picker. An old vault without an owner always shows its name, because it may not be theirs.
+  el('profile-field').hidden = blocked || here < 2 && !(recoveryProfile && isOwnerless(recoveryProfile));
   el('lock-title').textContent = blocked ? t('access.title') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
   el('lock-caption').textContent = blocked ? t(desktop && accessPending ? 'access.checking' : 'access.description') : migrating ? t('vault.legacyDescription') : creating
     ? t('vault.createDescription') : '';
   el('lock-caption').hidden = unlocking;
-  el('master-label').dataset.i18n = unlocking ? 'unlock.master' : 'vault.master';
+  el('master-label').dataset.i18n = migrating ? 'vault.master' : 'unlock.master';
   el('master-label').textContent = t(el('master-label').dataset.i18n);
+  el('confirm-label').dataset.i18n = 'unlock.confirm';
+  el('confirm-label').textContent = t('unlock.confirm');
   el('unlock-submit').textContent = migrating ? t('vault.legacyImport') : creating ? t('vault.create') : t('unlock.submit');
   el('unlock-submit').hidden = blocked;
   el('vault-name-field').hidden = !creating;
@@ -593,20 +621,20 @@ function renderLocked() {
   el('master').autocomplete = creating ? 'new-password' : 'current-password';
   el('new-vault').hidden = blocked || !(profiles.length || migrating) || creating;
   const accounts = savedAccounts();
-  el('accounts-open').hidden = !accounts.length && !unlocking;
+  el('accounts-open').hidden = !accounts.length && !unlocking && !creating;
   // Two letters of the address stand in for a photo.
   const [first = '', second = ''] = account;
   lockInitials = first.toUpperCase() + second;
   void lockedPhoto(recoveryProfile, blocked);
   el('lock-email').textContent = account || (unlocking && recoveryProfile ? profileLabel(recoveryProfile) : '');
-  el('lock-account').hidden = !unlocking && accounts.length < 2;
+  el('access-management').hidden = !accessAdmin || Boolean(session);
+  el('lock-account').hidden = blocked || !account && !unlocking || migrating && accounts.length < 2 && !accessAdmin;
   for (const control of el('locked').querySelectorAll('.eye-button')) {
     showPassword(control, control.getAttribute('aria-pressed') === 'true');
   }
 }
 
 function renderConnection() {
-  el('access-management').hidden = !accessAdmin || Boolean(session);
   const synced = profile?.cloud && user && connection?.identity(user) === profile.cloud;
   const state = navigator.onLine ? (synced ? 'sync' : 'local') : 'offline';
   el('cloud').dataset.state = state;
@@ -637,7 +665,9 @@ function activate(worker, item) {
   selectedId = item.id;
   ++generation;
   el('shell').dataset.view = 'unlocked';
-  el('shell').classList.remove('unlock-layout');
+  el('shell').classList.remove('unlock-layout', 'create-layout');
+  creatingAnother = false;
+  if (user) keepAccount(user.uid);
   showAccountsPage('');
   el('unlock-form').reset();
   showVaultName(item.name);
@@ -868,11 +898,12 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => { if (session) lock('vault.locked'); });
 el('profile-lock').onclick = () => lock('vault.locked');
+el('profile-field').onclick = () => el('vault-picker').showModal();
+
+/** Opens the unlock screen of a vault that is here. An empty id stands for the vault of the first Windows version. */
 function selectVault(id) {
-  selectedId = id;
-  el('profile-field').open = false;
-  el('unlock-form').reset();
-  renderLocked();
+  vaultBefore = id;
+  if (!creatingAnother || !navigation.previous()) leaveCreating();
   const chosen = profiles.find(item => item.id === selectedId);
   if (!session && shouldAutoQuickUnlock({
     hidden: document.hidden,
@@ -896,13 +927,30 @@ el('lock-forget').onclick = () => {
   const item = profiles.find(value => value.id === selectedId);
   if (item) openForgetVault(item);
 };
-el('new-vault').onclick = () => {
+el('create-back').onclick = () => { if (!navigation.back()) leaveCreating(); };
+
+/** From the page for another vault back to the vault that was chosen before, or to the first one here. */
+function leaveCreating() {
+  creatingAnother = false;
+  legacySkipped = !legacyPending || vaultBefore !== '' && profiles.length > 0;
+  const before = profiles.find(item => item.id === vaultBefore) ?? profiles[0];
+  selectedId = legacySkipped && before ? before.id : '';
+  el('unlock-form').reset();
+  renderLocked();
+}
+
+el('new-vault').onclick = openNewVault;
+
+function openNewVault() {
+  vaultBefore = selectedId;
+  navigation.visit({ ...currentPage(), creating: true });
+  creatingAnother = true;
   legacySkipped = true;
   selectedId = '';
   el('unlock-form').reset();
   renderLocked();
   el('master').focus();
-};
+}
 
 el('unlock-form').onsubmit = event => {
   event.preventDefault();
@@ -975,19 +1023,7 @@ el('unlock-form').onsubmit = event => {
   }, el('unlock-submit'));
 };
 
-function showPassword(control, visible) {
-  const input = control.parentElement.querySelector('input');
-  input.type = visible ? 'text' : 'password';
-  const field = input.closest('label').querySelector('span').textContent;
-  control.setAttribute('aria-label', t(visible ? 'editor.hideNamed' : 'editor.showNamed', { field }));
-  control.setAttribute('aria-pressed', String(visible));
-}
-function hidePasswords(root) {
-  for (const control of root.querySelectorAll('.eye-button')) showPassword(control, false);
-}
-for (const control of document.querySelectorAll('.eye-button')) {
-  control.onclick = () => showPassword(control, control.getAttribute('aria-pressed') !== 'true');
-}
+bindEyes();
 for (const id of ['unlock-form', 'master-prompt-form']) {
   for (const type of ['submit', 'reset']) el(id).addEventListener(type, () => hidePasswords(el(id)));
 }
@@ -1315,7 +1351,6 @@ forgetForm.onsubmit = event => {
     }
     await removeLocalVault(item);
     forgetDialog.close();
-    el('profile-field').open = false;
     await reloadProfiles(selectedId === item.id);
     message(isOwnerless(item) ? 'vault.oldDeleted' : 'vault.forgotten');
   }, event.submitter);
@@ -3973,7 +4008,7 @@ async function signOutAccount() {
   try {
     await withAccountsLock(() => endAccountSession(account.uid, 'accounts.logOutUnsure'));
     cachedApproval(account, false);
-    chooseOrSignIn();
+    openSignInAfterLogOut();
   } catch (error) {
     message(errorKey(error), 15_000);
     trigger.disabled = false;
@@ -3996,9 +4031,51 @@ async function endAccountSession(uid, unsure) {
   markLoggedOut(uid);
 }
 
-/** After the current account is logged out or removed. */
+/** The sign-in page follows every log out of the account in use. Its Back only shows while an account is signed in. */
+const openSignInAfterLogOut = () => navigation.leave(() => location.replace(new URL('../../auth.html', import.meta.url)));
+
+/** Removes an account that the server clearly refused, unless this device holds a vault of it. Tells whether it did. */
+async function dropRefused(uid) {
+  return withAccountsLock(async () => {
+    const account = savedAccount(uid);
+    if (!account || account.deleting || (await accountVaults(uid)).length) return false;
+    if (!account.out) await endAccountSession(uid, 'accounts.removeUnsure');
+    if (android) await devicePlugin.forgetAutofillAccount({ account: accountScope(uid) }).catch(() => {});
+    forgetAccount(uid);
+    return true;
+  });
+}
+
+/** Whether the server clearly refuses a saved account. No session, no connection or an error is no answer. */
+async function isRefused(account) {
+  if (account.out) return Boolean(account.refused);
+  if (!navigator.onLine) return false;
+  const { firebaseConnection } = await import('./sync/firebase.js');
+  const other = firebaseConnection(firebaseOptions, useEmulators, { scope: accountScope(account.uid) });
+  try {
+    await other.ready();
+    const found = other.currentUser();
+    return found?.uid === account.uid && (await other.access(found)).approved === false;
+  } catch {
+    return false;
+  } finally {
+    await other.close().catch(() => {});
+  }
+}
+
+/** Takes refused accounts without a vault out of the list. `checkAccess` does the same for the one in use. */
+async function forgetRefusedAccounts() {
+  if (!firebaseOptions) return;
+  for (const account of savedAccounts()) {
+    if (account.uid === currentAccount()?.uid && !account.out) continue;
+    if (account.deleting || (await accountVaults(account.uid)).length || !await isRefused(account)) continue;
+    if (await dropRefused(account.uid).catch(() => false)) renderAccounts();
+  }
+}
+
+/** After the current account is removed or deleted. */
 function chooseOrSignIn() {
-  if (!mustChooseAccount()) return navigation.leave(() => location.replace(new URL('../../auth.html', import.meta.url)));
+  if (!mustChooseAccount()) return openSignInAfterLogOut();
   navigation.clear();
   showAccountsPage('switch');
   renderLocked();
@@ -4086,6 +4163,7 @@ const signIn = bindSignIn({
       if (await keepSignIn(temporary, account, isCurrent, leaveAccount)) openActiveAccount();
     } catch (error) {
       showSplash(false);
+      if (error.key === 'access.pending') void forgetRefusedAccounts().catch(() => {});
       throw error;
     }
   },
@@ -4206,7 +4284,7 @@ async function logOutAccount(uid) {
   if (uid === currentAccount()?.uid && authUser) return signOutAccount();
   // Logins that Android saved for a locked vault of this account stay, and wait for it to sign in again.
   await withAccountsLock(() => endAccountSession(uid, 'accounts.logOutUnsure'));
-  if (uid === currentAccount()?.uid) chooseOrSignIn();
+  if (uid === currentAccount()?.uid || !isAnySignedIn()) openSignInAfterLogOut();
   else renderAccounts();
 }
 
@@ -4601,19 +4679,23 @@ function updateAuth(next, allowCachedApproval = true) {
     lock();
   }
   authUser = next;
-  if (next) rememberAccount(next);
-  else void noteSignedOut().catch(() => {});
+  if (next) {
+    rememberAccount(next);
+    // For example right after an update: its vault is here already.
+    if (savedAccount(next.uid)?.fresh) void accountVaults(next.uid).then(vaults => { if (vaults.length) keepAccount(next.uid); }).catch(() => {});
+  }
+  const leaving = next ? false : noteSignedOut().catch(() => false);
   if (next) try { sessionStorage.removeItem('hirz.reopened'); } catch { /* It was never set. */ }
   if (!next && !user) passkeyRequest?.abort();
   el('profile-logout').disabled = !next;
   const accessPromise = checkAccess(next)
-    .then(current => { if (current !== false) return resumeVault(); })
+    .then(async current => { if (current !== false && !await leaving) return resumeVault(); })
     .catch(error => {
       finishInitialAccess(false);
       if (next === authUser) showSplash(false);
       message(errorKey(error));
     });
-  if (next && splash.style.display !== 'none' && !passkeyRequest) {
+  if (next && splash.style.display !== 'none' && !passkeyRequest && !currentAccount()?.fresh) {
     const owner = connection?.identity(next);
     void store.profiles().then(available => {
       if (next !== authUser || session) return;
@@ -4632,16 +4714,25 @@ function updateAuth(next, allowCachedApproval = true) {
   if (el('sync').open) renderCloud();
 }
 
-// The session of this account can also end somewhere else, for example after a password change.
+/**
+ * Nobody is signed in on this page: the first start, after a log out, or because the session ended somewhere else,
+ * for example after a password change. Tells whether the sign-in page opens.
+ */
 async function noteSignedOut() {
   const account = currentAccount();
-  if (account?.deleting && await resumeDeletions() && !currentAccount()) return chooseOrSignIn();
-  if (!account || account.out || await connection?.hasSavedAccount() !== false) return;
-  await withAccountsLock(() => {
+  if (account?.deleting && await resumeDeletions() && !currentAccount()) {
+    chooseOrSignIn();
+    return true;
+  }
+  if (await connection?.hasSavedAccount() !== false) return false; // It may still be there, on slow storage.
+  if (account && !account.out) await withAccountsLock(() => {
     if (!authUser && currentAccount()?.uid === account.uid) markLoggedOut(account.uid);
   });
-  if (!currentAccount()?.out) return;
-  if (mustChooseAccount() && !accountsPage) chooseOrSignIn();
+  const now = currentAccount();
+  if (activeAccount() && isOtherAccountActive()) return false; // This page is about to open that account.
+  if (authUser || accountsPage || now && !now.out) return false;
+  openSignInAfterLogOut();
+  return true;
 }
 
 window.addEventListener('online', () => {
@@ -4720,6 +4811,9 @@ async function start() {
     automaticUnlock = false;
     selectedId = earlyCandidate.id;
     void runAutoQuickUnlock(earlyCandidate);
+  } else if (firebaseOptions && (!isAnySignedIn() || currentAccount()?.fresh)) {
+    // Nothing shows before the sign-in page, which opens once it is certain that there is no session, or, right
+    // after a sign-in, before the page for the first vault.
   } else if (desktop ? !hasAutoQuickUnlockCandidate(rawProfiles, {
     supportsPasskeys: supportsPasskeys(),
     desktop,
@@ -4756,7 +4850,8 @@ async function start() {
     connection.observe(updateAuth);
     if (el('sync').open) renderCloud();
   }
-  void endUnlistedSessions().catch(() => {}); // The next start tries again.
+  // The next start tries both again.
+  void endUnlistedSessions().then(forgetRefusedAccounts).catch(() => {});
 }
 
 /** Autofill keeps the logins of the current account only, also when the app stopped in the middle of a switch. */
@@ -4849,7 +4944,7 @@ function setTab(next, kind = '', folderId = '') {
 }
 
 function currentPage() {
-  if (!session) return { tab: 'home', accounts: accountsPage };
+  if (!session) return { tab: 'home', accounts: accountsPage, creating: creatingAnother };
   return {
     accounts: accountsPage, tab, collection: tab === 'browse' ? collection : '', folder, notifications: notificationsOpen,
     record: recordViewRow?.id ?? '', passwords: historyViewRow?.id ?? '',
@@ -4870,6 +4965,7 @@ function openTab(next, kind = '', folderId = '') {
 function showPage(page) {
   if (!session) {
     if (!page.accounts && mustChooseAccount()) return false;
+    if (creatingAnother && !page.creating) leaveCreating();
     showAccountsPage(page.accounts || '');
     return true;
   }

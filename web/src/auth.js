@@ -1,15 +1,17 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { firebaseOptions, useEmulators } from './config.js';
 import { firebaseConnection } from './sync/firebase.js';
-import { settingName } from './accounts.js';
+import { isAnySignedIn, settingName } from './accounts.js';
 import { dropAutofillSnapshot } from './autofill-snapshot.js';
+import { bindEyes, hidePasswords } from './eye-field.js';
 import { applyLanguage, loadLanguage } from './i18n.js';
 import { bindBackControls } from './navigation.js';
 import { bindPressEffect } from './press-effect.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
 
 const desktop = isTauri();
-const backLink = document.querySelector('[data-i18n="access.back"]');
+const backLink = document.getElementById('sign-in-back');
+backLink.hidden = !isAnySignedIn(); // Without a signed-in account there is nothing to go back to.
 backLink.onclick = event => {
   // Return to the page before this one when it is the app, instead of adding a second copy of it.
   const entries = window.navigation?.entries() ?? [];
@@ -17,10 +19,12 @@ backLink.onclick = event => {
   event.preventDefault();
   history.back();
 };
-bindBackControls(() => { backLink.click(); return true; });
+bindBackControls(() => { if (!backLink.hidden) backLink.click(); return !backLink.hidden; });
 bindPressEffect();
 loadLanguage();
 applyLanguage();
+bindEyes();
+hidePasswords(document);
 const mode = localStorage.getItem(settingName('theme'));
 const system = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 document.documentElement.dataset.theme = ['light', 'dark'].includes(mode) ? mode : system;
@@ -37,6 +41,7 @@ try {
   sessionStorage.removeItem('hirz.google-sign-in');
 } catch { /* The page then offers both ways. */ }
 form.hidden = onlyGoogle;
+for (const type of ['submit', 'reset']) form.addEventListener(type, () => hidePasswords(form));
 
 if (firebaseOptions) {
   bindSignIn({

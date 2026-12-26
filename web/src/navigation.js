@@ -9,7 +9,7 @@ const STEP = 'hirzStep';
 const MAX_PAGES = 30;
 const GO_TIMEOUT = 1000;
 
-const HOME = { tab: 'home', collection: '', folder: '', record: '', passwords: '', notifications: false, accounts: '' };
+const HOME = { tab: 'home', collection: '', folder: '', record: '', passwords: '', notifications: false, accounts: '', creating: false };
 const ACCOUNTS_BEHIND = { switch: '', manage: 'switch', add: 'switch', password: 'add' };
 
 function samePage(first, second) {
