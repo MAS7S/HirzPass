@@ -65,7 +65,8 @@ def steps_match(page):
     return page.evaluate('history.state.hirzStep')
 
 
-def back(page, control):
+def back(page, control, leaves=False):
+    """`leaves` is for a step that opens another document. It then starts after the browser has answered this test."""
     if control == 'arrow':
         dialog = page.locator('dialog[open]')
         arrow = page.locator('dialog:modal').last.locator('[data-close], .item-view-header button').first if dialog.count() else page.locator(ARROWS).filter(visible=True)
@@ -73,7 +74,11 @@ def back(page, control):
             return arrow.click()
         control = 'alt-left'  # The four main tabs and menus have no arrow.
     if control == 'android':
-        page.evaluate("document.activeElement?.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
+        page.evaluate('''leaves => {
+            const press = () => { window.dispatchEvent(new Event('hirz-android-back')); };
+            document.activeElement?.blur();
+            if (leaves) setTimeout(press); else press();
+        }''', leaves)
     elif control == 'browser':
         steps_match(page)
         page.evaluate('history.back()')
@@ -580,7 +585,7 @@ def open_windows(browser, url):
     for control in ('android', 'alt-left', 'mouse'):
         page.goto(url + 'auth.html')
         expect(page.locator('#sign-in-back')).to_be_visible()
-        back(page, control)
+        back(page, control, leaves=True)
         expect(page).to_have_url(url, timeout=20000)
         no_vault_here(page)
     return page
