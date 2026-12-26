@@ -1139,7 +1139,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   border-radius: 11px;
   background: var(--panel);
 }
-/* The ring of a photo is part of the 27px circle, so this tab is as tall as the other three. */
+/* As tall as the icons of the other three tabs. */
 .profile-tab-photo { display: grid; place-items: center; width: 28px; height: 28px; }
 /* A little larger than the icons, without moving the label. */
 .profile-tab-photo:has(img) { width: 30px; height: 30px; margin-block: -1px; }
