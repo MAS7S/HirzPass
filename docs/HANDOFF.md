@@ -1,5 +1,6 @@
 # HirzPass handoff
 
+- The bottom bar has the look of v0.2.104 with the newer Home icon, and the photo without a ring, from `smallPhoto` in `web/src/avatar.js`. `tests/navigation.test.mjs` fails when its icons, rules or colors change: change its marks only when the owner asks. Next model tier: 1.
 - Closing the Google window says "Google sign-in was canceled." on every platform, on the sign-in page and in the two-step window: `googleFeedback` in `web/src/auth-feedback.js`. In web tests, end a held route only after the page has loaded, or one of its files never arrives. Next model tier: 1.
 - Active goal: every page has the latest design, and the device backup has a switch. Next model tier: 2, to look at the pages on a phone. Not tried on devices.
 - `form-page` is now the one design for a full page: a direct `form`, `.form-body` or `#item-content`, first `.accounts-back`, then a centered `h2`, and the buttons in `.form-end`. Fields with the name above them need no class. `.form-card` and `.tool-list` are its lists, and `findingRow` in `app.js` builds the rows of Password Health and the Data breach scanner.

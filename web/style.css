@@ -80,9 +80,9 @@
   --danger: #f87171;
   --press: #ffffff14;
   --hover: #ffffff0f;
-  --bar: #111112;
-  --bar-line: #2f2f30;
-  --bar-ink: #cbcbcd;
+  --bar: #101012;
+  --bar-line: #2b2b2e;
+  --bar-ink: #a2a2aa;
   --empty-ink: #cbcbcd;
   --search-field: #262626;
   --search-ink: #98989d;
@@ -1140,9 +1140,10 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
   background: var(--panel);
 }
 /* The ring of a photo is part of the 27px circle, so this tab is as tall as the other three. */
-.profile-tab-photo { display: grid; place-items: center; width: 27px; height: 27px; border: 2px solid currentColor; border-radius: 50%; }
-.profile-tab-photo img { display: block; width: 23px; height: 23px; border-radius: 50%; object-fit: cover; }
-.profile-tab-photo:not(:has(img)) { border: 0; }
+.profile-tab-photo { display: grid; place-items: center; width: 28px; height: 28px; }
+/* A little larger than the icons, without moving the label. */
+.profile-tab-photo:has(img) { width: 30px; height: 30px; margin-block: -1px; }
+.profile-tab-photo img { display: block; width: 30px; height: 30px; }
 .workspace-nav .profile-tab-photo .icon { width: 27px; height: 27px; }
 #profile-avatar img {
   display: block;
@@ -1908,7 +1909,7 @@ dialog #notice { inset-block-end: 12px; }
 .icon-manage-person { --icon: url("./icon-manage-person.svg"); }
 
 .shell[data-view="unlocked"] {
-  --bottom-bar-height: calc(58px + env(safe-area-inset-bottom));
+  --bottom-bar-height: calc(62px + env(safe-area-inset-bottom));
 }
 .shell[data-view="unlocked"] main { min-height: 100dvh; padding-block-end: var(--bottom-bar-height); }
 .shell[data-view="unlocked"] #notice { inset-block-end: calc(12px + var(--bottom-bar-height)); }
@@ -1917,7 +1918,7 @@ dialog #notice { inset-block-end: 12px; }
   position: fixed;
   inset: auto 0 0;
   z-index: 7;
-  padding: 1px max(0px, env(safe-area-inset-right)) calc(1px + env(safe-area-inset-bottom)) max(0px, env(safe-area-inset-left));
+  padding: 3px max(8px, env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   background: var(--bar);
   border-block-start: 1px solid var(--bar-line);
 }
@@ -1933,16 +1934,15 @@ dialog #notice { inset-block-end: 12px; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 3px;
   height: 55px;
   padding: 3px;
   border-radius: 14px;
   color: var(--bar-ink);
-  font-size: .74rem;
-  font-weight: 500;
+  font-size: .78rem;
   line-height: 1.4;
 }
-.workspace-nav .icon { width: 27px; height: 27px; }
+.workspace-nav .icon { width: 28px; height: 28px; }
 .workspace-nav button[aria-current="page"] { color: var(--bar-selected); }
 .keyboard-navigation .workspace-nav button:focus-visible { outline: none; }
 .keyboard-navigation .workspace-nav button:focus-visible::after {

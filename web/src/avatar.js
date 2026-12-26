@@ -31,6 +31,21 @@ export async function thumbnail(file) {
   }
 }
 
+/** The whole saved photo at 4 times the size it is shown, never enlarged. Only for the screen: it is not saved. */
+export async function smallPhoto(data, shown) {
+  const image = new Image();
+  image.src = data;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, shown * 4 / Math.max(image.naturalWidth, image.naturalHeight));
+  canvas.width = Math.round(image.naturalWidth * scale);
+  canvas.height = Math.round(image.naturalHeight * scale);
+  const context = canvas.getContext('2d');
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/png');
+}
+
 // A device-only preview has a separate, non-exportable key. It cannot unlock vault records.
 let database;
 function previewDb() {
