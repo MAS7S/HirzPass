@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bindBackControls, createNavigation, parentPage } from '../web/src/navigation.js';
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+// Several history moves can follow each other, and one timer tick on Windows takes about 16 ms.
+const settle = () => new Promise(resolve => setTimeout(resolve, 60));
 
 // A window with a browser history that moves later than it is asked to, as real ones do.
 function fakeWindow({ entries = [null], platform = 'Win32' } = {}) {
