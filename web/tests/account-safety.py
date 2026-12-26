@@ -209,18 +209,15 @@ def old_vaults(device):
     page.evaluate(CHANGE_VAULTS, [vault, {'name': 'Family'}])
     page.reload()
     expect(page.locator('#profile-picker')).to_have_text('Old vault, owner unknown · Family', timeout=20000)
-    page.locator('#profile-picker').click()
-    page.get_by_label('Options for Old vault, owner unknown · Family').click()
-    page.locator('#profile-options').get_by_role('button', name='Delete old vault').click()
+    page.locator('#accounts-open').click()
+    page.locator('#lock-options').get_by_role('button', name='Delete old vault').click()
     dialog = page.locator('#forget-vault-dialog')
     expect(dialog).to_contain_text('Family')
     expect(dialog).to_contain_text('may belong to another person')
     dialog.get_by_role('button', name='Cancel').click()
     assert len(device.vaults()) == 1
-    page.get_by_label('Options for Old vault, owner unknown · Family').click()
-    if not page.locator('#profile-options').get_by_role('button', name='Delete old vault').is_visible():
-        page.get_by_label('Options for Old vault, owner unknown · Family').click()
-    page.locator('#profile-options').get_by_role('button', name='Delete old vault').click()
+    page.locator('#accounts-open').click()
+    page.locator('#lock-options').get_by_role('button', name='Delete old vault').click()
     dialog.get_by_role('button', name='Delete old vault').click()
     expect(dialog).to_be_hidden()
     assert device.vaults() == []
@@ -235,6 +232,96 @@ def old_vaults(device):
         expect(page.locator('#profile-field')).to_be_hidden()
         page.locator('#create-back').click()
         expect(page.locator('#lock-title')).to_have_text('Open your existing Windows vault')
+
+
+def vault_picker(device):
+    """With several vaults a field above the password names the chosen one and lists only the vaults of this account."""
+    page = device.page
+    field, picker, sheet = page.locator('#profile-field'), page.locator('#profile-picker'), page.locator('#vault-picker')
+    title = page.locator('#lock-title')
+    rows = sheet.get_by_role('button')
+
+    def chosen(screen, name):
+        expect(title).to_have_text(screen)
+        expect(picker).to_have_text(name)
+        expect(sheet).to_be_hidden()
+        field.click()
+        expect(sheet.locator('[aria-current]')).to_have_text(name)
+        back()
+        expect(sheet).to_be_hidden()
+        expect(title).to_have_text(screen)
+
+    def back():
+        page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
+
+    def pick(name):
+        field.click()
+        rows.filter(has_text=name).click()
+
+    def create(name, master):
+        page.locator('#vault-name').fill(name)
+        device.create_vault(master)
+        device.lock()
+
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    expect(field).to_be_hidden()
+    create('Personal', MASTER)
+    expect(title).to_have_text('Unlock your vault')
+    expect(field).to_be_hidden()  # One vault.
+    page.locator('#accounts-open').click()
+    page.locator('#new-vault').click()
+    expect(title).to_have_text('Create your vault')
+    expect(field).to_be_hidden()
+    create('Work', SECOND_MASTER)
+    kept = device.vaults()
+    assert len(kept) == 2, kept
+
+    # The field is above the password and looks like it.
+    chosen('Unlock your vault', 'Work')
+    look = """item => { const { width, height } = item.getBoundingClientRect(), css = getComputedStyle(item);
+        return [width, height, css.backgroundColor, css.borderTopColor, css.borderTopWidth, css.borderRadius, css.color]; }"""
+    for color in ('light', 'dark'):
+        page.evaluate('color => { document.documentElement.dataset.theme = color; document.activeElement.blur(); }', color)
+        page.wait_for_function('document.getAnimations().every(item => item.playState === "finished")')
+        assert field.evaluate(look) == page.locator('#master').evaluate(look), color
+    assert field.bounding_box()['y'] < page.locator('#master').bounding_box()['y']
+
+    field.click()
+    assert sorted(rows.all_inner_texts()) == ['New vault', 'Personal', 'Work'] and rows.last.inner_text() == 'New vault'
+    rows.filter(has_text='Work').click()  # The one that is already chosen.
+    chosen('Unlock your vault', 'Work')
+    page.locator('#master').fill('left behind')
+    pick('Personal')
+    chosen('Unlock your vault', 'Personal')
+    expect(page.locator('#master')).to_have_value('')
+
+    # New vault, and back to the vault that was chosen before, or to another one.
+    pick('New vault')
+    chosen('Create your vault', 'New vault')
+    assert field.bounding_box()['y'] < page.locator('#vault-name').bounding_box()['y']
+    back()
+    chosen('Unlock your vault', 'Personal')
+    pick('New vault')
+    page.locator('#create-back').click()
+    chosen('Unlock your vault', 'Personal')
+    pick('New vault')
+    pick('Work')
+    chosen('Unlock your vault', 'Work')
+    expect(page.locator('#create-back')).to_be_hidden()
+    pick('Personal')
+    device.unlock(MASTER)
+    device.lock()
+    pick('Work')
+    device.unlock(SECOND_MASTER)
+    assert device.vaults() == kept
+
+    # Another account sees none of them.
+    device.add_on_sign_in_page(device.second)
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    expect(field).to_be_hidden()
+    expect(page.locator('#profile-options')).not_to_contain_text('Personal')
+    expect(page.locator('#profile-options')).not_to_contain_text('Work')
+    assert device.vaults() == kept
 
 
 def sessions_really_end(device):
@@ -957,6 +1044,7 @@ CHECKS = {
     refused_accounts_go: ('web', 'android', 'windows'),
     manage_access: ('web', 'android', 'windows'),
     old_vaults: ('web', 'android', 'windows'),
+    vault_picker: ('web', 'android', 'windows'),
     sessions_really_end: ('web', 'android', 'windows'),
     current_log_out_waits: ('web', 'android', 'windows'),
     waiting_logins_stay: ('android',),

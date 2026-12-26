@@ -46,11 +46,8 @@
             <p class="muted" id="lock-caption" data-i18n="vault.createDescription">Use at least 15 characters</p>
             <button id="access-sign-in" class="primary" type="button" data-i18n="sync.signIn" hidden>Sign in</button>
             <button id="desktop-check-access" class="plain" type="button" data-i18n="access.check" hidden>Check access</button>
-            <details id="profile-field" hidden>
-              <summary id="profile-picker"></summary>
-              <div id="profile-options"></div>
-            </details>
             <form id="unlock-form" hidden>
+              <button id="profile-field" class="vault-field" type="button" aria-haspopup="dialog" hidden><span data-i18n="vault.field">Vault</span><b id="profile-picker" dir="auto"></b><span class="icon icon-chevron" aria-hidden="true"></span></button>
               <div id="vault-name-field" class="eye-field"><label><span data-i18n="vault.name">Vault name</span><input id="vault-name" placeholder=" " maxlength="60" dir="auto"></label></div>
               <div class="eye-field"><label><span id="master-label" data-i18n="vault.master">Master password</span><input id="master" type="password" placeholder=" " required dir="auto" spellcheck="false" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
               <div id="confirm-field" class="eye-field" hidden><label><span id="confirm-label" data-i18n="vault.confirmMaster">Confirm master password</span><input id="master-confirm" type="password" placeholder=" " dir="auto" autocomplete="new-password" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
@@ -292,6 +289,9 @@
     </main>
   </div>
 
+  <dialog id="vault-picker" class="action-sheet vault-menu" aria-label="Vault" data-i18n-label="vault.field">
+    <div id="profile-options" class="sheet-group"></div>
+  </dialog>
   <dialog id="collection-options" class="action-sheet vault-menu" aria-label="Section options" data-i18n-label="browse.options">
     <div class="sheet-group">
       <button id="collection-select" type="button" class="sheet-action"><span class="icon icon-select" aria-hidden="true"></span><span data-i18n="collection.select">Select items</span></button>

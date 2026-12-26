@@ -546,8 +546,28 @@ credentialChanges?.addEventListener('message', () => {
 });
 
 let lockInitials = '';
-// The user asked for another vault, so Back returns to the ones that are here.
+// The user asked for another vault, so Back returns to the one that was chosen before.
 let creatingAnother = false;
+let vaultBefore; // Empty for the vault of the first Windows version.
+
+/** One line of the list that the vault field opens. */
+function vaultOption(name, chosen, choose) {
+  const row = button('', () => {
+    el('vault-picker').close();
+    if (!chosen) choose();
+  }, 'sheet-action');
+  const label = node('span', name);
+  label.dir = 'auto';
+  row.append(label);
+  if (chosen) {
+    row.setAttribute('aria-current', 'true');
+    const mark = node('span', '', 'icon icon-symbol-check-circle');
+    mark.setAttribute('aria-hidden', 'true');
+    row.append(mark);
+  }
+  return row;
+}
+
 function renderLocked() {
   const blocked = Boolean((desktop || firebaseOptions) && !user);
   const migrating = offersLegacy();
@@ -573,28 +593,17 @@ function renderLocked() {
   for (const choice of choices) choice.classList.toggle('link', !unlocking);
   if (creating) el('unlock-form').append(el('import'));
   el('lock-forget').hidden = !recoveryProfile;
+  el('lock-forget').dataset.i18n = recoveryProfile && isOwnerless(recoveryProfile) ? 'vault.deleteOld' : 'vault.forget';
+  el('lock-forget').textContent = t(el('lock-forget').dataset.i18n);
   const here = profiles.length + Number(desktop && legacyPending);
   el('create-back').hidden = blocked || !creating || !here;
   el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t(migrating ? 'vault.legacyTitle' : 'vault.new');
   const options = el('profile-options');
-  options.replaceChildren(button(t('vault.new'), () => { legacySkipped = true; selectVault(''); }, 'plain'));
-  if (desktop && legacyPending) {
-    options.append(button(t('vault.legacyTitle'), () => { legacySkipped = false; selectVault(''); }, 'plain'));
-  }
-  for (const item of profiles) {
-    const row = node('div', '', 'vault-option');
-    const choose = button(profileLabel(item), () => selectVault(item.id), 'plain');
-    choose.dir = 'auto';
-    choose.setAttribute('aria-pressed', String(item.id === selectedId));
-    const menu = node('details');
-    const dots = node('summary', '⋮');
-    dots.setAttribute('aria-label', t('vault.options', { name: profileLabel(item) }));
-    menu.append(dots, button(t(isOwnerless(item) ? 'vault.deleteOld' : 'vault.forget'), () => openForgetVault(item), 'plain'));
-    row.append(choose, menu);
-    options.append(row);
-  }
-  const onlyVault = unlocking && profiles.length === 1 && !legacyPending && !isOwnerless(recoveryProfile);
-  el('profile-field').hidden = blocked || onlyVault || (creating ? here < 2 : !here);
+  options.replaceChildren(...profiles.map(item => vaultOption(profileLabel(item), item.id === selectedId, () => selectVault(item.id))));
+  if (desktop && legacyPending) options.append(vaultOption(t('vault.legacyTitle'), migrating, () => selectVault('')));
+  options.append(vaultOption(t('vault.new'), creating, openNewVault));
+  // One vault needs no picker. An old vault without an owner always shows its name, because it may not be theirs.
+  el('profile-field').hidden = blocked || here < 2 && !(recoveryProfile && isOwnerless(recoveryProfile));
   el('lock-title').textContent = blocked ? t('access.title') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
   el('lock-caption').textContent = blocked ? t(desktop && accessPending ? 'access.checking' : 'access.description') : migrating ? t('vault.legacyDescription') : creating
     ? t('vault.createDescription') : '';
@@ -889,12 +898,12 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => { if (session) lock('vault.locked'); });
 el('profile-lock').onclick = () => lock('vault.locked');
+el('profile-field').onclick = () => el('vault-picker').showModal();
+
+/** Opens the unlock screen of a vault that is here. An empty id stands for the vault of the first Windows version. */
 function selectVault(id) {
-  creatingAnother = false;
-  selectedId = id;
-  el('profile-field').open = false;
-  el('unlock-form').reset();
-  renderLocked();
+  vaultBefore = id;
+  if (!creatingAnother || !navigation.previous()) leaveCreating();
   const chosen = profiles.find(item => item.id === selectedId);
   if (!session && shouldAutoQuickUnlock({
     hidden: document.hidden,
@@ -920,16 +929,20 @@ el('lock-forget').onclick = () => {
 };
 el('create-back').onclick = () => { if (!navigation.back()) leaveCreating(); };
 
-/** From the page for another vault back to the vaults that are here. */
+/** From the page for another vault back to the vault that was chosen before, or to the first one here. */
 function leaveCreating() {
   creatingAnother = false;
-  legacySkipped = !legacyPending || profiles.length > 0;
-  selectedId = profiles[0]?.id ?? '';
+  legacySkipped = !legacyPending || vaultBefore !== '' && profiles.length > 0;
+  const before = profiles.find(item => item.id === vaultBefore) ?? profiles[0];
+  selectedId = legacySkipped && before ? before.id : '';
   el('unlock-form').reset();
   renderLocked();
 }
 
-el('new-vault').onclick = () => {
+el('new-vault').onclick = openNewVault;
+
+function openNewVault() {
+  vaultBefore = selectedId;
   navigation.visit({ ...currentPage(), creating: true });
   creatingAnother = true;
   legacySkipped = true;
@@ -937,7 +950,7 @@ el('new-vault').onclick = () => {
   el('unlock-form').reset();
   renderLocked();
   el('master').focus();
-};
+}
 
 el('unlock-form').onsubmit = event => {
   event.preventDefault();
@@ -1338,7 +1351,6 @@ forgetForm.onsubmit = event => {
     }
     await removeLocalVault(item);
     forgetDialog.close();
-    el('profile-field').open = false;
     await reloadProfiles(selectedId === item.id);
     message(isOwnerless(item) ? 'vault.oldDeleted' : 'vault.forgotten');
   }, event.submitter);

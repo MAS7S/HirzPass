@@ -208,6 +208,7 @@
   "vault.master": "Master password",
   "vault.confirmMaster": "Confirm master password",
   "vault.createAnother": "Create another vault",
+  "vault.field": "Vault",
   "vault.new": "New vault",
   "vault.profile": "Vault {date} · {id}",
   "vault.encrypted": "Encrypted on your device",

@@ -717,13 +717,11 @@ def delete_vault_copy(page, scope, password):
 
 def forget_vault(page, label):
     lock_app(page)
-    if page.locator("#profile-picker").is_visible():
-        page.locator("#profile-picker").click()
-        page.get_by_label(f"Options for {label}", exact=True).click()
-        page.locator("#profile-options").get_by_role("button", name="Sign out of vault").click()
-    else:  # The only vault on this device.
-        page.locator("#accounts-open").click()
-        page.locator("#lock-forget").click()
+    if page.locator("#profile-picker").is_visible() and page.locator("#profile-picker").inner_text() != label:
+        page.locator("#profile-field").click()
+        page.locator("#profile-options").get_by_role("button", name=label, exact=True).click()
+    page.locator("#accounts-open").click()
+    page.locator("#lock-forget").click()
     dialog = page.locator("#forget-vault-dialog")
     expect(dialog).to_contain_text("from this device only")
     dialog.get_by_role("button", name="Sign out of vault").click()

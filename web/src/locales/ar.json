@@ -208,6 +208,7 @@
   "vault.master": "كلمة المرور الرئيسية",
   "vault.confirmMaster": "تأكيد كلمة المرور الرئيسية",
   "vault.createAnother": "إنشاء خزنة أخرى",
+  "vault.field": "الخزنة",
   "vault.new": "خزنة جديدة",
   "vault.profile": "خزنة {date} · {id}",
   "vault.encrypted": "مشفّرة على جهازك",

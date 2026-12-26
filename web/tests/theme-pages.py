@@ -230,6 +230,22 @@ def screens(page):
     page.locator('#profile-lock').click()
     expect(page.locator('#locked')).to_be_visible()
     yield 'locked'
+    page.locator('#accounts-open').click()
+    page.locator('#new-vault').click()
+    page.locator('#vault-name').fill('Second')
+    page.locator('#master').fill(MASTER)
+    page.locator('#master-confirm').fill(MASTER)
+    page.locator('#unlock-submit').click()
+    expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
+    page.locator('[data-tab=profile]').click()
+    page.locator('#profile-lock').click()
+    expect(page.locator('#profile-picker')).to_have_text('Second')
+    yield 'locked with two vaults'
+    page.locator('#profile-field').click()
+    yield 'vault list'
+    page.locator('#vault-picker').get_by_role('button', name='New vault').click()
+    expect(page.locator('#profile-picker')).to_have_text('New vault')
+    yield 'create another vault'
     page.add_style_tag(content='#unlock-splash { display: grid !important; }')  # The app hides it by itself.
     yield 'start'
 

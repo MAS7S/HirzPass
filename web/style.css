@@ -377,13 +377,6 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
 .auth-panel h1 { margin-block-end: 12px; }
 .auth-panel > .muted { max-width: 44ch; margin-block-end: 23px; }
 .auth-panel > label { margin-block-end: 14px; }
-#profile-field { margin-block-end: 14px; }
-#profile-picker { cursor: pointer; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
-#profile-options { display: grid; gap: 4px; padding-block-start: 6px; }
-.vault-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; }
-.vault-option > button { text-align: start; overflow-wrap: anywhere; }
-.vault-option summary { cursor: pointer; list-style: none; text-align: center; min-width: 40px; padding: 8px; }
-.vault-option summary::-webkit-details-marker { display: none; }
 #unlock-submit { width: 100%; margin-block-start: 16px; }
 
 .lock-actions {
@@ -2772,6 +2765,15 @@ dialog.tool-screen {
 :is(.unlock-layout, #master-prompt) .eye-field label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
 :is(.unlock-layout, #master-prompt) .eye-button { width: 50px; height: 57px; }
 
+/* The chosen vault, in a field like the others, with an arrow in place of the eye. */
+.vault-field, :root[data-theme] .vault-field { position: relative; display: block; width: 100%; min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); text-align: start; }
+.vault-field[hidden] { display: none; }
+.vault-field > span:first-child { position: absolute; inset-block-start: 1px; inset-inline-start: 11px; font-size: .84rem; font-weight: 400; line-height: 27px; color: var(--soft); }
+.vault-field > b { display: block; overflow: hidden; font-weight: 400; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
+.vault-field > .icon { position: absolute; inset-block-start: 50%; inset-inline-end: 15px; width: 20px; height: 20px; translate: 0 -50%; rotate: -90deg; }
+#profile-options { max-height: 60dvh; overflow-y: auto; }
+#profile-options .sheet-action > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
 .auth-logo { display: block; width: 72px; height: 72px; margin-block-end: 22px; }
 .shell[data-view="locked"] .compact-brand { visibility: hidden; }
 #recover-vault { justify-self: center; text-align: center; }
@@ -2805,6 +2807,8 @@ dialog.tool-screen {
 .unlock-layout #lock-title:has(+ #lock-caption:not([hidden])) { margin-block-end: 4px; }
 .unlock-layout #lock-caption { max-width: none; margin-block-end: 16px; color: var(--soft); font-size: 1rem; text-align: center; }
 .create-layout .auth-logo { margin-block: 22px 24px; }
+/* The vault field makes the page longer, so the logo gives way and a phone still shows all of it. */
+.create-layout:has(#profile-field:not([hidden])) .auth-logo { width: 54px; height: 54px; margin-block: 6px 14px; }
 .create-layout #unlock-form { gap: 12px; }
 .create-layout #import, .sign-in-page .link { justify-self: center; align-self: center; text-align: center; }
 .create-layout #import { margin-block-start: 8px; }
