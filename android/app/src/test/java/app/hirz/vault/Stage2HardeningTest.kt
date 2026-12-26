@@ -63,18 +63,18 @@ class Stage2HardeningTest {
     @Test
     fun autofillDomainsAreStrictByDefaultAndRequireOptInPerDomain() {
         val context = RuntimeEnvironment.getApplication()
-        assertTrue(AutofillDomains.subdomainDomains(context).isEmpty())
-        assertFalse(matchesAutofillHost("amazon.com", "signin.amazon.com", AutofillDomains.subdomainDomains(context)))
-        assertTrue(matchesAutofillHost("amazon.com", "www.amazon.com", AutofillDomains.subdomainDomains(context)))
+        assertTrue(AutofillDomains.subdomainDomains(context, "vault", "").isEmpty())
+        assertFalse(matchesAutofillHost("amazon.com", "signin.amazon.com", AutofillDomains.subdomainDomains(context, "vault", "")))
+        assertTrue(matchesAutofillHost("amazon.com", "www.amazon.com", AutofillDomains.subdomainDomains(context, "vault", "")))
 
-        assertFalse(AutofillDomains.setEnabled(context, "signin.amazon.com", true))
-        assertFalse(AutofillDomains.setEnabled(context, "co.uk", true))
-        assertTrue(AutofillDomains.setEnabled(context, "amazon.com", true))
-        assertTrue("amazon.com" in AutofillDomains.subdomainDomains(context))
-        assertTrue(matchesAutofillHost("amazon.com", "signin.amazon.com", AutofillDomains.subdomainDomains(context)))
+        assertFalse(AutofillDomains.setEnabled(context, "signin.amazon.com", true, "vault"))
+        assertFalse(AutofillDomains.setEnabled(context, "co.uk", true, "vault"))
+        assertTrue(AutofillDomains.setEnabled(context, "amazon.com", true, "vault"))
+        assertTrue("amazon.com" in AutofillDomains.subdomainDomains(context, "vault", ""))
+        assertTrue(matchesAutofillHost("amazon.com", "signin.amazon.com", AutofillDomains.subdomainDomains(context, "vault", "")))
 
-        assertTrue(AutofillDomains.setEnabled(context, "amazon.com", false))
-        assertFalse("amazon.com" in AutofillDomains.subdomainDomains(context))
-        assertFalse(matchesAutofillHost("amazon.com", "signin.amazon.com", AutofillDomains.subdomainDomains(context)))
+        assertTrue(AutofillDomains.setEnabled(context, "amazon.com", false, "vault"))
+        assertFalse("amazon.com" in AutofillDomains.subdomainDomains(context, "vault", ""))
+        assertFalse(matchesAutofillHost("amazon.com", "signin.amazon.com", AutofillDomains.subdomainDomains(context, "vault", "")))
     }
 }

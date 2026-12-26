@@ -150,6 +150,11 @@ def open_vault(page, *, create=False):
     page.locator("#unlock-submit").click()
     expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
     postpone_recovery_code(page)
+    if create:  # A new vault starts without these. vault-settings.py checks that; the checks here use them.
+        page.evaluate("""() => { for (const id of ['lock-on-hide', 'site-icons', 'authenticator-switch']) {
+            const control = document.getElementById(id);
+            if (!control.checked) control.click();
+        } }""")
 
 
 def postpone_recovery_code(page):
@@ -179,7 +184,8 @@ def new_recovery_code(page, password):
 
 
 def hide_app(page):
-    """Hide the page as switching to another app does."""
+    """Hide the page as switching to another app does, with "Lock when leaving the app" on for the open vault."""
+    page.evaluate("""() => { const lock = document.getElementById('lock-on-hide'); if (!lock.checked) lock.click(); }""")
     page.evaluate("""() => {
         Object.defineProperty(document, 'hidden', { configurable: true, value: true });
         document.dispatchEvent(new Event('visibilitychange'));
@@ -3087,6 +3093,9 @@ CHECKS = {
     "switch account windows": ["accounts.py", "windows"],
     # What an older version saved stays, with no new sign-in.
     "switch account update": ["accounts.py", "--upgrade"],
+    "vault settings web": ["vault-settings.py", "web"],
+    "vault settings android": ["vault-settings.py", "android"],
+    "vault settings windows": ["vault-settings.py", "windows"],
     # The same accounts when something goes wrong: vaults without an owner, slow or broken storage, a list that
     # cannot be saved, two tabs at once, and autofill or a fingerprint key that fails.
     "account safety web": ["account-safety.py", "web"],
@@ -3105,9 +3114,9 @@ PARTS = [
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
     ["extension unlock", "switch account update", "theme windows",
      "latest pages web", "latest pages android", "latest pages windows"],
-    ["switch account web", "account safety web"],
-    ["switch account android", "account safety android"],
-    ["switch account windows", "account safety windows"],
+    ["switch account web", "account safety web", "vault settings web"],
+    ["switch account android", "account safety android", "vault settings android"],
+    ["switch account windows", "account safety windows", "vault settings windows"],
 ]
 assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
 

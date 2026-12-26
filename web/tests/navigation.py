@@ -362,6 +362,7 @@ def lock_clears(page, control):
     page.get_by_role('button', name='Passwords', exact=True).click()
     record(page, 'Account 03').click()
     shows(page, 'record')
+    page.evaluate("() => { const c = document.querySelector('#lock-on-hide'); if (!c.checked) c.click(); }")  # Off in a new vault.
     page.locator('#note-share').click()
     shows(page, 'record > share-dialog')
     assert steps_match(page) == 4

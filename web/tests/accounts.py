@@ -62,7 +62,7 @@ ANDROID = '(() => {' + QUICK_UNLOCK + '''window.androidBridge = {};
                 if (options.forget) kept.waiting = kept.waiting.filter(id => id !== options.profile);
             });
             if (method === 'vaultUnlock') return { secret: btoa(String.fromCharCode(...secretOf(options.id))) };
-            if (['autofillSuggestions', 'invalidateFillSnapshot', 'forgetAutofillAccount'].includes(method)) {
+            if (['autofillSuggestions', 'invalidateFillSnapshot', 'forgetAutofillAccount', 'setCaptureAllowed', 'removeVaultUnlock'].includes(method)) {
                 record(method, { ...options, records: undefined, rows: options.rows?.length });
             }
             if (method === 'autofillWaiting') return { waiting: autofill(() => {}).waiting.includes(options.profile) };
@@ -73,6 +73,7 @@ ANDROID = '(() => {' + QUICK_UNLOCK + '''window.androidBridge = {};
 WINDOWS = '(() => {' + QUICK_UNLOCK + '''globalThis.isTauri = true;
     globalThis.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
         if (localStorage.getItem('fixture.fail') === command) throw 'Not possible now';
+        if (['set_capture_allowed', 'hello_remove'].includes(command)) record(command, args);
         if (command === 'legacy_available') return localStorage.getItem('fixture.legacy') === '1';
         if (command === 'sign_in_google') {
             const token = localStorage.getItem('fixture.google');
@@ -868,6 +869,23 @@ def accounts_on(browser, url, platform):
     print(f'Accounts on {platform}: add, cancel, switch, log out, remove and the five screens passed', flush=True)
 
 
+WITHOUT_SETTINGS = '''async () => {
+    if (globalThis.isTauri) {
+        const saved = JSON.parse(localStorage.getItem('fixture.store'));
+        for (const item of saved.data.vaults) delete item.settings;
+        localStorage.setItem('fixture.store', JSON.stringify(saved));
+        return;
+    }
+    const db = await new Promise(resolve => { const opening = indexedDB.open('password-vault');
+        opening.onsuccess = () => resolve(opening.result); });
+    const store = db.transaction('vaults', 'readwrite').objectStore('vaults');
+    const all = await new Promise(resolve => { const reading = store.getAll(); reading.onsuccess = () => resolve(reading.result); });
+    for (const item of all) { delete item.settings; store.put(item); }
+    await new Promise(resolve => { store.transaction.oncomplete = resolve; });
+    db.close();
+}'''
+
+
 # Where version 0.2.99 keeps things, spelled out, because an update must find them there. None of it moved.
 OLD_NAMES = {'hirz-theme': 'dark', 'hirz.autolock': '15'}
 
@@ -911,6 +929,9 @@ def upgrade_on(browser, platform):
         device.sync()
         if old:
             assert page.evaluate("localStorage.getItem('hirz.accounts')") is None, 'This is not an older version'
+        if not old:  # The older version saved this setting for the account, and none in the vault.
+            page.evaluate(WITHOUT_SETTINGS)
+            page.evaluate("localStorage.setItem('hirz.autolock', '15')")
         before = [device.sessions(), device.vaults()]
         assert before[0] == {email: '[DEFAULT]'}, before
         names = page.evaluate('() => ({ ...localStorage })')
