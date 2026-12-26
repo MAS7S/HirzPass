@@ -1633,15 +1633,19 @@ dialog #notice { inset-block-end: 12px; }
 .import-badge-new { background: #197a4b22; color: #197a4b; }
 :root[data-theme="dark"] .import-badge-new { color: #67d69e; }
 
-.icon-browse-keyhole { --icon: url("./icon-browse-keyhole.svg"); }
+.icon-category-password { --icon: url("./icon-category-password.svg"); }
+.icon-category-passkey { --icon: url("./icon-category-passkey.svg"); }
+.icon-category-note { --icon: url("./icon-category-note.svg"); }
+.icon-category-card { --icon: url("./icon-category-card.svg"); }
+.icon-category-contact { --icon: url("./icon-category-contact.svg"); }
+.icon-category-document { --icon: url("./icon-category-document.svg"); }
+.icon-category-shared { --icon: url("./icon-category-shared.svg"); }
+.icon-category-folder { --icon: url("./icon-category-folder.svg"); }
+.icon-category-trash { --icon: url("./icon-category-trash.svg"); }
 .icon-browse-passkey { --icon: url("./icon-browse-passkey.svg"); }
-.icon-browse-signature { --icon: url("./icon-browse-signature.svg"); }
-.icon-browse-card { --icon: url("./icon-browse-card.svg"); }
 .icon-browse-contact-book { --icon: url("./icon-browse-contact-book.svg"); }
 .icon-browse-id-card { --icon: url("./icon-browse-id-card.svg"); }
 .icon-browse-shared { --icon: url("./icon-browse-shared.svg"); }
-.icon-browse-folder { --icon: url("./icon-browse-folder.svg"); }
-.icon-browse-trash { --icon: url("./icon-browse-trash.svg"); }
 
 .icon-tool-email-mask { --icon: url("./icon-tool-email-mask.svg"); }
 .icon-tool-old-email { --icon: url("./icon-tool-old-email.svg"); }
@@ -2165,48 +2169,56 @@ dialog #notice { inset-block-end: 12px; }
   margin: 0;
   padding: 0;
 }
+/* Two columns of cards on a sheet. The cards get lower on a short screen, so Trash stays above the bar. */
+.browse-overview {
+  --browse-row: clamp(76px, (100dvh - var(--bottom-bar-height) - max(13px, env(safe-area-inset-top)) - 118px) / 5, 97px);
+  --browse-side: max(16px, (100% - 620px) / 2);
+}
 .browse-overview .page-title {
   flex: none;
   margin: 0;
-  padding: max(18px, env(safe-area-inset-top)) 20px 18px;
+  padding: max(13px, env(safe-area-inset-top)) var(--browse-side) 12px;
 }
+.browse-overview .page-title h1 { font-size: 1.55rem; font-weight: 700; line-height: 1.2; }
 .browse-overview #browse-panel {
   flex: 1;
+  align-content: start;
   width: 100%;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(5, minmax(76px, 1fr));
+  grid-auto-rows: var(--browse-row);
   gap: 12px;
   margin: 0;
-  padding: 16px;
-  border-radius: 26px 26px 0 0;
-  background: var(--light-raised, #111114);
+  padding: 16px var(--browse-side) 12px;
+  border-block-start: 1px solid var(--panel-line);
+  border-radius: 17px 17px 0 0;
+  background: var(--light-raised, #1b1b1d);
   direction: ltr;
 }
 .browse-overview #browse-panel .collection-card {
   min-height: 0;
-  justify-items: start;
   align-content: space-between;
-  gap: 6px;
-  padding: clamp(10px, 1.5dvh, 16px);
-  border: 1px solid var(--light-line, #2b2b32);
-  border-radius: 18px;
-  background: var(--light-surface, #222228);
+  gap: 0;
+  padding: calc(var(--browse-row) * .155);
+  border: 0;
+  border-radius: 16px;
+  background: var(--light-surface, #2d2d2f);
   color: var(--light-ink, #fff);
+  font-size: 1.07rem;
+  font-weight: 500;
+  line-height: 1.2;
   text-align: left;
 }
 .browse-overview #browse-panel .collection-icon {
-  width: clamp(30px, 5dvh, 44px);
-  height: clamp(30px, 5dvh, 44px);
-  border-radius: 13px;
+  width: calc(var(--browse-row) * .349);
+  height: calc(var(--browse-row) * .349);
+  border-radius: 27%;
+  color: #111;
 }
-.browse-overview #browse-panel .tone-turquoise { background: #14b8a6; color: #073d39; }
-.browse-overview #browse-panel .tone-lime { background: #c4ed59; color: #243207; }
-.browse-overview #browse-panel .tone-white { background: #f3f5f8; color: #172033; }
-@media (max-height: 700px) {
-  .browse-overview .page-title { padding-block: max(12px, env(safe-area-inset-top)) 12px; }
-  .browse-overview #browse-panel { gap: 8px; padding: 12px; border-radius: 22px 22px 0 0; }
-  .browse-overview #browse-panel .collection-card { padding: 8px 12px; gap: 4px; }
-}
+/* The drawings are as large as the badge. */
+.browse-overview #browse-panel .collection-icon .icon { width: 100%; height: 100%; }
+.browse-overview #browse-panel .tone-turquoise { background: #12d6c5; }
+.browse-overview #browse-panel .tone-lime { background: #d6f54a; }
+.browse-overview #browse-panel .tone-white { background: #f5f5f5; }
 
 /* Shared custom fields and document reminder picker. */
 #editor :is(#editor-add-field, #editor-attach-file, #editor-set-reminder) {
