@@ -350,7 +350,8 @@ def browse_cards(page):
     """Browse keeps its two columns of cards and its badges in every theme, language and size."""
     look = """() => { const box = node => node.getBoundingClientRect(), style = node => getComputedStyle(node);
         const panel = document.querySelector('#browse-panel');
-        return { columns: style(panel).gridTemplateColumns.split(' ').length, sheet: style(panel).backgroundColor,
+        const title = document.querySelector('#workspace-heading');
+        return { title: Math.round(box(title).x - box(panel.firstChild).x), columns: style(panel).gridTemplateColumns.split(' ').length, sheet: style(panel).backgroundColor,
             cards: [...panel.children].map(card => { const badge = card.children[0], name = card.children[1], glyph = badge.firstChild;
                 return { color: style(card).backgroundColor, plain: style(card).borderWidth === '0px' && style(card).boxShadow === 'none',
                     parts: card.children.length, badge: style(badge).backgroundColor, glyph: style(glyph).backgroundColor,
@@ -372,7 +373,7 @@ def browse_cards(page):
                 expect(page.locator('#browse-panel')).to_have_css('background-color', sheet)
                 seen = page.evaluate(look)
                 where = (theme, language, width, seen)
-                assert seen['columns'] == 2 and [item['badge'] for item in seen['cards']] == [teal] * 2 + [lime] * 4 + [white] * 3, where
+                assert seen['title'] == 0 and seen['columns'] == 2 and [item['badge'] for item in seen['cards']] == [teal] * 2 + [lime] * 4 + [white] * 3, where
                 assert [item['icon'] for item in seen['cards']] == ['password', 'passkey', 'note', 'card', 'contact', 'document', 'shared', 'folder', 'trash'], where
                 for item in seen['cards']:
                     assert item['color'] == card and item['glyph'] == 'rgb(17, 17, 17)' and item['parts'] == 2, where
