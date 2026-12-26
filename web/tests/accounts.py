@@ -381,13 +381,13 @@ def cancel_or_fail_changes_nothing(device, first, second, stranger):
         with page.expect_popup() as popup:
             page.locator('#google-sign-in').click()
         popup.value.close()
-        expect(error).not_to_have_text('', timeout=20000)
+        expect(error).to_have_text('Google sign-in was canceled.', timeout=20000)
         page.get_by_role('link', name='Back to HirzPass').click()
         expect(page).to_have_url(device.url)
         device.unlocked()  # With the quick unlock of the same account: the page had to close its vault.
         device.switch_page()
     else:
-        expect(error).not_to_have_text('', timeout=20000)
+        expect(error).to_have_text('Google sign-in was canceled.', timeout=20000)
         expect(page.locator('#google-sign-in')).to_be_enabled()
         page.locator('#accounts-back').click()
     unchanged('Google canceled')

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { VaultUiError } from '../web/src/errors.js';
-import { credentialFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
+import { credentialFeedback, googleFeedback, isRevokedSession, requestPasswordReset } from '../web/src/auth-feedback.js';
 import { vaultAttempts } from '../web/src/crypto/attempts.js';
 import {
   completedRotationPatch, hasOldRecoveryCode, isRecoveryHeaderCurrent, needsNewRecoveryCode, remoteVaultPatch,
@@ -23,6 +23,15 @@ test('sign-in and reset give the same feedback for different account states', as
     assert.equal(await requestPasswordReset(rejected(code)), success);
   }
   await assert.rejects(requestPasswordReset(rejected('auth/network-request-failed')), /network-request-failed/);
+});
+
+test('closing the Google window is a cancel, not a failure', () => {
+  for (const code of ['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled']) {
+    assert.equal(googleFeedback(code), 'access.windowsGoogleCanceled');
+  }
+  for (const code of ['auth/popup-blocked', 'auth/network-request-failed', 'google/failed', undefined]) {
+    assert.equal(googleFeedback(code), undefined);
+  }
 });
 
 test('revocation is distinguished from loss of network or Firestore access', () => {

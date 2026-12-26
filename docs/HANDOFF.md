@@ -1,5 +1,6 @@
 # HirzPass handoff
 
+- Closing the Google window says "Google sign-in was canceled." on every platform, on the sign-in page and in the two-step window: `googleFeedback` in `web/src/auth-feedback.js`. In web tests, end a held route only after the page has loaded, or one of its files never arrives. Next model tier: 1.
 - Active goal: every page has the latest design, and the device backup has a switch. Next model tier: 2, to look at the pages on a phone. Not tried on devices.
 - `form-page` is now the one design for a full page: a direct `form`, `.form-body` or `#item-content`, first `.accounts-back`, then a centered `h2`, and the buttons in `.form-end`. Fields with the name above them need no class. `.form-card` and `.tool-list` are its lists, and `findingRow` in `app.js` builds the rows of Password Health and the Data breach scanner.
 - `prompt-box` is the one design for a small window with a question, like Master Password required. `feature-settings-dialog` stays only for Settings and its own pages.

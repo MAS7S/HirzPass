@@ -5,6 +5,11 @@ const rejectedCredentials = new Set([
 
 export const credentialFeedback = code => rejectedCredentials.has(code) ? 'error.syncCredentials' : undefined;
 
+// The person closed Google's window. The Android app reports it with the first code too.
+const canceledGoogle = new Set(['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled']);
+
+export const googleFeedback = code => canceledGoogle.has(code) ? 'access.windowsGoogleCanceled' : undefined;
+
 const secondStepErrors = {
   'auth/invalid-verification-code': 'mfa.wrongCode',
   'auth/missing-verification-code': 'mfa.wrongCode',

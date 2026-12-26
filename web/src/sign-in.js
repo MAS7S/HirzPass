@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { activateAccount, activeAccount, leaveNote, noteApproval, noteRefusal, savedAccount, scopeForSignIn, withAccountsLock } from './accounts.js';
-import { credentialFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
+import { credentialFeedback, googleFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
 import { firebaseOptions } from './config.js';
 import { VaultUiError } from './errors.js';
 import { t } from './i18n.js';
@@ -163,7 +163,8 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
     if (desktop && ['auth/invalid-credential', 'auth/invalid-idp-response'].includes(error.code)) {
       return 'access.windowsGoogleRejected';
     }
-    return error.code === 'auth/operation-not-allowed' ? 'access.googleUnavailable' : 'access.googleFailed';
+    return googleFeedback(error.code)
+      ?? (error.code === 'auth/operation-not-allowed' ? 'access.googleUnavailable' : 'access.googleFailed');
   });
 
   form.onsubmit = event => {

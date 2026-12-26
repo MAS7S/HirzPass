@@ -885,7 +885,7 @@ def first_start_and_log_out(device):
         popup.value.close()
     else:
         page.locator('#google-sign-in').click()
-    expect(error).not_to_have_text('', timeout=20000)
+    expect(error).to_have_text('Google sign-in was canceled.', timeout=20000)
     nothing_saved(device, 'Google canceled')
     held = []
     page.route('**/accounts:signInWithPassword**', lambda route: held.append(route))
@@ -893,8 +893,8 @@ def first_start_and_log_out(device):
     page.wait_for_timeout(300)
     assert held
     page.goto(url)
-    page.unroute('**/accounts:signInWithPassword**')
     sign_in_page()
+    page.unroute('**/accounts:signInWithPassword**')  # Only now: a file that still loads would never arrive.
     nothing_saved(device, 'left while waiting')
 
     # Approved: the page for the first vault. No list shows the account yet, and a restart keeps the page.
