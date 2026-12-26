@@ -346,6 +346,44 @@ def session_sheet(page, *, account):
     expect(page.locator('#security-settings')).to_be_visible()
 
 
+def browse_cards(page):
+    """Browse keeps its two columns of cards and its badges in every theme, language and size."""
+    look = """() => { const box = node => node.getBoundingClientRect(), style = node => getComputedStyle(node);
+        const panel = document.querySelector('#browse-panel');
+        const title = document.querySelector('#workspace-heading');
+        return { title: Math.round(box(title).x - box(panel.firstChild).x), columns: style(panel).gridTemplateColumns.split(' ').length, sheet: style(panel).backgroundColor,
+            cards: [...panel.children].map(card => { const badge = card.children[0], name = card.children[1], glyph = badge.firstChild;
+                return { color: style(card).backgroundColor, plain: style(card).borderWidth === '0px' && style(card).boxShadow === 'none',
+                    parts: card.children.length, badge: style(badge).backgroundColor, glyph: style(glyph).backgroundColor,
+                    icon: style(glyph).maskImage.match(/icon-category-(\\w+)/)?.[1],
+                    left: Math.round(box(badge).x - box(card).x), top: Math.round(box(badge).y - box(card).y),
+                    aligned: Math.abs(box(name).x - box(badge).x) <= 1 && box(name).y >= box(badge).bottom,
+                    square: Math.abs(box(badge).width - box(badge).height) <= 1,
+                    whole: card.scrollWidth <= card.clientWidth + 1 && card.scrollHeight <= card.clientHeight + 1 }; }) }; }"""
+    before = page.evaluate("[document.documentElement.dataset.theme, document.documentElement.lang]")
+    size = page.viewport_size
+    page.locator('[data-tab=browse]').click()
+    teal, lime, white = 'rgb(18, 214, 197)', 'rgb(214, 245, 74)', 'rgb(245, 245, 245)'
+    for theme, sheet, card in [('dark', 'rgb(27, 27, 29)', 'rgb(45, 45, 47)'), ('light', 'rgb(243, 246, 249)', 'rgb(255, 255, 255)')]:
+        page.locator('#theme-picker').evaluate(SELECT, theme)
+        for language in ('ar', 'en'):
+            page.locator('#settings-language').evaluate(SELECT, language)
+            for width, height in [(360, 627), (390, 844), (1100, 780)]:
+                page.set_viewport_size({'width': width, 'height': height})
+                expect(page.locator('#browse-panel')).to_have_css('background-color', sheet)
+                seen = page.evaluate(look)
+                where = (theme, language, width, seen)
+                assert seen['title'] == 0 and seen['columns'] == 2 and [item['badge'] for item in seen['cards']] == [teal] * 2 + [lime] * 4 + [white] * 3, where
+                assert [item['icon'] for item in seen['cards']] == ['password', 'passkey', 'note', 'card', 'contact', 'document', 'shared', 'folder', 'trash'], where
+                for item in seen['cards']:
+                    assert item['color'] == card and item['glyph'] == 'rgb(17, 17, 17)' and item['parts'] == 2, where
+                    assert item['plain'] and item['aligned'] and item['square'] and item['whole'], where
+                    assert abs(item['left'] - item['top']) <= 1, where
+    page.locator('#theme-picker').evaluate(SELECT, before[0])
+    page.locator('#settings-language').evaluate(SELECT, before[1])
+    page.set_viewport_size(size)
+
+
 def run(browser, url, android=False):
     context = browser.new_context(viewport={'width': 390, 'height': 844}, accept_downloads=True)
     page = context.new_page()
@@ -400,6 +438,7 @@ def run(browser, url, android=False):
                 box = trash.bounding_box()
                 nav = page.locator('#sidebar').bounding_box()
                 assert box['y'] + box['height'] <= nav['y'], (size, box, nav)
+    browse_cards(page)
     bar_follows_theme(page, android)
     menu_and_bar(page)
     page.locator('[data-tab=home]').click()

@@ -1,15 +1,15 @@
 import { t } from './i18n.js';
 
 export const browseSections = [
-  ['password', 'browse.passwords', 'browse-keyhole', 'turquoise'],
-  ['passkey', 'browse.passkeys', 'browse-passkey', 'turquoise'],
-  ['note', 'browse.notes', 'browse-signature', 'lime'],
-  ['card', 'browse.cards', 'browse-card', 'lime'],
-  ['contact', 'browse.contacts', 'browse-contact-book', 'lime'],
-  ['document', 'browse.documents', 'browse-id-card', 'lime'],
-  ['shared', 'browse.shared', 'browse-shared', 'white'],
-  ['folder', 'browse.folders', 'browse-folder', 'white'],
-  ['trash', 'browse.trash', 'browse-trash', 'white'],
+  ['password', 'browse.passwords', 'category-password', 'turquoise'],
+  ['passkey', 'browse.passkeys', 'category-passkey', 'turquoise'],
+  ['note', 'browse.notes', 'category-note', 'lime'],
+  ['card', 'browse.cards', 'category-card', 'lime'],
+  ['contact', 'browse.contacts', 'category-contact', 'lime'],
+  ['document', 'browse.documents', 'category-document', 'lime'],
+  ['shared', 'browse.shared', 'category-shared', 'white'],
+  ['folder', 'browse.folders', 'category-folder', 'white'],
+  ['trash', 'browse.trash', 'category-trash', 'white'],
 ];
 
 export function renderWorkspaceCards(region, entries) {
