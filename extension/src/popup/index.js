@@ -1855,12 +1855,19 @@ async function handleBackgroundLocked() {
   }
 }
 
-/** The full view or the auto-lock time changed the shared session: show the same state here. */
+let lastFollow = 0;
+
+/**
+ * The full view or the auto-lock time changed the shared session: show the same state here.
+ * A sign-out sends two messages, locked and then signed out. Only the answer to the last one counts.
+ */
 async function followSession() {
   if (state.busy || !state.appState) return; // The popup draws its own changes.
+  const mine = ++lastFollow;
   const before = state.appState;
   const res = await sendBackgroundMessage('hirz:getState');
-  if (!res.ok || !res.state || state.busy || state.appState !== before) return;
+  if (mine !== lastFollow || !res.ok || !res.state || state.busy) return;
+  if (state.appState !== before) return followSession(); // The popup changed while it waited, so this answer can be old.
   if (before.unlocked === res.state.unlocked && before.signedIn === res.state.signedIn) return;
   state.autoBiometricSuppressed = true;
   clearSensitiveUiState();
