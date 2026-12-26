@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { bindBackControls, createNavigation, parentPage } from '../web/src/navigation.js';
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+// Several history moves can follow each other, and one timer tick on Windows takes about 16 ms.
+const settle = () => new Promise(resolve => setTimeout(resolve, 60));
 
 // A window with a browser history that moves later than it is asked to, as real ones do.
 function fakeWindow({ entries = [null], platform = 'Win32' } = {}) {
@@ -253,4 +256,29 @@ test('the sign-in page opens after the steps of the app are gone', async () => {
   navigation.leave(() => { at = step(); });
   await settle();
   assert.equal(at, 0);
+});
+
+test('the bottom bar looks as the owner approved it', () => {
+  const read = path => readFileSync(new URL(`../web/${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const style = read('style.css');
+  const seen = {
+    // Every rule and color of the bar, wherever it stands in the file.
+    rules: style.match(/^[^\n{}]*(?:\.bottom-bar|\.workspace-nav|\.profile-tab-photo|\.icon-nav-)[^{}]*\{[^{}]*\}/gm).join('\n'),
+    colors: style.match(/--(?:bar(?:-\w+)?|bottom-bar-height): [^;]+;/g).join('\n'),
+    font: style.match(/font-family: [^;]+;\s*font-size: [^;]+;/)[0],
+    markup: read('index.html').match(/<aside class="bottom-bar"[\s\S]*?<\/aside>/)[0],
+    ...Object.fromEntries(['home', 'browse', 'tools', 'profile'].map(name => [name, read(`icons/ui/icon-nav-${name}.svg`).trim()])),
+  };
+  const marks = Object.fromEntries(Object.entries(seen).map(([name, text]) => [name, createHash('sha256').update(text).digest('hex').slice(0, 12)]));
+  // Only when the owner asks for another bar: put the new marks here.
+  assert.deepEqual(marks, {
+    rules: '0edf36f5e342',
+    colors: 'f2c38ee2e107',
+    font: '353c93014952',
+    markup: 'c49ea028215f',
+    home: '3973f97409b4',
+    browse: '029c58e2af92',
+    tools: 'ff032aa12ce8',
+    profile: '8de3b3d376dd',
+  });
 });

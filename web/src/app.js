@@ -10,7 +10,7 @@ import { bindSignIn, keepSignIn } from './sign-in.js';
 import { connectCardReader, formatCardExpiry } from './editor-card.js';
 import { createEditorExtras } from './editor-extras.js';
 import { contactFields, documentFields } from './item-types.js';
-import { avatarId, coverId, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
+import { avatarId, coverId, smallPhoto, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
 import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
 import { pressToCopy } from './press-copy.js';
 import { bindPressEffect } from './press-effect.js';
@@ -2813,6 +2813,7 @@ el('item-view').addEventListener('close', () => {
 });
 
 let currentPhoto = '';
+let barPhoto = {};
 let photoProfile;
 let previewVersion = 0;
 function photoImage(data) {
@@ -2824,6 +2825,7 @@ function photoImage(data) {
 }
 function renderPhoto(data) {
   currentPhoto = data;
+  if (!data) barPhoto = {};
   el('header-avatar').replaceChildren(...(data ? [photoImage(data)] : []));
   el('header-avatar').hidden = !data;
   for (const id of ['profile-avatar', 'profile-tab-photo']) {
@@ -2831,7 +2833,14 @@ function renderPhoto(data) {
     const image = data ? photoImage(data) : fallback;
     image.setAttribute('aria-hidden', 'true');
     el(id).replaceChildren(image);
+    if (data && id === 'profile-tab-photo') void sharpen(image, data);
   }
+}
+/** Gives the small photo of the bottom bar its own version, so that it stays sharp. */
+async function sharpen(image, data) {
+  if (barPhoto.data !== data) barPhoto = { data, small: smallPhoto(data, 30) };
+  const small = await barPhoto.small.catch(() => '');
+  if (small && data === currentPhoto) image.src = small;
 }
 async function lockedPhoto(item, blocked = Boolean((desktop || firebaseOptions) && !user)) {
   const ticket = ++previewVersion;

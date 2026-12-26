@@ -571,7 +571,7 @@ LARGE_PICTURE = '''() => { const canvas = Object.assign(document.createElement('
     return canvas.toDataURL('image/png').split(',')[1]; }'''
 
 
-def fits_its_circle(page, circle):
+def fits_its_circle(page, circle, pixels=512):
     """The whole picture is inside the circle, in its middle, and not stretched."""
     image = page.locator(f'{circle} img').first
     expect(image).to_be_visible(timeout=20000)
@@ -580,7 +580,7 @@ def fits_its_circle(page, circle):
         return { size: [image.naturalWidth, image.naturalHeight], fit: getComputedStyle(image).objectFit,
             circle: a.width - 2 * parseFloat(ring.borderLeftWidth), image: [b.width, b.height],
             offset: [b.x + b.width / 2 - a.x - a.width / 2, b.y + b.height / 2 - a.y - a.height / 2] }; }''', circle)
-    assert seen['size'] == [512, 512] and seen['fit'] == 'cover', (circle, seen)
+    assert seen['size'] == [pixels, pixels] and seen['fit'] == 'cover', (circle, seen)
     assert all(abs(side - seen['circle']) < 1 for side in seen['image']), (circle, seen)
     assert all(abs(side) < 1 for side in seen['offset']), (circle, seen)
 
@@ -595,7 +595,8 @@ def large_picture_fits(device):
         page.locator('#profile-gallery').click()
     chooser.value.set_files({'name': 'large.png', 'mimeType': 'image/png', 'buffer': base64.b64decode(page.evaluate(LARGE_PICTURE))})
     fits_its_circle(page, '#profile-edit-photo')
-    fits_its_circle(page, '#profile-tab-photo')
+    page.wait_for_function("document.querySelector('#profile-tab-photo img').naturalWidth === 120")
+    fits_its_circle(page, '#profile-tab-photo', 120)  # A sharp version of its own, 4 times the 30 pixels it is shown.
     expect(page.locator('#header-avatar img')).to_be_hidden()  # Nothing shows this one.
     page.locator('#switch-account').click()
     fits_its_circle(page, '.account-face')
@@ -885,7 +886,7 @@ def first_start_and_log_out(device):
         popup.value.close()
     else:
         page.locator('#google-sign-in').click()
-    expect(error).not_to_have_text('', timeout=20000)
+    expect(error).to_have_text('Google sign-in was canceled.', timeout=20000)
     nothing_saved(device, 'Google canceled')
     held = []
     page.route('**/accounts:signInWithPassword**', lambda route: held.append(route))
@@ -893,8 +894,8 @@ def first_start_and_log_out(device):
     page.wait_for_timeout(300)
     assert held
     page.goto(url)
-    page.unroute('**/accounts:signInWithPassword**')
     sign_in_page()
+    page.unroute('**/accounts:signInWithPassword**')  # Only now: a file that still loads would never arrive.
     nothing_saved(device, 'left while waiting')
 
     # Approved: the page for the first vault. No list shows the account yet, and a restart keeps the page.

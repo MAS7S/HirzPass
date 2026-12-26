@@ -1018,8 +1018,8 @@ def cloud_test(browser, url):
     save_record(a, "Shared baseline", username="cloud-fixture")
     a.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/icon-512.png"))
     expect(a.locator("#profile-tab-photo img")).to_be_visible()
-    a.wait_for_function("document.querySelector('#profile-tab-photo img').naturalWidth === 512")
-    source_photo = a.locator("#profile-tab-photo img").get_attribute("src")
+    a.wait_for_function("document.querySelector('#profile-avatar img').naturalWidth === 512")
+    source_photo = a.locator("#profile-avatar img").get_attribute("src")
     incomplete = {"version": {"integerValue": "1"}, "vaultId": {"stringValue": "a" * 32}}
     cloud_header_fixture(uid, "PATCH", incomplete)
     open_sync(a)
@@ -1069,7 +1069,7 @@ def cloud_test(browser, url):
     expect(b.get_by_text("Shared baseline", exact=True)).to_be_visible(timeout=25000)
     expect(b.locator("#current-vault-name")).to_have_text("Hirz · خزنة العمل")
 
-    expect(b.locator("#profile-tab-photo img")).to_have_attribute("src", source_photo)
+    expect(b.locator("#profile-avatar img")).to_have_attribute("src", source_photo)
     one.set_offline(True)
     two.set_offline(True)
     save_record(a, "Device A edit", editing=True)

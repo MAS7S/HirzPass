@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { settingName } from './accounts.js';
-import { secondStepFeedback } from './auth-feedback.js';
+import { googleFeedback, secondStepFeedback } from './auth-feedback.js';
 
 const FRESH_MS = 4 * 60_000; // Firebase accepts account changes for a few minutes after a sign-in.
 const KEEP_MS = 10 * 60_000;
@@ -41,7 +41,7 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
   };
   const describe = error => {
     if (typeof error === 'string') return t(error);
-    const key = secondStepFeedback(error.code) ?? errorKey(error);
+    const key = secondStepFeedback(error.code) ?? googleFeedback(error.code) ?? errorKey(error);
     // An answer the app does not know keeps its code, so that it can be reported.
     return key === 'error.generic' && error.code ? `${t(key)} \u2068(${error.code})\u2069` : t(key);
   };
