@@ -169,7 +169,7 @@ def every_settings_page(page, control):
     page.locator('#profile-settings').click()
     opened = 0
     for row, dialog in [('fill-settings', 'autofill-settings'), ('open-authenticator', 'authenticator-settings'),
-                        ('open-password-recovery', 'password-recovery'), ('open-device-backup', 'device-backup'),
+                        ('open-password-recovery', 'password-recovery'),
                         ('settings-import', 'import-data'), ('rename-vault', 'rename-vault-dialog'),
                         ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet')]:
         if not page.locator(f'#{row}').is_visible():
@@ -179,7 +179,7 @@ def every_settings_page(page, control):
         back(page, control)
         shows(page, 'profile > security-settings')
         opened += 1
-    assert opened >= 7
+    assert opened >= 6
     back(page, control)
     shows(page, 'profile')
     page.locator('#cloud').click()

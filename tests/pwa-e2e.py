@@ -80,10 +80,6 @@ def open_password_recovery(page):
     open_settings_page(page, "open-password-recovery", "password-recovery")
 
 
-def open_device_backup(page):
-    open_settings_page(page, "open-device-backup", "device-backup")
-
-
 def close_settings_page(page):
     """Go back from an open page to Settings."""
     page.locator(".feature-settings-dialog[open] [data-close]").click()
@@ -488,7 +484,7 @@ def device_backup_test(browser, url):
         page.add_init_script("window.showDirectoryPicker = () => navigator.storage.getDirectory()")
         page.goto(url)
         open_vault(page, create=True)
-        open_device_backup(page)
+        open_settings(page)
         page.locator("#device-backup-choose").click()
         wait_until(page, """async () => {
           const request = indexedDB.open('password-vault', 1);
@@ -523,8 +519,8 @@ def device_backup_test(browser, url):
         }""")
         assert len(json.loads(backup["old"])["records"]) == 0
         assert "Automatic backup fixture" not in backup["current"]
-        open_device_backup(page)
-        expect(page.locator("#device-backup-choose")).to_be_visible()
+        open_settings(page)
+        expect(page.locator("#device-backup-switch")).to_be_checked()
 
     with browser.new_context() as restored:
         page = restored.new_page()
@@ -948,12 +944,11 @@ def windows_sign_in_test(browser, url, admin):
         expect(page.locator("#passkey-unlock")).to_be_visible()
         page.locator("#passkey-unlock").click()
         expect(page.locator("#unlocked")).to_be_visible()
-        open_device_backup(page)
+        open_settings(page)
         page.locator("#device-backup-choose").click()
         page.wait_for_function("() => JSON.parse(localStorage.getItem('fixture.deviceBackups') || '{}')['hirz-backup-1.json']", timeout=20000)
         assert json.loads(page.evaluate("localStorage.getItem('fixture.deviceBackups')"))["hirz-backup-1.json"]
-        expect(page.locator("#device-backup-choose")).to_be_visible()
-        close_settings_page(page)
+        expect(page.locator("#device-backup-switch")).to_be_checked()
         page.evaluate("localStorage.setItem('fixture.cancelSaveBackup', 'true')")
         page.locator("#settings-export").click()
         expect(page.locator("#settings-export")).to_be_enabled(timeout=20000)
@@ -1966,7 +1961,7 @@ def workspace_test(browser, url):
     page.locator("#verify-backup-dialog [name=password]").fill(MASTER)
     page.locator("#verify-backup-dialog button[type=submit]").click()
     expect(page.locator("#verify-backup-result")).to_contain_text("Backup verified:")
-    page.locator("#verify-backup-dialog button.close[data-close]").click()
+    page.locator("#verify-backup-dialog .accounts-back").click()
 
     open_password_recovery(page)
     page.locator("#reset-recovery").click()
@@ -3076,6 +3071,10 @@ CHECKS = {
     # The layout of the Profile page and every button on it, in the web, Android and Windows versions.
     "profile page": ["profile-page.py"],
     "two-step": ["two-step.py"],
+    # The latest page design, and the switch and folder window of the device backup.
+    "latest pages web": ["latest-pages.py", "web"],
+    "latest pages android": ["latest-pages.py", "android"],
+    "latest pages windows": ["latest-pages.py", "windows"],
     # Unlock, create, empty vault and import, and the box that asks for the master password.
     "unlock and import": ["unlock-import.py"],
     # After a sign-in: the page for choosing a vault, or the only vault at once. A vault opens before the server answers.
@@ -3104,7 +3103,8 @@ PARTS = [
     ["passkey", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
-    ["extension unlock", "switch account update", "theme windows"],
+    ["extension unlock", "switch account update", "theme windows",
+     "latest pages web", "latest pages android", "latest pages windows"],
     ["switch account web", "account safety web"],
     ["switch account android", "account safety android"],
     ["switch account windows", "account safety windows"],

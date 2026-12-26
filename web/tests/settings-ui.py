@@ -30,24 +30,22 @@ def close_settings(page):
 
 # Every window dims the page behind it with the same black, without blur.
 BACKDROP = "(d) => { const s = getComputedStyle(d, '::backdrop'); return [s.backgroundColor, s.backdropFilter]; }"
-PAGES = {'open-authenticator': 'authenticator-settings', 'open-password-recovery': 'password-recovery',
-         'open-device-backup': 'device-backup'}
+PAGES = {'open-authenticator': 'authenticator-settings', 'open-password-recovery': 'password-recovery'}
 CARDS = [
     [('fill-settings', 'forms')],
     [('settings-language', 'language'), ('theme-picker', 'device-desktop')],
-    [('open-authenticator', None)],
+    [('open-authenticator', 'square-key')],
     [('open-password-recovery', 'symbol-password'), ('mfa-switch', 'shield-lock'), ('biometric-switch', 'fingerprint')],
     [('autolock-minutes', 'clock'), ('lock-on-hide', 'lock')],
     [('allow-screenshots', 'screenshot'), ('hide-identifiers', 'users')],
     [('site-icons', 'photo')],
     [('clipboard-seconds', 'clipboard'), ('clear-clipboard-btn', 'clipboard-x')],
-    [('settings-import', 'download'), ('settings-export', 'upload'), ('open-device-backup', 'folder')],
+    [('settings-import', 'download'), ('settings-export', 'upload'), ('device-backup-switch', 'folder')],
     [('rename-vault', 'edit'), ('settings-sign-out', 'logout'), ('settings-delete', 'trash')],
 ]
 PAGE_ROWS = {
     'authenticator-settings': [('authenticator-switch', 'square-key'), ('totp-verification', 'device-mobile')],
     'password-recovery': [('change-master', 'key'), ('reset-recovery', 'refresh')],
-    'device-backup': [('device-backup-choose', 'folder-open')],
 }
 
 
@@ -61,14 +59,14 @@ def check_cards(page, dialog, cards):
             const items = [...card.children].filter(visible);
             return {
                 clips: style.overflow === 'hidden' && parseFloat(style.borderRadius) >= 12,
-                rows: items.filter(item => item.matches('label, button')).map(item => {
+                rows: items.filter(item => item.matches('label, button, .split-setting')).map(item => {
                     const icon = item.querySelector('.icon');
                     const mask = getComputedStyle(icon).maskImage;
                     return { id: item.id || item.querySelector('input, select').id, width: icon.offsetWidth,
                         height: icon.offsetHeight, icon: mask.match(/icon-(?:tabler-)?([a-z-]+)[.]svg/)?.[1] };
                 }),
                 // Icon first, arrow or switch last, in the reading direction of the page.
-                aligned: items.filter(item => item.matches('label, button')).every(item => {
+                aligned: items.filter(item => item.matches('label, button, .split-setting')).every(item => {
                     const row = item.getBoundingClientRect();
                     const icon = item.querySelector('.icon').getBoundingClientRect();
                     const rtl = document.documentElement.dir === 'rtl';
@@ -90,17 +88,18 @@ def check_cards(page, dialog, cards):
     for card, expected in zip(found, cards):
         assert card['clips'] and card['flat'] and card['aligned'], card
         for row, (_, icon) in zip(card['rows'], expected):
-            assert row['icon'] == (icon or 'authenticator') and row['width'] == row['height'] == 24, row
+            assert row['icon'] == icon and row['width'] == row['height'] == 24, row
 
 
 def settings_layout(page, android):
     icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
         'items => items.map(item => getComputedStyle(item).maskImage)')
-    assert len(icons) == len(set(icons)) == 26, icons  # No icon stands for two options.
+    # No icon stands for two options. Authenticator has the same icon in Settings and on its own page.
+    assert len(icons) == len(set(icons)) + 1 == 25, icons
     # Every full page starts with the same back button. The import pages have a drawing in place of the title bar.
     assert page.locator('.import-page').evaluate_all('''pages => pages.length === 2 && pages.every(page =>
         page.querySelector('.dialog-content').firstElementChild.matches('.import-back[data-close][data-i18n-label="action.back"]'))''')
-    assert page.locator('.feature-settings-dialog:not(.import-page)').evaluate_all('''pages => pages.length > 10 && pages.every(page => {
+    assert page.locator('.feature-settings-dialog:not(.import-page)').evaluate_all('''pages => pages.length > 5 && pages.every(page => {
         const first = page.querySelector('.settings-title').firstElementChild;
         return first.matches('.close[data-close][data-i18n-label="action.back"]') && first.textContent === '‹';
     })''')
@@ -431,10 +430,6 @@ def run(browser, url, android=False):
     expect(page.locator('#mfa-switch')).to_be_disabled()
     expect(page.locator('#mfa-switch')).not_to_be_checked()
     session_sheet(page, account=False)
-    card = page.locator('#device-backup .setting-group')
-    expect(card.locator('p')).to_have_count(0)
-    expect(card.locator('button')).to_have_count(1)
-    expect(card.locator('button')).to_have_text('Choose folder')
     for trigger, dialog in [('rename-vault', 'rename-vault-dialog'),
                             ('settings-sign-out', 'session-sheet'), ('settings-delete', 'session-sheet'),
                             ('fill-settings', 'autofill-settings'),

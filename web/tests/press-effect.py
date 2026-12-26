@@ -119,7 +119,7 @@ def coming_back(page, android):
     else:
         page.locator('[data-tab=profile]').tap()
         page.locator('#profile-settings').tap()
-        rows = ['#open-authenticator', '#open-password-recovery', '#settings-import', '#open-device-backup']
+        rows = ['#open-authenticator', '#open-password-recovery', '#settings-import']
     for selector in rows:
         row = page.locator(selector)
         row.scroll_into_view_if_needed()

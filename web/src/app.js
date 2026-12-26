@@ -37,7 +37,7 @@ import {
 import { bindRecoveryInput } from './recovery-code.js';
 import { openVaultStore, sameEnvelope, sameHeader } from './storage/vault-store.js';
 import {
-  backupLock, chooseBackupDirectory, exportEncryptedSnapshot, saveDeviceBackup,
+  backupLock, chooseBackupDirectory, requestBackupPermission, exportEncryptedSnapshot, saveDeviceBackup,
   supportsDeviceBackup,
 } from './storage/device-backup.js';
 import { synchronize } from './sync/replica.js';
@@ -1077,7 +1077,7 @@ el('unlock-form').onsubmit = event => {
 };
 
 bindEyes();
-for (const form of [el('unlock-form'), el('master-prompt-form'), el('change-master-dialog').querySelector('form')]) {
+for (const form of [el('unlock-form'), el('master-prompt-form'), el('recover-form'), el('change-master-dialog').querySelector('form')]) {
   for (const type of ['submit', 'reset']) form.addEventListener(type, () => hidePasswords(form));
 }
 
@@ -1517,8 +1517,13 @@ deleteForm.onsubmit = event => {
   }, event.submitter);
 };
 
+const backupIsOn = item => Boolean(item?.deviceBackup && !item.deviceBackup.off);
+
 function renderBackupSettings() {
   el('device-backup-choose').disabled = !supportsDeviceBackup();
+  const input = el('device-backup-switch');
+  input.disabled = !supportsDeviceBackup();
+  input.checked = backupIsOn(profile);
 }
 
 function renderBackupReminder() {
@@ -1545,7 +1550,7 @@ function setDeviceBackup(backup) {
 function queueDeviceBackup() {
   const worker = session;
   const item = profile;
-  if (!worker || !item?.deviceBackup || !supportsDeviceBackup()) return;
+  if (!worker || !backupIsOn(item) || !supportsDeviceBackup()) return;
   if (backupTask?.worker === worker) {
     backupTask.again = true;
     return backupTask.promise;
@@ -1576,22 +1581,61 @@ function queueDeviceBackup() {
   return task.promise;
 }
 
-el('device-backup-choose').onclick = () => void action(null, async () => {
-  const worker = session;
-  const item = profile;
-  if (!worker || !item) return;
-  const directory = await chooseBackupDirectory().catch(error => {
-    if (error.name !== 'AbortError') throw new VaultUiError('backup.deviceFailed');
-  });
-  if (!directory || session !== worker) return;
+/** Saves the backup setting of the open vault. A folder that was chosen before is kept while the switch is off. */
+async function saveBackupSetting(worker, item, change) {
   const next = await navigator.locks.request(backupLock(item.id), () =>
-    store.updateProfile(item.id, () => ({ deviceBackup: { directory } })));
-  if (session !== worker) return;
+    store.updateProfile(item.id, current => ({ deviceBackup: change(current.deviceBackup) })));
+  if (session !== worker) return false;
   setDeviceBackup(next.deviceBackup);
   backupIssue = undefined;
   renderBackupSettings();
-  await queueDeviceBackup();
-}, el('device-backup-choose'));
+  return true;
+}
+
+/** Runs a system folder window. Leaving the app for it does not lock the vault. */
+async function withFolderWindow(run) {
+  markFilePickerPending();
+  try {
+    return await run();
+  } catch (error) {
+    if (error.name !== 'AbortError') throw error instanceof VaultUiError ? error : new VaultUiError('backup.deviceFailed');
+  } finally {
+    clearFilePickerPendingSoon();
+  }
+}
+
+/** Opens the folder window. Closing it without a folder changes nothing. */
+async function chooseDeviceBackup(worker, item) {
+  const directory = await withFolderWindow(() => chooseBackupDirectory());
+  if (!directory || session !== worker) return;
+  if (await saveBackupSetting(worker, item, () => ({ directory }))) await queueDeviceBackup();
+}
+
+function changeDeviceBackup(run, control) {
+  const worker = session;
+  const item = profile;
+  if (!worker || !item) return renderBackupSettings();
+  void action(null, () => run(worker, item), control).finally(renderBackupSettings);
+}
+
+el('device-backup-choose').onclick = event => changeDeviceBackup(chooseDeviceBackup, event.currentTarget);
+el('device-backup-switch').onchange = event => {
+  const input = event.currentTarget;
+  const on = input.checked;
+  renderBackupSettings(); // The switch moves only after the change is saved.
+  changeDeviceBackup(async (worker, item) => {
+    const saved = item.deviceBackup;
+    if (!on) return void await saveBackupSetting(worker, item, backup => backup && ({ ...backup, off: true }));
+    if (!saved?.directory) return chooseDeviceBackup(worker, item);
+    let directory = saved.directory;
+    const state = await withFolderWindow(() => requestBackupPermission(directory, value => { directory = value; }));
+    if (state !== 'granted' || session !== worker) return;
+    const moved = directory !== saved.directory;
+    if (await saveBackupSetting(worker, item, backup => moved || !backup ? { directory } : { ...backup, off: undefined })) {
+      await queueDeviceBackup();
+    }
+  }, input);
+};
 
 function categorySeparator() {
   return language() === 'ar' ? '\u060c ' : ', ';
@@ -2471,7 +2515,8 @@ async function showItem(row, menu, update = false) {
     dialog.classList.toggle('folder-menu', menu && item.type === 'folder' && !item.trashed);
     const referenceMenu = menu && !item.trashed && ['password', 'card', 'note', 'contact'].includes(item.type);
     dialog.classList.toggle('item-action-menu', referenceMenu);
-    const close = button(menu ? '×' : t('action.back'), closeItem, menu ? 'sheet-close' : 'plain');
+    const close = button(menu ? '×' : '', closeItem, menu ? 'sheet-close' : 'accounts-back');
+    if (!menu) close.append(node('span', '', 'icon icon-symbol-back'));
     if (referenceMenu) close.replaceChildren(node('span', '', 'icon icon-menu-close'));
     close.setAttribute('aria-label', t(menu ? 'action.close' : 'action.back'));
     const headerIcon = itemIcon(item);
@@ -2499,7 +2544,7 @@ async function showItem(row, menu, update = false) {
     }
     // The editor opens over the page of the item, so Back returns to it.
     const edit = menu ? go('account.edit', () => void openEditor(row), '', 'edit')
-      : button(t('account.edit'), () => void openEditor(row));
+      : button(t('account.edit'), () => void openEditor(row), 'main-button');
     const passkey = item.type === 'password' && Boolean(item.siteKey?.id);
     const site = safeWebsite(passkey && item.siteKey.rp ? 'https://' + item.siteKey.rp : item.url);
     if (row.info.trashed) {
@@ -2561,7 +2606,7 @@ async function showItem(row, menu, update = false) {
           go('item.shareAccess', () => void openManageShareDialog(row), '', 'manage-person'),
         );
         group(
-          go('item.attach', () => void openAttachmentsDialog(row), '', 'paperclip'),
+          go('item.attach', () => void openAttachmentsDialog(row), '', 'clip-line'),
           item.type === 'password' && !passkey && go('history.view', () => void openPasswordHistoryScreen(row), '', 'clock-history'),
         );
         group(go('item.moveTrash', () => confirmRemove(row), '', 'trash-solid'));
@@ -2691,10 +2736,13 @@ async function showItem(row, menu, update = false) {
             group(section);
           }
         }
-        group(edit);
+        const end = node('div', '', 'form-end');
+        end.append(edit);
+        content.append(end);
       }
     }
     dialog.classList.toggle('action-sheet', menu);
+    dialog.classList.toggle('form-page', !menu);
     if (update) dialog.scrollTop = scrollTop;
     else dialog.showModal();
   });
@@ -4020,20 +4068,20 @@ function renderCloud() {
   }
   if (authUser && !user) {
     el('sync-status').textContent = t(accessPending ? 'access.checking' : 'access.pending');
-    if (!accessPending) region.append(button(t('access.check'), () => void checkAccess(authUser), 'plain'));
-    region.append(button(t('sync.signOut'), signOutAccount, 'link'));
+    if (!accessPending) region.append(button(t('access.check'), () => void checkAccess(authUser), 'main-button'));
+    region.append(button(t('sync.signOut'), signOutAccount, 'side-button'));
     return;
   }
   if (!user) {
     el('sync-status').textContent = t('access.description');
-    region.append(button(t('sync.signIn'), openSignIn, 'primary'));
+    region.append(button(t('sync.signIn'), openSignIn, 'main-button'));
     return;
   }
   const matching = profile && profile.cloud === connection.identity(user);
   el('sync-status').textContent = `${user.email ?? ''} · ${t(matching ? 'sync.linked' : 'sync.signedIn')}`;
-  if (matching) region.append(button(t('sync.now'), () => void syncFromDialog(), 'primary'));
+  if (matching) region.append(button(t('sync.now'), () => void syncFromDialog(), 'main-button'));
   else if (profile && !profile.cloud) {
-    region.append(button(t('sync.link'), event => void attach(event.currentTarget), 'primary'));
+    region.append(button(t('sync.link'), event => void attach(event.currentTarget), 'main-button'));
     if (cloudRepair?.ticket === generation && cloudRepair.account === user && cloudRepair.id === profile.id) {
       region.append(button(t('sync.replaceBroken'), () => {
         if (cloudLinkActive) return;
@@ -4042,8 +4090,8 @@ function renderCloud() {
       }, 'danger'));
     }
   }
-  else if (!profile) region.append(button(t('sync.download'), () => void downloadVault(), 'primary'));
-  region.append(button(t('sync.signOut'), signOutAccount, 'link'));
+  else if (!profile) region.append(button(t('sync.download'), () => void downloadVault(), 'main-button'));
+  region.append(button(t('sync.signOut'), signOutAccount, 'side-button'));
 }
 
 async function signOutAccount() {
@@ -5651,6 +5699,31 @@ async function applyScreenshotPreference(allowed = preference('screenshots', 'fa
 }
 
 let lastHealthFindings = [];
+/** One row of Password Health and of the Data breach scanner. */
+function findingRow(row, title, lines, open) {
+  const item = node('li');
+  const control = button('', open, 'finding-row');
+  const copy = node('span', '', 'finding-copy');
+  copy.append(node('bdi', title), ...lines.filter(Boolean).map(line => {
+    const text = node('small', line);
+    text.dir = 'auto';
+    return text;
+  }));
+  const icon = itemIcon(row?.info ?? { type: 'password', title });
+  if (icon.querySelector('i')) { // The icon of the website replaces this letter when there is one.
+    icon.classList.add('item-icon-letter');
+    icon.textContent = Array.from(title.trim())[0]?.toLocaleUpperCase() ?? '';
+  }
+  control.append(icon, copy);
+  if (row) {
+    const arrow = node('span', '', 'icon icon-chevron sheet-more');
+    arrow.setAttribute('aria-hidden', 'true');
+    control.append(arrow);
+  }
+  item.append(control);
+  return item;
+}
+
 function renderHealthFindings() {
   const results = el('health-results');
   const filtersEl = el('health-filters');
@@ -5669,26 +5742,21 @@ function renderHealthFindings() {
     const b = button(`${t(labelKey)} (${number(count)})`, () => {
       healthFilter = key;
       renderHealthFindings();
-    }, 'plain');
+    }, 'side-button');
     b.setAttribute('aria-pressed', String(healthFilter === key));
     return b;
   }));
-  const list = node('ul', '', 'health-list');
+  const list = node('ul', '', 'form-card');
   for (const result of filtered) {
-    const item = node('li');
     const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result[key]).map(key => t(`health.${key}`));
-    const openBtn = button('', () => {
+    const row = rows.find(r => r.id === result.id && !r.info?.trashed);
+    list.append(findingRow(row, result.title, [badges.join(' · ')], () => {
       const target = rows.find(r => r.id === result.id && !r.info?.trashed);
       const dialog = el('password-health');
       const place = { filter: healthFilter, scroll: dialog.scrollTop };
       if (!target) dialog.close();
       else void openRecordView(target, true, { dialog, reopen: () => void inspectPasswords(place) });
-    }, 'breach-item-btn');
-    const copyCol = node('span', '', 'tool-row-info');
-    copyCol.append(node('bdi', result.title), node('small', badges.join(' · '), 'muted'));
-    openBtn.append(copyCol);
-    item.append(openBtn);
-    list.append(item);
+    }));
   }
   results.replaceChildren(filtered.length ? list : node('p', t('health.clear')));
 }
@@ -5730,7 +5798,7 @@ el('editor-add-totp').onclick = () => {
   field.focus();
 };
 for (const [row, page] of [['open-authenticator', 'authenticator-settings'],
-  ['open-password-recovery', 'password-recovery'], ['open-device-backup', 'device-backup']]) {
+  ['open-password-recovery', 'password-recovery']]) {
   el(row).onclick = () => el(page).showModal();
 }
 el('authenticator-switch').onchange = event => {
@@ -6644,29 +6712,17 @@ function renderBreachResults(compromised) {
   }
   status.textContent = t('breach.found', { count: number(compromised.length) });
   status.className = 'breach-alert';
-  const list = node('ul', '', 'health-list');
+  const list = node('ul', '', 'form-card');
   for (const item of compromised) {
-    const li = node('li');
     const row = rows.find(entry => entry.id === item.id);
-    const btn = button('', () => {
+    const username = preference('hideIdentifiers', 'false') === 'true' ? '' : item.username;
+    const exposures = t('breach.exposures', { count: number(item.count) });
+    list.append(findingRow(row, item.title, [username, exposures], () => {
       const dialog = el('breach-scanner');
       const { scrollTop } = dialog;
       if (!row) dialog.close();
       else void openRecordView(row, true, { dialog, reopen: () => { openBreachScanner(); dialog.scrollTop = scrollTop; } });
-    }, 'breach-item-btn');
-    const info = node('div', '', 'import-preview-info');
-    const title = node('strong', item.title);
-    title.dir = 'auto';
-    info.append(title);
-    if (item.username && preference('hideIdentifiers', 'false') !== 'true') {
-      const sub = node('small', item.username, 'muted');
-      sub.dir = 'auto';
-      info.append(sub);
-    }
-    const badge = node('span', t('breach.exposures', { count: number(item.count) }), 'breach-count-badge');
-    btn.append(info, badge);
-    li.append(btn);
-    list.append(li);
+    }));
   }
   results.replaceChildren(list);
 }
@@ -7296,7 +7352,7 @@ async function openAttachmentsDialog(row) {
       infoCol.append(node('strong', att.name), node('small', `${Math.max(1, Math.round(att.size / 1024))} KB`, 'muted'));
       const actionsCol = node('div', '', 'tool-row-actions');
       actionsCol.append(
-        button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain'),
+        button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'side-button'),
         button(t('attach.remove'), async () => {
           await removeAttachmentFromRecord(row, att);
           const refreshed = rows.find(r => r.id === row.id);
@@ -7353,7 +7409,7 @@ function renderOldEmails() {
     details.append(address);
     for (const text of [website, forwardTo]) if (text) details.append(node('small', text, 'muted'));
     const actions = node('div', '', 'tool-row-actions');
-    actions.append(button(t('oldEmail.copy'), () => void copySecret(session, Promise.resolve(alias), 'item.copied'), 'plain'));
+    actions.append(button(t('oldEmail.copy'), () => void copySecret(session, Promise.resolve(alias), 'item.copied'), 'side-button'));
     entry.append(details, actions);
     return entry;
   }));
@@ -7405,7 +7461,7 @@ function renderEmergencyContactsList() {
         passInput.placeholder = t('emergency.kitPassphrase');
         const confirmBtn = document.createElement('button');
         confirmBtn.type = 'submit';
-        confirmBtn.className = 'primary';
+        confirmBtn.className = 'main-button';
         confirmBtn.textContent = t('emergency.exportKit');
         formEl.append(passInput, confirmBtn);
         formEl.onsubmit = event => {
@@ -7416,13 +7472,13 @@ function renderEmergencyContactsList() {
         };
         rowEl.append(formEl);
         passInput.focus();
-      }, 'plain'),
+      }, 'side-button'),
       state.effectiveStatus !== 'revoked' && state.effectiveStatus !== 'pending_grant'
         ? button(t('emergency.requestAccess'), () => void action(null, () => {
           const next = initiateEmergencyGrantRequest(info, Date.now());
           return changeItem(row, { status: next.status, grantRequestedAt: next.grantRequestedAt, grantAfterAt: next.grantAfterAt })
             .then(renderEmergencyContactsList);
-        }), 'plain')
+        }), 'side-button')
         : null,
       state.effectiveStatus !== 'revoked'
         ? button(t('emergency.revoke'), () => void action(null, () => changeItem(row, { status: 'revoked' }).then(renderEmergencyContactsList)), 'danger')
