@@ -21,6 +21,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "web/tests"))
+import freeze
 from extension_browser import open_google
 
 MASTER = "This is the local vault passphrase"
@@ -3125,19 +3126,44 @@ if os.getenv("HIRZ_E2E_PART"):
     index, total = map(int, os.environ["HIRZ_E2E_PART"].split("/"))
     assert total == len(PARTS), f"There are {len(PARTS)} parts, but CI started {total}"
     names = [name for name in CHECKS if name in PARTS[index]]
+# After a freeze this file starts itself again, from the check that stopped.
+resumed = os.getenv("HIRZ_E2E_RESUME")
+if resumed:
+    names = names[names.index(resumed):]
+    for address in ("http://127.0.0.1:9099/emulator/v1/projects/demo-password-vault/accounts",
+                    "http://127.0.0.1:8187/emulator/v1/projects/demo-password-vault/databases/(default)/documents"):
+        urlopen(Request(address, headers={"Authorization": "Bearer owner"}, method="DELETE"), timeout=30).close()
+running = None
+
+
+def start_again():
+    if resumed == running:
+        print(f"{running} froze twice", flush=True)
+        os._exit(1)
+    print(f"Starting {running} again with a fresh browser", flush=True)
+    os._exit(subprocess.run([sys.executable, *sys.argv], env={**os.environ, "HIRZ_E2E_RESUME": running}).returncode)
 
 
 def run_check(name):
+    global running
+    running = name
     started = time.monotonic()
     check = CHECKS[name]
     if callable(check):
         check()
     else:
         script, *options = check
-        subprocess.run([sys.executable, str(ROOT / "web/tests" / script), *options], check=True)
+        command = [sys.executable, str(ROOT / "web/tests/freeze.py"), str(ROOT / "web/tests" / script), *options]
+        done = subprocess.run(command)
+        if done.returncode == freeze.FROZEN:
+            print(f"Starting {name} again with a fresh browser", flush=True)
+            subprocess.run(command, check=True)
+        else:
+            done.check_returncode()
     print(f"Check passed: {name} ({time.monotonic() - started:.0f} s)", flush=True)
 
 
+freeze.guard(start_again)
 with ExitStack() as stack:
     local_url = stack.enter_context(serve(ROOT / "dist"))
     sync_url = stack.enter_context(serve(ROOT / "dist-emulator", emuls=True))
