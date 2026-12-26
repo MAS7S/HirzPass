@@ -1017,8 +1017,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 }
 
 /* Sign out and Delete share one sheet with a sliding Vault / Account choice. */
-#session-sheet { width: min(380px, calc(100% - 24px)); padding: 20px; overflow: hidden; }
-#session-sheet { background: var(--sheet); }
+#session-sheet { width: min(380px, calc(100% - 24px)); padding: 20px; overflow: hidden; background: var(--sheet); }
 :root[data-theme] #session-sheet .segmented { --pill: var(--box-side); --pill-line: transparent; border-color: var(--side-line); background: var(--panel); }
 :root[data-theme="light"] #session-sheet .segmented { --muted: #54626f; background: var(--side); --pill: var(--sheet); }
 #session-sheet form { gap: 18px; }
@@ -1057,16 +1056,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .segmented label:has(:checked) { color: var(--pill-ink); }
 .segmented label:has(:disabled) { opacity: .45; cursor: not-allowed; }
 .keyboard-navigation .segmented label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-:root[data-theme] #session-sheet[data-action="delete"] .segmented {
-  --pill: color-mix(in srgb, var(--danger) 12%, var(--surface));
-  --pill-ink: var(--danger);
-  --pill-line: color-mix(in srgb, var(--danger) 28%, transparent);
-}
-:root[data-theme] #session-sheet[data-action="delete"] .segmented:has([value="account"]:checked) {
-  --pill: color-mix(in srgb, var(--danger) 22%, var(--surface));
-  --pill-line: color-mix(in srgb, var(--danger) 60%, transparent);
-}
-.session-sheet-actions { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 10px; }
+.session-sheet-actions { display: grid; gap: 10px; }
 @media (max-width: 760px) {
   #session-sheet { width: 100%; max-width: 100%; margin: auto 0 0; border-width: 1px 0 0; border-radius: 24px 24px 0 0; padding-block-end: max(20px, env(safe-area-inset-bottom)); }
 }
@@ -2727,14 +2717,14 @@ dialog.tool-screen {
 .eye-button[aria-pressed=true]::after { content: ''; position: absolute; width: 25px; height: 2px; rotate: -45deg; background: currentColor; }
 
 /* On the unlock screen and in the password box, the name is inside the field and moves up for the text. */
-:is(.unlock-layout, .form-page, .code-form, .form-box, #master-prompt) .eye-field input,
-:root[data-theme] :is(.unlock-layout, .form-page, .code-form, .form-box, #master-prompt) .eye-field input { min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field input,
+:root[data-theme] :is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field input { min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); }
 :root[data-theme] :is(.unlock-layout, .form-page, .code-form) .eye-field input:focus { border-color: var(--main); outline: none; }
-:root[data-theme] :is(#master-prompt, .form-box) .eye-field input { border-color: #969696; background: var(--box-field); outline: none; }
-:is(.unlock-layout, .form-page, .code-form, .form-box, #master-prompt) .eye-field label > span { position: absolute; z-index: 1; inset-block-start: 15px; inset-inline-start: 13px; font-size: 1.07rem; font-weight: 400; line-height: 27px; color: var(--soft); pointer-events: none; transition: inset-block-start .12s, font-size .12s; }
+:root[data-theme] #master-prompt .eye-field input { border-color: #969696; background: var(--box-field); outline: none; }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field label > span { position: absolute; z-index: 1; inset-block-start: 15px; inset-inline-start: 13px; font-size: 1.07rem; font-weight: 400; line-height: 27px; color: var(--soft); pointer-events: none; transition: inset-block-start .12s, font-size .12s; }
 :is(.unlock-layout, .form-page, .code-form) .eye-field label:has(input:focus) > span,
-:is(.unlock-layout, .form-page, .code-form, .form-box, #master-prompt) .eye-field label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
-:is(.unlock-layout, .form-page, .code-form, .form-box, #master-prompt) .eye-button { width: 50px; height: 57px; }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-button { width: 50px; height: 57px; }
 
 /* The chosen vault, in a field like the others, with an arrow in place of the eye. */
 .vault-field, :root[data-theme] .vault-field { position: relative; display: block; width: 100%; min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); text-align: start; }
@@ -2925,15 +2915,15 @@ dialog.form-page { width: 100%; max-width: none; height: 100dvh; max-height: non
 @media (max-width: 760px) { .import-page .dialog-content { min-height: 100dvh; } }
 @media (min-width: 761px) { dialog.import-page { width: 430px; padding: 0; } }
 
-dialog:is(#master-prompt, .form-box) { width: min(calc(100% - 32px), 358px); padding: 25px; border: 0; border-radius: 18px; background: var(--box); }
-:is(#master-prompt-form, .form-box form) { display: grid; gap: 14px; padding: 0; }
-:is(#master-prompt, .form-box) h2 { font-size: 1.38rem; line-height: 1.3; }
+dialog#master-prompt { width: min(calc(100% - 32px), 358px); padding: 25px; border: 0; border-radius: 18px; background: var(--box); }
+#master-prompt-form { display: grid; gap: 14px; padding: 0; }
+#master-prompt h2 { font-size: 1.38rem; line-height: 1.3; }
 #master-prompt-help { font-size: 1.08rem; }
-:is(#master-prompt, .form-box) .form-message { color: var(--danger); }
-:is(#master-prompt, .form-box) .form-message:empty, .import-end .form-message:empty { display: none; }
-:is(#master-prompt, .form-box) .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-block-start: 18px; }
-:is(#master-prompt, .form-box) .dialog-actions > button { flex: none; min-height: 40px; padding: 6px 16px; border-radius: 9px; font-size: 1.08rem; font-weight: 500; }
-:is(#master-prompt, .form-box) .side-button { background: var(--box-side); }
+#master-prompt .form-message { color: var(--danger); }
+#master-prompt .form-message:empty, .import-end .form-message:empty { display: none; }
+#master-prompt .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-block-start: 18px; }
+#master-prompt .dialog-actions > button { flex: none; min-height: 40px; padding: 6px 16px; border-radius: 9px; font-size: 1.08rem; font-weight: 500; }
+#master-prompt .side-button { background: var(--box-side); }
 
 /* The header above an empty section has only Back, its name and the search field. */
 .section-empty-layout.collection-layout .accounts-view { width: 100%; max-width: none; margin: 0; }

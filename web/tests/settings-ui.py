@@ -283,6 +283,7 @@ def session_sheet(page, *, account):
     submit = page.locator('#session-sheet-submit')
     vault = sheet.locator('[value=vault]')
     other = sheet.locator('[value=account]')
+    pills = []
     for trigger, title, labels in [
         ('settings-sign-out', 'Sign out', ('Sign out of vault', 'Sign out of account')),
         ('settings-delete', 'Delete', ('Delete vault', 'Delete account')),
@@ -295,6 +296,17 @@ def session_sheet(page, *, account):
         expect(vault).to_be_checked()
         expect(vault).to_be_focused()
         expect(submit).to_have_text(labels[0])
+        # Two buttons over the full width, Cancel below. Only the button that deletes is red, never the switch.
+        assert sheet.evaluate('''sheet => {
+            const [first, second] = [...sheet.querySelectorAll('.session-sheet-actions button')].map(item => item.getBoundingClientRect());
+            const track = sheet.querySelector('.segmented').getBoundingClientRect();
+            return first.bottom < second.top && [first, second].every(item => Math.abs(item.width - track.width) < 1);
+        }'''), title
+        expect(submit).to_have_class('danger' if trigger == 'settings-delete' else 'main-button')
+        look = """sheet => [getComputedStyle(sheet.querySelector('.segmented'), '::before').backgroundColor,
+            getComputedStyle(sheet.querySelector('.segmented label')).color]"""
+        pills.append(sheet.evaluate(look))
+        assert pills[0] == pills[-1], pills
         if account:
             for direction, forward, back in [('ltr', 'ArrowRight', 'ArrowLeft'), ('rtl', 'ArrowLeft', 'ArrowRight')]:
                 page.evaluate('(dir) => { document.documentElement.dir = dir; }', direction)

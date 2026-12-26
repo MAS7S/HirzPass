@@ -936,12 +936,13 @@
     </div>
   </dialog>
 
-  <dialog id="rename-vault-dialog" class="form-box" aria-labelledby="rename-vault-title">
+  <dialog id="rename-vault-dialog" class="form-page" aria-labelledby="rename-vault-title">
     <form>
+      <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
       <h2 id="rename-vault-title" data-i18n="vault.rename">Rename vault</h2>
-      <div class="eye-field"><label><span data-i18n="vault.name">Vault name</span><input name="name" placeholder=" " maxlength="60" required dir="auto"></label></div>
+      <div class="eye-field"><label><span data-i18n="vault.name">Vault name</span><input name="name" placeholder=" " maxlength="60" required dir="auto" autofocus></label></div>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button><button class="main-button" data-i18n="action.save">Save</button></div>
+      <div class="form-end"><button class="main-button" data-i18n="action.save">Save</button></div>
     </form>
   </dialog>
 
@@ -964,7 +965,7 @@
         <label><input type="radio" name="target" value="vault" checked autofocus><span data-i18n="session.vault">Vault</span></label>
         <label><input type="radio" name="target" value="account"><span data-i18n="session.account">Account</span></label>
       </div>
-      <div class="session-sheet-actions"><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button><button type="submit" id="session-sheet-submit"></button></div>
+      <div class="session-sheet-actions"><button type="submit" id="session-sheet-submit"></button><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button></div>
     </form>
   </dialog>
 
