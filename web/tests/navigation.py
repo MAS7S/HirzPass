@@ -12,6 +12,8 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+from extension_browser import choose_new, no_vault_here
+
 ROOT = Path(__file__).resolve().parents[2]
 MASTER = 'This is the local vault passphrase'
 ANDROID = '''window.androidBridge = {};
@@ -518,6 +520,7 @@ def run(page, platform):
     page.route('https://api.pwnedpasswords.com/range/*', lambda route: route.fulfill(
         status=200, content_type='text/plain', body='\n'.join(
             f'{suffix}:7' for suffix in SUFFIXES.get(route.request.url.rsplit('/', 1)[-1], []))))
+    choose_new(page)
     unlock(page, create=True)
     seed(page)
     for number, control in enumerate(CONTROLS[platform]):
@@ -572,14 +575,14 @@ def open_windows(browser, url):
         expect(page).to_have_url(url + 'auth.html')
     page.locator('#google-sign-in').click()
     expect(page).to_have_url(url, timeout=20000)
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     # With a signed-in account Back returns to it, the same with each control.
     for control in ('android', 'alt-left', 'mouse'):
         page.goto(url + 'auth.html')
         expect(page.locator('#sign-in-back')).to_be_visible()
         back(page, control)
         expect(page).to_have_url(url, timeout=20000)
-        expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+        no_vault_here(page)
     return page
 
 

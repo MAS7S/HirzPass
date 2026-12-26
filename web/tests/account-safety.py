@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import expect, sync_playwright
 
 from accounts import SECOND_MASTER, Device
-from extension_browser import MASTER, PASSWORD, PROJECT, call, create_user, serve
+from extension_browser import MASTER, PASSWORD, PROJECT, call, choose_new, create_user, no_vault_here, serve
 
 # `fixture.slow` delays the storage of the sign-in sessions by that many milliseconds, or breaks it.
 # `fixture.fail` makes saving the list of accounts fail. The page also notes what autofill
@@ -116,7 +116,7 @@ class Case(Device):
 
     def ready(self):
         """The current account is signed in and its lock screen is there."""
-        expect(self.page.locator('#unlock-form')).to_be_visible(timeout=30000)
+        expect(self.page.locator('#unlock-form, #vault-choice').filter(visible=True)).to_be_visible(timeout=30000)
 
     def chooses(self):
         """The list to choose from, because the current account is logged out or gone."""
@@ -169,6 +169,12 @@ class Case(Device):
             return accounts.find(item => item.uid === active)?.email; }''') == email
 
 
+def choose_old(page):
+    """Right after a sign-in, a vault without an owner is one of the vaults to choose from. It never opens by itself."""
+    page.locator('#vault-choice-here').get_by_role('button', name='Old vault, owner unknown').click(timeout=20000)
+    expect(page.locator('#profile-picker')).to_contain_text('Old vault, owner unknown')
+
+
 def old_vaults(device):
     """1. A vault without an owner belongs to nobody until its master password opens it, and Remove never deletes it."""
     page = device.page
@@ -179,12 +185,16 @@ def old_vaults(device):
     # An unfinished link to the cloud names the owner as well.
     page.evaluate(CHANGE_VAULTS, [vault, {'linking': device.identity(device.second)}])
     page.goto(device.url)
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     expect(page.locator('#profile-field')).to_be_hidden()
 
     page.evaluate(CHANGE_VAULTS, [vault, {}])
     for add in (None, device.second):
-        page.goto(device.url) if add is None else device.add_on_sign_in_page(add)
+        if add is None:
+            page.goto(device.url)
+        else:
+            device.add_on_sign_in_page(add)
+            choose_old(page)
         expect(page.locator('#profile-picker')).to_contain_text('Old vault, owner unknown', timeout=20000)
         expect(page.locator('#passkey-unlock')).to_be_hidden()  # A fingerprint does not tell whose vault it is.
     device.remove(device.first)
@@ -259,11 +269,12 @@ def vault_picker(device):
         rows.filter(has_text=name).click()
 
     def create(name, master):
+        choose_new(page)
         page.locator('#vault-name').fill(name)
         device.create_vault(master)
         device.lock()
 
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     expect(field).to_be_hidden()
     create('Personal', MASTER)
     expect(title).to_have_text('Unlock your vault')
@@ -317,7 +328,7 @@ def vault_picker(device):
 
     # Another account sees none of them.
     device.add_on_sign_in_page(device.second)
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     expect(field).to_be_hidden()
     expect(page.locator('#profile-options')).not_to_contain_text('Personal')
     expect(page.locator('#profile-options')).not_to_contain_text('Work')
@@ -538,7 +549,11 @@ def photo_waits_for_the_owner(device):
 
     page.evaluate(CHANGE_VAULTS, [vault, {}])
     for add in (None, device.second):
-        page.goto(device.url) if add is None else device.add_on_sign_in_page(add)
+        if add is None:
+            page.goto(device.url)
+        else:
+            device.add_on_sign_in_page(add)
+            choose_old(page)
         expect(page.locator('#profile-picker')).to_contain_text('Old vault, owner unknown', timeout=20000)
         page.wait_for_timeout(500)  # The photo is read after the rest.
         expect(photo).to_have_count(0)
@@ -662,7 +677,7 @@ def stopped_account_deletion_is_finished(device):
     # Another account can open the vault with its master password, and nobody else's vault was touched.
     device.password(device.second)
     expect(page).to_have_url(device.url, timeout=20000)
-    expect(page.locator('#profile-picker')).to_contain_text('Old vault, owner unknown', timeout=20000)
+    choose_old(page)
     device.unlock(MASTER)
     assert 'Kept after the account' in device.titles()
 
@@ -713,7 +728,7 @@ def deleted_account_leaves_no_lost_vault(device):
     assert device.sessions() == {} and device.emails() == []
     device.password(device.second)
     expect(page).to_have_url(device.url, timeout=20000)
-    expect(page.locator('#profile-picker')).to_contain_text('Old vault, owner unknown', timeout=20000)
+    choose_old(page)
     device.unlock(MASTER)
     assert 'Kept after the account' in device.titles()
     device.sync('Link current vault')  # It is a full vault of this account now.
@@ -886,12 +901,12 @@ def first_start_and_log_out(device):
     def approved():
         device.password(device.first)
         expect(page).to_have_url(url, timeout=20000)
-        expect(page.locator('#lock-title')).to_have_text('Create your vault', timeout=20000)
-        expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+        expect(page.locator('#lock-title')).to_have_text('Choose a vault', timeout=20000)
+        no_vault_here(page)
 
     approved()
     page.reload()
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     page.locator('#accounts-open').click()
     expect(page.locator('#accounts-list li')).to_have_count(0)
     page.locator('#lock-cloud').click()  # Given up there.
@@ -918,7 +933,7 @@ def first_start_and_log_out(device):
     # Another account that gives up leaves the first one as it is.
     device.password(device.second)
     expect(page).to_have_url(url, timeout=20000)
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     page.locator('#accounts-open').click()
     assert device.rows() == [[device.first, 'Logged out', False]]
     device.row(device.first).locator('button').click()
@@ -955,7 +970,8 @@ def refused_accounts_go(device):
     page.wait_for_function("email => !localStorage.getItem('hirz.accounts').includes(email)", arg=refused, timeout=30000)
     page.wait_for_timeout(2000)
     assert device.emails() == [device.first, away, waiting, held], device.emails()
-    assert set(device.sessions()) == {device.first, waiting, held} and device.vaults() == vaults
+    # The refused account in use is logged out. It stays in the list, because its vault stays here.
+    assert set(device.sessions()) == {device.first, waiting} and device.vaults() == vaults
 
     # The account in use, refused and without a vault.
     device.add_on_sign_in_page(waiting)
@@ -983,8 +999,8 @@ def manage_access(device):
     call(f'{DOCUMENTS}/accessAdmin/owner', {'fields': {'uid': {'stringValue': made['localId']}}}, 'PATCH', owner=True)
 
     def both_screens(master, seen):
-        expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
-        for screen in ('Create your vault', 'Unlock your vault'):
+        no_vault_here(page)
+        for screen in ('Choose a vault', 'Unlock your vault'):
             expect(page.locator('#lock-title')).to_have_text(screen, timeout=20000)
             expect(page.locator('#accounts-open')).to_be_visible(timeout=20000)
             if seen:
@@ -1006,7 +1022,7 @@ def manage_access(device):
             page.locator('#accounts-open').click()
             expect(page.locator('#accounts').get_by_role('button', name='Manage access')).to_have_count(0)
             page.locator('#accounts-back').click()
-            if screen == 'Create your vault':
+            if screen == 'Choose a vault':
                 device.create_vault(master)
                 device.lock()
 

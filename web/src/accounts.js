@@ -149,6 +149,25 @@ export function keepAccount(uid) {
   if (savedAccount(uid)?.fresh) change(list => { find(list, uid).fresh = undefined; });
 }
 
+/** Notes that the server has just approved an account, so its vault can open here before the next answer. */
+export function noteApproval(uid, projectId) {
+  localStorage.setItem(nameIn(scopeOf(savedAccount(uid)), `approval.${projectId}`), uid);
+}
+
+/** A message for the next page of this tab. It is read once. */
+export function leaveNote(name, value) {
+  try { sessionStorage.setItem(name, value); } catch { /* The next page then goes on without it. */ }
+}
+export function takeNote(name) {
+  try {
+    const value = sessionStorage.getItem(name);
+    sessionStorage.removeItem(name);
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 /** Notes that the server clearly refused a saved account. Its next approved sign-in takes the note away. */
 export function noteRefusal(uid) {
   if (savedAccount(uid)) change(list => { find(list, uid).refused = true; });

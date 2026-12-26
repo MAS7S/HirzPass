@@ -65,6 +65,21 @@ def register(page, url, email):
     sign_in(page, url, email)
 
 
+def no_vault_here(page):
+    """After a sign-in without a vault of that account on this device, the page for choosing a vault shows none."""
+    expect(page.locator('#vault-choice')).to_be_visible(timeout=20000)
+    expect(page.locator('#vault-choice-here')).to_be_hidden()
+
+
+def choose_new(page):
+    """Leads to the page that creates a vault, also from the page for choosing one."""
+    choice, create = page.locator('#choose-new'), page.locator('#master-confirm')
+    expect(choice.or_(create).filter(visible=True).first).to_be_visible(timeout=20000)
+    if choice.is_visible():
+        choice.click()
+    expect(create).to_be_visible()
+
+
 def confirm_master(page, password=MASTER):
     """Answers the box that asks for the master password."""
     page.locator('#master-prompt [name=password]').fill(password)
@@ -104,6 +119,7 @@ def create_account(browser, title):
     with serve('dist-emulator') as url, browser.new_context(viewport={'width': 390, 'height': 844}) as context:
         page = context.new_page()
         register(page, url, email)
+        choose_new(page)
         page.locator('#master').fill(MASTER)
         page.locator('#master-confirm').fill(MASTER)
         page.locator('#unlock-submit').click()

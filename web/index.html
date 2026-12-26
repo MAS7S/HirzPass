@@ -23,7 +23,7 @@
         <button type="button" data-tab="home"><span class="icon icon-nav-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
         <button type="button" data-tab="browse"><span class="icon icon-nav-browse" aria-hidden="true"></span><span data-i18n="tab.browse">Browse</span></button>
         <button type="button" data-tab="tools"><span class="icon icon-nav-tools" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
-        <button type="button" data-tab="profile"><span id="profile-tab-photo" class="profile-tab-photo" aria-hidden="true"><span class="icon icon-users"></span></span><span data-i18n="tab.profile">Profile</span></button>
+        <button type="button" data-tab="profile"><span id="profile-tab-photo" class="profile-tab-photo" aria-hidden="true"><span class="icon icon-nav-profile"></span></span><span data-i18n="tab.profile">Profile</span></button>
       </nav>
     </aside>
 
@@ -44,8 +44,6 @@
             <img class="auth-logo" src="./icons/logo.svg" width="72" height="72" alt="">
             <h1 id="lock-title" data-i18n="vault.createTitle">Create your vault</h1>
             <p class="muted" id="lock-caption" data-i18n="vault.createDescription">Use at least 15 characters</p>
-            <button id="access-sign-in" class="primary" type="button" data-i18n="sync.signIn" hidden>Sign in</button>
-            <button id="desktop-check-access" class="plain" type="button" data-i18n="access.check" hidden>Check access</button>
             <form id="unlock-form" hidden>
               <button id="profile-field" class="vault-field" type="button" aria-haspopup="dialog" hidden><span data-i18n="vault.field">Vault</span><b id="profile-picker" dir="auto"></b><span class="icon icon-chevron" aria-hidden="true"></span></button>
               <div id="vault-name-field" class="eye-field"><label><span data-i18n="vault.name">Vault name</span><input id="vault-name" placeholder=" " maxlength="60" dir="auto"></label></div>
@@ -53,13 +51,25 @@
               <div id="confirm-field" class="eye-field" hidden><label><span id="confirm-label" data-i18n="vault.confirmMaster">Confirm master password</span><input id="master-confirm" type="password" placeholder=" " dir="auto" autocomplete="new-password" maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
               <button type="button" class="link" id="recover-vault" data-i18n="unlock.forgot" hidden>Forgot your Master Password?</button>
               <button type="button" id="passkey-unlock" class="side-button" hidden><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span data-i18n="unlock.fingerprint">Use fingerprint</span></button>
+              <div id="vault-more" class="vault-more" hidden>
+                <button type="button" id="unlock-new"><span><i class="icon icon-symbol-add" aria-hidden="true"></i><b data-i18n="vault.new">New vault</b></span></button>
+                <button type="button" id="download-vault"><span><i class="icon icon-tabler-download" aria-hidden="true"></i><b data-i18n="vault.download">Download vault</b></span></button>
+              </div>
             </form>
+            <div id="vault-choice" class="vault-choice" hidden>
+              <div id="vault-choice-here" class="profile-card"></div>
+              <div class="profile-card">
+                <button id="choose-new" type="button"><span class="icon icon-symbol-add" aria-hidden="true"></span><span data-i18n="vault.new">New vault</span></button>
+                <button id="choose-download" type="button"><span class="icon icon-tabler-download" aria-hidden="true"></span><span data-i18n="vault.download">Download vault</span></button>
+              </div>
+            </div>
             <div class="auth-end">
               <div id="lock-account" class="lock-account" hidden>
                 <div id="lock-avatar" class="lock-avatar"></div>
                 <span id="lock-email" dir="auto"></span>
                 <button id="accounts-open" class="link" type="button" data-i18n="profile.switch">Switch account</button>
                 <button id="access-management" class="link" type="button" hidden data-i18n="admin.title">Manage access</button>
+                <button id="lock-logout" class="link" type="button" hidden data-i18n="profile.logout">Log out</button>
               </div>
               <button type="submit" form="unlock-form" class="primary" id="unlock-submit" data-i18n="vault.create">Create vault</button>
             </div>
@@ -253,24 +263,56 @@
               <button id="empty-import" type="button" class="main-button"><span class="icon icon-import" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
               <button id="empty-add" type="button" class="side-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="item.add">Add item</span></button>
             </section>
-            <section id="shared-empty" class="collection-empty" hidden>
+            <section id="passwords-empty" class="collection-empty" data-empty="password" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-password"></i></span>
+              <h3 data-i18n="password.emptyTitle">Never forget another password</h3>
+              <p data-i18n="password.emptyDescription">Securely store and automatically fill your passwords in apps and websites</p>
+              <button id="password-empty-import" type="button" class="main-button"><span class="icon icon-import" aria-hidden="true"></span><span data-i18n="password.import">Import passwords</span></button>
+              <button id="password-empty-add" type="button" class="side-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="password.add">Add password</span></button>
+            </section>
+            <section id="passkeys-empty" class="collection-empty" data-empty="passkey" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-passkey"></i></span>
+              <h3 data-i18n="passkey.emptyTitle">Enjoy an easier way to log in</h3>
+              <p data-i18n="passkey.emptyDescription">When you create a passkey with HirzPass on a website or app, it will appear here</p>
+              <a id="passkey-empty-more" class="main-button" href="https://fidoalliance.org/passkeys/" target="_blank" rel="noopener noreferrer"><span data-i18n="passkey.more">Learn More</span></a>
+            </section>
+            <section id="notes-empty" class="collection-empty" data-empty="note" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-note"></i></span>
+              <h3 data-i18n="note.emptyTitle">Store sensitive notes</h3>
+              <p data-i18n="note.emptyDescription">Create a note to keep important info for your eyes only. For example, try adding Wi-Fi password</p>
+              <button id="note-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="note.add">Add Secure Note</span></button>
+            </section>
+            <section id="cards-empty" class="collection-empty" data-empty="card" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-card"></i></span>
+              <h3 data-i18n="card.emptyTitle">Make super-fast online payments</h3>
+              <p data-i18n="card.emptyDescription">Save your credit cards here to safely store and automatically fill their details at checkouts</p>
+              <button id="card-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="card.add">Add Credit Card</span></button>
+            </section>
+            <section id="folders-empty" class="collection-empty" data-empty="folder" hidden>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-folder"></i></span>
+              <h3 data-i18n="folder.emptyTitle">Organize items in Folders</h3>
+              <p data-i18n="folder.emptyDescription">Keep passwords and other items in groups. For example, create Social Media folder to sort your accounts</p>
+              <button id="folder-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="folder.create">Create folder</span></button>
+            </section>
+            <section id="shared-empty" class="collection-empty" data-empty="shared" hidden>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-people"></i></span>
               <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
               <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
+              <button id="shared-empty-receive" type="button" class="main-button"><span data-i18n="shared.receive">Receive shared item</span></button>
             </section>
-            <section id="documents-empty" class="collection-empty" hidden>
+            <section id="documents-empty" class="collection-empty" data-empty="document" hidden>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-id-card"></i></span>
               <h3 data-i18n="document.emptyTitle">All your documents, on demand</h3>
               <p class="muted" data-i18n="document.emptyDescription">Securely store IDs, contracts and more in one place, and get timely reminders for key dates</p>
-              <button id="documents-empty-add" type="button" class="empty-add"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="document.add">Add document</span></button>
+              <button id="documents-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="document.add">Add document</span></button>
             </section>
-            <section id="contact-empty" class="collection-empty" hidden>
+            <section id="contact-empty" class="collection-empty" data-empty="contact" hidden>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-contact-book"></i></span>
               <h3 data-i18n="contact.emptyTitle">Fill online forms in one go</h3>
               <p class="muted" data-i18n="contact.emptyDescription">Save your address and personal details to quickly complete signup forms and checkout pages</p>
-              <button id="contact-empty-add" type="button" class="empty-add"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="contact.add">Add contact info</span></button>
+              <button id="contact-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="contact.add">Add contact info</span></button>
             </section>
-            <section id="trash-empty" class="collection-empty" hidden>
+            <section id="trash-empty" class="collection-empty" data-empty="trash" hidden>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-trash-solid"></i></span>
               <h3 data-i18n="item.trashEmpty">Trash is empty</h3>
               <p class="muted" data-i18n="item.trashHelp">Items moved to Trash stay here for 30 days, then they are permanently deleted</p>
@@ -322,11 +364,11 @@
         <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
       </header>
       <div class="sheet-group">
-        <button class="sheet-action" type="button" data-create-item="password"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-key"></span></span><span data-i18n="item.password">Password</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
-        <button class="sheet-action" type="button" data-create-item="note"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-note"></span></span><span data-i18n="create.note">Secure Note</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
-        <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-credit-card"></span></span><span data-i18n="create.card">Credit Card</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
-        <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-address-book"></span></span><span data-i18n="browse.contacts">Contact info</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
-        <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-tabler-file-text"></span></span><span data-i18n="item.document">Document</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+        <button class="sheet-action" type="button" data-create-item="password"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-empty-password"></span></span><span data-i18n="item.password">Password</span></button>
+        <button class="sheet-action" type="button" data-create-item="note"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-empty-note"></span></span><span data-i18n="create.note">Secure Note</span></button>
+        <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-empty-card"></span></span><span data-i18n="create.card">Credit Card</span></button>
+        <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-contact"></span></span><span data-i18n="browse.contacts">Contact info</span></button>
+        <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-document"></span></span><span data-i18n="item.document">Document</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
       </div>
     </div>
   </dialog>
@@ -435,26 +477,29 @@
     <div id="health-filters" class="health-filters" hidden></div>
     <div id="health-results" role="status"></div>
   </div></dialog>
-  <dialog id="recovery-reset-dialog" aria-labelledby="recovery-reset-title"><form id="recovery-reset-form">
-    <div class="dialog-title"><h2 id="recovery-reset-title" data-i18n="recovery.title">New recovery code</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
+  <dialog id="recovery-reset-dialog" class="form-page" aria-labelledby="recovery-reset-title"><form id="recovery-reset-form">
+    <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
+    <h2 id="recovery-reset-title" data-i18n="recovery.title">New recovery code</h2>
     <p id="recovery-reason" hidden></p>
     <p id="recovery-keep" class="muted" data-i18n="recovery.keep">Keep it somewhere safe. It opens your vault on this device if you forget your master password.</p>
     <div id="recovery-result" hidden>
       <output id="recovery-code" dir="ltr"></output>
-      <button id="recovery-copy" type="button" class="plain" data-i18n="recovery.copy">Copy code</button>
+      <button id="recovery-copy" type="button" class="side-button" data-i18n="recovery.copy">Copy code</button>
       <p id="recovery-copy-hint" class="muted" role="status"></p>
       <p id="recovery-relock" class="muted" data-i18n="recovery.relockShared">Your other devices will lock once. Turn fingerprint or Windows Hello on again on all your devices.</p>
-      <button id="recovery-confirm" type="button" class="primary" data-i18n="recovery.confirm">I saved it</button>
     </div>
     <p class="form-message" role="status"></p>
-    <button id="recovery-reset-submit" type="submit" class="primary" data-i18n="recovery.create">Create new code</button>
-    <button id="recovery-later" type="button" class="plain" data-i18n="recovery.later">Later</button>
     <details id="recovery-more">
       <summary data-i18n="recovery.more">Learn more</summary>
       <p id="recovery-explain" class="muted" data-i18n="recovery.explain">Keep the code outside HirzPass. It works only on this device. Your old code keeps working until you press “I saved it”.</p>
       <p id="recovery-retire" class="muted" data-i18n="recovery.retireExplain" hidden>Your current code is the older 64-character type, which works only on the device where you created it.</p>
       <p class="muted" data-i18n="recovery.backupWarning">Backups from this app open with your master password, not this code. Files exported by the older HirzPass desktop app can still be opened with the old code, so delete those you no longer need and export a new backup.</p>
     </details>
+    <div class="form-end">
+      <button id="recovery-confirm" type="button" class="main-button" hidden data-i18n="recovery.confirm">I saved it</button>
+      <button id="recovery-reset-submit" type="submit" class="main-button" data-i18n="recovery.create">Create new code</button>
+      <button id="recovery-later" type="button" class="side-button" data-i18n="recovery.later">Later</button>
+    </div>
   </form></dialog>
   <dialog id="recovery-status-dialog" aria-labelledby="recovery-status-title"><form method="dialog">
     <h2 id="recovery-status-title" data-i18n="recovery.label">Recovery code</h2>
@@ -480,12 +525,19 @@
     <p class="form-message" role="status"></p><button type="submit" class="danger" data-i18n="profile.delete">Delete account</button>
   </form></dialog>
 
+  <template id="eye-line">
+    <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
+      <circle cx="12" cy="12" r="2.5"/>
+      <path class="editor-eye-slash" d="M3 3l18 18" hidden/>
+    </svg>
+  </template>
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="record-form">
       <header class="editor-bar">
         <button class="browse-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-back" aria-hidden="true"></span></button>
         <h2 id="editor-title"></h2>
-        <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span aria-hidden="true">✓</span></button>
+        <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span class="icon icon-check-line" aria-hidden="true"></span></button>
       </header>
       <div class="editor-body">
         <label class="editor-title-field editor-float"><span id="editor-kind-icon" aria-hidden="true"></span><span class="editor-floating-label" data-i18n="editor.titleRequired">Title*</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
@@ -498,17 +550,13 @@
           <span class="input-group editor-password-field">
             <input id="editor-password" name="password" type="password" placeholder=" " maxlength="1024" dir="auto" autocomplete="off">
             <button id="editor-reveal" type="button" aria-controls="editor-password" data-i18n-label="action.show" aria-label="Show">
-              <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
-                <circle cx="12" cy="12" r="2.5"/>
-                <path class="editor-eye-slash" d="M3 3l18 18" hidden/>
-              </svg>
+              <span class="icon icon-eye-filled" aria-hidden="true"></span>
             </button>
           </span>
           </div>
           <div class="generator editor-generator">
             <button id="generate" class="plain" type="button" data-i18n="generator.generate">Generate password</button>
-            <details id="editor-generator-options">
+            <details id="editor-generator-options" hidden>
               <summary data-i18n="editor.generatorOptions">Generator options</summary>
               <label><span data-i18n="generator.length">Length</span> <input id="length" type="number" value="24" min="8" max="256"></label>
             <div class="choices"><label><input type="checkbox" name="upper" checked><span data-i18n="generator.uppercase">Uppercase</span></label>
@@ -527,27 +575,23 @@
           <h3 data-i18n="field.website">Website</h3>
           <label class="editor-float"><span data-i18n="field.website">Website</span><input name="url" dir="auto" maxlength="2048" placeholder=" " inputmode="url"></label>
           <div id="editor-site-icon"></div>
-          <div id="android-package-field" hidden>
-            <div id="editor-android-apps"></div>
-            <button id="editor-add-app" type="button" class="editor-option" data-i18n="editor.addApp"></button>
-          </div>
           <div id="editor-websites"></div>
           <button id="editor-add-website" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addWebsite"></span></button>
         </section>
         <section data-editor-kind="note">
-          <button id="editor-scan-note" type="button" class="editor-option"><span class="icon icon-note-camera" aria-hidden="true"></span><span data-i18n="editor.scan">Scan note</span></button>
+          <button id="editor-scan-note" type="button" class="editor-option"><span class="icon icon-camera-filled" aria-hidden="true"></span><span data-i18n="editor.scan">Scan note</span></button>
           <input id="editor-scan-file" type="file" accept=".txt,text/plain,image/png,image/jpeg,image/webp" hidden>
         </section>
         <section data-editor-kind="card">
           <h3 data-i18n="editor.cardDetails"></h3>
-          <button id="editor-card-nfc" class="editor-nfc" type="button" hidden><span class="icon icon-card-nfc" aria-hidden="true"></span><span id="editor-card-nfc-label" role="status"></span></button>
+          <button id="editor-card-nfc" class="editor-nfc" type="button" hidden><span class="icon icon-card-nfc-filled" aria-hidden="true"></span><span id="editor-card-nfc-label" role="status"></span></button>
           <label class="editor-float"><span data-i18n="card.holder">Cardholder Name</span><input name="cardholder" placeholder=" " maxlength="200" autocomplete="off"></label>
-          <div class="editor-float editor-secret-field"><label for="editor-card-number" data-i18n="editor.cardNumberRequired">Card Number*</label><input id="editor-card-number" name="cardNumber" type="password" placeholder=" " inputmode="numeric" maxlength="26" dir="ltr" autocomplete="off" aria-describedby="card-number-required editor-card-check-status"><button type="button" id="reveal-card" class="editor-reveal-value" data-reveal-field="cardNumber" aria-controls="editor-card-number"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
+          <div class="editor-float editor-secret-field"><label for="editor-card-number" data-i18n="editor.cardNumberRequired">Card Number*</label><input id="editor-card-number" name="cardNumber" type="password" placeholder=" " inputmode="numeric" maxlength="26" dir="ltr" autocomplete="off" aria-describedby="card-number-required editor-card-check-status"><button type="button" id="reveal-card" class="editor-reveal-value" data-reveal-field="cardNumber" aria-controls="editor-card-number"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
           <p id="card-number-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
           <p id="editor-card-check-status" class="field-hint" role="status" hidden></p>
           <label class="editor-float"><span data-i18n="card.expiry">Expiration Date</span><input name="expiry" placeholder="MM/YY" inputmode="numeric" maxlength="5" dir="ltr" autocomplete="off"></label>
-          <div class="editor-float editor-secret-field"><label for="editor-card-code" data-i18n="card.code">CVV</label><input id="editor-card-code" name="cardCode" type="password" placeholder=" " inputmode="numeric" maxlength="4" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardCode" aria-controls="editor-card-code"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
-          <div class="editor-float editor-secret-field"><label for="editor-card-pin" data-i18n="card.pin">PIN</label><input id="editor-card-pin" name="cardPin" type="password" placeholder=" " inputmode="numeric" maxlength="12" dir="ltr" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardPin" aria-controls="editor-card-pin"><span class="icon field-eye-icon" aria-hidden="true"></span></button></div>
+          <div class="editor-float editor-secret-field"><label for="editor-card-code" data-i18n="card.code">CVV</label><input id="editor-card-code" name="cardCode" type="password" placeholder=" " inputmode="numeric" maxlength="4" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardCode" aria-controls="editor-card-code"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
+          <div class="editor-float editor-secret-field"><label for="editor-card-pin" data-i18n="card.pin">PIN</label><input id="editor-card-pin" name="cardPin" type="password" placeholder=" " inputmode="numeric" maxlength="12" dir="ltr" autocomplete="off"><button type="button" class="editor-reveal-value" data-reveal-field="cardPin" aria-controls="editor-card-pin"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
           <label class="editor-float"><span data-i18n="card.postal">ZIP or Post Code</span><input name="cardPostal" placeholder=" " maxlength="20" dir="auto" autocomplete="off"></label>
         </section>
         <section data-editor-kind="contact">
@@ -556,7 +600,7 @@
           <h3 data-i18n="editor.contactDetails">Contact Details</h3>
           <label class="editor-float"><span data-i18n="contact.nameRequired">Full Name*</span><input placeholder=" " name="fullName" maxlength="200" dir="auto" autocomplete="off" aria-describedby="full-name-required" required></label>
           <p id="full-name-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
-          <label class="editor-float"><span data-i18n="sync.email"></span><input placeholder=" " name="email" maxlength="200" dir="auto" autocomplete="off" type="email"></label>
+          <label class="editor-float"><span data-i18n="contact.email"></span><input placeholder=" " name="email" maxlength="200" dir="auto" autocomplete="off" type="email"></label>
           <label class="editor-float"><span data-i18n="contact.phone"></span><input placeholder=" " name="phone" maxlength="200" dir="auto" autocomplete="off" type="tel"></label>
           <h3 data-i18n="editor.address">Address Details</h3>
           <label class="editor-float"><span data-i18n="contact.street"></span><input placeholder=" " name="street" maxlength="200" dir="auto" autocomplete="off" aria-describedby="contact-street-help"></label><p class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><small id="contact-street-help" data-i18n="contact.streetHelp"></small></p>
@@ -570,7 +614,7 @@
           <section class="editor-reminder-section" aria-labelledby="editor-reminder-heading">
             <h3 id="editor-reminder-heading" data-i18n="editor.reminderHeading">Reminder</h3>
           <div class="reminder-controls">
-            <button id="editor-set-reminder" type="button" class="editor-option"><span class="icon icon-reminder-date" aria-hidden="true"></span><span data-i18n="document.setReminder">Set Reminder</span></button>
+            <button id="editor-set-reminder" type="button" class="editor-option"><span class="icon icon-alarm-add" aria-hidden="true"></span><span data-i18n="document.setReminder">Set Reminder</span></button>
             <output id="editor-reminder-summary" hidden></output>
             <button id="editor-clear-reminder" type="button" class="plain" data-i18n="document.clearReminder" hidden>Clear date</button>
           </div>
@@ -588,10 +632,14 @@
         <section id="editor-attachments-section" aria-labelledby="editor-attachments-heading">
           <h3 id="editor-attachments-heading" data-i18n="editor.attachments"></h3>
           <div id="editor-attachments-list" class="editor-attachments-list"></div>
-          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-paperclip" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
+          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-clip-line" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
           <p id="editor-attachments-help" class="field-hint editor-section-help" data-i18n="editor.documentAttachmentsHelp" hidden></p>
         </section>
         <h3 data-i18n="editor.other"></h3>
+        <div id="android-package-field" hidden>
+          <div id="editor-android-apps"></div>
+          <button id="editor-add-app" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addApp"></span></button>
+        </div>
         <label id="item-folder-field" class="editor-float editor-float-select editor-float-always"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
         <div id="editor-other-note"><label id="editor-note-label" class="editor-float editor-note-field"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" placeholder=" " maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
         <details id="editor-document-details" hidden><summary data-i18n="editor.documentDetails">Document details</summary>
@@ -888,23 +936,25 @@
     </div>
   </dialog>
 
-  <dialog id="rename-vault-dialog" aria-labelledby="rename-vault-title">
+  <dialog id="rename-vault-dialog" class="form-page" aria-labelledby="rename-vault-title">
     <form>
-      <div class="dialog-title"><h2 id="rename-vault-title" data-i18n="vault.rename">Rename vault</h2><button class="close" type="button" data-close aria-label="Close" data-i18n-label="action.close">×</button></div>
-      <label><span data-i18n="vault.name">Vault name</span><input name="name" maxlength="60" required dir="auto"></label>
+      <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
+      <h2 id="rename-vault-title" data-i18n="vault.rename">Rename vault</h2>
+      <div class="eye-field"><label><span data-i18n="vault.name">Vault name</span><input name="name" placeholder=" " maxlength="60" required dir="auto" autofocus></label></div>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button class="primary" data-i18n="action.save">Save</button></div>
+      <div class="form-end"><button class="main-button" data-i18n="action.save">Save</button></div>
     </form>
   </dialog>
 
-  <dialog id="change-master-dialog" aria-labelledby="change-master-title">
+  <dialog id="change-master-dialog" class="form-page" aria-labelledby="change-master-title">
     <form>
-      <div class="dialog-title"><h2 id="change-master-title" data-i18n="vault.changeMaster">Change master password</h2><button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close">×</button></div>
-      <p class="muted" data-i18n="vault.changeNotice">Devices may need to download the updated vault. Old backups retain their original password and passkey unlock must be set up again.</p>
-      <label><span data-i18n="vault.newMaster">New master password</span><input type="password" name="next" autocomplete="new-password" required maxlength="1024"></label>
-      <label><span data-i18n="vault.confirmMaster">Confirm master password</span><input type="password" name="confirm" autocomplete="new-password" required maxlength="1024"></label>
+      <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
+      <h2 id="change-master-title" data-i18n="vault.changeMaster">Change master password</h2>
+      <p class="muted" data-i18n="vault.changeNotice">Other devices may need to download the updated vault. Existing backup copies retain their original password. Set up passkey unlock again after changing the password.</p>
+      <div class="eye-field"><label><span data-i18n="vault.newMaster">New master password</span><input type="password" name="next" placeholder=" " autocomplete="new-password" dir="auto" required maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
+      <div class="eye-field"><label><span data-i18n="vault.confirmMaster">Confirm master password</span><input type="password" name="confirm" placeholder=" " autocomplete="new-password" dir="auto" required maxlength="1024"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button class="primary" data-i18n="vault.changeMaster">Change master password</button></div>
+      <div class="form-end"><button class="main-button" data-i18n="vault.changeMaster">Change master password</button></div>
     </form>
   </dialog>
 
@@ -915,7 +965,7 @@
         <label><input type="radio" name="target" value="vault" checked autofocus><span data-i18n="session.vault">Vault</span></label>
         <label><input type="radio" name="target" value="account"><span data-i18n="session.account">Account</span></label>
       </div>
-      <div class="session-sheet-actions"><button type="button" class="plain" data-close data-i18n="action.cancel">Cancel</button><button type="submit" id="session-sheet-submit"></button></div>
+      <div class="session-sheet-actions"><button type="submit" id="session-sheet-submit"></button><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button></div>
     </form>
   </dialog>
 
@@ -983,13 +1033,16 @@
     </form>
   </dialog>
 
-  <dialog id="manage-access" class="feature-settings-dialog" aria-labelledby="manage-title">
-    <form id="manage-form" class="settings-content">
-      <div class="dialog-title settings-title"><button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button><h2 id="manage-title" data-i18n="admin.title">Manage access</h2></div>
-      <label><span data-i18n="admin.email">Email address</span><input name="email" type="email" dir="ltr" required maxlength="254"></label>
-      <div class="dialog-actions"><button class="primary" data-i18n="admin.approve">Approve email</button><button type="button" class="plain" id="access-refresh" data-i18n="admin.refresh">Refresh statuses</button></div>
+  <dialog id="manage-access" class="form-page" aria-labelledby="manage-title">
+    <form id="manage-form">
+      <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
+      <h2 id="manage-title" data-i18n="admin.title">Manage access</h2>
+      <div class="eye-field"><label><span data-i18n="admin.email">Email address</span><input name="email" type="email" placeholder=" " dir="ltr" required maxlength="254"></label></div>
       <p class="form-message" role="status"></p>
-      <div id="access-list"></div>
+      <button type="button" class="link" id="access-refresh" data-i18n="admin.refresh">Refresh statuses</button>
+      <ul id="access-list" class="form-card" hidden></ul>
+      <p id="access-empty" class="muted" data-i18n="admin.empty" hidden>No invitations yet.</p>
+      <div class="form-end"><button class="main-button" data-i18n="admin.approve">Approve email</button></div>
     </form>
   </dialog>
 

@@ -21,6 +21,8 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+from extension_browser import choose_new
+
 ROOT = Path(__file__).resolve().parents[2]
 EN = json.loads((ROOT / 'web/src/locales/en.json').read_text())
 MASTER = 'This is the local vault passphrase'
@@ -154,6 +156,8 @@ def shot(page, name):
 
 
 def unlock(page, create=False):
+    if create:
+        choose_new(page)
     page.locator('#master').fill(MASTER)
     if create:
         page.locator('#master-confirm').fill(MASTER)
@@ -244,7 +248,7 @@ def add_protected_account(browser, url, server, email):
             expect(form).to_be_hidden()
 
         first_step()
-        page.locator('#second-step-cancel').click()
+        page.locator('#accounts-back').click()  # Back gives up the code.
         expect(form).to_be_visible()
         page.locator('#accounts-back').click()
         page.locator('#accounts-back').click()
@@ -379,7 +383,7 @@ def password_account(browser, url):
     step.locator('[name=code]').fill(wrong_code(key))
     step.locator('[type=submit]').click()
     expect(page.locator('#auth-error')).to_have_text(EN['mfa.wrongCode'])
-    page.locator('#second-step-cancel').click()
+    page.locator('#sign-in-back').click()  # Back gives up the code.
     expect(form).to_be_visible()
     expect(page.locator('#auth-error')).to_have_text('')
     first_step()
@@ -390,9 +394,17 @@ def password_account(browser, url):
     expect(page.locator('#auth-error')).to_have_text(EN['mfa.expired'])
     expect(form).to_be_visible()
     first_step()
+    # The page for the code stays until the app opens. The sign-in form never shows in between.
+    page.evaluate("""() => {
+        sessionStorage.removeItem('fixture.flash');
+        const watch = () => { if (document.querySelector('#second-step').hidden || !document.querySelector('#email-sign-in').hidden)
+            sessionStorage.setItem('fixture.flash', '1'); };
+        new MutationObserver(watch).observe(document.body, { attributes: true, subtree: true });
+    }""")
     step.locator('[name=code]').fill(code_at(key))
     step.locator('[type=submit]').click()
     expect(page).to_have_url(url, timeout=20000)
+    assert page.evaluate("sessionStorage.getItem('fixture.flash')") is None
     unlock(page)
 
     add_protected_account(browser, url, server, email)

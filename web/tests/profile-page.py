@@ -8,7 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-from extension_browser import MASTER, ROOT, register, serve
+from extension_browser import MASTER, choose_new, ROOT, register, serve
 
 ANDROID = '''window.androidBridge = {};
     window.Capacitor = { PluginHeaders: [{name:'HirzDevice', methods:
@@ -228,6 +228,7 @@ def run(browser, url, platform):
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.on('request', lambda request: addresses.add(request.url))
         register(page, url, email)
+        choose_new(page)
         page.locator('#master').fill(MASTER)
         page.locator('#master-confirm').fill(MASTER)
         page.locator('#unlock-submit').click()

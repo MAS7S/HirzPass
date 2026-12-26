@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
-use js_sys::Uint8Array;
-use serde::{Serialize, de::DeserializeOwned};
+mod record_list;
+
+use js_sys::{Array, Uint8Array};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use vault_core::{
     Backup, BackupRecord, MAX_GENERATED_PASSWORD_LENGTH, MAX_MASTER_PASSWORD_BYTES,
     MAX_RECORD_BYTES, PasswordOptions, RecordEnvelope, RecordPayload, Vault, VaultError,
@@ -12,6 +14,8 @@ use zeroize::Zeroizing;
 
 /// Room for the longest code typed with separators.
 const MAX_RECOVERY_INPUT_BYTES: usize = 256;
+/// The text of a whole vault for its list, far above any real one.
+const MAX_LIST_BYTES: usize = 256 * 1024 * 1024;
 
 /// Run the session inside a dedicated Web Worker to keep Argon2 off the UI thread.
 #[wasm_bindgen]
@@ -75,14 +79,20 @@ impl VaultSession {
         let password = take_secret(master_password, MAX_MASTER_PASSWORD_BYTES)?;
         let vault = Vault::unlock(&password, parse_json(header_json)?).map_err(vault_error)?;
         let (code, envelope) = vault.issue_recovery_key().map_err(vault_error)?;
-        let header = vault.rewrap_master_password(&password).map_err(vault_error)?;
+        let header = vault
+            .rewrap_master_password(&password)
+            .map_err(vault_error)?;
         #[derive(Serialize)]
         struct RecoveryReset<'a> {
             code: &'a str,
             envelope: vault_core::RecoveryEnvelope,
             header: vault_core::VaultHeader,
         }
-        write_json(&RecoveryReset { code: code.as_str(), envelope, header })
+        write_json(&RecoveryReset {
+            code: code.as_str(),
+            envelope,
+            header,
+        })
     }
 
     #[wasm_bindgen(js_name = recoverHeader)]
@@ -220,6 +230,34 @@ impl VaultSession {
             RecordPayload::Active(payload) => Ok(Some(copy_out(&payload))),
             RecordPayload::Deleted => Ok(None),
         }
+    }
+
+    /// Opens many records in one call. A deletion gives null, and a record that cannot be opened gives undefined.
+    /// The caller should clear the returned bytes after using them.
+    #[wasm_bindgen(js_name = openRecords)]
+    pub fn open_records(&self, rows_json: &str) -> Result<Array, JsError> {
+        #[derive(Deserialize)]
+        struct Row {
+            id: String,
+            envelope: serde_json::Value,
+        }
+        if !self.vault.is_unlocked() {
+            return Err(vault_error(VaultError::Locked));
+        }
+        let rows: Vec<Row> = parse_json(rows_json)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let opened = serde_json::from_value::<RecordEnvelope>(row.envelope)
+                    .ok()
+                    .and_then(|envelope| self.vault.open_record(&row.id, &envelope).ok());
+                match opened {
+                    Some(RecordPayload::Active(payload)) => copy_out(&payload).into(),
+                    Some(RecordPayload::Deleted) => JsValue::NULL,
+                    None => JsValue::UNDEFINED,
+                }
+            })
+            .collect())
     }
 
     #[wasm_bindgen(js_name = exportBackup)]

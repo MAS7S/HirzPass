@@ -134,7 +134,7 @@ def settings_layout(page, android):
     page.set_viewport_size({'width': 390, 'height': 844})
 
 
-MENU_ICONS = {'password': 'key', 'note': 'note', 'card': 'credit-card', 'contact': 'address-book', 'document': 'file-text'}
+MENU_ICONS = {'password': 'empty-password', 'note': 'empty-note', 'card': 'empty-card', 'contact': 'new-contact', 'document': 'new-document'}
 
 
 def still(page):
@@ -172,7 +172,7 @@ def sheet_motion(page):
 
 
 # Background, line, icons and labels, and the selected tab of the bottom bar.
-BAR = {'dark': ['rgb(16, 16, 18)', 'rgb(43, 43, 46)', 'rgb(162, 162, 170)', 'rgb(255, 255, 255)'],
+BAR = {'dark': ['rgb(17, 17, 18)', 'rgb(47, 47, 48)', 'rgb(203, 203, 205)', 'rgb(255, 255, 255)'],
        'light': ['rgb(255, 255, 255)', 'rgb(227, 233, 239)', 'rgb(94, 109, 123)', 'rgb(18, 87, 153)']}
 SYSTEM_BARS = {'dark': '#000000', 'light': '#ffffff'}
 
@@ -236,12 +236,12 @@ def menu_and_bar(page):
                     })""")
                     assert [item['tab'] for item in bar] == ['home', 'browse', 'tools', 'profile']
                     assert [item['icon'] for item in bar[:3]] == ['nav-home', 'nav-browse', 'nav-tools'], bar
-                    assert all(item['size'] == [28, 28] and item['tall'] >= 44 for item in bar), bar
+                    assert all(item['size'] == [27, 27] and item['tall'] >= 44 for item in bar), bar
                     assert len({item['top'] for item in bar}) == len({item['base'] for item in bar}) == 1, bar
                     assert [item['open'] for item in bar] == [item['tab'] == name for item in bar], bar
                     ink, selected = BAR[theme][2:]
                     assert all(item['color'] == (selected if item['open'] else ink) for item in bar), bar
-                    assert bar[3]['ring'] == [bar[3]['color'], '2px'], bar
+                    assert bar[3]['ring'][1] == '0px', bar  # Only a photo has a ring.
                     assert (bar[0]['left'] > bar[3]['left']) == rtl
                 page.locator('[data-tab=home]').click()
                 page.locator('#add:visible, #empty-add:visible').click()
@@ -258,14 +258,14 @@ def menu_and_bar(page):
                                 more: Boolean(row.querySelector('.sheet-more')), icon: MASK, line: line.borderTopWidth };
                         }) };
                 }""".replace('MASK', mask))
-                assert [(row['kind'], row['icon']) for row in sheet['rows']] == [(kind, 'tabler-' + icon) for kind, icon in MENU_ICONS.items()], sheet
+                assert [(row['kind'], row['icon']) for row in sheet['rows']] == [(kind, icon) for kind, icon in MENU_ICONS.items()], sheet
                 assert sheet['corners'] == ['17px', '0px'] and sheet['round'] == '50%', sheet
                 assert abs(sheet['sheet']['bottom'] - sheet['page'][1]) < 1 and sheet['sheet']['width'] <= sheet['page'][0], sheet
                 assert min(sheet['close']['width'], sheet['close']['height']) >= 44 and (sheet['close']['left'] < sheet['title']['left']) == rtl, sheet
                 for index, row in enumerate(sheet['rows']):
                     start = row['box']['right'] - row['name']['right'] if rtl else row['name']['left'] - row['box']['left']
-                    assert row['box']['height'] in (51, 52) and row['tile']['width'] == row['tile']['height'] == 25, row
-                    assert row['line'] == ('1px' if index else '0px') and row['more'], row
+                    assert 49 <= row['box']['height'] <= 51 and row['tile']['width'] == row['tile']['height'] == 25, row
+                    assert (row['line'] != '0px') == bool(index) and row['more'] == (row['kind'] == 'document'), row
                     assert abs(start - 54) < 1, row
                 page.locator('#create-item [data-close]').click()
                 expect(page.locator('#create-item')).to_be_hidden()
@@ -283,6 +283,7 @@ def session_sheet(page, *, account):
     submit = page.locator('#session-sheet-submit')
     vault = sheet.locator('[value=vault]')
     other = sheet.locator('[value=account]')
+    pills = []
     for trigger, title, labels in [
         ('settings-sign-out', 'Sign out', ('Sign out of vault', 'Sign out of account')),
         ('settings-delete', 'Delete', ('Delete vault', 'Delete account')),
@@ -295,6 +296,17 @@ def session_sheet(page, *, account):
         expect(vault).to_be_checked()
         expect(vault).to_be_focused()
         expect(submit).to_have_text(labels[0])
+        # Two buttons over the full width, Cancel below. Only the button that deletes is red, never the switch.
+        assert sheet.evaluate('''sheet => {
+            const [first, second] = [...sheet.querySelectorAll('.session-sheet-actions button')].map(item => item.getBoundingClientRect());
+            const track = sheet.querySelector('.segmented').getBoundingClientRect();
+            return first.bottom < second.top && [first, second].every(item => Math.abs(item.width - track.width) < 1);
+        }'''), title
+        expect(submit).to_have_class('danger' if trigger == 'settings-delete' else 'main-button')
+        look = """sheet => [getComputedStyle(sheet.querySelector('.segmented'), '::before').backgroundColor,
+            getComputedStyle(sheet.querySelector('.segmented label')).color]"""
+        pills.append(sheet.evaluate(look))
+        assert pills[0] == pills[-1], pills
         if account:
             for direction, forward, back in [('ltr', 'ArrowRight', 'ArrowLeft'), ('rtl', 'ArrowLeft', 'ArrowRight')]:
                 page.evaluate('(dir) => { document.documentElement.dir = dir; }', direction)
@@ -540,6 +552,7 @@ def account_actions(browser, url):
         page.locator('#accounts-open').click()
         page.locator('#lock-cloud').click()
         page.locator('#sync [data-close]').click()
+        page.locator('#choose-new').click()
         page.locator('#master').fill(MASTER)
         page.locator('#master-confirm').fill(MASTER)
         page.locator('#unlock-submit').click()

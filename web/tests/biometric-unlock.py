@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from extension_browser import confirm_master
+from extension_browser import choose_new, confirm_master, no_vault_here
 
 ROOT = Path(__file__).resolve().parents[2]
 MASTER = 'This is the local vault passphrase'
@@ -99,6 +99,7 @@ def run(page, platform):
     page.on('pageerror', lambda error: errors.append(str(error)))
     notice = page.locator('#notice')
     button = page.locator('#passkey-unlock')
+    choose_new(page)
     page.locator('#master').fill(MASTER)
     page.locator('#master-confirm').fill(MASTER)
     page.locator('#unlock-submit').click()
@@ -201,7 +202,7 @@ def open_windows(browser, url):
     page.goto(url)
     page.locator('#google-sign-in').click()
     expect(page).to_have_url(url, timeout=20000)
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
     return page
 
 

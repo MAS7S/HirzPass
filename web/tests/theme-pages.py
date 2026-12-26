@@ -10,7 +10,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from accounts import PLATFORMS
-from extension_browser import MASTER, register, serve
+from extension_browser import MASTER, choose_new, no_vault_here, register, serve
 
 SECTIONS = ['Passwords', 'Passkeys', 'Secure Notes', 'Credit Cards', 'Contact Info', 'Documents', 'Shared Items', 'Folders', 'Trash']
 ITEMS = {'password': {'username': 'user@example.test', 'password': 'Example-pass-4821', 'url': 'example.test'},
@@ -52,7 +52,7 @@ AUDIT = '''theme => {
             || item.closest('label')?.querySelector(':disabled')) continue;
         const own = parse(style.backgroundColor), icon = item.matches('.icon') && style.maskImage !== 'none';
         const gray = Math.max(...own.slice(0, 3)) - Math.min(...own.slice(0, 3)) < 45;
-        if (!icon && !item.matches('button, #notice') && own[3] > .5 && gray && box.width * box.height > 1500
+        if (!icon && !item.matches('button, a.main-button, #notice') && own[3] > .5 && gray && box.width * box.height > 1500
             && (theme === 'light' ? light(own) < .18 : light(own) > .6 && box.width * box.height > 20000)) wrong.push(`${name(item)}: ${style.backgroundColor} surface`);
         const field = item.matches('input:not([type=checkbox], [type=radio], [type=range], [type=file]), select, textarea');
         const text = field ? item.value || item.placeholder?.trim() : [...item.childNodes].some(node => node.nodeType === 3 && node.data.trim());
@@ -73,7 +73,7 @@ AUDIT = '''theme => {
 def note_hint(page, shown):
     """The hint of a secure note is only there while the note is empty. It always names the field."""
     expect(page.locator('#editor-note-caption')).to_have_css('opacity', '1' if shown else '0')
-    expect(page.locator('#editor').get_by_role('textbox', name='Type a Note')).to_have_count(1)
+    expect(page.locator('#editor').get_by_role('textbox', name='Secure Note')).to_have_count(1)
 
 
 def still(page):
@@ -87,6 +87,12 @@ def close(page):
 def screens(page):
     """Opens each screen the way a person does, and gives its name while it is open."""
     yield 'home empty'
+    page.locator('[data-tab=browse]').click()
+    for section in SECTIONS:
+        page.locator('#browse-panel').get_by_role('button', name=section, exact=True).click()
+        yield f'empty {section}'
+        page.locator('#browse-back').click()
+    page.locator('[data-tab=home]').click()
     for kind in ITEMS:
         page.locator('#add:visible, #empty-add:visible').click()
         still(page)
@@ -109,6 +115,7 @@ def screens(page):
         for name, value in ITEMS[kind].items():
             page.locator(f'#editor [name={name}]').first.fill(value)
         if kind == 'password':
+            page.locator('#generate').click()
             page.locator('#editor-generator-options summary').click()
             page.locator('#editor-add-field').click()
             yield 'custom field types'
@@ -132,7 +139,7 @@ def screens(page):
     page.locator('[data-tab=browse]').click()
     yield 'browse'
     page.locator('#browse-panel').get_by_role('button', name='Folders', exact=True).click()
-    page.locator('#add:visible, #empty-add:visible').click()
+    page.locator('#folder-empty-add').click()
     yield 'add folder'
     page.locator('#editor [name=title]').fill('Test folder')
     page.locator('#editor-save').click()
@@ -293,8 +300,14 @@ def every_screen(browser, url, platform):
     page.goto(url)
     expect(page).to_have_url(url + 'auth.html', timeout=20000)
     yield page, 'sign in'
+    # The page for the code comes after a real first step. web/tests/two-step.py goes through it.
+    page.evaluate("""() => { for (const id of ['google-sign-in', 'email-sign-in', 'lock-caption']) document.getElementById(id).hidden = true;
+        document.getElementById('second-step').hidden = false; }""")
+    yield page, 'sign-in code'
     register(page, url, f'theme-{uuid.uuid4().hex[:8]}@example.test')
-    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    no_vault_here(page)
+    yield page, 'choose a vault'
+    choose_new(page)
     yield page, 'create vault'
     page.locator('#master').fill(MASTER)
     page.locator('#master-confirm').fill(MASTER)
