@@ -562,19 +562,24 @@ def open_windows(browser, url):
     context.add_init_script(WINDOWS.replace('TOKEN', json.dumps(token)))
     page = context.new_page()
     page.goto(url)
-    page.locator('#access-sign-in').click()
+    # The first start opens the sign-in page. Without a signed-in account there is nothing to go back to.
     expect(page).to_have_url(url + 'auth.html', timeout=20000)
-    # Back on the sign-in page returns to the app, the same with each control.
-    for control in ('android', 'alt-left', 'mouse'):
+    expect(page.locator('#google-sign-in')).to_be_enabled()
+    expect(page.locator('#sign-in-back')).to_be_hidden()
+    for control in ('android', 'alt-left'):  # The mouse button would leave for the blank page of this tab.
         back(page, control)
-        expect(page).to_have_url(url, timeout=20000)
-        expect(page.locator('#access-sign-in')).to_be_visible(timeout=20000)
-        assert page.evaluate('navigation.currentEntry.index') == 0 or control != 'android'
-        page.locator('#access-sign-in').click()
-        expect(page).to_have_url(url + 'auth.html', timeout=20000)
+        page.wait_for_timeout(300)
+        expect(page).to_have_url(url + 'auth.html')
     page.locator('#google-sign-in').click()
     expect(page).to_have_url(url, timeout=20000)
     expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    # With a signed-in account Back returns to it, the same with each control.
+    for control in ('android', 'alt-left', 'mouse'):
+        page.goto(url + 'auth.html')
+        expect(page.locator('#sign-in-back')).to_be_visible()
+        back(page, control)
+        expect(page).to_have_url(url, timeout=20000)
+        expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
     return page
 
 

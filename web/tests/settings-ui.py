@@ -537,7 +537,8 @@ def account_actions(browser, url):
             expect(page).to_have_url(url, timeout=20000)
 
         sign_in()
-        page.locator('#cloud').click()
+        page.locator('#accounts-open').click()
+        page.locator('#lock-cloud').click()
         page.locator('#sync [data-close]').click()
         page.locator('#master').fill(MASTER)
         page.locator('#master-confirm').fill(MASTER)
@@ -575,8 +576,8 @@ def account_actions(browser, url):
         page.locator('#session-sheet-submit').click()
         expect(page).to_have_url(url + 'auth.html', timeout=20000)
         page.goto(url)
-        expect(page.locator('#unlocked')).to_be_hidden()
-        expect(page.locator('#access-sign-in')).to_be_visible()
+        expect(page).to_have_url(url + 'auth.html', timeout=20000)
+        expect(page.locator('#sign-in-back')).to_be_hidden()
     print('Profile: authenticated Switch account, Settings, Lock app, Log out and cloud button passed')
 
 

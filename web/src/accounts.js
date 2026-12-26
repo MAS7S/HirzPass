@@ -1,7 +1,8 @@
 // The accounts saved on this device. Each has its own sign-in session, settings and vaults.
 //
 // The list holds an id, an email, whether the account is logged out and whether deleting it has begun, and never
-// a secret. One account
+// a secret. An account is `fresh` until a vault of its own was created or opened here. Until then no list shows it,
+// and nothing of it stays when the sign-in is given up. `refused` is the last clear answer of the server. One account
 // uses the storage names from before the app could hold several, so an update moves no data and signs
 // nobody out. Every other account adds its own id to those names.
 
@@ -42,7 +43,10 @@ const here = { uid: opened.active, scope: scopeOf(find(opened, opened.active)) }
  */
 export const withAccountsLock = work => navigator.locks ? navigator.locks.request(LIST, work) : work();
 
-export const savedAccounts = () => read().accounts;
+/** The accounts that count as saved on this device, for every list on screen. */
+export const savedAccounts = () => read().accounts.filter(item => !item.fresh);
+/** Whether an account has a session here, also one that has no vault yet. */
+export const isAnySignedIn = () => read().accounts.some(item => !item.out);
 export const savedAccount = uid => find(read(), uid);
 export const currentAccount = () => savedAccount(here.uid);
 export const currentScope = () => here.scope;
@@ -54,7 +58,7 @@ export const accountScope = uid => scopeOf(savedAccount(uid));
 export function mustChooseAccount() {
   const { accounts } = read();
   const current = accounts.find(item => item.uid === here.uid);
-  return (!current || Boolean(current.out)) && accounts.some(item => item.uid !== here.uid);
+  return (!current || Boolean(current.out)) && accounts.some(item => item.uid !== here.uid && !item.fresh);
 }
 
 /** The account that the next page opens. Another tab may have changed it. */
@@ -94,6 +98,7 @@ export function rememberAccount({ uid, email }) {
   if (!uid || !email || (here.scope && here.scope !== uid)) return;
   const known = savedAccount(uid);
   if (here.uid === uid && known?.email === email && !known.out) return;
+  if (here.uid === uid && !known && hasAccountList()) return; // Another tab has just given it up or removed it.
   try { change(list => {
     if (!here.scope) {
       // An older version of the app may have signed in somebody else under the first names.
@@ -101,7 +106,7 @@ export function rememberAccount({ uid, email }) {
     }
     const item = find(list, uid);
     if (item) Object.assign(item, { email, out: undefined, first: here.scope ? undefined : true });
-    else list.accounts.push({ uid, email, ...(!here.scope && { first: true }) });
+    else list.accounts.push({ uid, email, fresh: true, ...(!here.scope && { first: true }) });
     list.active = uid;
   }); } catch { return; } // The app still works. The next start tries again.
   here.uid = uid;
@@ -114,15 +119,20 @@ export function scopeForSignIn(uid) {
   return known ? scopeOf(known) : accounts.some(item => item.first) ? uid : '';
 }
 
-/** Saves an account that has just signed in, and makes it the one that the next page opens. */
+/**
+ * Makes an approved account that has just signed in, or was chosen, the one that the next page opens. A sign-in
+ * that never got a vault is given up with this. The next start ends its session, like every one without an account.
+ */
 export function activateAccount({ uid, email }) {
   const scope = scopeForSignIn(uid);
-  const added = change(list => {
+  const { added, left } = change(list => {
     const item = find(list, uid);
-    if (item) Object.assign(item, { email: email || item.email, out: undefined, deleting: undefined });
-    else list.accounts.push({ uid, email, ...(!scope && { first: true }) });
+    if (item) Object.assign(item, { email: email || item.email, out: undefined, deleting: undefined, refused: undefined });
+    else list.accounts.push({ uid, email, fresh: true, ...(!scope && { first: true }) });
     list.active = uid;
-    return !item;
+    const given = list.accounts.filter(other => other.fresh && other.uid !== uid);
+    list.accounts = list.accounts.filter(other => !given.includes(other));
+    return { added: !item, left: given };
   });
   // A new account starts in the look and language on screen. Later changes stay its own.
   if (added && scope) try {
@@ -131,6 +141,17 @@ export function activateAccount({ uid, email }) {
       if (value !== null) localStorage.setItem(nameIn(scope, name), value);
     }
   } catch { /* It then starts with the usual ones. */ }
+  for (const item of left) forgetSettings(item);
+}
+
+/** A vault of this account was created or opened here, so the account is saved on this device from now on. */
+export function keepAccount(uid) {
+  if (savedAccount(uid)?.fresh) change(list => { find(list, uid).fresh = undefined; });
+}
+
+/** Notes that the server clearly refused a saved account. Its next approved sign-in takes the note away. */
+export function noteRefusal(uid) {
+  if (savedAccount(uid)) change(list => { find(list, uid).refused = true; });
 }
 
 /**
@@ -148,6 +169,7 @@ export function noteDeletion(uid, note) {
 export function markLoggedOut(uid) {
   const known = savedAccount(uid);
   if (!known) return;
+  if (known.fresh) return forgetAccount(uid); // It was never saved.
   change(list => { find(list, uid).out = true; });
   // Without a session, the note that this account was approved must not open anything offline.
   const approval = nameIn(scopeOf(known), 'approval.');
@@ -158,16 +180,20 @@ export function markLoggedOut(uid) {
 export function forgetAccount(uid) {
   const known = savedAccount(uid);
   if (!known) return;
-  const scope = scopeOf(known);
+  forgetSettings(known);
+  change(list => {
+    list.accounts = list.accounts.filter(item => item.uid !== uid);
+    if (list.active === uid) list.active = '';
+  });
+}
+
+function forgetSettings(account) {
+  const scope = scopeOf(account);
   const own = scope
     ? key => key.startsWith(nameIn(scope, ''))
     : key => key === 'hirz-theme' || (key.startsWith('hirz.') && key !== LIST && !key.startsWith(OWN)
       && !VAULT_KEYS.some(prefix => key.startsWith(prefix)));
   for (const key of Object.keys(localStorage)) if (own(key)) localStorage.removeItem(key);
-  change(list => {
-    list.accounts = list.accounts.filter(item => item.uid !== uid);
-    if (list.active === uid) list.active = '';
-  });
 }
 
 /** Calls back when another tab adds, switches, logs out or removes an account. */

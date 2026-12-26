@@ -107,8 +107,11 @@ COLORS = {'dark': ['#1b1b1d', '#2c2c2e', '#ffffff', '#ff8a85'], 'light': ['#f3f6
 SESSIONS = '''async () => {
     const names = (await indexedDB.databases()).map(item => item.name);
     if (!names.includes('firebaseLocalStorageDb')) return {};
+    let missing = false; // The app can be about to create it.
     const db = await new Promise((resolve, reject) => { const opening = indexedDB.open('firebaseLocalStorageDb');
-        opening.onsuccess = () => resolve(opening.result); opening.onerror = () => reject(opening.error); });
+        opening.onupgradeneeded = () => { missing = true; opening.transaction.abort(); };
+        opening.onsuccess = () => resolve(opening.result); opening.onerror = () => missing ? resolve(null) : reject(opening.error); });
+    if (!db) return {};
     const all = await new Promise(resolve => { const reading = db.transaction('firebaseLocalStorage')
         .objectStore('firebaseLocalStorage').getAll(); reading.onsuccess = () => resolve(reading.result); });
     db.close();
@@ -117,6 +120,7 @@ SESSIONS = '''async () => {
 VAULTS = '''async () => {
     if (localStorage.getItem('fixture.store')) return JSON.parse(localStorage.getItem('fixture.store')).data.vaults
         .map(item => ({ id: item.id, owner: item.cloud || item.owner }));
+    if (globalThis.isTauri) return []; // Nothing was saved yet.
     const db = await new Promise(resolve => { const opening = indexedDB.open('password-vault');
         opening.onsuccess = () => resolve(opening.result); });
     const all = await new Promise(resolve => { const reading = db.transaction('vaults').objectStore('vaults').getAll();
@@ -402,8 +406,9 @@ def add_second(device, first, second):
     sessions = device.sessions()
     assert sessions[first] == '[DEFAULT]' and set(sessions) == {first, second}, sessions
     # From the lock screen, the first account is one step away.
+    # The second one is saved with its first vault, so no list shows it before that.
     page.locator('#accounts-open').click()
-    assert device.rows() == [[first, '', False], [second, '', True]]
+    assert device.rows() == [[first, '', False]]
     page.locator('#accounts-back').click()
     expect(page.locator('#master-confirm')).to_be_visible()
 
@@ -513,9 +518,11 @@ def log_out_and_remove(device, first, second, ids):
     device.unlock(SECOND_MASTER)
     assert set(device.sessions()) == {first, second}
 
-    # Log out on the Profile page: this account only, and then the list to choose from.
+    # Log out on the Profile page: this account only. The sign-in page opens, and its Back leads to the other account.
     page.locator('[data-tab=profile]').click()
     page.locator('#profile-logout').click()
+    expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    page.locator('#sign-in-back').click()
     expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
     expect(page.locator('#shell')).to_have_attribute('data-view', 'locked')
     expect(page.locator('#accounts-back')).to_be_hidden()
@@ -577,7 +584,8 @@ def log_out_and_remove(device, first, second, ids):
 
     # The cloud vault of the removed account opens again with its own master password.
     add_second(device, first, second)
-    page.locator('#cloud').click()
+    page.locator('#accounts-open').click()
+    page.locator('#lock-cloud').click()
     page.get_by_role('button', name='Download cloud vault').click()
     expect(page.locator('#sync')).to_be_hidden(timeout=25000)
     device.unlock(SECOND_MASTER)
@@ -624,8 +632,9 @@ def google(device, first, ids):
     device.new_page_after(choose)
     expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
     assert set(device.sessions()) == {first, third}
+    device.create_vault(MASTER)
     # Adding the first account once more only switches to it.
-    page.locator('#accounts-open').click()
+    device.switch_page()
     page.locator('#accounts-add').click()
     page.locator('#account-email [name=email]').fill(first)
     page.locator('#account-email button').click()

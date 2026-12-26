@@ -219,7 +219,12 @@ def screens(page):
             page.locator('[data-import-from=chrome]').dispatch_event('click')
         else:
             page.evaluate('id => document.getElementById(id).showModal()', name)
+        if name == 'manage-access':
+            # The app closes it at its next access check, once a minute, because this account may not use it.
+            page.evaluate("document.getElementById('manage-access').close = () => {}")
         yield f'dialog {name}'
+        if name == 'manage-access':
+            page.evaluate("delete document.getElementById('manage-access').close")
         close(page)
     page.locator('[data-tab=profile]').click()
     page.locator('#profile-lock').click()
@@ -269,10 +274,12 @@ def every_screen(browser, url, platform):
     page.set_default_timeout(10000)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    if platform == 'web':  # Android and Windows sign in inside the app.
-        page.goto(url + 'auth.html')
-        yield page, 'sign in'
+    page.goto(url)
+    expect(page).to_have_url(url + 'auth.html', timeout=20000)
+    yield page, 'sign in'
     register(page, url, f'theme-{uuid.uuid4().hex[:8]}@example.test')
+    expect(page.locator('#master-confirm')).to_be_visible(timeout=20000)
+    yield page, 'create vault'
     page.locator('#master').fill(MASTER)
     page.locator('#master-confirm').fill(MASTER)
     page.locator('#unlock-submit').click()

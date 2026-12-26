@@ -135,7 +135,17 @@ def run(device):
     expect(page.locator('.auth-logo')).to_be_visible()
     assert page.locator('.auth-logo').evaluate('item => item.naturalWidth > 0 && item.src.endsWith("logo.svg")')
     expect(page.locator('#locked .icon-lock')).to_have_count(0)
-    expect(page.locator('#lock-account')).to_be_hidden()
+    shown = [line.strip() for line in page.locator('#locked').inner_text().split('\n') if line.strip()]
+    assert shown == ['Create your vault', 'Use at least 15 characters', 'Vault name', 'Master Password', 'Confirm Master Password',
+                     'Import encrypted backup', 'De', email, 'Switch account', 'Create vault'], shown
+    expect(page.locator('#profile-field')).to_be_hidden()
+    expect(page.locator('#create-back')).to_be_hidden()
+    picture(page, platform, 'create-vault-empty')
+    # Switch account has Cloud sync, and no account that is still without a vault.
+    page.locator('#accounts-open').click()
+    expect(page.locator('#accounts-list li')).to_have_count(0)
+    expect(page.locator('#lock-options').get_by_role('button')).to_have_text(['Cloud sync'])
+    page.locator('#accounts-back').click()
     for field in ('#master', '#master-confirm'):
         page.locator(field).fill(MASTER)
         eye(page.locator(field))
@@ -287,10 +297,15 @@ def run(device):
     page.locator('#new-vault').click()
     expect(page.locator('#lock-options')).to_be_hidden()
     expect(page.locator('#lock-title')).to_have_text('Create your vault')
-    page.locator('#profile-picker').click()
-    page.locator('#profile-options .vault-option > button').click()
-    expect(page.locator('#unlocked')).to_be_visible(timeout=20000)  # The fingerprint opens a chosen vault by itself.
-    page.evaluate("document.querySelector('#profile-lock').click()")
+    # With one vault there is nothing to pick, and Back returns to it.
+    expect(page.locator('#profile-field')).to_be_hidden()
+    for leave in (lambda: page.locator('#create-back').click(), lambda: page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")):
+        leave()
+        expect(page.locator('#lock-title')).to_have_text('Unlock your vault')
+        page.locator('#accounts-open').click()
+        page.locator('#new-vault').click()
+        expect(page.locator('#lock-title')).to_have_text('Create your vault')
+    page.locator('#create-back').click()
     # Switch account works with one account too, and Back returns.
     page.locator('#accounts-open').click()
     expect(page.locator('#accounts-list li')).to_have_count(1)
