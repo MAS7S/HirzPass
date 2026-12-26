@@ -1,6 +1,6 @@
 # HirzPass handoff
 
-- Active goal: "Choose a vault" after a sign-in, a vault that opens in under a second, and the new look of the lock pages, empty sections, Create new and all Add pages. Branch `choose-vault-and-fast-unlock`, draft; the owner decides about the merge and the release. Next model tier: 4, to review `record_list.rs`, `openRecords` and opening before the server answers. Not tried on devices.
+- Active goal: "Choose a vault" after a sign-in, a vault that opens in under a second, and the new look of the lock pages, empty sections, Create new and all Add pages. Merged as #162. In `web/tests/navigation.py`, a Back that opens another document uses `leaves=True`, or the test can lose the answer of the browser. Next model tier: 4, for an independent review of `record_list.rs`, `openRecords` and opening before the server answers. Not tried on devices.
 - After a sign-in (`hirz.signed-in`) the only vault of the account opens at once. With none or several, `chooseVault` shows `#vault-choice`, and nothing asks for a fingerprint before the user chooses. A vault without an owner never opens by itself.
 - An account that is not approved never sees a page of the app: `turnAway` leads to the sign-in page with the reason, or to the list of accounts. Its session ends, its vaults stay.
 - A vault opens on the device with the approval that was saved (`cachedApproval`), then the server is asked. A refusal, or another account, locks it at once (`checkAccess`, `updateAuth`).
