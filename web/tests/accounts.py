@@ -17,7 +17,7 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 from extension_browser import (MASTER, PASSWORD, PROJECT, ROOT, QuietHandler, call, choose_new, confirm_master, create_user, invite,
-                               no_vault_here, serve)
+                               no_vault_here, open_google, serve)
 
 # The secret behind quick unlock belongs to one enrollment, like the real ones. `fixture.google` is the account
 # that the Google window of the system returns.
@@ -621,11 +621,7 @@ def google(device, first, ids):
         page.locator('#google-sign-in').click()
         if device.platform == 'web':
             expect(page).to_have_url(device.url + 'auth.html')
-            with page.expect_popup() as result:
-                page.locator('#google-sign-in').click()
-            popup = result.value
-            popup.wait_for_load_state()
-            popup.locator('.js-reuse-account').filter(has_text=third).evaluate('account => account.click()')
+            open_google(page).locator('.js-reuse-account').filter(has_text=third).evaluate('account => account.click()')
             expect(page).to_have_url(device.url, timeout=20000)
 
     page.evaluate("token => localStorage.setItem('fixture.google', token)", token)

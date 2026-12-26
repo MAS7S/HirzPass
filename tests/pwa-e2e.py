@@ -20,6 +20,9 @@ from playwright.sync_api import expect, sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "web/tests"))
+from extension_browser import open_google
+
 MASTER = "This is the local vault passphrase"
 EMAIL = "session@example.test"
 PASSWORD_EMAIL = "password@example.test"
@@ -283,11 +286,7 @@ def google_login(page, url, email, *, approved=True):
     page.goto(url)
     expect(page).to_have_url(url + "auth.html", timeout=20000)
     expect(page.locator("#google-sign-in img")).to_be_visible()
-    with page.expect_popup() as result:
-        page.locator("#google-sign-in").click()
-    popup = result.value
-    popup.wait_for_load_state()
-    popup.locator(".js-reuse-account").filter(has_text=email.lower()).evaluate("(account) => account.click()")
+    open_google(page).locator(".js-reuse-account").filter(has_text=email.lower()).evaluate("(account) => account.click()")
     if not approved:
         expect(page.locator("#auth-error")).to_contain_text("needs an invitation", timeout=20000)
         expect(page).to_have_url(url + "auth.html")
