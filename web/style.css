@@ -2176,6 +2176,7 @@ dialog #notice { inset-block-end: 12px; }
 }
 .browse-overview .page-title {
   flex: none;
+  gap: 0;
   margin: 0;
   padding: max(13px, env(safe-area-inset-top)) var(--browse-side) 12px;
 }
