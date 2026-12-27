@@ -3202,14 +3202,15 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .shell[data-view="unlocked"].home-layout .app-bar { min-height: 70px; padding-inline: var(--wide-side); }
   & .shell:is(.home-layout, .collection-layout) #records .record { min-height: var(--wide-list-row); }
   & .shell.home-layout #records { border-radius: var(--wide-corner); }
+  & .shell.collection-layout #records:has(> .record) { padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--wide-corner); background: var(--surface); }
   & .shell .record-name { font-size: var(--wide-text); }
   & .shell .record-body small { font-size: var(--wide-note); }
-  & .shell.collection-layout .page-title { min-height: 48px; padding: var(--wide-top) var(--wide-side) 14px; }
+  & .shell.collection-layout .page-title { min-height: 48px; padding: var(--wide-top) var(--wide-side) var(--wide-head); }
   & .shell.collection-layout .page-title h1 { margin: 0; font-size: var(--wide-title); font-weight: 600; }
   & .shell.collection-layout .page-title-start { gap: 6px; }
   & .shell.collection-layout #browse-back { width: 48px; height: 48px; margin-inline-start: -14px; }
-  & .shell.collection-layout #workspace-toolbar { padding: 0 var(--wide-side) 18px; }
-  & .shell.collection-layout .records-content { padding: 18px var(--wide-side); border-radius: 0; }
+  & .shell.collection-layout #workspace-toolbar { padding: 0 var(--wide-side) 9px; }
+  & .shell.collection-layout .records-content { padding: 9px var(--wide-side) var(--wide-end); border-radius: 0; }
   & .shell.collection-layout .accounts-view { padding-inline: 0; }
   & .shell.vault-empty-layout .accounts-view { padding-inline: 0; }
   & .shell.vault-empty-layout #workspace-toolbar { padding-inline: var(--wide-side); }
@@ -3247,6 +3248,14 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .form-page > :is(form, .form-body) > :not(.accounts-back, h2) { grid-column: 1 / -1; width: 100%; max-width: var(--wide-form); }
   & .form-page > :is(form, .form-body) > :is(.tool-list, .form-card, #health-results, #breach-results, #comparison) { max-width: none; }
   & .form-page > :is(form, .form-body) > h2 { grid-column: 2; align-self: center; }
+  /* The rows of these pages stand 14px apart, and the content begins where it does on every page. */
+  & .form-page > :is(form, .form-body) > :is(.accounts-back, h2), & .form-page > #item-content > .item-view-header { margin-block-end: calc(var(--wide-head) - 14px); }
+  & .form-page :is(.form-card, .sheet-group, .import-preview-list) { border-radius: var(--wide-corner); overflow: clip; }
+  & :is(.finding-row, .access-row, .notification-entry), & .form-page .tool-row { box-sizing: border-box; min-height: var(--wide-list-row); padding-inline: 20px; }
+  & .form-page .tool-row:first-child, & .form-page .muted + .tool-row { border-start-start-radius: var(--wide-corner); border-start-end-radius: var(--wide-corner); }
+  & .form-page .tool-row:last-child { border-end-start-radius: var(--wide-corner); border-end-end-radius: var(--wide-corner); }
+  & :is(.finding-copy, .access-row bdi, .tool-row strong) { font-size: var(--wide-text); }
+  & :is(.finding-copy small, .form-page .access-row p, .form-page .tool-row .muted) { font-size: var(--wide-note); }
   & .form-page > :is(form, .form-body) > h2 ~ :is(p.muted, #recovery-reason) { max-width: 760px; padding-inline-start: 40px; }
   & #mfa-dialog form > p.muted:first-child { padding-inline-start: 40px; }
   & .form-page :is(p, h3) { text-align: start; }
@@ -3295,36 +3304,40 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & #note-view .note-view-nav-end { grid-area: 1 / 4; }
   & #note-view:is(*, .passkey-view) #record-view-icon .item-icon { width: 48px; height: 48px; border-radius: 14px; }
   & #note-view.passkey-view #record-view-icon .item-icon img { width: 36px; height: 36px; }
-  & .note-view-actions { grid-column: 1 / -1; display: flex; }
+  & .note-view-actions { grid-column: 1 / -1; display: flex; margin-block-start: calc(var(--wide-head) - 18px); }
   & .note-view-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 8px 18px; }
-  & .note-view-body { grid-column: 1 / -1; min-height: 0; padding: 18px; }
+  & .note-view-body { grid-column: 1 / -1; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+  & #note-view :is(.note-view-card, #password-view-fields > *) { padding: 12px 20px; border-radius: var(--wide-corner); background: var(--surface); }
+  & .history-nav { margin-block-end: calc(var(--wide-head) - 14px); }
 
   & .notifications-view .notifications-panel { border-width: 1px 0 0; border-radius: 0; padding-inline: calc(var(--wide-side) - 16px); }
   & .shell.notifications-layout .accounts-view { padding: 0; }
-  & .screen-heading { padding: var(--wide-top) var(--wide-side) 17px; }
+  & .screen-heading { padding: var(--wide-top) var(--wide-side) var(--wide-head); }
 
   /* The generator. */
   & .generator-preview, & .generator-modes, & .generator-settings, & .generator-actions { box-sizing: border-box; width: min(100% - 2 * var(--wide-side), var(--wide-form)); margin-inline: var(--wide-side); }
-  & .generator-preview { margin-block-start: 6px; border-radius: 18px; }
+  & .generator-preview { margin-block-start: 0; border-radius: var(--wide-corner); }
   & .generator-settings { padding-inline: 0; border: 0; }
   & .generator-actions { display: flex; justify-content: flex-end; margin-block-start: 0; padding: 12px 0 28px; }
   & .generator-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: var(--wide-button); padding: 8px 20px; }
   & .generator-history-panel { padding-inline: calc(var(--wide-side) - 16px); border-width: 1px 0 0; border-radius: 0; }
 
   /* Add and edit an item. */
-  & #editor[data-kind] .editor-bar { height: auto; padding: var(--wide-top) var(--wide-side) 17px; gap: 6px; }
+  & #editor[data-kind] .editor-bar { height: auto; padding: var(--wide-top) var(--wide-side) var(--wide-head); gap: 6px; }
   & #editor[data-kind] .editor-bar h2 { margin: 0; font-size: var(--wide-title); font-weight: 600; }
   & #editor[data-kind] .editor-bar .browse-back { width: 48px; height: 48px; margin-inline-start: -14px; }
-  & #editor[data-kind] .editor-body { grid-template-columns: minmax(0, var(--wide-form)); padding: 28px var(--wide-side) 44px; border-radius: 0; }
+  & #editor[data-kind] .editor-body { grid-template-columns: minmax(0, var(--wide-form)); padding: 0 var(--wide-side) 44px; border: 0; border-radius: 0; }
 
   & #editor[data-kind] :is(#generate, #editor-scan-note, #editor-generate-identity) { justify-self: start; width: auto; padding-inline: 20px; }
 
   /* Import: the picture beside the choices. */
-  & .import-page .dialog-content { display: grid; grid-template-columns: 34px 380px minmax(0, var(--wide-form)); align-content: start; align-items: start; min-height: 0; padding: var(--wide-top) var(--wide-side) 28px; gap: 18px 6px; }
+  & .import-page .dialog-content { display: grid; grid-template-columns: 34px 380px minmax(0, var(--wide-form)); align-content: start; align-items: start; min-height: 0; padding: var(--wide-top) var(--wide-side) var(--wide-end); gap: var(--wide-head) 6px; }
   & .import-panel { display: contents; }
   & .import-panel > h2 { grid-area: 1 / 2 / auto / -1; align-self: center; }
   & .import-panel > .art-card { grid-area: 2 / 1 / span 4 / 3; }
   & .import-panel > :not(h2, .art-card) { grid-column: 3; margin: 0; margin-inline-start: 34px; padding: 0; text-align: start; }
+  & .import-page .setting-group > button { min-height: var(--wide-row); font-size: var(--wide-text); font-weight: 600; }
+  & .import-end :is(.main-button, .side-button) { min-height: var(--wide-button); }
   & .import-end { display: flex; flex-wrap: wrap; justify-content: flex-end; border: 0; }
   & .import-end .form-message { flex-basis: 100%; }
 

@@ -700,10 +700,15 @@ html[dir="rtl"] .switch-row input[type="checkbox"][role="switch"]:checked::after
 .settings-subpanel .settings-list-row { padding-inline-start: 28px; }
 .settings-list-row #settings-avatar { border-radius: 50%; }
 
-/* A laptop: the same widths as the app, and the settings in two columns of whole groups. */
+/* A laptop: the sizes of the wide pages of the app, and the settings in two columns of whole groups. */
 @media (min-width: 1100px) {
-  .content-view { max-width: 1160px; width: 100%; }
+  :root { --wide-gap: 20px; --wide-corner: 18px; --wide-title: 25px; --wide-text: 16.5px; --wide-note: 14px; --wide-row: 60px; }
+  .content-view { max-width: 1260px; width: 100%; }
+  .page-title { font-size: var(--wide-title); font-weight: 600; letter-spacing: normal; }
+  .panel-card { border-radius: var(--wide-corner); }
   .generator-card { max-width: 640px; }
-  .settings-stack { display: block; max-width: none; columns: 2; column-gap: 20px; }
-  .settings-section { break-inside: avoid; padding-block-end: 22px; }
+  .settings-stack { display: block; max-width: none; columns: 2; column-gap: var(--wide-gap); }
+  .settings-section { break-inside: avoid; padding-block-end: var(--wide-gap); }
+  .settings-list-row { box-sizing: border-box; min-height: var(--wide-row); padding-block: 8px; font-size: var(--wide-text); }
+  .settings-list-row :is(.settings-hint, .settings-muted) { font-size: var(--wide-note); }
 }
