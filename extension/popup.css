@@ -698,6 +698,7 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
 .biometric-enroll-form label { color: var(--muted); font-size: .83rem; font-weight: 645; }
 .biometric-enroll-row { display: flex; align-items: center; gap: 6px; }
 .biometric-enroll-row input { flex: 1; min-height: 34px; padding-block: 4px; }
+.biometric-enroll-row .input-with-action { flex: 1; min-width: 0; }
 
 /* ---------- Unlock footer ---------- */
 .unlock-footer {

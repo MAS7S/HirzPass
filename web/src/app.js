@@ -3,7 +3,7 @@ import {
   isAnySignedIn, isOtherAccountActive, keepAccount, leaveNote, markLoggedOut, mustChooseAccount, noteDeletion, noteRefusal, onAccountsChanged,
   rememberAccount, savedAccount, savedAccounts, settingName, takeNote, withAccountsLock,
 } from './accounts.js';
-import { bindEyes, hidePasswords, showPassword } from './eye-field.js';
+import { bindEyes, hidePasswords, nameEyes, withEye } from './eye-field.js';
 import { createAccountPages } from './account-pages.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
@@ -21,6 +21,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { accountCount, applyLanguage, language, loadLanguage, number, setLanguage, t } from './i18n.js';
 import { VaultUiError } from './errors.js';
+import { googleWindowOpen, withGoogleWindow } from './google-window.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import {
@@ -196,6 +197,7 @@ let accessCheck = 0;
 let accessRequest;
 let accessPending = false;
 let accessAdmin = false;
+let accessRemoval; // The person that the open confirmation is about, with the row in the list.
 let profiles = [], rows = [];
 let selectedId = '', filter = '', generation = 0, renderVersion = 0;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
@@ -390,7 +392,8 @@ async function checkAccess(account) {
     if (['permission-denied', 'unauthenticated'].includes(error.code)) {
       reason = 'access.pending';
       cachedApproval(account, false);
-    } else if (['unavailable', 'auth/network-request-failed'].includes(error.code) || !navigator.onLine) {
+    } else {
+      // No answer is not a refusal: offline, or a passing error of the server. The approval saved here counts until the next check.
       allowed = Boolean(cachedApproval(account));
     }
   }
@@ -403,7 +406,7 @@ async function checkAccess(account) {
   if (ticket !== accessCheck || account !== authUser) return false;
   accessPending = false;
   accessAdmin = admin;
-  if (!accessAdmin && el('manage-access').open) el('manage-access').close();
+  if (!accessAdmin) for (const id of ['remove-access', 'manage-access']) if (el(id).open) el(id).close();
   if (!allowed) {
     passkeyRequest?.abort();
     user = undefined;
@@ -697,9 +700,7 @@ function renderLocked() {
   el('lock-email').textContent = account || (unlocking && recoveryProfile ? profileLabel(recoveryProfile) : '');
   el('access-management').hidden = !accessAdmin || Boolean(session);
   el('lock-account').hidden = blocked || !account && !unlocking && !choice || migrating && accounts.length < 2 && !accessAdmin;
-  for (const control of el('locked').querySelectorAll('.eye-button')) {
-    showPassword(control, control.getAttribute('aria-pressed') === 'true');
-  }
+  nameEyes();
 }
 
 /** One line of a card on the page for choosing a vault. */
@@ -967,14 +968,19 @@ function clearNonKeyboardButtonFocus() {
 }
 window.addEventListener('blur', clearNonKeyboardButtonFocus);
 window.addEventListener('focus', clearNonKeyboardButtonFocus);
+/** "Lock when leaving the app". A window that the app itself opened does not count. Tells whether it locked. */
+function lockOnLeaving() {
+  if (!session || preference('lockOnHide') !== 'true' || passkeyRequest || totpRequest || filePickerPending || googleWindowOpen()) return false;
+  lock('vault.locked');
+  return true;
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hideRecordCode?.(true);
     hideItemCode?.(true);
   }
-  if (document.hidden && session && preference('lockOnHide') === 'true' && !passkeyRequest && !totpRequest && !filePickerPending) {
-    lock('vault.locked');
-  } else {
+  // The Windows app does not hear about it here. Its window tells when the user has left: `hirz-left`.
+  if (!document.hidden || desktop || !lockOnLeaving()) {
     checkIdle();
     if (!document.hidden) {
       clearNonKeyboardButtonFocus();
@@ -1123,9 +1129,6 @@ el('unlock-form').onsubmit = event => {
 };
 
 bindEyes();
-for (const form of [el('unlock-form'), el('master-prompt-form'), el('recover-form'), el('change-master-dialog').querySelector('form')]) {
-  for (const type of ['submit', 'reset']) form.addEventListener(type, () => hidePasswords(form));
-}
 
 const masterDialog = el('master-prompt');
 const masterForm = el('master-prompt-form');
@@ -1176,7 +1179,8 @@ const twoStep = createTwoStep({
   getSession: () => session,
   copy: key => copySecret(session, Promise.resolve(key), 'item.copied'),
   // Google's sign-in window cannot open inside the web app page, only on the sign-in page.
-  googleToken: desktop ? () => invoke('sign_in_google') : android ? () => undefined : null,
+  withGoogle: desktop ? withGoogleWindow : android ? use => use() : null,
+  googleAgain: desktop,
 });
 
 function renderSecurity() {
@@ -4005,6 +4009,10 @@ for (const dialog of dialogs) {
     if (dialogMessage) dialogMessage.textContent = '';
     if (dialog.id === 'editor') draft = undefined;
     if (dialog.id === 'manage-access') el('access-list').replaceChildren();
+    if (dialog.id === 'remove-access') {
+      accessRemoval = undefined;
+      el('remove-access-email').textContent = '';
+    }
     if (dialog.id === 'remove') {
       removal = undefined;
       bulkRemoval = undefined;
@@ -4344,6 +4352,7 @@ function renderAddAccount() {
   if (['add', 'password'].includes(accountsPage)) el('accounts-title').textContent = t(title);
   el('account-ways').hidden = asking || accountsPage !== 'add';
   el('email-sign-in').hidden = asking || accountsPage !== 'password';
+  if (el('email-sign-in').hidden) hidePasswords(el('email-sign-in'));
 }
 
 /** Shows one of the account pages, or none. `from` is the account page that Back has just left. */
@@ -4581,6 +4590,18 @@ el('sync-replace-submit').onclick = event => {
 el('access-management').onclick = openManageAccess;
 el('access-refresh').onclick = () => void action(manageForm, refreshAccessList, el('access-refresh'));
 
+// On a wide window "Approve email" stands beside the field, so it also comes after it for the Tab key.
+const wideAccess = matchMedia('(min-width: 900px)');
+function placeApprove() {
+  const end = manageForm.querySelector('.form-end');
+  const focused = end.contains(document.activeElement) && document.activeElement;
+  if (wideAccess.matches) manageForm.querySelector('.eye-field').after(end);
+  else manageForm.append(end);
+  if (focused) focused.focus();
+}
+wideAccess.addEventListener('change', placeApprove);
+placeApprove();
+
 function openManageAccess() {
   if (!accessAdmin || session) return;
   el('manage-access').showModal();
@@ -4601,12 +4622,12 @@ async function refreshAccessList() {
     const label = node('bdi', row.id);
     const status = row.legacy ? (row.active ? 'admin.active' : 'admin.revoked')
       : row.firstAccess ? 'admin.joined' : 'admin.pending';
-    details.append(label, node('p', t(status), 'muted'));
+    details.append(label, node('p', t(status), 'muted access-status'));
     if (row.firstAccess) {
       const date = new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'short' }).format(row.firstAccess);
-      details.append(node('p', date, 'muted'));
+      details.append(node('p', date, 'muted access-date'));
     }
-    if (!row.active && !row.legacy) details.append(node('p', t('admin.revoked'), 'muted'));
+    if (!row.active && !row.legacy) details.append(node('p', t('admin.revoked'), 'muted access-revoked'));
     const toggle = button(t(row.active ? 'admin.revoke' : 'admin.restore'), () => {
       void action(manageForm, async () => {
         if (!accessAdmin) return;
@@ -4614,10 +4635,35 @@ async function refreshAccessList() {
         await refreshAccessList();
       }, toggle);
     }, 'side-button');
-    item.append(details, toggle);
+    const actions = node('div', '', 'access-actions');
+    actions.append(toggle);
+    if (!row.active && ![account.uid, account.email?.toLowerCase()].includes(row.id)) {
+      actions.append(button(t('account.delete'), () => {
+        accessRemoval = { row, item };
+        el('remove-access-email').textContent = row.id;
+        el('remove-access').showModal();
+      }, 'side-button access-delete'));
+    }
+    item.append(details, actions);
     list.append(item);
   }
 }
+
+el('remove-access-form').onsubmit = event => {
+  event.preventDefault();
+  void action(event.currentTarget, async () => {
+    if (!accessAdmin || !accessRemoval) return;
+    if (!navigator.onLine) throw new VaultUiError('error.syncOffline');
+    const { row, item } = accessRemoval;
+    await connection.removeAccess(row.id, row.legacy);
+    if (accessRemoval?.item === item) el('remove-access').close();
+    item.remove();
+    const list = el('access-list');
+    list.hidden = !list.children.length;
+    el('access-empty').hidden = !list.hidden;
+    el('access-refresh').focus({ preventScroll: true });
+  });
+};
 
 manageForm.onsubmit = event => {
   event.preventDefault();
@@ -4965,6 +5011,7 @@ async function start() {
       if (session) lock('vault.locked');
       else showSplash(false);
     });
+    await listen('hirz-left', lockOnLeaving);
     await listen('hirz-session-unlock', () => {
       windowsSessionLocked = false;
     });
@@ -5929,6 +5976,7 @@ el('editor-scan-totp').onclick = async () => {
 for (const control of editor.querySelectorAll('[data-reveal-field]')) {
   control.onclick = () => setCardVisibility(control, editor.elements[control.dataset.revealField].type === 'password');
 }
+editor.addEventListener('submit', () => setCardVisibility(el('reveal-document'), false));
 editor.elements.expiry.addEventListener('input', event => {
   const input = event.currentTarget;
   const end = input.selectionStart === input.value.length;
@@ -5942,6 +5990,7 @@ el('editor').addEventListener('close', () => {
   if (el('editor').open) return;
   cardReader?.close();
   editor.reset();
+  setCardVisibility(el('reveal-document'), false);
   el('editor-note-measure').textContent = '';
   editor.elements.country.replaceChildren();
   websiteInputs.replaceChildren();
@@ -7539,7 +7588,7 @@ function renderEmergencyContactsList() {
         confirmBtn.type = 'submit';
         confirmBtn.className = 'main-button';
         confirmBtn.textContent = t('emergency.exportKit');
-        formEl.append(passInput, confirmBtn);
+        formEl.append(withEye(passInput), confirmBtn);
         formEl.onsubmit = event => {
           event.preventDefault();
           const passphrase = passInput.value;

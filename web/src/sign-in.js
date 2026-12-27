@@ -1,8 +1,8 @@
-import { invoke } from '@tauri-apps/api/core';
 import { activateAccount, activeAccount, leaveNote, noteApproval, noteRefusal, savedAccount, scopeForSignIn, withAccountsLock } from './accounts.js';
 import { credentialFeedback, googleFeedback, requestPasswordReset, secondStepFeedback } from './auth-feedback.js';
 import { firebaseOptions } from './config.js';
 import { VaultUiError } from './errors.js';
+import { withGoogleWindow } from './google-window.js';
 import { t } from './i18n.js';
 import { endSession } from './sync/sessions.js';
 
@@ -151,11 +151,14 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
     }
   }
 
-  google.onclick = () => openGoogle ? openGoogle() : void run(async (connection, withSecondStep) => {
+  google.onclick = () => openGoogle ? openGoogle() : void run(async (connection, withSecondStep, isCurrent) => {
     if (desktop) {
       report('access.windowsGoogleWaiting');
-      const idToken = await invoke('sign_in_google');
-      return (await withSecondStep(() => connection.signInWithGoogleToken(idToken))).user;
+      google.disabled = false; // Pressed again, it starts over, and this attempt no longer counts.
+      return (await withSecondStep(() => withGoogleWindow(token => {
+        google.disabled = true;
+        return connection.signInWithGoogleToken(token);
+      }, isCurrent, async ({ user }) => (await connection.access(user)).approved))).user;
     }
     return (await withSecondStep(connection.signIn)).user;
   }, error => {

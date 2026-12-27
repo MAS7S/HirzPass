@@ -693,7 +693,7 @@
             <label for="edit-password" data-label="editor.passwordLabel">Password</label>
             <button type="button" id="btn-edit-gen" class="btn-link edit-link" data-label="editor.generateInline">Generate</button>
           </div>
-          <input id="edit-password" type="password" autocomplete="new-password">
+          <div class="input-with-action"><input id="edit-password" type="password" autocomplete="new-password"><button type="button" id="toggle-edit-password" class="reveal-btn" aria-pressed="false" data-title="action.show"><svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg></button></div>
         </div>
 
         <div class="field">
@@ -703,7 +703,7 @@
 
         <div class="field">
           <label for="edit-totp" data-label="editor.totpLabel">TOTP key or otpauth:// URI</label>
-          <input id="edit-totp" type="password" autocomplete="off" spellcheck="false">
+          <div class="input-with-action"><input id="edit-totp" type="password" autocomplete="off" spellcheck="false"><button type="button" id="toggle-edit-totp" class="reveal-btn" aria-pressed="false" data-title="action.show"><svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg></button></div>
         </div>
 
         <div class="field">
@@ -791,7 +791,7 @@
       <p id="pending-message" class="auth-desc"></p>
       <div class="field">
         <label for="pending-password-input" data-label="pending.password">Master password for the local vault (export only)</label>
-        <input id="pending-password-input" type="password" autocomplete="current-password">
+        <div class="input-with-action"><input id="pending-password-input" type="password" autocomplete="current-password"><button type="button" id="toggle-pending-password" class="reveal-btn" aria-pressed="false" data-title="action.show"><svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg></button></div>
       </div>
       <div id="pending-error" class="banner banner-error" role="alert" hidden></div>
       <div class="modal-actions modal-actions-stack">

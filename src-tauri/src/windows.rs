@@ -6,7 +6,10 @@ use std::{
     os::windows::ffi::OsStringExt,
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use vault_desktop_store::{
@@ -41,9 +44,11 @@ use windows_sys::Win32::{
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW},
         WindowsAndMessaging::{
-            GetSystemMetrics, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
-            LoadImageW, SM_CXICON, SM_CXSMICON, SW_SHOWNORMAL, SendMessageW, WM_NCDESTROY,
-            WM_SETICON, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL,
+            IDI_APPLICATION, IMAGE_ICON, IsIconic, KillTimer, LR_DEFAULTCOLOR, LoadImageW,
+            SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SW_SHOWNORMAL, SendMessageW, SetTimer,
+            WA_INACTIVE, WM_ACTIVATE, WM_NCDESTROY, WM_SETICON, WM_SIZE, WM_TIMER,
+            WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -237,31 +242,78 @@ fn set_capture_allowed(window: WebviewWindow, allowed: bool) -> Result<(), Strin
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command]
-async fn sign_in_google() -> Result<String, &'static str> {
-    use crate::google_oauth::{self, GoogleError};
-    static SIGN_IN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The browser page of a sign-in that waits for the app's own checks, with its small window.
+struct WaitingSignIn {
+    page: crate::google_oauth::Page,
+    window: Option<crate::sign_in_window::SmallWindow>,
+    arabic: bool,
+}
 
-    tauri::async_runtime::spawn_blocking(|| {
-        let _pending = SIGN_IN.try_lock().map_err(|_| "access.windowsGoogleBusy")?;
+/// The number of the newest sign-in, and its page once Google has answered. An older sign-in never counts.
+static SIGN_IN: Mutex<(u64, Option<WaitingSignIn>)> = Mutex::new((0, None));
+
+fn sign_in_state() -> MutexGuard<'static, (u64, Option<WaitingSignIn>)> {
+    SIGN_IN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Returns Google's token. The page in the browser waits until `finish_google_sign_in`.
+#[tauri::command]
+async fn sign_in_google(window: WebviewWindow, arabic: bool) -> Result<String, &'static str> {
+    use crate::google_oauth::{self, GoogleError};
+
+    let app = window.hwnd().map_err(|_| "access.googleFailed")?.0 as isize;
+    let (mine, older) = {
+        let mut state = sign_in_state();
+        state.0 += 1;
+        (state.0, state.1.take())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        drop(older); // Its page says that this sign-in did not work.
         let client = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| "access.googleFailed")?;
-        google_oauth::sign_in(&client, None)
-            .map(|token| token.to_string())
-            .map_err(|error| match error {
+        let mut browser =
+            crate::sign_in_window::SignInBrowser::new(app, arabic, move || sign_in_state().0 == mine);
+        let (token, page) =
+            google_oauth::sign_in(&client, None, &mut browser).map_err(|error| match error {
                 GoogleError::MissingConfig => "access.windowsGoogleMissing",
                 GoogleError::InvalidConfig => "access.windowsGoogleInvalid",
                 GoogleError::Browser => "access.windowsGoogleBrowser",
                 GoogleError::Canceled => "access.windowsGoogleCanceled",
                 GoogleError::Timeout => "access.windowsGoogleTimeout",
                 GoogleError::Failed => "access.googleFailed",
-            })
+            })?;
+        let mut state = sign_in_state();
+        if state.0 != mine {
+            return Err("access.windowsGoogleCanceled");
+        }
+        state.1 = Some(WaitingSignIn { page, window: browser.window, arabic });
+        Ok(token.to_string())
     })
     .await
     .map_err(|_| "access.googleFailed")?
+}
+
+/// Tells the browser page how the sign-in ended. Only a sign-in that the user started here, that passed the checks of
+/// `sign_in_google` and that the app accepted brings the window back.
+#[tauri::command]
+fn finish_google_sign_in(window: WebviewWindow, signed_in: bool) -> Result<(), &'static str> {
+    let Some(waiting) = sign_in_state().1.take() else {
+        return Ok(());
+    };
+    let app = window.hwnd().map_err(|_| "access.googleFailed")?.0 as isize;
+    std::thread::spawn(move || {
+        waiting.page.finish(signed_in);
+        if signed_in {
+            if let Some(small) = &waiting.window {
+                small.close(crate::google_oauth::signed_in_title(waiting.arabic));
+            }
+            crate::sign_in_window::bring_back(app);
+        }
+    });
+    Ok(())
 }
 
 const MAX_BACKUP_BYTES: usize = 128 * 1024 * 1024;
@@ -827,6 +879,58 @@ async fn save_backup(
 }
 
 const SESSION_SUBCLASS: usize = 1;
+const AWAY_TIMER: usize = 0x4852;
+/// A screenshot tool, a notification or a short look at another window takes less than this.
+const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+/// Since when another program is in front. Nothing while HirzPass is.
+static AWAY_SINCE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Whether the user has really left. `here` means that the app or one of its own dialogs is in front.
+fn has_left(since: &mut Option<std::time::Instant>, now: std::time::Instant, here: bool) -> bool {
+    if here {
+        *since = Some(now);
+        return false;
+    }
+    now.duration_since(*since.get_or_insert(now)) >= AWAY_AFTER
+}
+
+fn is_app_in_front(hwnd: HWND) -> bool {
+    let mut process = 0;
+    // SAFETY: Windows checks both handles, and `process` lives through the call.
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
+        IsIconic(hwnd) == 0 && process == std::process::id()
+    }
+}
+
+/// Tells the page that the user has left: at once when the window is minimized, or after a while in another program. It
+/// repeats until the user is back, because the page can be waiting for an answer from Windows Hello or Google.
+fn watch_leaving(app: &tauri::AppHandle, hwnd: HWND, message: u32, wparam: WPARAM) -> bool {
+    let mut since = AWAY_SINCE.lock().unwrap_or_else(PoisonError::into_inner);
+    if message == WM_ACTIVATE {
+        let inactive = (wparam & 0xffff) as u32 == WA_INACTIVE;
+        *since = inactive.then(std::time::Instant::now);
+        // SAFETY: this runs on the thread that owns the window.
+        unsafe {
+            if inactive {
+                SetTimer(hwnd, AWAY_TIMER, 1000, None);
+            } else {
+                KillTimer(hwnd, AWAY_TIMER);
+            }
+        }
+    } else if message == WM_SIZE && wparam == SIZE_MINIMIZED as usize {
+        drop(since);
+        let _ = app.emit_to("main", "hirz-left", ());
+    } else if message == WM_TIMER && wparam == AWAY_TIMER {
+        let left = has_left(&mut since, std::time::Instant::now(), is_app_in_front(hwnd));
+        drop(since); // Sending can bring new messages to this window.
+        if left {
+            let _ = app.emit_to("main", "hirz-left", ());
+        }
+        return true;
+    }
+    false
+}
 
 unsafe extern "system" fn session_notification(
     hwnd: HWND,
@@ -836,6 +940,10 @@ unsafe extern "system" fn session_notification(
     id: usize,
     data: usize,
 ) -> LRESULT {
+    // The registration owns this handle until WM_NCDESTROY on the window thread.
+    if watch_leaving(unsafe { &*(data as *const tauri::AppHandle) }, hwnd, message, wparam) {
+        return 0;
+    }
     if message == WM_WTSSESSION_CHANGE {
         // The registration owns this handle until WM_NCDESTROY on the window thread.
         let app = unsafe { &*(data as *const tauri::AppHandle) };
@@ -851,6 +959,7 @@ unsafe extern "system" fn session_notification(
     if message == WM_NCDESTROY {
         let _ = crate::clipboard::clear(hwnd as isize, None);
         unsafe {
+            KillTimer(hwnd, AWAY_TIMER);
             WTSUnRegisterSessionNotification(hwnd);
             RemoveWindowSubclass(hwnd, Some(session_notification), id);
             drop(Box::from_raw(data as *mut tauri::AppHandle));
@@ -942,6 +1051,7 @@ pub fn run() {
             clear_clipboard,
             set_capture_allowed,
             sign_in_google,
+            finish_google_sign_in,
             choose_backup_directory,
             backup_directory_permission,
             write_device_backup,
@@ -954,6 +1064,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
+        AWAY_AFTER, has_left,
         MAX_BACKUP_BYTES, SESSION_LOCKED, WINDOWS_DIR_KIND, WindowsBackupDirectory,
         atomic_write_file, ensure_session_unlocked, is_inside_app_data_dir,
         reject_reparse_ancestors, safe_backup_name, validate_backup_directory,
@@ -965,6 +1076,19 @@ mod tests {
         sync::atomic::Ordering,
     };
     use vault_desktop_store::client::ClientStore;
+
+    #[test]
+    fn only_a_while_in_another_program_counts_as_leaving() {
+        let start = std::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
+        let mut since = Some(start);
+        assert!(!has_left(&mut since, start + AWAY_AFTER - second, false));
+        assert!(has_left(&mut since, start + AWAY_AFTER, false));
+        // A dialog of the app itself starts the time again.
+        assert!(!has_left(&mut since, start + AWAY_AFTER, true));
+        assert!(!has_left(&mut since, start + AWAY_AFTER + second, false));
+        assert!(has_left(&mut since, start + AWAY_AFTER * 2, false));
+    }
 
     struct TempDir(PathBuf);
 

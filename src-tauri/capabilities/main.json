@@ -23,6 +23,7 @@
     "allow-clear-clipboard",
     "allow-set-capture-allowed",
     "allow-sign-in-google",
+    "allow-finish-google-sign-in",
     "allow-choose-backup-directory",
     "allow-backup-directory-permission",
     "allow-write-device-backup",

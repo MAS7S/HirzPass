@@ -44,7 +44,6 @@ const form = document.getElementById('email-sign-in');
 // The app sends its own "Continue with Google" here, because only this page may open the window of Google.
 const onlyGoogle = takeNote('hirz.google-sign-in') === '1';
 form.hidden = onlyGoogle;
-for (const type of ['submit', 'reset']) form.addEventListener(type, () => hidePasswords(form));
 
 if (firebaseOptions) {
   signIn = bindSignIn({

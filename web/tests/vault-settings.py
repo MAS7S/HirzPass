@@ -132,8 +132,35 @@ def leave(page):
         document.dispatchEvent(new Event('visibilitychange'));
         return document.querySelector('#shell').dataset.view === 'unlocked'; }'''
     stayed = page.evaluate(show, True)
+    if page.evaluate('Boolean(globalThis.isTauri)'):
+        # In the Windows app only the window knows when the user has left.
+        assert stayed, 'A covered window must not lock on Windows'
+        page.evaluate("fixtureEmit('hirz-left')")
+        stayed = page.evaluate("document.querySelector('#shell').dataset.view === 'unlocked'")
     page.evaluate(show, False)
     return stayed
+
+
+def leaves_the_page_alone(page):
+    """With the switch off, coming back changes nothing, also when the server fails to answer just then."""
+    page.locator('[data-tab=home]').click()
+    page.locator('#add:visible, #empty-add:visible').first.click()
+    page.locator('[data-create-item=password]').click()
+    title = page.locator('#editor [name=title]')
+    title.fill('Half written')
+    failing = '**/securetoken.googleapis.com/**'
+    page.context.route(failing, lambda route: route.fulfill(
+        status=500, json={'error': {'code': 500, 'message': 'INTERNAL'}}, headers={'Access-Control-Allow-Origin': '*'}))
+    with page.expect_response(failing):
+        assert leave(page)
+    page.wait_for_timeout(1500)
+    expect(page.locator('#shell')).to_have_attribute('data-view', 'unlocked')
+    expect(title).to_have_value('Half written')
+    expect(title).to_be_visible()
+    page.context.unroute(failing)
+    title.fill('')
+    page.locator('#editor [data-close]').first.click()
+    expect(title).to_be_hidden()
 
 
 def settings_on(browser, url, platform):
@@ -169,6 +196,7 @@ def settings_on(browser, url, platform):
         allowed = [options['allowed'] for _, options in calls(page, 'setCaptureAllowed', 'set_capture_allowed')]
         assert True in allowed and allowed[-1] is False, allowed
     assert leave(page), '"Lock when leaving the app" is off here'
+    leaves_the_page_alone(page)
     work = {**DEFAULTS, 'autolock-minutes': '1', 'hide-identifiers': True, 'totp-verification': False}
     change(device, {name: value for name, value in work.items() if value != DEFAULTS[name]}, SECOND_MASTER)
 

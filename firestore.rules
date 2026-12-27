@@ -2,6 +2,8 @@ rules_version = '2';
 
 // /invitations/{email}: Verified email allowlist with active (bool), updatedAt (timestamp), and optional firstAccessAt (timestamp).
 // /approvedUsers/{uid}: legacy approvals with active (bool).
+// /removedAccess/{email}: deletedAt (timestamp). Written together with the deletion of a revoked invitation, and read by
+// nobody. Without an invitation it keeps a legacy approval of the same person from giving the access back.
 // /users/{uid}/vault/header: one header per approved owner, with immutable identity.
 // Optional recovery map: version (int 2), salt (16 bytes), nonce (24 bytes), ciphertext (48 bytes).
 // It is the vault key encrypted with a recovery code that only the user holds. It changes only
@@ -44,10 +46,15 @@ service cloud.firestore {
       return /databases/$(database)/documents/invitations/$(email);
     }
 
+    function removedAccessPath(email) {
+      return /databases/$(database)/documents/removedAccess/$(email);
+    }
+
     function hasInvitation(uid) {
       return exists(invitationPath(verifiedEmail()))
         ? get(invitationPath(verifiedEmail())).data.active == true
-        : get(/databases/$(database)/documents/approvedUsers/$(uid)).data.active == true;
+        : !exists(removedAccessPath(verifiedEmail()))
+          && get(/databases/$(database)/documents/approvedUsers/$(uid)).data.active == true;
     }
 
     function isApprovedOwner(uid) {
@@ -81,13 +88,24 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstAccessAt'])
           && request.resource.data.firstAccessAt == request.time)
       );
+      allow delete: if isAccessAdmin() && resource.data.active == false && verifiedEmail() != email
+        && existsAfter(removedAccessPath(email))
+        && getAfter(removedAccessPath(email)).data.deletedAt == request.time;
+    }
+
+    match /removedAccess/{email} {
+      allow create, update: if isAccessAdmin() && exists(invitationPath(email)) && !existsAfter(invitationPath(email))
+        && request.resource.data.keys().hasOnly(['deletedAt'])
+        && request.resource.data.deletedAt == request.time;
     }
 
     match /approvedUsers/{uid} {
-      allow get: if isAccessAdmin() || (isOwner(uid) && verifiedAccount());
+      allow get: if isAccessAdmin() || (isOwner(uid) && verifiedAccount()
+        && (resource == null || resource.data.active != true || !exists(removedAccessPath(verifiedEmail()))));
       allow list: if isAccessAdmin();
       allow update: if isAccessAdmin() && request.resource.data.keys().hasOnly(['active'])
         && request.resource.data.active is bool;
+      allow delete: if isAccessAdmin() && resource.data.active == false && !isOwner(uid);
     }
 
     function isOpaqueId(id) {

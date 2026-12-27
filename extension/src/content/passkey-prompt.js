@@ -12,6 +12,16 @@ let currentView;
 let finished = false;
 let unlockOnly = false;
 
+function showMaster(visible) {
+  const toggle = el('toggle-master');
+  el('master').type = visible ? 'text' : 'password';
+  toggle.setAttribute('aria-pressed', String(visible));
+  toggle.setAttribute('aria-label', t(visible ? 'action.hide' : 'action.show'));
+  toggle.querySelector('.eye-open').toggleAttribute('hidden', visible); // An SVG has no `hidden` property.
+  toggle.querySelector('.eye-closed').toggleAttribute('hidden', !visible);
+}
+el('toggle-master').addEventListener('click', () => showMaster(el('master').type === 'password'));
+
 function tryAutoUnlock() {
   if (finished || busy || autoBiometricAttempted || autoBiometricSuppressed ||
       !currentView?.locked || !currentView.hello || document.body.hidden ||
@@ -25,6 +35,7 @@ function finish(action) {
   finished = true;
   autoBiometricSuppressed = true;
   el('master').value = '';
+  showMaster(false);
   document.body.hidden = true;
   window.removeEventListener('focus', tryAutoUnlock);
   document.removeEventListener('visibilitychange', tryAutoUnlock);
@@ -49,6 +60,7 @@ function password(wrong = false) {
   el('choices').replaceChildren();
   el('status').textContent = wrong ? t('error.wrongMaster') : '';
   form.hidden = false;
+  showMaster(false);
   el('master').focus();
 }
 
@@ -108,6 +120,7 @@ form.addEventListener('submit', event => {
   event.preventDefault();
   if (event.isTrusted && el('master').value) submit({ password: el('master').value }, unlockOnly ? 'unlock' : 'confirm');
   el('master').value = '';
+  showMaster(false);
 });
 for (const action of ['cancel', 'browser']) {
   el(action).addEventListener('click', event => {

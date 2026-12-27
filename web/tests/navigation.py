@@ -23,7 +23,11 @@ ANDROID = '''window.androidBridge = {};
         nativeCallback: () => 'fixture-listener',
         nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };'''
 WINDOWS = '''globalThis.isTauri = true;
-    globalThis.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
+    const callbacks = [], listeners = [];
+    globalThis.fixtureEmit = (event, payload) => listeners.filter(item => item.event === event)
+        .forEach(item => callbacks[item.handler]({ event, payload }));
+    globalThis.__TAURI_INTERNALS__ = { transformCallback: callback => callbacks.push(callback) - 1, async invoke(command, args) {
+        if (command === 'plugin:event|listen') return listeners.push(args);
         if (command === 'legacy_available') return false;
         if (command === 'sign_in_google') return TOKEN;
         if (command === 'read_store') return JSON.parse(localStorage.getItem('fixture.store')
@@ -371,6 +375,10 @@ def lock_clears(page, control):
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.away });
         window.away = true; document.dispatchEvent(new Event('visibilitychange')); window.away = false;
     }''')
+    if page.evaluate('Boolean(globalThis.isTauri)'):
+        # In the Windows app only the window knows when the user has left.
+        shows(page, 'record > share-dialog')
+        page.evaluate("fixtureEmit('hirz-left')")
     shows(page, 'locked')
     page.wait_for_function('history.state?.hirzStep === 0')
     page.evaluate('history.forward()')

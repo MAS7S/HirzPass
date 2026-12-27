@@ -31,6 +31,25 @@ function createLockSvg(size = 15) {
   return svg;
 }
 
+// The eye of the popup, open or crossed out.
+const EYE_OPEN = ['M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'];
+const EYE_CLOSED = ['M9.88 9.88a3 3 0 1 0 4.24 4.24', 'M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68',
+  'M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61', 'M2 2 22 22'];
+
+function createEyeSvg(paths) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', width: '16', height: '16', fill: 'none',
+    stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) {
+    svg.setAttribute(name, value);
+  }
+  for (const d of paths) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
 const OVERLAY_CSS = `
   :host {
     all: initial;
@@ -236,6 +255,29 @@ const OVERLAY_CSS = `
     color: #1b2a37;
     font: inherit;
     font-size: 12.5px;
+  }
+  .hirz-dd-secret {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+  .hirz-dd-secret .hirz-dd-input {
+    padding-inline-end: 34px;
+  }
+  .hirz-dd-eye {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: inherit;
+    cursor: pointer;
   }
   .hirz-dd-input:focus {
     outline: none;
@@ -733,7 +775,26 @@ export function createAutofillOverlay({
     submitBtn.className = 'hirz-dd-submit';
     submitBtn.textContent = strings.unlockBtn || 'Unlock';
 
-    form.append(passInput, submitBtn);
+    const eye = document.createElement('button');
+    eye.type = 'button';
+    eye.className = 'hirz-dd-eye';
+    const showMaster = visible => {
+      passInput.type = visible ? 'text' : 'password';
+      eye.replaceChildren(createEyeSvg(visible ? EYE_CLOSED : EYE_OPEN));
+      eye.setAttribute('aria-pressed', String(visible));
+      eye.setAttribute('aria-label', (visible ? strings.hidePassword : strings.showPassword) || (visible ? 'Hide password' : 'Show password'));
+    };
+    eye.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      showMaster(passInput.type === 'password');
+    });
+    showMaster(false);
+    const secret = document.createElement('div');
+    secret.className = 'hirz-dd-secret';
+    secret.append(passInput, eye);
+
+    form.append(secret, submitBtn);
     wrap.append(form, errorEl);
     dropdown.appendChild(wrap);
 
@@ -775,6 +836,7 @@ export function createAutofillOverlay({
       event.stopPropagation();
       const masterPassword = passInput.value;
       passInput.value = '';
+      showMaster(false);
       if (!masterPassword || !unlockInline) return;
       errorEl.hidden = true;
       setBusy(true);

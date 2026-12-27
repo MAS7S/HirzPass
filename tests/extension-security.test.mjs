@@ -4145,7 +4145,8 @@ test('bundled passkey prompt waits for visible focus and auto-unlocks once per r
     const port = fakePort('fixture', sender);
     const callbacks = [];
     const node = () => ({
-      children: [], listeners: {}, dataset: {}, focus() {}, setAttribute() {},
+      children: [], listeners: {}, dataset: {}, focus() {}, setAttribute() {}, toggleAttribute() {},
+      querySelector: () => node(),
       append(child) { this.children.push(child); },
       replaceChildren() { this.children = []; },
       get firstElementChild() { return this.children[0]; },

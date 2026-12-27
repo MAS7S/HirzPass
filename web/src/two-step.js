@@ -26,7 +26,7 @@ function qrImage(text) {
 }
 
 /** Turns the second sign-in step of the HirzPass account on and off. Firebase checks the codes at every sign-in. */
-export function createTwoStep({ el, t, action, message, errorKey, openSignIn, getConnection, getSession, copy, googleToken }) {
+export function createTwoStep({ el, t, action, message, errorKey, openSignIn, getConnection, getSession, copy, withGoogle, googleAgain }) {
   const dialog = el('mfa-dialog');
   const input = el('mfa-switch');
   const forms = { confirm: el('mfa-confirm'), code: el('mfa-code'), setup: el('mfa-setup') };
@@ -96,9 +96,9 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
     if (stage === 'confirm') {
       const password = forms.confirm.elements.password;
       const { google, signInAgain } = flow;
-      password.disabled = password.closest('label').hidden = google;
+      password.disabled = password.closest('.eye-field').hidden = google;
       label(el('mfa-confirm-help'), signInAgain ? 'mfa.signInAgain' : flow.on ? 'mfa.confirm' : 'mfa.turnOffHelp');
-      label(submit, signInAgain ? 'sync.signIn' : !google ? 'mfa.continue' : googleToken ? 'access.google' : 'mfa.turnOff');
+      label(submit, signInAgain ? 'sync.signIn' : !google ? 'mfa.continue' : withGoogle ? 'access.google' : 'mfa.turnOff');
     } else if (stage === 'code') {
       label(submit, flow.on ? 'mfa.continue' : 'mfa.turnOff');
     } else {
@@ -122,7 +122,7 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
     const connection = getConnection();
     const { google, age } = await connection.signInDetails(user);
     const fresh = Math.abs(age) < FRESH_MS;
-    flow = { on, uid: user.uid, google, started: Date.now(), signInAgain: google && !googleToken && !fresh };
+    flow = { on, uid: user.uid, google, started: Date.now(), signInAgain: google && !withGoogle && !fresh };
     if (on && fresh) await confirmed();
     else show('confirm');
   }
@@ -145,7 +145,7 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
       flow.setup = setup;
     } catch (error) {
       if (error.code !== 'auth/requires-recent-login' || current !== flow) throw error;
-      flow.signInAgain = flow.google && !googleToken;
+      flow.signInAgain = flow.google && !withGoogle;
       return show('confirm');
     }
     show('setup');
@@ -165,19 +165,26 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
       return openSignIn();
     }
     const connection = getConnection();
+    const attempt = current.attempt = (current.attempt ?? 0) + 1;
+    const isLatest = () => current === flow && current.attempt === attempt;
     try {
       if (!current.google) {
         const field = forms.confirm.elements.password;
         const password = field.value;
         field.value = '';
         await connection.confirmPassword(account(), password);
-      } else if (googleToken) {
-        await connection.confirmGoogle(account(), await googleToken());
+      } else if (withGoogle) {
+        const button = forms.confirm.querySelector('[type=submit]');
+        if (googleAgain) button.disabled = false; // Pressed again, it starts over, and this attempt no longer counts.
+        await withGoogle(token => {
+          button.disabled = true;
+          return connection.confirmGoogle(account(), token);
+        }, isLatest);
       }
     } catch (error) {
+      if (!isLatest()) return;
       const finish = connection.secondStep(error);
       if (!finish) throw error;
-      if (current !== flow) return;
       flow.finish = finish;
       return show('code');
     }
@@ -210,7 +217,7 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
         const old = error.code === 'auth/requires-recent-login';
         if (!old && secondStepFeedback(error.code) !== 'mfa.expired') throw error;
         // This setup key can no longer be used. Confirming again makes a new one.
-        flow.signInAgain = flow.google && !googleToken;
+        flow.signInAgain = flow.google && !withGoogle;
         return show('confirm', t('mfa.expired'));
       }
     }

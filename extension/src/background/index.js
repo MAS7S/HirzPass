@@ -210,6 +210,8 @@ function buildContentStrings(lang) {
     lockedPrompt: translate(lang, 'content.lockedPrompt'),
     unlockBiometric: translate(lang, 'content.unlockBiometric'),
     masterPlaceholder: translate(lang, 'content.masterPlaceholder'),
+    showPassword: translate(lang, 'action.show'),
+    hidePassword: translate(lang, 'action.hide'),
     unlockBtn: translate(lang, 'content.unlockBtn'),
     unlocking: translate(lang, 'content.unlocking'),
     wrongMaster: translate(lang, 'content.wrongMaster'),

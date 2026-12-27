@@ -6,6 +6,8 @@ mod clipboard;
 #[path = "../../crates/hirz-desktop/src/google_oauth.rs"]
 mod google_oauth;
 #[cfg(windows)]
+mod sign_in_window;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 mod windows_consent;
