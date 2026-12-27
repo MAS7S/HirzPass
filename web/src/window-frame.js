@@ -23,7 +23,7 @@ export function createWindowFrame(desktop, root = window) {
     control.setAttribute('aria-label', t(label));
     control.onclick = () => void invoke(`plugin:window|${command}`).catch(() => {});
     const icon = document.createElement('span');
-    icon.className = `icon icon-window-${name}`;
+    icon.className = `icon icon-win-${name}`;
     icon.setAttribute('aria-hidden', 'true');
     control.append(icon);
     box.append(control);

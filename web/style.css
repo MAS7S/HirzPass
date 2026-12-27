@@ -2401,10 +2401,10 @@ dialog.field-sheet {
 .icon-select { --icon: url("./icon-select.svg"); }
 .icon-regenerate { --icon: url("./icon-regenerate.svg"); }
 .icon-sidebar-folder { --icon: url("./sidebar-folder.svg"); }
-.icon-sidebar-triangle { --icon: url("./sidebar-triangle.svg"); }
-.icon-window-minimize { --icon: url("./window-minimize.svg"); }
-.icon-window-maximize { --icon: url("./window-maximize.svg"); }
-.icon-window-close { --icon: url("./window-close.svg"); }
+.icon-sidebar-chevron { --icon: url("./sidebar-chevron.svg"); }
+.icon-win-minimize { --icon: url("./win-minimize.svg"); }
+.icon-win-maximize { --icon: url("./win-maximize.svg"); }
+.icon-win-close { --icon: url("./win-close.svg"); }
 .icon-folder-filled {
   background: center / contain no-repeat url("./folder-filled.svg");
   mask: none;
@@ -3435,9 +3435,9 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & kbd { padding: 1px 6px; border: 1px solid var(--side-line); border-radius: 5px; background: var(--side); color: var(--soft); font: 500 .76rem / 1.4 Inter, "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
   /* The state of the cloud copy: a small dot on the icon. */
   & .laptop-group #cloud { position: relative; color: var(--soft); }
-  & .laptop-group #cloud .icon { --icon: url("./icon-tabler-refresh.svg"); }
+  & .laptop-group #cloud .icon { --icon: url("./top-sync.svg"); }
   & .laptop-group #cloud::after { content: ""; position: absolute; inset-inline-end: 6px; bottom: 6px; width: 7px; height: 7px; border: 2px solid var(--chrome); border-radius: 50%; background: var(--muted); }
-  & .laptop-group #cloud[data-state="sync"]::after { background: #27aa60; }
+  & .laptop-group #cloud[data-state="sync"]::after { content: none; } /* The dot shows only when something is not in order. */
   & .laptop-group #cloud[data-state="offline"]::after { background: #e0912f; }
   & .laptop-account { display: grid; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; }
   & .account-photo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; }
@@ -3455,14 +3455,19 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .laptop-link > :is(img, .icon) { flex: none; width: 20px; height: 20px; }
   & .shell .laptop-link[aria-current], & #tool-generator #laptop-generator { border-color: var(--nav-line); background-color: var(--nav-chosen); color: var(--ink); }
   & .laptop-link:not([aria-current]) > img { opacity: .82; }
-  & #laptop-generator > img { opacity: 1; }
+  & #laptop-generator > img { width: 22px; height: 22px; margin-inline: -1px; opacity: 1; }
+  /* It stays in view when the window is low or the folders are many. */
+  & .laptop-side > #laptop-generator { position: sticky; z-index: 1; bottom: 0; flex: none; background-color: var(--nav); box-shadow: 0 10px 0 var(--nav); }
+  &:not(.touch-input) .laptop-side > #laptop-generator:hover { background-color: color-mix(in srgb, var(--ink) 7%, var(--nav)); }
   & #tool-generator .laptop-link[aria-current] { border-color: transparent; background-color: transparent; }
   & #laptop-folders { flex: 1 0 auto; margin-block: 14px 10px; padding-block: 14px; border-block: 1px solid var(--nav-line); }
   & #laptop-folders summary { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 12px; border-radius: 8px; color: var(--nav-ink); font-size: var(--wide-note); font-weight: 500; list-style: none; cursor: pointer; }
   & #laptop-folders summary::-webkit-details-marker { display: none; }
-  & #laptop-folders summary .icon { width: 12px; height: 12px; }
-  &[dir="rtl"] #laptop-folders summary .icon { rotate: 180deg; }
-  & #laptop-folders[open] summary .icon { rotate: 90deg; }
+  & #laptop-folders summary .icon { width: 12px; height: 12px; color: #a1a1aa; }
+  &[data-theme="dark"] #laptop-folder-list .icon-sidebar-folder { color: #d4d4d8; }
+  &[data-theme="dark"] :is(.laptop-group #cloud, .window-buttons button) { color: #e4e4e7; }
+  & #laptop-folders:not([open]) summary .icon { rotate: -90deg; }
+  &[dir="rtl"] #laptop-folders:not([open]) summary .icon { rotate: 90deg; }
   & #laptop-folder-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
   & #laptop-folder-list li { position: relative; }
   & #laptop-folder-list .laptop-link { padding-inline-end: 38px; }
@@ -3494,7 +3499,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* The window buttons of the Windows app. They stay on the right side, also in Arabic, as Windows has them. */
   &[data-window] .window-buttons { position: fixed; z-index: 100000; top: 0; right: 0; display: flex; direction: ltr; margin: 0; }
   & .window-buttons button { display: grid; place-items: center; width: 46px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--ink); }
-  & .window-buttons .icon { width: 12px; height: 12px; }
+  & .window-buttons .icon { width: 14px; height: 14px; }
   & .window-buttons button:hover { background-color: var(--chosen); }
   & .window-buttons [data-window="close"]:hover { background-color: #c42b1c; color: #fff; }
   &[data-window] .window-drag { position: fixed; z-index: 1; inset: 0 0 auto; display: block; height: 28px; }
