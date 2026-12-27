@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { columnHeight, menuPlace } from '../web/src/wide-layout.js';
+import { menuPlace } from '../web/src/wide-layout.js';
 import { initials, timeAgo } from '../web/src/laptop-frame.js';
 
 const room = { width: 1400, height: 860 };
@@ -20,10 +20,6 @@ test('a menu without room under its button opens above it, or moves until it is 
 
 test('a menu without a button stands in the middle', () => {
   assert.deepEqual(menuPlace(undefined, { width: 400, height: 260 }, room), { x: 500, y: 300 });
-});
-
-test('both columns of Settings end where the shorter one is full', () => {
-  assert.equal(columnHeight([[2, 1], [3]]), 'min(3 * var(--wide-row-most) + 1 * var(--wide-gap), 3 * var(--wide-row-most) + 0 * var(--wide-gap))');
 });
 
 test('an account without a photo shows two letters', () => {

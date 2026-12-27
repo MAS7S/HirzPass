@@ -38,10 +38,12 @@ export function createWindowFrame(desktop, root = window) {
       void invoke('plugin:window|set_decorations', { value: !wide }).then(() => wide, () => false)
         .then(own => { if (asked === wide) page.toggleAttribute('data-window', own); });
     },
-    /** An open dialog holds everything outside it, so the buttons move into it. */
+    /** An open dialog holds everything outside it, so the buttons move into it. Settings fill the window, so there the strip that drags it moves too. */
     follow(dialog) {
       const host = dialog?.open ? dialog : document.body;
       if (box.parentElement !== host) host.append(box);
+      const strip = host.matches('#security-settings, .feature-settings-dialog') ? host : document.body;
+      if (bar.parentElement !== strip) strip.append(bar);
     },
   };
 }

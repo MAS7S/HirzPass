@@ -2,8 +2,9 @@
 // rules at the end of style.css. Android and narrow windows never get it.
 
 const WIDE = '(min-width: 900px)';
-// Pages that keep the header and the sidebar. A page with a form to fill is a box over the app, so a click never drops what was typed.
-const BAR_PAGES = '#security-settings, .feature-settings-dialog, #password-health, #breach-scanner, #tool-old-emails, #tool-generator, #generator-history, #item-view.form-page';
+// Pages that keep the header and the sidebar. Settings and its pages fill the window instead, with Back at the top.
+// A page with a form to fill is a box over the app, so a click never drops what was typed.
+const BAR_PAGES = '#password-health, #breach-scanner, #tool-old-emails, #tool-generator, #generator-history, #item-view.form-page';
 const MENUS = '.action-sheet, .field-sheet';
 const EDGE = 8, GAP = 6;
 
@@ -38,10 +39,6 @@ export function placeSubmit(button, field, end, wide) {
   else end.append(button);
   if (focused) button.focus({ preventScroll: true });
 }
-
-/** The height at which the rows of the shorter column are as tall as they may get. Both columns end there. */
-export const columnHeight = columns => `min(${columns.map(groups =>
-  `${groups.reduce((sum, rows) => sum + rows, 0)} * var(--wide-row-most) + ${groups.length - 1} * var(--wide-gap)`).join(', ')})`;
 
 export function createWideLayout({ allowed, dialogs, bar, changed = () => {}, root = window }) {
   const { document } = root;
@@ -83,24 +80,10 @@ export function createWideLayout({ allowed, dialogs, bar, changed = () => {}, ro
     if (focused) focused.focus({ preventScroll: true });
   }
 
-  // Settings fill the window. Which rows there are differs per platform, and some come and go.
-  function countRows() {
-    const columns = [...document.querySelectorAll('.settings-column')];
-    const counts = columns.map(column => [...column.children].map(group => {
-      const rows = [...group.children].filter(row => !row.hidden && !row.matches('p, small')).length;
-      group.style.setProperty('--rows', rows);
-      return rows;
-    }).filter(Boolean));
-    if (counts.length) columns[0].parentElement.style.setProperty('--wide-most', columnHeight(counts));
-  }
-  const rows = new root.MutationObserver(countRows);
-  for (const column of document.querySelectorAll('.settings-column')) rows.observe(column, { subtree: true, childList: true, attributeFilter: ['hidden'] });
-
   function apply() {
     page.toggleAttribute('data-wide', wide());
     placeBar();
     changed(wide());
-    countRows();
     placeMenus();
   }
 
