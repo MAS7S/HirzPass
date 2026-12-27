@@ -951,6 +951,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 
 #security-settings { width: min(640px, calc(100% - 24px)); background: var(--canvas); }
 .settings-content { display: grid; gap: 12px; }
+.settings-column { display: contents; }
 .settings-title { justify-content: start; gap: 8px; }
 .settings-title .close { background: transparent; color: var(--ink); }
 [dir="rtl"] .settings-title .close > span { display: inline-block; transform: scaleX(-1); }
@@ -3116,10 +3117,33 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
    wide-layout.js, and Android never gets it. Every page has the same side, and Back and the title in the same place.
    `:not(#narrow)` matches always. It lifts these rules over the rules of single pages above. */
 :root[data-wide]:not(#narrow) {
-  --wide-side: max(48px, (100vw - 1160px) / 2);
-  --wide-top: 22px;
+  /* The sizes of every page. A new page takes them from here. */
+  --wide-side: max(48px, (100vw - 1260px) / 2);
+  --wide-top: 28px;
+  --wide-head: 24px; /* Between the title and the content. */
+  --wide-end: 28px; /* Between the content and the bottom bar. */
   --wide-form: 640px;
   --wide-bar: 62px;
+  --wide-gap: 20px;
+  --wide-corner: 18px;
+  --wide-title: 1.68rem;
+  --wide-text: 1.1rem;
+  --wide-note: .93rem;
+  --wide-icon: 24px;
+  --wide-button: 50px;
+  --wide-row: 60px;
+  --wide-row-most: 84px;
+  --wide-list-row: 72px;
+  --wide-room: calc(100dvh - var(--wide-bar) - var(--wide-top) - 48px - var(--wide-head) - var(--wide-end)); /* The height for the content of a page. */
+  --wide-tile: clamp(139px, (var(--wide-room) - 2 * var(--wide-gap)) / 3, (100vw - 2 * var(--wide-side) - 3 * var(--wide-gap)) / 4);
+
+  /* One color for every page and one for every card: those of Browse and Profile. */
+  &[data-theme="dark"] {
+    --canvas: #1b1b1d; --panel: #1b1b1d; --surface: #2c2c2e; --surface-elevated: #38383b; --card: #2c2c2e; --side: #2c2c2e; --side-line: #434347; --line: #434347; --muted: #a5a5ab;
+    --light-canvas: #1b1b1d; --light-surface: #2c2c2e; --light-raised: #1b1b1d; --light-line: #434347; --light-muted: #a5a5ab;
+  }
+  &[data-theme="light"] { --canvas: var(--surface-elevated); --panel: var(--surface-elevated); }
+  & :is(body, main, .accounts-view, .page-title, .screen-heading, #profile-panel, .records-content, #workspace-toolbar, .notifications-panel, .generator-history-panel, .editor-bar, .editor-body), & dialog:is(#security-settings, .feature-settings-dialog, .form-page, .tool-screen, #editor), & dialog.import-page .dialog-content { background: var(--canvas); }
 
   /* Back, the title and what stands beside it. */
   & :is(.accounts-back, .browse-back, .import-back, .settings-title .close:first-child, .screen-heading > .action-icon:first-child) {
@@ -3131,7 +3155,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   }
   &[dir="rtl"] .screen-heading > .action-icon:first-child > span { transform: scaleX(-1); }
   & :is(.accounts-page h1, .page-title h1, .form-page h2:first-of-type, .settings-title h2, .import-page h2, .screen-heading h2, .history-nav h2, #editor .editor-bar h2) {
-    margin: 0; font-size: 1.68rem; font-weight: 600; line-height: 1.25; letter-spacing: normal; text-align: start;
+    margin: 0; font-size: var(--wide-title); font-weight: 600; line-height: 1.25; letter-spacing: normal; text-align: start;
   }
   & :is(.page-title, .settings-title, .screen-heading, .history-nav, .editor-bar) { box-sizing: content-box; min-height: 48px; gap: 6px; }
 
@@ -3142,32 +3166,46 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & dialog:has(> #sidebar:not([hidden])) { padding-block-end: var(--wide-bar); }
   & dialog:has(> #sidebar:not([hidden])) #notice { inset-block-end: calc(12px + var(--wide-bar)); }
 
-  /* Settings: whole groups in two columns. */
-  & .settings-content { display: block; padding: var(--wide-top) var(--wide-side) 28px; }
-  & .settings-title { position: static; margin: 0 0 22px; padding: 0; }
-  & .settings-content > :is(.setting-group, p) { margin: 0 0 18px; }
-  & #security-settings .settings-content { columns: 2; column-gap: 20px; }
-  & #security-settings .settings-title { column-span: all; }
-  & #security-settings .setting-group { break-inside: avoid; }
-  & #security-settings .setting-group:has(> * > #allow-screenshots) { break-before: column; }
-  & :is(#security-settings, .feature-settings-dialog) .setting-group > :not([hidden], .split-setting, p, small) { min-height: 60px; padding-inline: 20px; }
-  & .settings-content > .primary { display: flex; margin-inline-start: auto; }
+  /* Settings: whole groups in two columns. The rows grow until the page is full, or as tall as they may get. */
+  & .settings-content { display: grid; align-content: start; gap: var(--wide-gap); padding: var(--wide-top) var(--wide-side) var(--wide-end); }
+  & .settings-title { position: static; margin: 0 0 calc(var(--wide-head) - var(--wide-gap)); padding: 0; }
+  & .settings-content > p { margin: 0; }
+  & #security-settings .settings-content { box-sizing: border-box; grid-template: auto minmax(min-content, min(var(--wide-most), var(--wide-room))) / repeat(2, minmax(0, 1fr)); }
+  & #security-settings .settings-title { grid-column: 1 / -1; }
+  & .settings-column { display: flex; flex-direction: column; gap: var(--wide-gap); }
+  & .settings-column > .setting-group { display: flex; flex: var(--rows, 1) 0 calc(var(--rows, 1) * var(--wide-row)); flex-direction: column; }
+  & .settings-column > .setting-group:not(:has(> :not([hidden]))) { display: none; }
+  & .settings-column > .setting-group > * { flex: 1 0 var(--wide-row); }
+  & .settings-column > .setting-group > p { flex: none; }
+  & .setting-group { border-radius: var(--wide-corner); }
+  & .setting-group > :not([hidden], p, small) { min-height: var(--wide-row); font-size: var(--wide-text); font-weight: 600; }
+  & .setting-group > :not([hidden], .split-setting, p, small), & .split-setting > button { padding: 8px 20px; font-size: var(--wide-text); font-weight: 600; }
+  & .setting-group small { font-size: var(--wide-note); }
+  & .setting-group > :not([hidden], .split-setting, p, small), & .split-setting > button { gap: 16px; }
+  & .split-setting > label { padding-inline: 20px; }
+  & .settings-content > .primary { justify-self: end; }
 
   /* Browse and Tools: four tiles in a row. */
   & .shell .accounts-view { width: 100%; max-width: none; padding-inline: var(--wide-side); }
   & .overview-layout .accounts-view { padding-block-start: var(--wide-top); }
-  & .overview-layout .page-title { margin-block-end: 22px; }
+  & .overview-layout .page-title { margin-block-end: var(--wide-head); }
   & .shell.browse-overview { --browse-row: 139px; --browse-side: var(--wide-side); }
   & .shell.browse-overview .accounts-view { padding: 0; }
-  & .browse-overview .page-title { margin: 0; padding-block: var(--wide-top) 17px; }
-  & .browse-overview #browse-panel { padding-block: 28px; border-radius: 0; }
-  & .overview-layout .collection-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 19px; }
-  & #tools-panel .tool-card { min-height: 154px; padding: 20px; align-content: space-between; }
+  & .browse-overview .page-title { margin: 0; padding-block: var(--wide-top) var(--wide-head); }
+  & .browse-overview #browse-panel { grid-auto-rows: var(--wide-tile); padding-block: 0 var(--wide-end); border: 0; border-radius: 0; }
+  & .browse-overview #browse-panel .collection-card { padding: 22px; border-radius: var(--wide-corner); font-size: var(--wide-text); font-weight: 600; }
+  & .overview-layout .collection-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--wide-gap); }
+  & #tools-panel { grid-auto-rows: minmax(var(--wide-tile), auto); }
+  & #tools-panel .tool-card { min-height: 0; padding: 22px; border-color: transparent; border-radius: var(--wide-corner); background: var(--surface); font-size: var(--wide-text); align-content: space-between; }
 
   /* Home and the sections. */
   & .shell[data-view="unlocked"].home-layout .app-bar { min-height: 70px; padding-inline: var(--wide-side); }
+  & .shell:is(.home-layout, .collection-layout) #records .record { min-height: var(--wide-list-row); }
+  & .shell.home-layout #records { border-radius: var(--wide-corner); }
+  & .shell .record-name { font-size: var(--wide-text); }
+  & .shell .record-body small { font-size: var(--wide-note); }
   & .shell.collection-layout .page-title { min-height: 48px; padding: var(--wide-top) var(--wide-side) 14px; }
-  & .shell.collection-layout .page-title h1 { margin: 0; font-size: 1.68rem; font-weight: 600; }
+  & .shell.collection-layout .page-title h1 { margin: 0; font-size: var(--wide-title); font-weight: 600; }
   & .shell.collection-layout .page-title-start { gap: 6px; }
   & .shell.collection-layout #browse-back { width: 48px; height: 48px; margin-inline-start: -14px; }
   & .shell.collection-layout #workspace-toolbar { padding: 0 var(--wide-side) 18px; }
@@ -3181,22 +3219,27 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* Profile: the picture and the email beside the options. */
   & .shell.profile-layout .accounts-view { padding: 0; }
   & .profile-layout :is(main, .accounts-view) { background: none; }
-  & #profile-panel { display: grid; grid-template-columns: minmax(0, 361px) minmax(0, 1fr); align-content: start; align-items: start; gap: 30px; padding: 62px var(--wide-side) 28px; background: var(--panel); }
-  & .profile-hero { align-content: center; gap: 36px; min-height: 300px; padding: 28px 20px; border-radius: 18px; background: var(--card); box-shadow: 0 0 0 1px var(--card-edge); }
-  & :is(#profile-edit-photo, #profile-avatar img) { width: 118px; height: 118px; }
-  & .profile-menu { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 0; border: 0; border-radius: 0; background: none; }
-  & .profile-menu button { min-height: 80px; padding-inline: 24px; }
+  & #profile-panel { box-sizing: border-box; display: grid; grid-template: minmax(min-content, min(4 * 150px + 2 * var(--wide-gap), 100dvh - var(--wide-bar) - 140px)) / minmax(0, 390px) minmax(0, 1fr); align-content: center; gap: var(--wide-gap); min-height: calc(100dvh - var(--wide-bar)); padding: 70px var(--wide-side); background: var(--panel); }
+  & .profile-hero { align-content: center; gap: 36px; min-height: 300px; padding: 28px 20px; border-radius: var(--wide-corner); background: var(--card); box-shadow: 0 0 0 1px var(--card-edge); }
+  & :is(#profile-edit-photo, #profile-avatar img) { width: 160px; height: 160px; }
+  & .profile-menu { display: flex; flex-direction: column; justify-content: flex-start; gap: var(--wide-gap); padding: 0; border: 0; border-radius: 0; background: none; }
+  & .profile-menu > .profile-card { flex: 1 0 80px; border-radius: var(--wide-corner); }
+  & .profile-menu > div.profile-card { display: flex; flex: 2 0 160px; flex-direction: column; }
+  & .profile-menu > div.profile-card > button { flex: 1 0 80px; }
+  & .profile-menu button { min-height: 80px; padding-inline: 28px; gap: 22px; font-size: var(--wide-text); font-weight: 600; }
 
   /* Switch account, Manage accounts and Add account. */
-  & .accounts-page { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; align-items: center; column-gap: 6px; row-gap: 22px; padding: var(--wide-top) var(--wide-side) 28px; }
+  & .accounts-page { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; align-items: center; column-gap: 6px; row-gap: var(--wide-head); padding: var(--wide-top) var(--wide-side) var(--wide-end); }
   & .accounts-page > h1 { grid-column: 2; }
   & .accounts-back[hidden] + h1 { grid-column: 1 / -1; margin: 0; min-height: 48px; line-height: 48px; }
   & :is(#accounts-listed, #account-add-page) { grid-column: 1 / -1; width: 100%; }
-  & #accounts-listed { gap: 19px; }
+  & #accounts-listed { gap: var(--wide-gap); }
   & .accounts-help { margin: -30px 0 0; padding-inline-start: 40px; text-align: start; }
-  & .accounts-page .account-row { min-height: 84px; padding-inline: 22px; }
-  & #accounts-actions > button { min-height: 72px; padding-inline: 34px; gap: 28px; }
-  & .accounts-done { position: static; align-self: flex-end; min-width: 160px; min-height: 54px; margin: 0; box-shadow: none; }
+  & .accounts-page .account-row { min-height: var(--wide-list-row); padding-inline: 20px; }
+  & .account-name { font-size: var(--wide-text); }
+  & .account-name small { font-size: var(--wide-note); }
+  & #accounts-actions > button { min-height: var(--wide-list-row); padding-inline: 27px; gap: 19px; font-size: var(--wide-text); }
+  & .accounts-done { position: static; align-self: flex-end; min-width: 150px; min-height: var(--wide-button); margin: 0; box-shadow: none; }
   & #account-add-page { width: min(100%, 440px); margin-inline: auto; }
 
   /* Pages for one task: the title at the top left, the fields at most 640px wide, the buttons on the right under them. */
@@ -3215,7 +3258,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .form-end::before { content: none; }
   & :is(#compare, #breach-scanner:has(#breach-results:not(:empty))) .form-end { max-width: none; }
   & .emergency-kit-box::before { inset-inline: 0; width: auto; margin: 0; }
-  & .form-page :is(.main-button, .side-button, .danger):not(.health-filters *, .access-row *, .tool-row *) { width: auto; min-width: 140px; justify-self: end; }
+  & .form-page :is(.main-button, .side-button, .danger):not(.health-filters *, .access-row *, .tool-row *) { width: auto; min-width: 150px; min-height: var(--wide-button); justify-self: end; }
   & .form-page .item-view-header { grid-column: 1 / -1; display: flex; gap: 6px; text-align: start; }
   & .form-page .item-view-header h2 { margin: 0; }
   & .form-page .item-view-header .item-icon { margin-inline-end: 8px; }
@@ -3223,9 +3266,10 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
 
   /* Create new and the menus: small, beside the button that opened them. wide-layout.js gives the place. */
   & dialog:is(.action-sheet, .field-sheet) {
-    position: fixed; inset: auto; top: var(--menu-y, 8px); left: var(--menu-x, 8px); width: max-content; min-width: 280px; max-width: min(360px, 100vw - 16px); max-height: calc(100dvh - 16px); margin: 0; padding: 8px; border: 1px solid var(--light-line, #3a3a3d); border-radius: 14px; box-shadow: 0 14px 44px #0006; overflow: hidden auto; translate: none; animation: none;
+    position: fixed; inset: auto; top: var(--menu-y, 8px); left: var(--menu-x, 8px); width: max-content; min-width: 320px; max-width: min(380px, 100vw - 16px); max-height: calc(100dvh - 16px); margin: 0; padding: 8px; border: 1px solid var(--light-line, #3a3a3d); border-radius: 14px; box-shadow: 0 14px 44px #0006; overflow: hidden auto; translate: none; animation: none;
   }
   & dialog:is(.action-sheet, .field-sheet)::backdrop { background: transparent; }
+  &[data-theme="dark"] dialog:is(.action-sheet, .field-sheet) { background: var(--surface-elevated); }
   & dialog.create-sheet { transition: none; }
   & :is(.action-sheet, .field-sheet) .dialog-title, & dialog.account-sheet header, & :is(.action-sheet, .folder-menu) .item-view-header { min-height: 0; margin: 0 0 4px; padding: 4px 12px 8px; border: 0; }
   & :is(.action-sheet, .field-sheet) .dialog-title h2 { padding: 0; font-size: 1.05rem; }
@@ -3234,7 +3278,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .action-sheet :is(#item-content, .dialog-content) { gap: 0; }
   & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   & .action-sheet :is(.sheet-group, .profile-card) + .sheet-group:not([hidden]) { margin: 6px 0 0; padding: 6px 0 0; border: 0; border-block-start: 1px solid var(--light-line, #48484c); }
-  & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; height: auto; min-height: 42px; padding: 6px 12px; border: 0; border-radius: 8px; font-size: 1rem; font-weight: 500; }
+  & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; height: auto; min-height: 46px; padding: 6px 12px; border: 0; border-radius: 8px; font-size: var(--wide-text); font-weight: 500; }
   & .action-sheet .sheet-group > select { min-height: 42px; }
   & .collection-categories { margin: 6px 0 0; padding: 6px 12px; }
 
@@ -3247,7 +3291,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & #note-view #note-back { grid-area: 1 / 1; }
   & #note-view #record-view-icon { grid-area: 1 / 2; margin-inline-end: 8px; }
   & #note-view #record-view-icon:empty { display: none; }
-  & #note-view .note-view-hero h2 { grid-area: 1 / 3; margin: 0; font-size: 1.68rem; font-weight: 600; line-height: 1.25; text-align: start; }
+  & #note-view .note-view-hero h2 { grid-area: 1 / 3; margin: 0; font-size: var(--wide-title); font-weight: 600; line-height: 1.25; text-align: start; }
   & #note-view .note-view-nav-end { grid-area: 1 / 4; }
   & #note-view:is(*, .passkey-view) #record-view-icon .item-icon { width: 48px; height: 48px; border-radius: 14px; }
   & #note-view.passkey-view #record-view-icon .item-icon img { width: 36px; height: 36px; }
@@ -3264,12 +3308,12 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .generator-preview { margin-block-start: 6px; border-radius: 18px; }
   & .generator-settings { padding-inline: 0; border: 0; }
   & .generator-actions { display: flex; justify-content: flex-end; margin-block-start: 0; padding: 12px 0 28px; }
-  & .generator-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: 49px; padding: 8px 20px; }
+  & .generator-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: var(--wide-button); padding: 8px 20px; }
   & .generator-history-panel { padding-inline: calc(var(--wide-side) - 16px); border-width: 1px 0 0; border-radius: 0; }
 
   /* Add and edit an item. */
   & #editor[data-kind] .editor-bar { height: auto; padding: var(--wide-top) var(--wide-side) 17px; gap: 6px; }
-  & #editor[data-kind] .editor-bar h2 { margin: 0; font-size: 1.68rem; font-weight: 600; }
+  & #editor[data-kind] .editor-bar h2 { margin: 0; font-size: var(--wide-title); font-weight: 600; }
   & #editor[data-kind] .editor-bar .browse-back { width: 48px; height: 48px; margin-inline-start: -14px; }
   & #editor[data-kind] .editor-body { grid-template-columns: minmax(0, var(--wide-form)); padding: 28px var(--wide-side) 44px; border-radius: 0; }
 

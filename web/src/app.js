@@ -179,7 +179,7 @@ const navigation = createNavigation({
 function wideChanged(wide) {
   const icons = el('site-icons').closest('section'), screenshots = el('allow-screenshots').closest('section');
   const focused = document.activeElement;
-  if (wide) screenshots.before(icons);
+  if (wide) document.querySelector('.settings-column').append(icons);
   else screenshots.after(icons);
   if (icons.contains(focused)) focused.focus({ preventScroll: true });
   renderAccounts();

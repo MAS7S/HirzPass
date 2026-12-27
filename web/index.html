@@ -743,63 +743,67 @@
         <button class="close" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
         <h2 id="security-title" data-i18n="profile.settings">Settings</h2>
       </div>
-      <section class="setting-group fill-settings-group">
-        <button id="fill-settings" type="button" hidden><span class="icon icon-tabler-forms" aria-hidden="true"></span><span data-i18n="settings.autofill"></span><small id="autofill-enabled-state"></small></button>
-      </section>
-      <section class="setting-group">
-        <label><span class="icon icon-tabler-language" aria-hidden="true"></span><span data-i18n="language.label">Language</span><select id="settings-language"><option value="en" data-i18n="language.en">English</option><option value="ar" data-i18n="language.ar">Arabic</option></select></label>
-        <label><span class="icon icon-tabler-device-desktop" aria-hidden="true"></span>
-          <span data-i18n="settings.theme">Theme</span>
-          <select id="theme-picker">
-            <option value="system" data-i18n="settings.system">System</option>
-            <option value="light" data-i18n="settings.light">Light</option>
-            <option value="dark" data-i18n="settings.dark">Dark</option>
-          </select>
-        </label>
-      </section>
-      <section class="setting-group">
-        <button id="open-authenticator" type="button"><span class="icon icon-tabler-square-key" aria-hidden="true"></span><span data-i18n="authenticator.title">Authenticator</span><small id="authenticator-state"></small></button>
-      </section>
-      <section class="setting-group">
-        <button id="open-password-recovery" type="button"><span class="icon icon-symbol-password" aria-hidden="true"></span><span data-i18n="settings.passwordRecovery">Password &amp; recovery</span></button>
-        <label class="check-setting">
-          <span class="icon icon-tabler-shield-lock" aria-hidden="true"></span>
-          <span class="setting-copy"><span id="mfa-label" data-i18n="settings.mfa">Multi-factor authentication</span><small id="mfa-help" data-i18n="settings.mfaHelp">Add an extra layer of security when logging in to your HirzPass account</small></span>
-          <input id="mfa-switch" type="checkbox" role="switch" aria-labelledby="mfa-label" aria-describedby="mfa-help" disabled>
-        </label>
-        <label class="check-setting"><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
-        <button type="button" id="passkey-remove" hidden><span class="icon icon-tabler-fingerprint-off" aria-hidden="true"></span><span data-i18n="passkey.remove">Remove passkey unlock</span></button>
-      </section>
-      <section class="setting-group">
-        <label><span class="icon icon-tabler-clock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.autolock">Autolock</span><small data-i18n="settings.autolockHelp"></small></span><select id="autolock-minutes"></select></label>
-        <label class="check-setting"><span class="icon icon-tabler-lock" aria-hidden="true"></span><span data-i18n="preference.background">Lock when leaving the app</span><input type="checkbox" id="lock-on-hide"></label>
-      </section>
-      <section class="setting-group">
-        <label class="check-setting"><span class="icon icon-tabler-screenshot" aria-hidden="true"></span><span data-i18n="preference.screenshots">Allow in-app screenshots</span><input type="checkbox" id="allow-screenshots"></label>
-        <p class="muted" id="screenshots-help" data-i18n="preference.screenshotsWeb" hidden>Screenshot controls are available in the installed Android and Windows apps.</p>
-        <label class="check-setting"><span class="icon icon-tabler-users" aria-hidden="true"></span><span data-i18n="preference.identifiers">Hide usernames and websites in lists</span><input type="checkbox" id="hide-identifiers"></label>
-      </section>
-      <section class="setting-group">
-        <label class="check-setting"><span class="icon icon-tabler-photo" aria-hidden="true"></span><span data-i18n="item.favicons"></span><input type="checkbox" id="site-icons"></label>
-      </section>
-      <section class="setting-group">
-        <label><span class="icon icon-tabler-clipboard" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.clipboard">Clipboard clear delay</span><small data-i18n="settings.clipboardHelp"></small></span><select id="clipboard-seconds"></select></label>
-        <button id="clear-clipboard-btn" type="button"><span class="icon icon-tabler-clipboard-x" aria-hidden="true"></span><span data-i18n="clipboard.clear">Clear clipboard</span></button>
-      </section>
-      <section class="setting-group">
-        <button id="settings-import" type="button"><span class="icon icon-tabler-download" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
-        <button id="settings-export" type="button"><span class="icon icon-tabler-upload" aria-hidden="true"></span><span data-i18n="settings.export">Export</span></button>
-        <div class="check-setting split-setting">
-          <button id="device-backup-choose" type="button" aria-describedby="device-backup-help"><span class="icon icon-tabler-folder" aria-hidden="true"></span><span id="device-backup-label" class="setting-copy" data-i18n="backup.deviceTitle">Automatic device backup</span></button>
-          <label><input id="device-backup-switch" type="checkbox" role="switch" aria-labelledby="device-backup-label"></label>
-          <span id="device-backup-help" hidden data-i18n="backup.deviceChoose">Choose folder</span>
-        </div>
-      </section>
-      <section class="setting-group">
-        <button type="button" id="rename-vault"><span class="icon icon-tabler-edit" aria-hidden="true"></span><span data-i18n="vault.rename">Rename vault</span></button>
-        <button id="settings-sign-out" type="button" aria-haspopup="dialog"><span class="icon icon-tabler-logout" aria-hidden="true"></span><span data-i18n="sync.signOut">Sign out</span></button>
-        <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><span class="icon icon-tabler-trash" aria-hidden="true"></span><span data-i18n="account.delete">Delete</span></button>
-      </section>
+      <div class="settings-column">
+        <section class="setting-group fill-settings-group">
+          <button id="fill-settings" type="button" hidden><span class="icon icon-tabler-forms" aria-hidden="true"></span><span data-i18n="settings.autofill"></span><small id="autofill-enabled-state"></small></button>
+        </section>
+        <section class="setting-group">
+          <label><span class="icon icon-tabler-language" aria-hidden="true"></span><span data-i18n="language.label">Language</span><select id="settings-language"><option value="en" data-i18n="language.en">English</option><option value="ar" data-i18n="language.ar">Arabic</option></select></label>
+          <label><span class="icon icon-tabler-device-desktop" aria-hidden="true"></span>
+            <span data-i18n="settings.theme">Theme</span>
+            <select id="theme-picker">
+              <option value="system" data-i18n="settings.system">System</option>
+              <option value="light" data-i18n="settings.light">Light</option>
+              <option value="dark" data-i18n="settings.dark">Dark</option>
+            </select>
+          </label>
+        </section>
+        <section class="setting-group">
+          <button id="open-authenticator" type="button"><span class="icon icon-tabler-square-key" aria-hidden="true"></span><span data-i18n="authenticator.title">Authenticator</span><small id="authenticator-state"></small></button>
+        </section>
+        <section class="setting-group">
+          <button id="open-password-recovery" type="button"><span class="icon icon-symbol-password" aria-hidden="true"></span><span data-i18n="settings.passwordRecovery">Password &amp; recovery</span></button>
+          <label class="check-setting">
+            <span class="icon icon-tabler-shield-lock" aria-hidden="true"></span>
+            <span class="setting-copy"><span id="mfa-label" data-i18n="settings.mfa">Multi-factor authentication</span><small id="mfa-help" data-i18n="settings.mfaHelp">Add an extra layer of security when logging in to your HirzPass account</small></span>
+            <input id="mfa-switch" type="checkbox" role="switch" aria-labelledby="mfa-label" aria-describedby="mfa-help" disabled>
+          </label>
+          <label class="check-setting"><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
+          <button type="button" id="passkey-remove" hidden><span class="icon icon-tabler-fingerprint-off" aria-hidden="true"></span><span data-i18n="passkey.remove">Remove passkey unlock</span></button>
+        </section>
+        <section class="setting-group">
+          <label><span class="icon icon-tabler-clock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.autolock">Autolock</span><small data-i18n="settings.autolockHelp"></small></span><select id="autolock-minutes"></select></label>
+          <label class="check-setting"><span class="icon icon-tabler-lock" aria-hidden="true"></span><span data-i18n="preference.background">Lock when leaving the app</span><input type="checkbox" id="lock-on-hide"></label>
+        </section>
+      </div>
+      <div class="settings-column">
+        <section class="setting-group">
+          <label class="check-setting"><span class="icon icon-tabler-screenshot" aria-hidden="true"></span><span data-i18n="preference.screenshots">Allow in-app screenshots</span><input type="checkbox" id="allow-screenshots"></label>
+          <p class="muted" id="screenshots-help" data-i18n="preference.screenshotsWeb" hidden>Screenshot controls are available in the installed Android and Windows apps.</p>
+          <label class="check-setting"><span class="icon icon-tabler-users" aria-hidden="true"></span><span data-i18n="preference.identifiers">Hide usernames and websites in lists</span><input type="checkbox" id="hide-identifiers"></label>
+        </section>
+        <section class="setting-group">
+          <label class="check-setting"><span class="icon icon-tabler-photo" aria-hidden="true"></span><span data-i18n="item.favicons"></span><input type="checkbox" id="site-icons"></label>
+        </section>
+        <section class="setting-group">
+          <label><span class="icon icon-tabler-clipboard" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.clipboard">Clipboard clear delay</span><small data-i18n="settings.clipboardHelp"></small></span><select id="clipboard-seconds"></select></label>
+          <button id="clear-clipboard-btn" type="button"><span class="icon icon-tabler-clipboard-x" aria-hidden="true"></span><span data-i18n="clipboard.clear">Clear clipboard</span></button>
+        </section>
+        <section class="setting-group">
+          <button id="settings-import" type="button"><span class="icon icon-tabler-download" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
+          <button id="settings-export" type="button"><span class="icon icon-tabler-upload" aria-hidden="true"></span><span data-i18n="settings.export">Export</span></button>
+          <div class="check-setting split-setting">
+            <button id="device-backup-choose" type="button" aria-describedby="device-backup-help"><span class="icon icon-tabler-folder" aria-hidden="true"></span><span id="device-backup-label" class="setting-copy" data-i18n="backup.deviceTitle">Automatic device backup</span></button>
+            <label><input id="device-backup-switch" type="checkbox" role="switch" aria-labelledby="device-backup-label"></label>
+            <span id="device-backup-help" hidden data-i18n="backup.deviceChoose">Choose folder</span>
+          </div>
+        </section>
+        <section class="setting-group">
+          <button type="button" id="rename-vault"><span class="icon icon-tabler-edit" aria-hidden="true"></span><span data-i18n="vault.rename">Rename vault</span></button>
+          <button id="settings-sign-out" type="button" aria-haspopup="dialog"><span class="icon icon-tabler-logout" aria-hidden="true"></span><span data-i18n="sync.signOut">Sign out</span></button>
+          <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><span class="icon icon-tabler-trash" aria-hidden="true"></span><span data-i18n="account.delete">Delete</span></button>
+        </section>
+      </div>
     </div>
   </dialog>
 
