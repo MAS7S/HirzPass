@@ -556,6 +556,9 @@ input:not([type="checkbox"]), select:where(:not(#language)), textarea {
 
 input::placeholder, textarea::placeholder { color: var(--light-muted, #687682); }
 input[type="password"] { letter-spacing: .1em; }
+/* The app has its own eye button. Edge and the Windows app add one more. Two rules, because an unknown name in one would switch off both. */
+input::-ms-reveal { display: none; }
+input::-ms-clear { display: none; }
 input[type="checkbox"] { accent-color: var(--main); }
 textarea { resize: vertical; }
 .search input { padding-inline-start: 39px; background-color: #f7fafc; }
@@ -855,7 +858,7 @@ input[type="file"]::file-selector-button {
 #recovery-result { display: grid; gap: 12px; }
 #recovery-result p { margin: 0; text-align: center; }
 #recovery-reason, #recovery-keep { margin: 0; }
-:is(#mfa-dialog form, #email-sign-in, #google-sign-in, #mfa-confirm label)[hidden] { display: none; }
+:is(#mfa-dialog form, #email-sign-in, #google-sign-in)[hidden] { display: none; }
 #mfa-qr { justify-self: center; width: min(100%, 200px); border-radius: 12px; overflow: hidden; background: #fff; }
 #mfa-qr svg { display: block; width: 100%; }
 .mfa-key { display: grid; gap: 6px; }
@@ -2683,14 +2686,18 @@ dialog.tool-screen {
 .eye-button[aria-pressed=true]::after { content: ''; position: absolute; width: 25px; height: 2px; rotate: -45deg; background: currentColor; }
 
 /* On the unlock screen and in the password box, the name is inside the field and moves up for the text. */
-:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field input,
-:root[data-theme] :is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field input { min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); }
-:root[data-theme] :is(.unlock-layout, .form-page, .code-form) .eye-field input:focus { border-color: var(--main); outline: none; }
-:root[data-theme] #master-prompt .eye-field input { border-color: #969696; background: var(--box-field); outline: none; }
-:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field label > span { position: absolute; z-index: 1; inset-block-start: 15px; inset-inline-start: 13px; font-size: 1.07rem; font-weight: 400; line-height: 27px; color: var(--soft); pointer-events: none; transition: inset-block-start .12s, font-size .12s; }
-:is(.unlock-layout, .form-page, .code-form) .eye-field label:has(input:focus) > span,
-:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) input,
+:root[data-theme] :is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) input { min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); }
+:root[data-theme] :is(.unlock-layout, .form-page, .code-form) .eye-field:not(.name-above) input:focus { border-color: var(--main); outline: none; }
+:root[data-theme] #master-prompt .eye-field:not(.name-above) input { border-color: #969696; background: var(--box-field); outline: none; }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) label > span { position: absolute; z-index: 1; inset-block-start: 15px; inset-inline-start: 13px; font-size: 1.07rem; font-weight: 400; line-height: 27px; color: var(--soft); pointer-events: none; transition: inset-block-start .12s, font-size .12s; }
+:is(.unlock-layout, .form-page, .code-form) .eye-field:not(.name-above) label:has(input:focus) > span,
+:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
 :is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-button { width: 50px; height: 57px; }
+#account-add-page :is(.name-above, #master-prompt) > .eye-button { height: 43px; }
+/* The eye follows the page and `padding-inline` the text, so the room for the eye is set by side. */
+:root[data-theme] :is(body, #master-prompt) .eye-field:has(> .eye-button) input { padding-right: 54px; }
+:root[data-theme][dir="rtl"] :is(body, #master-prompt) .eye-field:has(> .eye-button) input { padding-right: 13px; padding-left: 54px; }
 
 /* The chosen vault, in a field like the others, with an arrow in place of the eye. */
 .vault-field, :root[data-theme] .vault-field { position: relative; display: block; width: 100%; min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); text-align: start; }

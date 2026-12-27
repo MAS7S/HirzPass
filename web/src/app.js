@@ -3,7 +3,7 @@ import {
   isAnySignedIn, isOtherAccountActive, keepAccount, leaveNote, markLoggedOut, mustChooseAccount, noteDeletion, noteRefusal, onAccountsChanged,
   rememberAccount, savedAccount, savedAccounts, settingName, takeNote, withAccountsLock,
 } from './accounts.js';
-import { bindEyes, hidePasswords, showPassword } from './eye-field.js';
+import { bindEyes, hidePasswords, nameEyes, withEye } from './eye-field.js';
 import { createAccountPages } from './account-pages.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
@@ -700,9 +700,7 @@ function renderLocked() {
   el('lock-email').textContent = account || (unlocking && recoveryProfile ? profileLabel(recoveryProfile) : '');
   el('access-management').hidden = !accessAdmin || Boolean(session);
   el('lock-account').hidden = blocked || !account && !unlocking && !choice || migrating && accounts.length < 2 && !accessAdmin;
-  for (const control of el('locked').querySelectorAll('.eye-button')) {
-    showPassword(control, control.getAttribute('aria-pressed') === 'true');
-  }
+  nameEyes();
 }
 
 /** One line of a card on the page for choosing a vault. */
@@ -1131,9 +1129,6 @@ el('unlock-form').onsubmit = event => {
 };
 
 bindEyes();
-for (const form of [el('unlock-form'), el('master-prompt-form'), el('recover-form'), el('change-master-dialog').querySelector('form')]) {
-  for (const type of ['submit', 'reset']) form.addEventListener(type, () => hidePasswords(form));
-}
 
 const masterDialog = el('master-prompt');
 const masterForm = el('master-prompt-form');
@@ -4357,6 +4352,7 @@ function renderAddAccount() {
   if (['add', 'password'].includes(accountsPage)) el('accounts-title').textContent = t(title);
   el('account-ways').hidden = asking || accountsPage !== 'add';
   el('email-sign-in').hidden = asking || accountsPage !== 'password';
+  if (el('email-sign-in').hidden) hidePasswords(el('email-sign-in'));
 }
 
 /** Shows one of the account pages, or none. `from` is the account page that Back has just left. */
@@ -5980,6 +5976,7 @@ el('editor-scan-totp').onclick = async () => {
 for (const control of editor.querySelectorAll('[data-reveal-field]')) {
   control.onclick = () => setCardVisibility(control, editor.elements[control.dataset.revealField].type === 'password');
 }
+editor.addEventListener('submit', () => setCardVisibility(el('reveal-document'), false));
 editor.elements.expiry.addEventListener('input', event => {
   const input = event.currentTarget;
   const end = input.selectionStart === input.value.length;
@@ -5993,6 +5990,7 @@ el('editor').addEventListener('close', () => {
   if (el('editor').open) return;
   cardReader?.close();
   editor.reset();
+  setCardVisibility(el('reveal-document'), false);
   el('editor-note-measure').textContent = '';
   editor.elements.country.replaceChildren();
   websiteInputs.replaceChildren();
@@ -7590,7 +7588,7 @@ function renderEmergencyContactsList() {
         confirmBtn.type = 'submit';
         confirmBtn.className = 'main-button';
         confirmBtn.textContent = t('emergency.exportKit');
-        formEl.append(passInput, confirmBtn);
+        formEl.append(withEye(passInput), confirmBtn);
         formEl.onsubmit = event => {
           event.preventDefault();
           const passphrase = passInput.value;

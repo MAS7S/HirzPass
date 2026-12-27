@@ -237,6 +237,25 @@ function clearAvatarAndFavicons() {
   if (topIcon) topIcon.removeAttribute('hidden');
 }
 
+// The eye of each hidden field.
+const EYES = [
+  ['toggle-signin-password', 'signin-password'],
+  ['toggle-unlock-password', 'unlock-password'],
+  ['toggle-edit-password', 'edit-password'],
+  ['toggle-edit-totp', 'edit-totp'],
+  ['toggle-pending-password', 'pending-password-input'],
+];
+
+function showSecret(toggle, input, show) {
+  if (!$(toggle) || !$(input)) return;
+  $(input).type = show ? 'text' : 'password';
+  $(toggle).setAttribute('aria-pressed', String(show));
+  $(toggle).title = t(show ? 'action.hide' : 'action.show');
+  $(toggle).setAttribute('aria-label', $(toggle).title);
+  $(toggle).querySelector('.eye-open').toggleAttribute('hidden', show); // An SVG has no `hidden` property.
+  $(toggle).querySelector('.eye-closed').toggleAttribute('hidden', !show);
+}
+
 function clearSensitiveDom() {
   state.detailPassword = null;
   state.detailRevealed = false;
@@ -254,8 +273,7 @@ function clearSensitiveDom() {
   if (notesEl) notesEl.textContent = '';
   const editNotes = $('edit-notes');
   if (editNotes) editNotes.value = '';
-  const editPwd = $('edit-password');
-  if (editPwd) editPwd.type = 'password';
+  for (const [toggle, input] of EYES) showSecret(toggle, input, false);
   state.genValue = '';
   $('gen-output')?.replaceChildren();
   stopTotpTimer();
@@ -1103,19 +1121,8 @@ function bindEvents() {
   globalThis.addEventListener('pagehide', () => { clearSensitiveDom(); clearAvatarAndFavicons(); });
   globalThis.addEventListener('unload', () => { clearSensitiveDom(); clearAvatarAndFavicons(); });
 
-  // Password visibility toggles on auth forms
-  for (const [btnId, inputId] of [
-    ['toggle-signin-password', 'signin-password'],
-    ['toggle-unlock-password', 'unlock-password'],
-  ]) {
-    $(btnId).addEventListener('click', () => {
-      const input = $(inputId);
-      const show = input.type === 'password';
-      input.type = show ? 'text' : 'password';
-      $(btnId).setAttribute('aria-pressed', String(show));
-      $(btnId).querySelector('.eye-open').hidden = show;
-      $(btnId).querySelector('.eye-closed').hidden = !show;
-    });
+  for (const [toggle, input] of EYES) {
+    $(toggle).addEventListener('click', () => showSecret(toggle, input, $(input).type === 'password'));
   }
 
   // Sign in
@@ -1447,11 +1454,13 @@ function bindEvents() {
     const res = await sendBackgroundMessage('hirz:generatePassword', { length: 20, uppercase: true, lowercase: true, digits: true, symbols: true });
     if (res?.ok && res.password) {
       $('edit-password').value = res.password;
-      $('edit-password').type = 'text';
+      showSecret('toggle-edit-password', 'edit-password', true);
     }
   });
   $('item-editor-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    showSecret('toggle-edit-password', 'edit-password', false);
+    showSecret('toggle-edit-totp', 'edit-totp', false);
     const res = await sendBackgroundMessage('hirz:saveItem', {
       id: state.editingId || undefined,
       title: $('edit-title').value.trim(),
@@ -1521,11 +1530,13 @@ function bindEvents() {
   // Pending dialog
   $('btn-pending-cancel').addEventListener('click', () => {
     $('pending-dialog').hidden = true;
+    showSecret('toggle-pending-password', 'pending-password-input', false);
   });
   $('btn-pending-sync').addEventListener('click', async () => {
     const res = await sendBackgroundMessage('hirz:resolvePending', { action: 'sync' });
     if (!res?.ok) return setBanner($('pending-error'), t(res?.errorKey || 'error.sync'));
     $('pending-dialog').hidden = true;
+    showSecret('toggle-pending-password', 'pending-password-input', false);
     await refreshState();
   });
 }

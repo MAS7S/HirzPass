@@ -11,6 +11,7 @@ import { clearLastUsed, loadLastUsed, loadPopupPrefs, onSessionChanged, saveLast
 import { firebaseOptions, useEmulators } from '../core/config.js';
 
 const ACTIVITY_THROTTLE_MS = 15_000;
+const MASTER_EYES = [['toggle-enroll-master', 'biometric-enroll-master'], ['toggle-pending-master', 'pending-master']];
 const SORT_MODES = new Set(['lastUsed', 'name', 'modified', 'favorites']);
 const SUB_PANELS = new Set(['detail', 'editor', 'generator', 'notifications', 'account', 'folder', 'settings']);
 const APP_URL = !useEmulators && firebaseOptions?.projectId ? `https://${firebaseOptions.projectId}.web.app/` : '';
@@ -412,7 +413,7 @@ function clearVaultMemory() {
 
 function clearSensitiveUiState() {
   clearVaultMemory();
-  $('pending-master').value = '';
+  clearMaster('pending-master', 'toggle-pending-master');
   if (els.signinPassword) {
     els.signinPassword.value = '';
     setPasswordVisibility(els.signinPassword, els.toggleSigninPassword, false);
@@ -422,7 +423,7 @@ function clearSensitiveUiState() {
     setPasswordVisibility(els.unlockMaster, els.toggleMasterPassword, false);
   }
   if (els.biometricEnrollMaster) {
-    els.biometricEnrollMaster.value = '';
+    clearMaster('biometric-enroll-master', 'toggle-enroll-master');
   }
   if (els.biometricEnrollForm) {
     els.biometricEnrollForm.hidden = true;
@@ -466,8 +467,13 @@ function setPasswordVisibility(input, button, visible) {
   button.title = label;
   const openIcon = button.querySelector('.eye-open');
   const closedIcon = button.querySelector('.eye-closed');
-  if (openIcon) openIcon.hidden = visible;
-  if (closedIcon) closedIcon.hidden = !visible;
+  openIcon?.toggleAttribute('hidden', visible); // An SVG has no `hidden` property.
+  closedIcon?.toggleAttribute('hidden', !visible);
+}
+
+function clearMaster(input, toggle) {
+  $(input).value = '';
+  setPasswordVisibility($(input), $(toggle), false);
 }
 
 function resolveEffectiveTheme(theme) {
@@ -605,6 +611,7 @@ function applyLanguage(lang) {
   setPasswordVisibility(els.unlockMaster, els.toggleMasterPassword, els.unlockMaster.type === 'text');
   setPasswordVisibility(els.editorPasswordInput, els.toggleEditorPassword, els.editorPasswordInput.type === 'text');
   setPasswordVisibility(els.editorTotpInput, els.toggleEditorTotp, els.editorTotpInput.type === 'text');
+  for (const [toggle, input] of MASTER_EYES) setPasswordVisibility($(input), $(toggle), $(input).type === 'text');
   applyTheme(state.theme);
 }
 
@@ -682,7 +689,7 @@ function setActivePanel(panel) {
   const settings = panel === 'settings';
   $('view-settings').hidden = !settings;
   if (!settings) {
-    els.biometricEnrollMaster.value = '';
+    clearMaster('biometric-enroll-master', 'toggle-enroll-master');
     els.biometricEnrollForm.hidden = true;
   }
   if (panel !== 'detail') {
@@ -1737,7 +1744,7 @@ function renderState(nextState) {
       els.settingsAvatar.hidden = true;
     }
     if (els.settingsAvatarIcon) els.settingsAvatarIcon.removeAttribute('hidden');
-    els.biometricEnrollMaster.value = '';
+    clearMaster('biometric-enroll-master', 'toggle-enroll-master');
   }
   if (signedIn && unlocked) {
     els.headerTitle.textContent = currentViewTitle();
@@ -1759,7 +1766,7 @@ function renderState(nextState) {
     els.biometricActiveRow.hidden = !bioEnabled;
     if (!canBiometrics || bioEnabled) {
       els.biometricEnrollForm.hidden = true;
-      els.biometricEnrollMaster.value = '';
+      clearMaster('biometric-enroll-master', 'toggle-enroll-master');
     }
 
     if (!state.quickFillActive) {
@@ -2481,7 +2488,7 @@ async function handleBiometricEnrollSubmit(event) {
   if (state.busy || !state.biometricSupported) return;
 
   const masterPassword = els.biometricEnrollMaster.value;
-  els.biometricEnrollMaster.value = '';
+  clearMaster('biometric-enroll-master', 'toggle-enroll-master');
   setBanner(els.vaultBanner, '', 'error');
 
   if (!masterPassword) {
@@ -2622,7 +2629,7 @@ let confirmation = null;
 
 function closePending() {
   pendingReview = confirmation = null;
-  $('pending-master').value = '';
+  clearMaster('pending-master', 'toggle-pending-master');
   if ($('pending-dialog').open) $('pending-dialog').close();
 }
 
@@ -2635,7 +2642,7 @@ function showPending(pending, confirmChoice = null) {
   $('pending-title').textContent = t('pending.title');
   $('pending-message').textContent = t('pending.' + (confirmation ? confirmation + 'Warning' : mode), { count });
   setBanner($('pending-error'), '');
-  $('pending-master').value = '';
+  clearMaster('pending-master', 'toggle-pending-master');
   $('pending-label').textContent = t('pending.password');
   $('pending-password').hidden = !recover || !locked;
   $('pending-sync').hidden = rebuild || Boolean(confirmation);
@@ -2690,7 +2697,7 @@ async function handlePendingAction(choice) {
   if (state.busy) return;
   const request = pendingReview;
   const masterPassword = choice === 'export' ? $('pending-master').value : undefined;
-  $('pending-master').value = '';
+  clearMaster('pending-master', 'toggle-pending-master');
   setBusy(true, choice === 'sync' ? 'sync' : 'signout');
   try {
     const res = choice
@@ -2824,12 +2831,12 @@ function bindEvents() {
   els.btnBiometricEnable.addEventListener('click', () => {
     setBanner(els.vaultBanner, '', 'error');
     els.biometricEnrollForm.hidden = false;
-    els.biometricEnrollMaster.value = '';
+    clearMaster('biometric-enroll-master', 'toggle-enroll-master');
     els.biometricEnrollMaster.focus();
   });
 
   els.btnBiometricCancel.addEventListener('click', () => {
-    els.biometricEnrollMaster.value = '';
+    clearMaster('biometric-enroll-master', 'toggle-enroll-master');
     els.biometricEnrollForm.hidden = true;
     setBanner(els.vaultBanner, '', 'error');
   });
@@ -2851,6 +2858,10 @@ function bindEvents() {
     const show = els.unlockMaster.type === 'password';
     setPasswordVisibility(els.unlockMaster, els.toggleMasterPassword, show);
   });
+
+  for (const [toggle, input] of MASTER_EYES) {
+    $(toggle).addEventListener('click', () => setPasswordVisibility($(input), $(toggle), $(input).type === 'password'));
+  }
 
   els.toggleEditorPassword.addEventListener('click', () => {
     const show = els.editorPasswordInput.type === 'password';

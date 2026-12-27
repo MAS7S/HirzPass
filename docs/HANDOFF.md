@@ -1,5 +1,6 @@
 # HirzPass handoff
 
+- Every hidden field has the eye of `web/src/eye-field.js`: `.eye-field`, with `name-above` when the name stands above the field, or `withEye` for a field made by the code. Sending, clearing, closing and locking hide the text again. The item page keeps its own eye (`data-reveal-field`). The extension has `.reveal-btn`. Edge's own eye is off in `web/style.css`. Next model tier: 2, to look at it on a phone.
 - Enter on the sign-in page (`web/auth.html`) signs in. "Reset sync password" and "Create sync account" are `type="button"` and send the form themselves in `web/src/sign-in.js`, because a browser presses the first submit button. Test: `tests/auth-security.test.mjs`.
 - Browse follows the picture of the owner: `.browse-overview` in `web/style.css`, and `icon-category-*.svg`, drawn as large as the badge (49 by 49). Lists and forms keep `icon-browse-*`. Test: `browse_cards` in `web/tests/settings-ui.py`. Not tried on devices. Next model tier: 1.
 - The bottom bar has the look of v0.2.104 with the newer Home icon, and the photo without a ring, from `smallPhoto` in `web/src/avatar.js`. `tests/navigation.test.mjs` fails when its icons, rules or colors change: change its marks only when the owner asks. Next model tier: 1.

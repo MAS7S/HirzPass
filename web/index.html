@@ -123,9 +123,9 @@
             <label><span data-i18n="sync.email">Email address</span>
               <input name="email" type="email" autocomplete="username" required maxlength="254">
             </label>
-            <label><span data-i18n="sync.password">Sync account password</span>
+            <div class="eye-field name-above"><label><span data-i18n="sync.password">Sync account password</span>
               <input name="password" type="password" autocomplete="current-password" required>
-            </label>
+            </label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
             <p class="muted" data-i18n="sync.separate">Use a separate password for your sync account.</p>
             <div class="auth-actions">
               <button class="primary" value="login" data-i18n="sync.signIn" disabled>Sign in</button>
@@ -573,8 +573,8 @@
           </div>
           <button id="editor-add-totp" class="editor-option" type="button"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addTotp"></span></button>
           <div id="editor-totp-section" hidden>
-            <label><span data-i18n="item.seed"></span><input name="totp" type="password" maxlength="2048"
-                dir="ltr" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+            <div class="eye-field name-above"><label><span data-i18n="item.seed"></span><input name="totp" type="password" maxlength="2048"
+                dir="ltr" autocomplete="off" spellcheck="false" autocapitalize="off"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
             <button id="editor-scan-totp" type="button" class="editor-option"><span class="icon icon-authenticator" aria-hidden="true"></span><span data-i18n="authenticator.scan"></span></button>
           </div>
           <h3 data-i18n="field.website">Website</h3>
@@ -650,7 +650,7 @@
         <details id="editor-document-details" hidden><summary data-i18n="editor.documentDetails">Document details</summary>
           <div class="editor-document-details-fields">
           <label class="editor-float editor-float-always"><span data-i18n="document.choose"></span><select name="documentKind"><option value="id" data-i18n="document.id">ID card</option><option value="license" data-i18n="document.license">Driver’s license</option><option value="passport" data-i18n="document.passport">Passport</option><option value="contract" data-i18n="document.contract">Contract</option><option value="other" data-i18n="document.other">Other document</option></select></label>
-          <label class="editor-float editor-float-always"><span data-i18n="document.number"></span><input name="documentNumber" maxlength="200" dir="auto" autocomplete="off" type="password"></label>
+          <div class="editor-float editor-float-always editor-secret-field"><label for="editor-document-number" data-i18n="document.number"></label><input id="editor-document-number" name="documentNumber" maxlength="200" dir="auto" autocomplete="off" type="password"><button type="button" id="reveal-document" class="editor-reveal-value" data-reveal-field="documentNumber" aria-controls="editor-document-number"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
           <label class="editor-float editor-float-always"><span data-i18n="document.issuer"></span><input name="issuingAuthority" maxlength="200" dir="auto" autocomplete="off" ></label>
           <label class="editor-float editor-float-always"><span data-i18n="document.issueDate"></span><input name="documentIssueDate" type="date" dir="ltr" autocomplete="off"></label>
           <label class="editor-float editor-float-always"><span data-i18n="card.expiry"></span><input name="documentExpiry" type="date" dir="ltr" autocomplete="off"></label>
@@ -726,7 +726,7 @@
       <h2 id="restore-title" data-i18n="backup.importTitle">Import encrypted backup</h2>
       <p class="muted" id="restore-description" data-i18n="backup.importDescription">Unlock the backup with its master password to restore it as a separate local vault.</p>
       <label><span data-i18n="backup.file">Backup file</span><input name="backup" type="file" accept=".json,application/json" required></label>
-      <label><span data-i18n="backup.master">Backup master password</span><input name="password" type="password" required maxlength="1024" autocomplete="off"></label>
+      <div class="eye-field name-above"><label><span data-i18n="backup.master">Backup master password</span><input name="password" type="password" required maxlength="1024" autocomplete="off"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <p class="form-message" role="status"></p>
       <div class="form-end"><button class="main-button" data-i18n="backup.import">Import</button></div>
     </form>
@@ -1134,7 +1134,7 @@
       <h2 id="import-passwords-title" data-i18n="settings.import">Import</h2>
       <p class="muted" data-i18n="import.externalHelp">Import Chrome CSV, Bitwarden JSON/CSV, or an encrypted HirzPass backup. The file format is detected automatically.</p>
       <label><span data-i18n="import.file">Import file (.csv or .json)</span><input id="import-passwords-file" name="file" type="file" accept=".csv,.json,text/csv,text/comma-separated-values,application/csv,application/vnd.ms-excel,text/plain,application/json"></label>
-      <label id="import-backup-password-field" hidden><span data-i18n="vault.master">Master password</span><input id="import-backup-password" type="password" autocomplete="current-password" maxlength="1024" disabled></label>
+      <div id="import-backup-password-field" class="eye-field name-above" hidden><label><span data-i18n="vault.master">Master password</span><input id="import-backup-password" type="password" autocomplete="current-password" maxlength="1024" disabled></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <label id="import-format-field"><span data-i18n="import.format">Source format</span>
         <select id="import-passwords-format" name="format">
           <option value="auto" data-i18n="import.formatAuto">Auto-detect</option>
@@ -1181,7 +1181,7 @@
       <h2 id="verify-backup-title" data-i18n="backup.verifyTitle">Verify backup file</h2>
       <p class="muted" data-i18n="backup.verifyHelp">Check that an encrypted backup file is intact and can be decrypted without replacing your current vault.</p>
       <label><span data-i18n="backup.file">Backup file</span><input name="backup" type="file" accept=".json,application/json" required></label>
-      <label><span data-i18n="backup.master">Backup master password</span><input name="password" type="password" required maxlength="1024" autocomplete="off"></label>
+      <div class="eye-field name-above"><label><span data-i18n="backup.master">Backup master password</span><input name="password" type="password" required maxlength="1024" autocomplete="off"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <p id="verify-backup-result" class="muted" role="status"></p>
       <p class="form-message" role="status"></p>
       <div class="form-end">
@@ -1232,7 +1232,7 @@
       <form id="emergency-import-form" class="emergency-kit-box">
         <h3 data-i18n="emergency.importKitTitle">Open encrypted Emergency Kit</h3>
         <label><span data-i18n="backup.file">Backup file</span><input name="kitFile" type="file" accept=".json,application/json" required></label>
-        <label><span data-i18n="emergency.kitPassphrase">Emergency kit passphrase (min 12 chars)</span><input name="passphrase" type="password" required autocomplete="off" maxlength="256"></label>
+        <div class="eye-field name-above"><label><span data-i18n="emergency.kitPassphrase">Emergency kit passphrase (min 12 chars)</span><input name="passphrase" type="password" required autocomplete="off" maxlength="256"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
         <p class="form-message" role="status"></p>
         <button type="submit" class="side-button" data-i18n="emergency.importKitBtn">Decrypt Emergency Kit</button>
         <div id="emergency-kit-results" class="tool-list"></div>
@@ -1262,7 +1262,7 @@
           </select>
         </label>
       </div>
-      <label><span data-i18n="shared.passcodeOptional">Passcode (optional)</span><input name="passcode" type="password" minlength="12" maxlength="128" autocomplete="off"></label>
+      <div class="eye-field name-above"><label><span data-i18n="shared.passcodeOptional">Passcode (optional)</span><input name="passcode" type="password" minlength="12" maxlength="128" autocomplete="off"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <p class="form-message" role="status"></p>
       <div id="share-output" class="share-output" hidden>
         <label><span data-i18n="shared.packageLabel">Encrypted share package</span><textarea id="share-package-text" readonly rows="3" dir="ltr"></textarea></label>
@@ -1284,7 +1284,7 @@
       <h2 id="share-import-title" data-i18n="shared.importTitle">Receive shared item</h2>
       <p class="muted" data-i18n="shared.importHelp">Paste the encrypted share package and its key or passcode to decrypt locally.</p>
       <label><span data-i18n="shared.packageLabel">Encrypted share package</span><textarea name="packageText" required rows="3" dir="ltr" autocomplete="off"></textarea></label>
-      <label><span data-i18n="shared.secretLabel">Share key or passcode</span><input name="secret" type="password" required maxlength="256" dir="ltr" autocomplete="off"></label>
+      <div class="eye-field name-above"><label><span data-i18n="shared.secretLabel">Share key or passcode</span><input name="secret" type="password" required maxlength="256" dir="ltr" autocomplete="off"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <p class="form-message" role="status"></p>
       <div class="form-end">
         <button type="submit" class="main-button" data-i18n="shared.decryptSave">Decrypt &amp; save</button>
@@ -1317,7 +1317,7 @@
       <h2 id="mfa-title" data-i18n="mfa.title">Multi-factor authentication</h2>
       <form id="mfa-confirm">
         <p id="mfa-confirm-help" class="muted"></p>
-        <label><span data-i18n="sync.password">Sync account password</span><input name="password" type="password" autocomplete="current-password" required></label>
+        <div class="eye-field name-above"><label><span data-i18n="sync.password">Sync account password</span><input name="password" type="password" autocomplete="current-password" required></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
         <p class="form-message" role="status"></p>
         <div class="form-end"><button type="submit" class="main-button"></button></div>
       </form>

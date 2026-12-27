@@ -96,7 +96,7 @@ export function createTwoStep({ el, t, action, message, errorKey, openSignIn, ge
     if (stage === 'confirm') {
       const password = forms.confirm.elements.password;
       const { google, signInAgain } = flow;
-      password.disabled = password.closest('label').hidden = google;
+      password.disabled = password.closest('.eye-field').hidden = google;
       label(el('mfa-confirm-help'), signInAgain ? 'mfa.signInAgain' : flow.on ? 'mfa.confirm' : 'mfa.turnOffHelp');
       label(submit, signInAgain ? 'sync.signIn' : !google ? 'mfa.continue' : withGoogle ? 'access.google' : 'mfa.turnOff');
     } else if (stage === 'code') {
