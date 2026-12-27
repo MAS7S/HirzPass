@@ -63,7 +63,7 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
   const form = el('email-sign-in');
   const feedback = el('auth-error');
   const secondStep = el('second-step');
-  const buttons = [google, ...form.querySelectorAll('button:not([type=button])')];
+  const buttons = [google, ...form.querySelectorAll('button[value]')];
   let attempt = 0;
   let cancelCode;
 
@@ -167,9 +167,20 @@ export function bindSignIn({ desktop, connect, signedIn, askingForCode, openGoog
       ?? (error.code === 'auth/operation-not-allowed' ? 'access.googleUnavailable' : 'access.googleFailed');
   });
 
+  // Enter presses the first submit button of a form. Only "Sign in" is one where it is not the first button, so Enter never
+  // sends a reset or creates an account. The other buttons send the form themselves.
+  let chosen;
+  for (const button of form.querySelectorAll('button[type=button][value]')) button.onclick = () => {
+    chosen = button.value;
+    form.noValidate = chosen === 'reset'; // A reset needs only the email address.
+    form.requestSubmit();
+    form.noValidate = false;
+    chosen = undefined;
+  };
+
   form.onsubmit = event => {
     event.preventDefault();
-    const action = event.submitter?.value ?? 'login';
+    const action = chosen ?? (event.submitter?.value || 'login');
     const { email, password } = form.elements;
     if (!email.reportValidity()) return;
     const address = email.value.trim();
