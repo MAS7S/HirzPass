@@ -118,6 +118,7 @@
 - Web, Windows and Android app backups do not contain the recovery wrapper. Only files exported by the older native desktop app (`crates/hirz-desktop`) open with a recovery code.
 - Not tried by hand in the installed Windows or Android apps. `crates/hirz-android` does not compile on `main` either (`jni` API change) and no build uses it.
 - The `emailMask` record type stays in the web worker and extension on purpose, so old vaults, sync and backups still open.
+- Every publishing job in `ci-release.yml` has a time limit too: 30 minutes for the Windows and Android builds, 5 to 10 for the short ones.
 - From #127/#128: follow the `build_windows` run on `main` and confirm the release has its Windows installer. Interactive Setup pages, taskbar and Start menu appearance are not checked on a physical PC.
 - Keep `productName`, `identifier`, `currentUser` and the `hirz` publisher unchanged: they name the keys and folders released versions use.
 - Still open from earlier: check on `main` that the repository SBOM lists `pkg:maven` packages; owner review of the Firebase client keys in Google Cloud.

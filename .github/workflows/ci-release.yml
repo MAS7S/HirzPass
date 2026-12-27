@@ -391,6 +391,7 @@ jobs:
   release_needed:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -425,6 +426,7 @@ jobs:
       contents: read
       id-token: write
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     concurrency: firebase-live
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -469,6 +471,7 @@ jobs:
     needs: [verify, test_windows, release_needed]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: windows-2022
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -719,6 +722,7 @@ jobs:
     needs: [verify, release_needed]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -884,6 +888,7 @@ jobs:
     needs: [verify, audit, release_needed, deploy_web, build_windows, build_android]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
@@ -997,6 +1002,7 @@ jobs:
     needs: [verify, audit, release_needed, deploy_web, build_windows, build_android, release]
     if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release.result != 'success' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: List the changes that are not published
         env:
