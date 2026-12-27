@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
                 || config.isUsingLegacyBridge()) {
             throw new IllegalStateException("Vault bridge requires the local origin");
         }
+        registerPlugin(QuietBiometric.class); // Only here: the last one with a name counts, and the libraries were just added.
         super.load();
     }
 

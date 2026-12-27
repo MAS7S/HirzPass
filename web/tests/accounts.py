@@ -16,7 +16,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-from extension_browser import (MASTER, PASSWORD, PROJECT, ROOT, QuietHandler, call, choose_new, confirm_master, create_user, invite,
+from extension_browser import (MASTER, PASSWORD, PROJECT, ROOT, QuietHandler, call, cancel_google, choose_new, confirm_master, create_user, invite,
                                no_vault_here, open_google, serve)
 
 # The secret behind quick unlock belongs to one enrollment, like the real ones. `fixture.google` is the account
@@ -378,9 +378,7 @@ def cancel_or_fail_changes_nothing(device, first, second, stranger):
         expect(page).to_have_url(device.url + 'auth.html')
         expect(page.locator('#email-sign-in')).to_be_hidden()
         expect(page.locator('#google-sign-in')).to_be_focused()
-        with page.expect_popup() as popup:
-            page.locator('#google-sign-in').click()
-        popup.value.close()
+        cancel_google(page)
         expect(error).to_have_text('Google sign-in was canceled.', timeout=20000)
         page.get_by_role('link', name='Back to HirzPass').click()
         expect(page).to_have_url(device.url)

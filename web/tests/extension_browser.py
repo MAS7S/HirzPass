@@ -92,6 +92,16 @@ def open_google(page):
     raise AssertionError('The frame of the Google window never loaded')
 
 
+def cancel_google(page):
+    """Presses Continue with Google and closes the window, like a person who changes their mind.
+
+    The window loads first: closing it while it still loads can freeze the whole test browser."""
+    with page.expect_popup() as popup:
+        page.locator('#google-sign-in').click()
+    popup.value.wait_for_load_state()
+    popup.value.close()
+
+
 def choose_new(page):
     """Leads to the page that creates a vault, also from the page for choosing one."""
     choice, create = page.locator('#choose-new'), page.locator('#master-confirm')

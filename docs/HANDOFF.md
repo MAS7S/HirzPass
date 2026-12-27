@@ -1,5 +1,6 @@
 # HirzPass handoff
 
+- Enter on the sign-in page (`web/auth.html`) signs in. "Reset sync password" and "Create sync account" are `type="button"` and send the form themselves in `web/src/sign-in.js`, because a browser presses the first submit button. Test: `tests/auth-security.test.mjs`.
 - Browse follows the picture of the owner: `.browse-overview` in `web/style.css`, and `icon-category-*.svg`, drawn as large as the badge (49 by 49). Lists and forms keep `icon-browse-*`. Test: `browse_cards` in `web/tests/settings-ui.py`. Not tried on devices. Next model tier: 1.
 - The bottom bar has the look of v0.2.104 with the newer Home icon, and the photo without a ring, from `smallPhoto` in `web/src/avatar.js`. `tests/navigation.test.mjs` fails when its icons, rules or colors change: change its marks only when the owner asks. Next model tier: 1.
 - Closing the Google window says "Google sign-in was canceled." on every platform, on the sign-in page and in the two-step window: `googleFeedback` in `web/src/auth-feedback.js`. In web tests, end a held route only after the page has loaded, or one of its files never arrives. Next model tier: 1.
@@ -14,6 +15,8 @@
 - A vault without `settings` is from before. `start` gives it the values of its account once and marks it `earlier`. Create every new vault entry with `settings: {}`, or it copies the old values of the account.
 - `preference` reads the open vault, and `savePreference` writes only that vault. Theme, language, two-step sign-in and the server approval stay with the account (`settingName`).
 - `applyScreenshotPreference` follows the open vault and blocks pictures again at every lock. Android keeps the subdomain choices per vault (`AutofillDomains`). Tests: `web/tests/vault-settings.py`, `tests/vault-settings.test.mjs`, `AccountSeparationTest.kt`.
+- `QuietBiometric.java` stops the biometric check that the fingerprint library made on every return to the Android app, unused here. With Identity Check on it can make Android look up the place (blue location icon). `MainActivity.load` must register it last. The unlock did not change. Not confirmed on a phone. Next model tier: 1.
+- Browser tests run through `web/tests/freeze.py`: a call without an answer for 90 seconds prints where it stopped, and that check starts once more with a fresh browser. Closing the Google window while it still loaded froze the browser: use `cancel_google`. Every test job has a time limit in `ci-release.yml`. Next model tier: 1.
 - In web tests, open the Google window of the emulator with `open_google` (`web/tests/extension_browser.py`). Under Playwright its hidden frame sometimes never loads, which looked like a sign-in that hangs; the same page without Playwright works.
 - Previous goal: "Choose a vault" after a sign-in, a vault that opens in under a second, and the new look of the lock pages, empty sections, Create new and all Add pages. Merged as #162. In `web/tests/navigation.py`, a Back that opens another document uses `leaves=True`, or the test can lose the answer of the browser. Next model tier: 4, for an independent review of `record_list.rs`, `openRecords` and opening before the server answers. Not tried on devices.
 - After a sign-in (`hirz.signed-in`) the only vault of the account opens at once. With none or several, `chooseVault` shows `#vault-choice`, and nothing asks for a fingerprint before the user chooses. A vault without an owner never opens by itself.
@@ -116,6 +119,8 @@
 - Web, Windows and Android app backups do not contain the recovery wrapper. Only files exported by the older native desktop app (`crates/hirz-desktop`) open with a recovery code.
 - Not tried by hand in the installed Windows or Android apps. `crates/hirz-android` does not compile on `main` either (`jni` API change) and no build uses it.
 - The `emailMask` record type stays in the web worker and extension on purpose, so old vaults, sync and backups still open.
+- `scripts/check-trial-code.mjs` fails the checks and the web publishing when code of the local design preview or its made-up accounts are in the app. Its words are joined from pieces, so it never finds itself.
+- Every publishing job in `ci-release.yml` has a time limit too: 30 minutes for the Windows and Android builds, 5 to 10 for the short ones.
 - From #127/#128: follow the `build_windows` run on `main` and confirm the release has its Windows installer. Interactive Setup pages, taskbar and Start menu appearance are not checked on a physical PC.
 - Keep `productName`, `identifier`, `currentUser` and the `hirz` publisher unchanged: they name the keys and folders released versions use.
 - Still open from earlier: check on `main` that the repository SBOM lists `pkg:maven` packages; owner review of the Firebase client keys in Google Cloud.

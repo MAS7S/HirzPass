@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import expect, sync_playwright
 
 from accounts import SECOND_MASTER, Device
-from extension_browser import MASTER, PASSWORD, PROJECT, call, choose_new, create_user, no_vault_here, open_google, serve
+from extension_browser import MASTER, PASSWORD, PROJECT, call, cancel_google, choose_new, create_user, no_vault_here, open_google, serve
 
 # `fixture.slow` delays the storage of the sign-in sessions by that many milliseconds, or breaks it.
 # `fixture.fail` makes saving the list of accounts fail. The page also notes what autofill
@@ -881,9 +881,7 @@ def first_start_and_log_out(device):
         page.unroute(servers)
     # Canceled: Google, and leaving while the server still decides.
     if device.platform == 'web':
-        with page.expect_popup() as popup:
-            page.locator('#google-sign-in').click()
-        popup.value.close()
+        cancel_google(page)
     else:
         page.locator('#google-sign-in').click()
     expect(error).to_have_text('Google sign-in was canceled.', timeout=20000)

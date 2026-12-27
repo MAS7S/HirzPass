@@ -25,6 +25,16 @@ test('sign-in and reset give the same feedback for different account states', as
   await assert.rejects(requestPasswordReset(rejected('auth/network-request-failed')), /network-request-failed/);
 });
 
+test('Enter on a sign-in form signs in, and never resets the password or creates an account', async () => {
+  for (const page of ['auth.html', 'index.html']) {
+    const html = await readFile(new URL(`../web/${page}`, import.meta.url), 'utf8');
+    const form = /<form id="email-sign-in"[^]*?<\/form>/.exec(html)[0];
+    // A browser presses the first submit button.
+    const [first] = form.match(/<button\b[^>]*>/g).filter(button => !/type="button"/.test(button));
+    assert.match(first, /value="login"/, page);
+  }
+});
+
 test('closing the Google window is a cancel, not a failure', () => {
   for (const code of ['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled']) {
     assert.equal(googleFeedback(code), 'access.windowsGoogleCanceled');

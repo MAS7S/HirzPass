@@ -25,9 +25,9 @@
         <form id="email-sign-in">
           <div class="eye-field"><label><span data-i18n="sync.email">Email address</span><input name="email" type="email" placeholder=" " autocomplete="username" required maxlength="254"></label></div>
           <div class="eye-field"><label><span data-i18n="sync.password">Sync account password</span><input name="password" type="password" placeholder=" " autocomplete="current-password" required></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
-          <button class="link" value="reset" formnovalidate data-i18n="sync.reset" disabled>Reset sync password</button>
+          <button class="link" type="button" value="reset" data-i18n="sync.reset" disabled>Reset sync password</button>
           <div class="auth-end">
-            <button class="link" value="register" data-i18n="sync.register" disabled>Create sync account</button>
+            <button class="link" type="button" value="register" data-i18n="sync.register" disabled>Create sync account</button>
             <button class="lock-submit" value="login" data-i18n="sync.signIn" disabled>Sign in</button>
           </div>
         </form>
