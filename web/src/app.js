@@ -392,7 +392,8 @@ async function checkAccess(account) {
     if (['permission-denied', 'unauthenticated'].includes(error.code)) {
       reason = 'access.pending';
       cachedApproval(account, false);
-    } else if (['unavailable', 'auth/network-request-failed'].includes(error.code) || !navigator.onLine) {
+    } else {
+      // No answer is not a refusal: offline, or a passing error of the server. The approval saved here counts until the next check.
       allowed = Boolean(cachedApproval(account));
     }
   }
