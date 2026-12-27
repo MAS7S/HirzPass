@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { menuPlace } from '../web/src/wide-layout.js';
+
+const room = { width: 1400, height: 860 };
+const button = (left, top) => ({ left, top, right: left + 40, bottom: top + 44 });
+
+test('a menu opens under its button, on the side nearest to the edge', () => {
+  assert.deepEqual(menuPlace(button(1223, 222), { width: 280, height: 300 }, room), { x: 983, y: 272 });
+  assert.deepEqual(menuPlace(button(137, 222), { width: 280, height: 300 }, room), { x: 137, y: 272 });
+});
+
+test('a menu without room under its button opens above it, or moves until it is inside the window', () => {
+  assert.equal(menuPlace(button(1223, 700), { width: 280, height: 300 }, room).y, 394);
+  assert.equal(menuPlace(button(1223, 400), { width: 280, height: 600 }, room).y, 252);
+  assert.equal(menuPlace(button(1223, 100), { width: 280, height: 900 }, room).y, 8);
+  assert.equal(menuPlace(button(1380, 100), { width: 280, height: 100 }, room).x, 1112);
+});
+
+test('a menu without a button stands in the middle', () => {
+  assert.deepEqual(menuPlace(undefined, { width: 400, height: 260 }, room), { x: 500, y: 300 });
+});

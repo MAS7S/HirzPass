@@ -5,6 +5,7 @@ import {
 } from './accounts.js';
 import { bindEyes, hidePasswords, nameEyes, withEye } from './eye-field.js';
 import { createAccountPages } from './account-pages.js';
+import { createWideLayout } from './wide-layout.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
 import { connectCardReader, formatCardExpiry } from './editor-card.js';
@@ -162,6 +163,7 @@ const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
 const manageForm = el('manage-form');
+const layout = createWideLayout({ allowed: !android, dialogs, bar: el('sidebar'), changed: wideChanged });
 const navigation = createNavigation({
   dialogs,
   current: currentPage,
@@ -169,8 +171,19 @@ const navigation = createNavigation({
   dialogsChanged: top => {
     if (top !== el('editor')) cardReader?.stop();
     holdPage(Boolean(top));
+    layout.dialogsChanged(top);
   },
 });
+
+/** The parts of a page that stand in another place on a wide window. Their order is also the order of the Tab key. */
+function wideChanged(wide) {
+  const icons = el('site-icons').closest('section'), screenshots = el('allow-screenshots').closest('section');
+  const focused = document.activeElement;
+  if (wide) screenshots.before(icons);
+  else screenshots.after(icons);
+  if (icons.contains(focused)) focused.focus({ preventScroll: true });
+  renderAccounts();
+}
 
 /** Keep the page still while a dialog or menu is open over it. */
 function holdPage(hold) {
@@ -4382,6 +4395,7 @@ function renderAccounts() {
     accounts: savedAccounts(),
     currentUid: currentAccount()?.uid,
     canGoBack: accountsPage !== 'switch' || !mustChooseAccount(),
+    wide: layout.wide(),
     title: { switch: 'profile.switch', manage: 'accounts.manage' }[accountsPage] ?? accountsTitle,
   });
   el('lock-options').hidden = Boolean(session) || accountsPage !== 'switch' || mustChooseAccount()
@@ -5910,7 +5924,8 @@ document.querySelector('.skip-link').onclick = event => {
   event.preventDefault();
   location.replace('#main');
 };
-for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => openTab(control.dataset.tab);
+for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => { if (layout.closePages()) openTab(control.dataset.tab); };
+layout.apply();
 editor.elements.documentKind.onchange = renderEditorFields;
 el('editor-add-totp').onclick = () => {
   const field = editor.elements.totp;

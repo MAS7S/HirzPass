@@ -40,11 +40,11 @@ export function createAccountPages({ el, node, t, loadPhoto, open }) {
   }
 
   return {
-    render({ page, accounts, currentUid, canGoBack, title }) {
+    render({ page, accounts, currentUid, canGoBack, title, wide }) {
       const listed = page === 'switch' || page === 'manage';
       const managing = page === 'manage';
       el('accounts-title').textContent = t(title);
-      el('accounts-back').hidden = managing || !canGoBack;
+      el('accounts-back').hidden = (managing && !wide) || !canGoBack;
       el('accounts-listed').hidden = !listed;
       el('account-add-page').hidden = listed;
       el('accounts-help').hidden = !managing;
