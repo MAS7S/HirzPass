@@ -183,6 +183,10 @@ function wideChanged(wide) {
   else screenshots.after(icons);
   if (icons.contains(focused)) focused.focus({ preventScroll: true });
   placeSubmit(el('unlock-submit'), el('confirm-field'), document.querySelector('.auth-end'), wide);
+  // Side by side, the button that does it stands last, as in every small box.
+  const signOut = el('session-sheet-submit').parentElement;
+  if (wide) signOut.append(el('session-sheet-submit'));
+  else signOut.prepend(el('session-sheet-submit'));
   renderAccounts();
 }
 

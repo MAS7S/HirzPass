@@ -3155,7 +3155,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   }
   &[dir="rtl"] .screen-heading > .action-icon:first-child > span { transform: scaleX(-1); }
   & :is(.accounts-page h1, .page-title h1, .form-page h2:first-of-type, .settings-title h2, .import-page h2, .screen-heading h2, .history-nav h2, #editor .editor-bar h2) {
-    margin: 0; font-size: var(--wide-title); font-weight: 600; line-height: 1.25; letter-spacing: normal; text-align: start;
+    margin: 0 0 var(--wide-under-title, 0px); font-size: var(--wide-title); font-weight: 600; line-height: 1.25; letter-spacing: normal; text-align: start;
   }
   & :is(.page-title, .settings-title, .screen-heading, .history-nav, .editor-bar) { box-sizing: content-box; min-height: 48px; gap: 6px; }
 
@@ -3249,7 +3249,8 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .form-page > :is(form, .form-body) > :is(.tool-list, .form-card, #health-results, #breach-results, #comparison) { max-width: none; }
   & .form-page > :is(form, .form-body) > h2 { grid-column: 2; align-self: center; }
   /* The rows of these pages stand 14px apart, and the content begins where it does on every page. */
-  & .form-page > :is(form, .form-body) > :is(.accounts-back, h2), & .form-page > #item-content > .item-view-header { margin-block-end: calc(var(--wide-head) - 14px); }
+  & .form-page > :is(form, .form-body) { --wide-under-title: calc(var(--wide-head) - 14px); }
+  & .form-page > :is(form, .form-body) > .accounts-back, & .form-page > #item-content > .item-view-header { margin-block-end: calc(var(--wide-head) - 14px); }
   & .form-page :is(.form-card, .sheet-group, .import-preview-list) { border-radius: var(--wide-corner); overflow: clip; }
   & :is(.finding-row, .access-row, .notification-entry), & .form-page .tool-row { box-sizing: border-box; min-height: var(--wide-list-row); padding-inline: 20px; }
   & .form-page .tool-row:first-child, & .form-page .muted + .tool-row { border-start-start-radius: var(--wide-corner); border-start-end-radius: var(--wide-corner); }
@@ -3266,12 +3267,28 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .form-end { display: flex; flex-wrap: wrap; justify-content: flex-end; margin: 6px 0 0; padding: 0; }
   & .form-end::before { content: none; }
   & :is(#compare, #breach-scanner:has(#breach-results:not(:empty))) .form-end { max-width: none; }
-  & .emergency-kit-box::before { inset-inline: 0; width: auto; margin: 0; }
+  /* Emergency Access: a new contact and the contacts on one side, the kit on the other. */
+  & #tool-emergency > .form-body { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto auto 1fr; column-gap: calc(2 * var(--wide-gap)); }
+  & #tool-emergency > .form-body > :is(.accounts-back, h2) { grid-area: 1 / 1 / auto / -1; }
+  & #tool-emergency > .form-body > .accounts-back { justify-self: start; }
+  & #tool-emergency > .form-body > h2 { padding-inline-start: 40px; }
+  & #tool-emergency > .form-body > p { grid-row: 2; }
+  & #tool-emergency #emergency-form { grid-area: 3 / 1; }
+  & #tool-emergency #emergency-contacts-list { grid-area: 4 / 1; }
+  & #tool-emergency .emergency-inline-export > .main-button { justify-self: end; width: auto; min-width: 150px; }
+  & #tool-emergency .emergency-kit-box { grid-area: 3 / 2 / span 2 / auto; align-content: start; align-self: start; margin: 0; padding: 0; }
+  & .emergency-kit-box::before { content: none; }
   & .form-page :is(.main-button, .side-button, .danger):not(.health-filters *, .access-row *, .tool-row *) { width: auto; min-width: 150px; min-height: var(--wide-button); justify-self: end; }
   & .form-page .item-view-header { grid-column: 1 / -1; display: flex; gap: 6px; text-align: start; }
   & .form-page .item-view-header h2 { margin: 0; }
   & .form-page .item-view-header .item-icon { margin-inline-end: 8px; }
   & .form-page > #item-content > * { grid-column: 1 / -1; }
+
+  /* An empty page and the small box to sign out: buttons as wide as they need. */
+  & .collection-empty > :is(.main-button, .side-button) { width: auto; min-width: 150px; padding-inline: 24px; }
+  & #session-sheet h2 { text-align: start; }
+  & .session-sheet-actions { display: flex; justify-content: flex-end; }
+  & .session-sheet-actions > button { width: auto; min-height: 40px; padding: 6px 16px; border-radius: 10px; }
 
   /* Create new and the menus: small, beside the button that opened them. wide-layout.js gives the place. */
   & dialog:is(.action-sheet, .field-sheet) {
@@ -3304,23 +3321,34 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & #note-view .note-view-nav-end { grid-area: 1 / 4; }
   & #note-view:is(*, .passkey-view) #record-view-icon .item-icon { width: 48px; height: 48px; border-radius: 14px; }
   & #note-view.passkey-view #record-view-icon .item-icon img { width: 36px; height: 36px; }
+  & .note-view-card > :is(small, h3), & .note-view-card small { font-size: var(--wide-note); }
+  & #password-view-fields p { font-size: var(--wide-text); }
   & .note-view-actions { grid-column: 1 / -1; display: flex; margin-block-start: calc(var(--wide-head) - 18px); }
   & .note-view-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 8px 18px; }
   & .note-view-body { grid-column: 1 / -1; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; }
   & #note-view :is(.note-view-card, #password-view-fields > *) { padding: 12px 20px; border-radius: var(--wide-corner); background: var(--surface); }
+  & :is(.history-account-header, .history-screen-entry) { box-sizing: border-box; min-height: var(--wide-list-row); padding: 10px 20px; border-radius: var(--wide-corner); }
   & .history-nav { margin-block-end: calc(var(--wide-head) - 14px); }
 
-  & .notifications-view .notifications-panel { border-width: 1px 0 0; border-radius: 0; padding-inline: calc(var(--wide-side) - 16px); }
+  & .notifications-view .notifications-panel { border: 0; border-radius: 0; padding-inline: var(--wide-side); }
+  & :is(#notifications-list, #generator-history-list):not(:empty) { align-self: start; border: 1px solid var(--line); border-radius: var(--wide-corner); background: var(--surface); overflow: clip; }
+  & :is(.notification-entry, .generated-history-row):last-child { border-block-end: 0; }
+  & .generated-history-row { box-sizing: border-box; min-height: var(--wide-list-row); padding: 10px 20px; }
   & .shell.notifications-layout .accounts-view { padding: 0; }
   & .screen-heading { padding: var(--wide-top) var(--wide-side) var(--wide-head); }
 
   /* The generator. */
   & .generator-preview, & .generator-modes, & .generator-settings, & .generator-actions { box-sizing: border-box; width: min(100% - 2 * var(--wide-side), var(--wide-form)); margin-inline: var(--wide-side); }
   & .generator-preview { margin-block-start: 0; border-radius: var(--wide-corner); }
-  & .generator-settings { padding-inline: 0; border: 0; }
+  & .generator-settings { padding: 0 20px; border: 1px solid var(--line); border-radius: var(--wide-corner); background: var(--surface); }
+  & .generator-option { min-height: var(--wide-row); font-size: var(--wide-text); }
+  & .generator-option + :is(.generator-option, .generator-extra) { border-block-start: 1px solid var(--line); }
+  & .generator-extra { padding: 0; font-size: var(--wide-text); }
+  & .generator-extra > summary { box-sizing: border-box; min-height: var(--wide-row); padding-block: 17px; }
   & .generator-actions { display: flex; justify-content: flex-end; margin-block-start: 0; padding: 12px 0 28px; }
   & .generator-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: var(--wide-button); padding: 8px 20px; }
-  & .generator-history-panel { padding-inline: calc(var(--wide-side) - 16px); border-width: 1px 0 0; border-radius: 0; }
+  & .generator-history-panel { padding-inline: var(--wide-side); border: 0; border-radius: 0; }
+  & :is(.history-retention, #generator-history .history-empty) { padding-inline: 0; }
 
   /* Add and edit an item. */
   & #editor[data-kind] .editor-bar { height: auto; padding: var(--wide-top) var(--wide-side) var(--wide-head); gap: 6px; }
@@ -3362,10 +3390,11 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* Manage access has its own columns, on the shared page. */
   & #manage-access > #manage-form { grid-template-columns: 34px minmax(0, 606px) auto minmax(0, 1fr); gap: 0; }
   & #manage-access > #manage-form > :not(.accounts-back, h2, .eye-field) { max-width: none; }
-  & #manage-access > #manage-form > h2 { grid-column: 2 / -1; margin-inline-start: 6px; }
+  & #manage-access > #manage-form > h2 { grid-column: 2 / -1; margin-block-end: 6px; margin-inline-start: 6px; }
   & #manage-access > #manage-form > .eye-field { grid-column: 1 / 3; }
   & #manage-access > #manage-form > .form-end { grid-column: 3; display: block; width: auto; margin: 0; padding-inline-start: 12px; }
-  & #manage-access > #manage-form > .link { grid-column: 1 / -1; justify-self: end; }
+  & #manage-access > #manage-form > #access-refresh { grid-column: 1 / -1; justify-self: end; width: auto; }
+  & #manage-access > #manage-form > .accounts-back { margin-block-end: 6px; }
 }
 @media (max-width: 999.98px) {
   :root[data-wide]:not(#narrow) .overview-layout .collection-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
