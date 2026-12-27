@@ -342,6 +342,55 @@ test('an invited user can record first access once without changing the invitati
   assert.ok((await getDoc(invitation(admin))).data().firstAccessAt.isEqual(first));
 });
 
+test('the owner deletes only a revoked person, who stays without access until a new invitation', async () => {
+  const admin = environment.authenticatedContext('admin', googleClaims('owner@example.test')).firestore();
+  const alice = as('alice'); // Has an active legacy approval too.
+  const at = (db, name, id = 'alice@example.test') => doc(db, name, id);
+  const grant = active => ({ active, updatedAt: serverTimestamp() });
+  const remove = (db, id) => {
+    const batch = writeBatch(db);
+    batch.delete(at(db, 'invitations', id));
+    batch.set(at(db, 'removedAccess', id), { deletedAt: serverTimestamp() });
+    return batch.commit();
+  };
+  await assertSucceeds(setDoc(at(admin, 'invitations'), grant(true)));
+  await assertSucceeds(updateDoc(at(alice, 'invitations'), { firstAccessAt: serverTimestamp() }));
+  await assertSucceeds(setDoc(header(alice), headerFields()));
+  await assertFails(remove(admin)); // Still has access.
+  await assertSucceeds(setDoc(at(admin, 'invitations'), grant(false), { merge: true }));
+  const passwordAdmin = environment.authenticatedContext('admin', {
+    ...googleClaims('owner@example.test'), firebase: { sign_in_provider: 'password' },
+  }).firestore();
+  for (const db of [alice, as('bob'), passwordAdmin]) await assertFails(remove(db));
+  await assertFails(deleteDoc(at(admin, 'invitations'))); // Never without the mark.
+  await assertFails(setDoc(at(admin, 'removedAccess'), { deletedAt: serverTimestamp() }));
+  await assertSucceeds(remove(admin));
+
+  await assertFails(getDoc(header(alice)));
+  await assertFails(getDoc(doc(alice, 'approvedUsers', 'alice')));
+  await assertFails(setDoc(at(alice, 'invitations'), grant(true)));
+  await assertFails(updateDoc(at(alice, 'invitations'), { firstAccessAt: serverTimestamp() }));
+  for (const db of [alice, admin]) await assertFails(getDoc(at(db, 'removedAccess')));
+  await assertFails(deleteDoc(at(alice, 'removedAccess')));
+  await environment.withSecurityRulesDisabled(async context => // The vault stays.
+    assert.equal((await getDoc(header(context.firestore()))).exists(), true));
+
+  await assertSucceeds(setDoc(at(admin, 'invitations'), grant(true), { merge: true }));
+  assert.equal('firstAccessAt' in (await getDoc(at(admin, 'invitations'))).data(), false);
+  await assertSucceeds(getDoc(header(alice)));
+  await assertSucceeds(setDoc(at(admin, 'invitations'), grant(false), { merge: true }));
+  await assertSucceeds(remove(admin)); // Again, over the old mark.
+
+  await assertSucceeds(setDoc(at(admin, 'invitations', 'owner@example.test'), grant(false)));
+  await assertFails(remove(admin, 'owner@example.test'));
+  await assertFails(deleteDoc(doc(admin, 'approvedUsers', 'bob')));
+  await assertSucceeds(updateDoc(doc(admin, 'approvedUsers', 'bob'), { active: false }));
+  await assertFails(deleteDoc(doc(as('bob'), 'approvedUsers', 'bob')));
+  await assertSucceeds(deleteDoc(doc(admin, 'approvedUsers', 'bob')));
+  await assertSucceeds(getDoc(doc(as('bob'), 'approvedUsers', 'bob'))); // Reads that there is none.
+  await assertFails(getDoc(header(as('bob'), 'bob')));
+});
+
 test('only the vault owner can rewrap and delete a marked cloud vault', async () => {
   const owner = as('alice');
   const other = as('bob');

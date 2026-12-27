@@ -394,6 +394,7 @@
   "admin.approve": "Approve email",
   "admin.revoke": "Revoke access",
   "admin.restore": "Restore access",
+  "admin.removePrompt": "Delete this email from the list?",
   "admin.active": "Approved",
   "admin.revoked": "Revoked",
   "admin.empty": "No invitations yet.",

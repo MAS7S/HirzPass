@@ -394,6 +394,7 @@
   "admin.approve": "اعتماد البريد",
   "admin.revoke": "إلغاء الوصول",
   "admin.restore": "استعادة الوصول",
+  "admin.removePrompt": "هل تريد حذف هذا البريد من القائمة؟",
   "admin.active": "معتمد",
   "admin.revoked": "ملغى",
   "admin.empty": "لا توجد دعوات بعد.",

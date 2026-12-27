@@ -1048,6 +1048,15 @@
     </form>
   </dialog>
 
+  <dialog id="remove-access" class="prompt-box" aria-labelledby="remove-access-title" aria-describedby="remove-access-email">
+    <form id="remove-access-form">
+      <h2 id="remove-access-title" data-i18n="admin.removePrompt">Delete this email from the list?</h2>
+      <p id="remove-access-email" dir="auto"></p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button><button type="submit" class="danger" data-i18n="account.delete">Delete</button></div>
+    </form>
+  </dialog>
+
   <dialog id="compare" class="form-page" aria-labelledby="compare-title">
     <form id="compare-form">
       <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>

@@ -233,6 +233,14 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     },
     setAccess: (id, active, legacy = false) => setDoc(doc(db, legacy ? 'approvedUsers' : 'invitations', id),
       legacy ? { active } : { active, updatedAt: serverTimestamp() }, { merge: true }),
+    // Only the access record goes away. The mark beside it keeps a legacy approval from giving the access back.
+    // A transaction needs the server, so nothing waits here for a later connection.
+    removeAccess: (id, legacy = false) => runTransaction(db, async transaction => {
+      const ref = doc(db, legacy ? 'approvedUsers' : 'invitations', id);
+      if (!(await transaction.get(ref)).exists()) return;
+      transaction.delete(ref);
+      if (!legacy) transaction.set(doc(db, 'removedAccess', id), { deletedAt: serverTimestamp() });
+    }),
     signOut: account => !account || auth.currentUser === account ? signOut(auth) : Promise.resolve(),
     /** Keeps the session of a user who has just signed in here, next to the sessions of the other accounts. */
     saveSession: async (scope, user) => {

@@ -196,6 +196,7 @@ let accessCheck = 0;
 let accessRequest;
 let accessPending = false;
 let accessAdmin = false;
+let accessRemoval; // The person that the open confirmation is about, with the row in the list.
 let profiles = [], rows = [];
 let selectedId = '', filter = '', generation = 0, renderVersion = 0;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
@@ -403,7 +404,7 @@ async function checkAccess(account) {
   if (ticket !== accessCheck || account !== authUser) return false;
   accessPending = false;
   accessAdmin = admin;
-  if (!accessAdmin && el('manage-access').open) el('manage-access').close();
+  if (!accessAdmin) for (const id of ['remove-access', 'manage-access']) if (el(id).open) el(id).close();
   if (!allowed) {
     passkeyRequest?.abort();
     user = undefined;
@@ -4005,6 +4006,10 @@ for (const dialog of dialogs) {
     if (dialogMessage) dialogMessage.textContent = '';
     if (dialog.id === 'editor') draft = undefined;
     if (dialog.id === 'manage-access') el('access-list').replaceChildren();
+    if (dialog.id === 'remove-access') {
+      accessRemoval = undefined;
+      el('remove-access-email').textContent = '';
+    }
     if (dialog.id === 'remove') {
       removal = undefined;
       bulkRemoval = undefined;
@@ -4613,7 +4618,7 @@ async function refreshAccessList() {
     const label = node('bdi', row.id);
     const status = row.legacy ? (row.active ? 'admin.active' : 'admin.revoked')
       : row.firstAccess ? 'admin.joined' : 'admin.pending';
-    details.append(label, node('p', t(status), 'muted'));
+    details.append(label, node('p', t(status), 'muted access-status'));
     if (row.firstAccess) {
       const date = new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'short' }).format(row.firstAccess);
       details.append(node('p', date, 'muted access-date'));
@@ -4626,10 +4631,35 @@ async function refreshAccessList() {
         await refreshAccessList();
       }, toggle);
     }, 'side-button');
-    item.append(details, toggle);
+    const actions = node('div', '', 'access-actions');
+    actions.append(toggle);
+    if (!row.active && ![account.uid, account.email?.toLowerCase()].includes(row.id)) {
+      actions.append(button(t('account.delete'), () => {
+        accessRemoval = { row, item };
+        el('remove-access-email').textContent = row.id;
+        el('remove-access').showModal();
+      }, 'side-button access-delete'));
+    }
+    item.append(details, actions);
     list.append(item);
   }
 }
+
+el('remove-access-form').onsubmit = event => {
+  event.preventDefault();
+  void action(event.currentTarget, async () => {
+    if (!accessAdmin || !accessRemoval) return;
+    if (!navigator.onLine) throw new VaultUiError('error.syncOffline');
+    const { row, item } = accessRemoval;
+    await connection.removeAccess(row.id, row.legacy);
+    if (accessRemoval?.item === item) el('remove-access').close();
+    item.remove();
+    const list = el('access-list');
+    list.hidden = !list.children.length;
+    el('access-empty').hidden = !list.hidden;
+    el('access-refresh').focus({ preventScroll: true });
+  });
+};
 
 manageForm.onsubmit = event => {
   event.preventDefault();

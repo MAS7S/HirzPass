@@ -2775,7 +2775,9 @@ dialog.form-page { --card-soft: color-mix(in srgb, var(--soft) 80%, var(--side-i
 .form-card { flex: none; margin: 4px 0 0; padding: 0; list-style: none; border-radius: 14px; background: var(--side); color: var(--side-ink); }
 .access-row { display: flex; align-items: center; gap: 12px; padding: 12px 13px 12px 15px; }
 .access-row + .access-row { border-block-start: 1px solid var(--side-line); }
-.access-row > div { flex: 1; min-width: 0; }
+.access-row > div:first-child { flex: 1; min-width: 0; }
+.access-actions { display: grid; flex: none; gap: 8px; }
+.form-page .access-row .access-delete { color: var(--danger); }
 .access-row bdi { overflow-wrap: anywhere; font-weight: 500; }
 .form-page .access-row p { color: var(--card-soft); font-size: .87rem; line-height: 1.5; text-align: start; }
 .access-row .side-button { flex: none; min-height: 34px; padding: 4px 9px; border-radius: 9px; font-size: .92rem; background: color-mix(in srgb, var(--side) 94%, var(--side-ink)); }
@@ -2803,14 +2805,15 @@ dialog.form-page { --card-soft: color-mix(in srgb, var(--soft) 80%, var(--side-i
   #manage-form > .form-message { grid-column: 1 / -1; inset-block-start: 87px; padding-block-end: 10px; text-align: start; }
   #manage-form > .link { grid-column: 1 / -1; justify-self: end; margin-block: 4px 10px; }
   #manage-form > :is(#access-list, #access-empty) { grid-column: 1 / -1; }
-  #access-list:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); }
+  #access-list:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
   .access-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: 0; }
-  .access-row > div { display: contents; }
+  .access-row > div:first-child { display: contents; }
   .form-page .access-row p { padding-inline-start: 28px; white-space: nowrap; }
-  .access-row .access-revoked { grid-column: 3; }
-  .access-row .access-date { grid-column: 4; }
-  .access-row > div > * { grid-row: 1; }
-  .access-row .side-button { grid-area: 1 / 5; justify-self: end; margin-inline-start: 28px; }
+  .access-row > div:first-child > * { grid-row: 1; }
+  .access-row:has(.access-revoked) .access-status { display: none; }
+  .access-row .access-revoked { grid-column: 2; }
+  .access-row .access-date { grid-column: 3; }
+  .access-actions { display: flex; grid-area: 1 / 4; justify-content: end; margin-inline-start: 28px; }
 }
 
 /* Fields with the name above them. */
