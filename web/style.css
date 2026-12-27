@@ -3586,17 +3586,19 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .item-icon.type-folder > .icon { width: 30px; height: 28px; }
 
   /* The empty vault. */
-  & .vault-empty { display: block; place-content: start; justify-items: stretch; padding: 0; text-align: start; }
+  & .vault-empty { display: flex; padding: 0; text-align: start; }
+  & .shell.vault-empty-layout .records-content { padding-block-end: 0; }
   & .vault-empty > :not(.vault-start) { display: none; }
-  & .vault-start { width: 100%; max-width: none; margin: 0; padding-block: 36px; }
+  /* In the middle of the page. The cards grow with the height of the window. */
+  & .vault-start { width: 100%; max-width: none; margin: auto; padding-block: 28px; }
   & .vault-start h1 { margin: 0 0 20px; font-size: var(--wide-title); font-weight: 650; line-height: 1.3; letter-spacing: normal; }
-  & .vault-start > p { margin: 28px 0 14px; color: var(--ink); font-size: var(--wide-text); font-weight: 500; }
-  & .start-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  & .vault-start > p { margin: 32px 0 16px; color: var(--ink); font-size: var(--wide-text); font-weight: 500; }
+  & .start-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
   & .start-imports { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   & .start-card img { width: 24px; height: 24px; margin-inline-start: 1px; }
   & .start-import img { width: 40px; height: 40px; margin: 0; }
-  & .start-card { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 10px; min-height: 92px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; text-align: start; }
-  & .start-import { min-height: 111px; }
+  & .start-card { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 10px; min-height: clamp(104px, 19vh, 184px); padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; text-align: start; }
+  & .start-import { min-height: clamp(120px, 24vh, 232px); padding: 18px; }
   /* A card or a button gets a little lighter under the pointer. */
   &:not(.touch-input) :is(.start-card, #tools-panel .tool-card:not(:disabled)):hover { border-color: color-mix(in srgb, var(--line) 94%, var(--ink)); background: color-mix(in srgb, var(--surface) 94%, var(--ink)); }
   &:not(.touch-input) :is(.side-button, #generator-history-open, .generator-actions button:not(#generator-regenerate), .vault-kinds button[aria-pressed="false"]):not(:disabled):hover { background: color-mix(in srgb, var(--side) 92%, var(--ink)); }
