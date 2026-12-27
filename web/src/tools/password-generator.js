@@ -60,7 +60,7 @@ export function createPasswordGenerator({
     }
     const rating = next.bits >= 42 ? 'strong' : next.bits >= 28 ? 'fair' : 'weak';
     strength.dataset.strength = rating;
-    strength.append(icon('shield'), t('generator.' + rating));
+    strength.append(icon('shield'), t('generator.' + rating + (document.documentElement.hasAttribute('data-wide') ? 'Long' : '')));
   }
 
   function updateOptions() {

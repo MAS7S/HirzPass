@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { columnHeight, menuPlace } from '../web/src/wide-layout.js';
+import { initials, timeAgo } from '../web/src/laptop-frame.js';
 
 const room = { width: 1400, height: 860 };
 const button = (left, top) => ({ left, top, right: left + 40, bottom: top + 44 });
@@ -23,4 +24,19 @@ test('a menu without a button stands in the middle', () => {
 
 test('both columns of Settings end where the shorter one is full', () => {
   assert.equal(columnHeight([[2, 1], [3]]), 'min(3 * var(--wide-row-most) + 1 * var(--wide-gap), 3 * var(--wide-row-most) + 0 * var(--wide-gap))');
+});
+
+test('an account without a photo shows two letters', () => {
+  assert.equal(initials('sara@example.test'), 'Sa');
+  assert.equal(initials('m.ali@example.test'), 'Ma');
+  assert.equal(initials('سارة'), 'سا');
+  assert.equal(initials(' '), '');
+});
+
+test('the last use is told in the words of the language', () => {
+  const now = Date.UTC(2026, 0, 31), hour = 3_600_000;
+  assert.equal(timeAgo(now - 2 * 24 * hour, 'en', now), '2 days ago');
+  assert.equal(timeAgo(now - hour, 'en', now), '1 hour ago');
+  assert.equal(timeAgo(now + hour, 'en', now), 'this minute');
+  assert.match(timeAgo(now - 3 * 24 * hour, 'ar', now), /أيام/);
 });

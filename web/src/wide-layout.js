@@ -2,7 +2,7 @@
 // rules at the end of style.css. Android and narrow windows never get it.
 
 const WIDE = '(min-width: 900px)';
-// Pages that keep the bottom bar. A page with a form to fill has none, so a tab never drops what was typed.
+// Pages that keep the header and the sidebar. A page with a form to fill is a box over the app, so a click never drops what was typed.
 const BAR_PAGES = '#security-settings, .feature-settings-dialog, #password-health, #breach-scanner, #tool-old-emails, #tool-generator, #generator-history, #item-view.form-page';
 const MENUS = '.action-sheet, .field-sheet';
 const EDGE = 8, GAP = 6;
@@ -73,7 +73,7 @@ export function createWideLayout({ allowed, dialogs, bar, changed = () => {}, ro
     if (wide()) for (const dialog of menus) if (dialog.open && isMenu(dialog)) placeMenu(dialog);
   };
 
-  // An open dialog holds the page behind it, so the bar works only inside the dialog.
+  // An open dialog holds the page behind it, so the header and the sidebar work only inside the dialog.
   function placeBar() {
     const host = wide() && top?.matches(BAR_PAGES) ? top : wide() && top?.open && bar.parentElement.open ? undefined : shell;
     if (!host || bar.parentElement === host) return;

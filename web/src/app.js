@@ -6,6 +6,8 @@ import {
 import { bindEyes, hidePasswords, nameEyes, withEye } from './eye-field.js';
 import { createAccountPages } from './account-pages.js';
 import { createWideLayout, placeSubmit } from './wide-layout.js';
+import { initials, markPage, renderFolders, timeAgo } from './laptop-frame.js';
+import { createWindowFrame } from './window-frame.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
 import { connectCardReader, formatCardExpiry } from './editor-card.js';
@@ -163,7 +165,8 @@ const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
 const manageForm = el('manage-form');
-const layout = createWideLayout({ allowed: !android, dialogs, bar: el('sidebar'), changed: wideChanged });
+const windowFrame = createWindowFrame(desktop);
+const layout = createWideLayout({ allowed: !android, dialogs, bar: el('laptop-frame'), changed: wideChanged });
 const navigation = createNavigation({
   dialogs,
   current: currentPage,
@@ -172,6 +175,7 @@ const navigation = createNavigation({
     if (top !== el('editor')) cardReader?.stop();
     holdPage(Boolean(top));
     layout.dialogsChanged(top);
+    windowFrame.follow(top);
   },
 });
 
@@ -187,7 +191,35 @@ function wideChanged(wide) {
   const signOut = el('session-sheet-submit').parentElement;
   if (wide) signOut.append(el('session-sheet-submit'));
   else signOut.prepend(el('session-sheet-submit'));
+  placeLaptopParts(wide);
+  windowFrame.apply(wide);
   renderAccounts();
+  if (!session) return;
+  selecting = false;
+  if (wide && tab === 'profile') setTab('home');
+  renderWorkspace();
+  renderRows();
+}
+
+/** On a wide window the header and the account menu hold the same controls that a phone has on its pages. */
+function placeLaptopParts(wide) {
+  const search = el('search').closest('label');
+  const hero = document.querySelector('.profile-hero'), menu = document.querySelector('.profile-menu');
+  el('search').dataset.i18nPlaceholder = wide ? 'laptop.search' : 'account.searchPlaceholder';
+  el('search').placeholder = t(el('search').dataset.i18nPlaceholder);
+  if (wide) {
+    el('laptop-start').append(el('notifications-open'), el('profile-settings'));
+    el('laptop-search').append(search);
+    el('laptop-account').before(el('cloud'));
+    el('collection-actions').prepend(el('home-options'));
+    el('account-menu').prepend(hero, menu);
+  } else {
+    if (el('account-menu').open) el('account-menu').close();
+    document.querySelector('.top-actions').prepend(el('cloud'), el('notifications-open'), el('home-options'));
+    el('workspace-toolbar').prepend(search);
+    el('profile-panel').append(hero, menu);
+    el('switch-account').after(el('profile-settings'));
+  }
 }
 
 /** Keep the page still while a dialog or menu is open over it. */
@@ -866,6 +898,8 @@ function lock(reason = '') {
   clearRecoveryCode();
   el('health-results').replaceChildren();
   el('active-account').textContent = '';
+  el('laptop-folder-list').replaceChildren();
+  el('vault-kinds').replaceChildren();
   removal = undefined;
   emptyTrashMode = false;
   trashPurgeActive = false;
@@ -1744,7 +1778,7 @@ function renderCollectionSelection(shown) {
   visibleRows = shown.filter(row => !row.conflict);
   const candidates = new Set(visibleRows.map(row => row.id));
   for (const id of selectedRows) if (!candidates.has(id)) selectedRows.delete(id);
-  el('selection-toolbar').hidden = !selecting || !visibleRows.length;
+  el('selection-toolbar').hidden = !(selecting || (layout.wide() && selectedRows.size)) || !visibleRows.length;
   el('selection-count').textContent = t('collection.selectedCount', { count: number(selectedRows.size) });
   const apply = el('selection-apply');
   apply.textContent = t(tab === 'browse' && collection === 'trash' ? 'item.restore' : 'item.moveTrash');
@@ -1752,6 +1786,10 @@ function renderCollectionSelection(shown) {
   const all = visibleRows.length > 0 && visibleRows.every(row => selectedRows.has(row.id));
   el('selection-all').textContent = t(all ? 'collection.deselectAll' : 'collection.selectAll');
   el('collection-select').disabled = visibleRows.length === 0;
+  for (const box of el('records').querySelectorAll('[data-select]')) {
+    box.checked = box.dataset.select ? selectedRows.has(box.dataset.select) : all;
+    if (!box.dataset.select) box.indeterminate = !all && selectedRows.size > 0;
+  }
 }
 
 function toggleRowSelection(id, next) {
@@ -1780,11 +1818,38 @@ function searchResult(terms) {
   return searches.get(key).ids;
 }
 
+/** The first row of a list on a wide window: select everything, and the two ways to sort. */
+function listHead() {
+  const head = node('div', '', 'list-head');
+  const box = node('input');
+  box.type = 'checkbox';
+  box.dataset.select = '';
+  box.setAttribute('aria-label', t('collection.selectAll'));
+  box.onchange = () => el('selection-all').click();
+  const { mode, direction } = collectionSort();
+  head.append(box, ...[['title', 'list.title', 'collection.sortTitle'], ['used', 'list.used', 'collection.sortUsed']].map(([kind, label, help]) => {
+    const control = button(t(label), () => {
+      sortCollection(kind);
+      el('records').querySelector(`[data-sort="${kind}"]`)?.focus({ preventScroll: true });
+    }, 'list-sort');
+    control.dataset.sort = kind;
+    control.title = t(help);
+    control.setAttribute('aria-pressed', String(mode === kind));
+    if (mode === kind) control.dataset.direction = direction === (kind === 'title' ? 1 : -1) ? 'up' : 'down';
+    return control;
+  }));
+  return head;
+}
+
 function renderRows() {
   if (!session) return;
   if (tab !== 'home' && (tab !== 'browse' || !collection)) return;
+  const terms = el('search').value.trim().split(/\s+/u).filter(Boolean);
+  // The search in the header of a laptop looks through everything, also shared items, folders and Trash.
+  const everywhere = layout.wide() && tab === 'home' && terms.length > 0;
   const view = rows.filter(({ info }) => {
     if (!info || info.type === 'attachmentChunk' || info.type === 'emailMask' || info.type === 'emergencyContact') return false;
+    if (everywhere) return !INTERNAL_VAULT_TYPES.has(info.type) || ['folder', 'sharedItem'].includes(info.type);
     if (tab === 'home') return !info.trashed && !INTERNAL_VAULT_TYPES.has(info.type);
     if (collection === 'trash') return info.trashed === true;
     if (collection === 'passkey') return info.type === 'password' && info.hasSiteKey && !info.trashed;
@@ -1806,7 +1871,6 @@ function renderRows() {
     categoryButtons.push(item);
   }
   el('categories').replaceChildren(...categoryButtons);
-  const terms = el('search').value.trim().split(/\s+/u).filter(Boolean);
   const found = terms.length ? searchResult(terms) : undefined;
   if (terms.length && !found) return; // It comes back here with the answer.
   const { mode, direction } = collectionSort();
@@ -1871,7 +1935,7 @@ function renderRows() {
   for (const section of document.querySelectorAll('[data-empty]')) section.hidden = section.dataset.empty !== emptySection;
   el('shared-empty-import').hidden = tab !== 'browse' || collection !== 'shared' || Boolean(emptySection);
   // A record that cannot be read is an item too, and its owner needs the buttons of the header.
-  const isVaultEmpty = tab === 'home' && !view.length
+  const isVaultEmpty = tab === 'home' && !view.length && !everywhere
     && rows.every(({ info, conflict }) => info && !conflict);
   el('shell').classList.toggle('vault-empty-layout', isVaultEmpty);
   el('vault-empty').hidden = !isVaultEmpty;
@@ -1882,22 +1946,26 @@ function renderRows() {
   if (!shown.length) {
     const empty = node('div', '', 'empty');
     const glyph = node('span', '', 'empty-icon');
-    glyph.append(node('span', '', view.length ? 'icon icon-search-line' : 'icon icon-empty-folder'));
+    const searched = view.length || everywhere;
+    glyph.append(node('span', '', searched ? 'icon icon-search-line' : 'icon icon-empty-folder'));
     glyph.setAttribute('aria-hidden', 'true');
-    empty.append(glyph, node('h3', view.length ? t('account.noMatch') : t('account.empty')),
-      node('p', view.length ? t('account.trySearch') : t('account.first'), 'muted'));
+    empty.append(glyph, node('h3', searched ? t('account.noMatch') : t('account.empty')),
+      node('p', searched ? t('account.trySearch') : t('account.first'), 'muted'));
     el('records').replaceChildren(empty);
     return;
   }
   const list = document.createDocumentFragment();
+  const wide = layout.wide();
+  if (wide) list.append(listHead());
   let previous;
   for (const row of shown) {
     const letter = groupLetter(row.info?.title, language());
-    if (mode === 'title' && letter !== previous) list.append(node('h3', letter, 'letter-divider'));
+    if (!wide && mode === 'title' && letter !== previous) list.append(node('h3', letter, 'letter-divider'));
     list.append(renderRecord(row, folderCounts.get(row.id) ?? 0));
     previous = letter;
   }
   el('records').replaceChildren(list);
+  if (wide) renderCollectionSelection(shown);
 }
 
 function websiteLink(site, label) {
@@ -2123,6 +2191,23 @@ function renderRecord(row, folderCount) {
   moreIcon.setAttribute('aria-hidden', 'true');
   more.append(moreIcon);
   more.setAttribute('aria-label', t('item.actions'));
+  if (layout.wide()) {
+    const box = node('input');
+    box.type = 'checkbox';
+    box.disabled = row.conflict || !info;
+    box.dataset.select = row.id;
+    box.setAttribute('aria-label', t('list.selectItem', { title }));
+    box.onchange = () => toggleRowSelection(row.id, box.checked);
+    tile.prepend(box);
+    tile.append(node('span', lastUsed[row.id] ? timeAgo(lastUsed[row.id], language()) : t('list.never'), 'record-used'));
+    if (info?.trashed && !row.conflict) {
+      tile.classList.add('is-trashed');
+      tile.title = trashExpiryLabel(info);
+      const mark = node('span', '', 'icon icon-trash-solid');
+      mark.setAttribute('aria-hidden', 'true');
+      name.append(mark);
+    }
+  }
   tile.append(more);
   return tile;
 }
@@ -2850,9 +2935,9 @@ function renderPhoto(data) {
   if (!data) barPhoto = {};
   el('header-avatar').replaceChildren(...(data ? [photoImage(data)] : []));
   el('header-avatar').hidden = !data;
-  for (const id of ['profile-avatar', 'profile-tab-photo']) {
-    const fallback = node('span', '', id === 'profile-avatar' ? 'icon icon-users' : 'icon icon-nav-profile');
-    const image = data ? photoImage(data) : fallback;
+  for (const id of ['profile-avatar', 'profile-tab-photo', 'laptop-photo']) {
+    const fallback = node('span', '', id === 'profile-tab-photo' ? 'icon icon-nav-profile' : 'icon icon-users');
+    const image = data && id !== 'laptop-photo' ? photoImage(data) : fallback; // The header of a laptop shows the letters.
     image.setAttribute('aria-hidden', 'true');
     el(id).replaceChildren(image);
     if (data && id === 'profile-tab-photo') void sharpen(image, data);
@@ -2978,6 +3063,10 @@ async function refresh(takeChanges = true) {
   rows = next;
   searches.clear();
   renderRows();
+  if (layout.wide()) {
+    renderLaptopVault();
+    renderLaptopFrame();
+  }
   if (photo !== currentPhoto || item.id !== photoProfile) {
     photoProfile = item.id;
     renderPhoto(photo);
@@ -3062,7 +3151,17 @@ async function purgeExpiredTrash(worker, item) {
   }
 }
 
-el('search').oninput = renderRows;
+el('search').oninput = () => {
+  const { value } = el('search');
+  // The header of a laptop is on every page, and its search belongs to the list of all items.
+  if (layout.wide() && value && (tab !== 'home' || notificationsOpen || recordViewRow || historyViewRow || accountsPage || dialogs.some(dialog => dialog.open))) {
+    if (!layout.closePages()) return;
+    openTab('home');
+    el('search').value = value;
+    el('search').focus({ preventScroll: true });
+  }
+  renderRows();
+};
 el('category-all').onclick = () => setFilter('');
 const collectionOptions = el('collection-options');
 el('home-options').onclick = el('section-options').onclick = () => {
@@ -3078,11 +3177,14 @@ el('home-options').onclick = el('section-options').onclick = () => {
 };
 for (const mode of ['title', 'used']) {
   el('collection-sort-' + mode).onclick = () => {
-    const current = collectionSort();
-    collectionSorts.set(collectionSortKey(), { mode, direction: current.mode === mode ? -current.direction : 1 });
     collectionOptions.close();
-    renderRows();
+    sortCollection(mode);
   };
+}
+function sortCollection(mode) {
+  const current = collectionSort();
+  collectionSorts.set(collectionSortKey(), { mode, direction: current.mode === mode ? -current.direction : 1 });
+  renderRows();
 }
 el('collection-sync').onclick = () => {
   collectionOptions.close();
@@ -3158,7 +3260,7 @@ function addItem() {
   else void openEditor();
 }
 el('add').onclick = el('empty-add').onclick = addItem;
-for (const control of el('create-item').querySelectorAll('[data-create-item]')) {
+for (const control of document.querySelectorAll('[data-create-item]')) {
   control.onclick = () => {
     el('create-item').close();
     if (control.dataset.createItem === 'document') el('choose-document').showModal();
@@ -4385,7 +4487,8 @@ function showAccountsPage(page, from = '') {
   el('accounts').hidden = !page;
   el('locked').hidden = Boolean(session || page);
   el('unlocked').hidden = !session || Boolean(page);
-  el('sidebar').hidden = !session || adding;
+  el('sidebar').hidden = el('laptop-frame').hidden = !session || adding;
+  if (session && layout.wide()) renderLaptopFrame();
   if (!page) return;
   renderAccounts();
   window.scrollTo(0, 0);
@@ -5247,7 +5350,7 @@ function showPage(page) {
   if (notificationsOpen) renderNotifications();
   renderWorkspace();
   if (left.accounts !== (page.accounts || '')) showAccountsPage(page.accounts || '', left.accounts);
-  if (collectionSort().mode === 'used') renderRows();
+  if (collectionSort().mode === 'used' || layout.wide()) renderRows();
   const pending = [
     record && !recordViewRow && openRecordView(record, false),
     passwords && openPasswordHistoryScreen(passwords, false),
@@ -5304,6 +5407,11 @@ function renderNotifications() {
 }
 
 el('notifications-open').onclick = () => {
+  if (layout.wide()) {
+    if (!layout.closePages()) return;
+    if (notificationsOpen) return void el('notifications-back').focus();
+    if (tab !== 'home' || recordViewRow || historyViewRow || accountsPage) openTab('home');
+  }
   navigation.visit({ ...currentPage(), notifications: true });
   notificationsOpen = true;
   renderNotifications();
@@ -5312,6 +5420,36 @@ el('notifications-open').onclick = () => {
   el('notifications-back').focus();
 };
 el('notifications-back').onclick = navigation.back;
+
+// The kinds of items above the list of a laptop. A phone has them on Browse.
+const VAULT_KINDS = ['password', 'passkey', 'note', 'card', 'contact', 'document'];
+
+function renderLaptopFrame() {
+  const kind = tab === 'browse' ? collection : '';
+  const inVault = tab === 'home' || VAULT_KINDS.includes(kind);
+  markPage(el('laptop-frame'), notificationsOpen || accountsPage ? '' : folder ? `folder:${folder}` : inVault ? 'vault' : kind);
+  el('laptop-frame').dataset.page = notificationsOpen ? 'notifications' : tab === 'tools' ? 'tools' : '';
+  el('vault-kinds').hidden = !inVault;
+  const focused = el('vault-kinds').contains(document.activeElement);
+  el('vault-kinds').replaceChildren(...[['', 'item.all'], ...browseSections.filter(([name]) => VAULT_KINDS.includes(name))].map(([name, label]) => {
+    const chip = button(t(label), () => { if (name) openTab('browse', name); else openTab('home'); });
+    chip.setAttribute('aria-pressed', String(name === kind));
+    return chip;
+  }));
+  if (focused) el('vault-kinds').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+}
+
+/** The folders in the sidebar and the letters of the account. They follow every change of the vault. */
+function renderLaptopVault() {
+  const letters = initials(user?.email || profile?.name || '');
+  for (const id of ['laptop-photo', 'profile-avatar']) el(id).dataset.initials = letters;
+  renderFolders(el('laptop-folder-list'), rows.filter(row => row.info?.type === 'folder' && !row.info.trashed && !row.conflict)
+    .sort((a, b) => a.place - b.place), {
+    open: row => { if (layout.closePages()) openCollection('folder', row.id); },
+    menu: row => { if (layout.closePages()) void showItem(row, true); },
+    menuLabel: t('item.actions'),
+  });
+}
 
 function renderWorkspace() {
   const browsing = tab === 'browse';
@@ -5329,11 +5467,12 @@ function renderWorkspace() {
   el('shell').classList.toggle('browse-overview', browsing && !section);
   el('shell').classList.toggle('profile-layout', tab === 'profile');
   const homeActions = home && !notificationsOpen && !recordViewRow && !historyViewRow;
-  el('notifications-open').hidden = !homeActions;
+  const wide = layout.wide();
+  el('notifications-open').hidden = !homeActions && !wide;
   el('home-options').hidden = !homeActions;
   el('notifications-view').hidden = !notificationsOpen;
   el('shell').classList.toggle('notifications-layout', notificationsOpen);
-  const addHost = home ? document.querySelector('.top-actions') : el('collection-actions');
+  const addHost = home && !wide ? document.querySelector('.top-actions') : el('collection-actions');
   if (el('add').parentElement !== addHost) addHost.append(el('add'));
   for (const control of document.querySelectorAll('[data-tab]')) {
     const selected = control.dataset.tab === tab;
@@ -5342,13 +5481,13 @@ function renderWorkspace() {
     else control.removeAttribute('aria-current');
   }
   const folderTitle = folder && rows.find(row => row.id === folder)?.info?.title;
-  el('workspace-heading').textContent = folderTitle || (section ? t(section[1]) : t(`tab.${tab}`));
-  el('browse-back').hidden = !section;
+  el('workspace-heading').textContent = folderTitle || (section ? t(section[1]) : t(home && wide ? 'laptop.vault' : `tab.${tab}`));
+  el('browse-back').hidden = !section || wide;
   if (!section) el('section-options').hidden = true;
   el('add').hidden = !items || (home && !homeActions) || ['trash', 'passkey', 'shared'].includes(collection);
   el('password-history-view').hidden = !historyViewRow;
   el('note-view').hidden = !recordViewRow || Boolean(historyViewRow);
-  el('workspace-title-bar').hidden = Boolean(recordViewRow) || Boolean(historyViewRow) || home || tab === 'profile';
+  el('workspace-title-bar').hidden = Boolean(recordViewRow) || Boolean(historyViewRow) || (home && !wide) || notificationsOpen || tab === 'profile';
   el('vault-header-bar').hidden = true;
   el('workspace-records').hidden = !items || Boolean(recordViewRow) || Boolean(historyViewRow) || notificationsOpen;
   el('browse-panel').hidden = !browsing || Boolean(collection);
@@ -5366,10 +5505,15 @@ function renderWorkspace() {
     ['tool.health', 'tool-health-heart', () => void inspectPasswords(), undefined, undefined, 'tool'],
     ['tool.generator', 'tool-generator', () => passwordGenerator.open(), undefined, undefined, 'tool'],
     ['tool.emergency', 'tool-emergency-lifebuoy', () => openEmergencyAccess(), undefined, undefined, 'tool'],
+    ...(wide ? [['sync.title', 'cloud', () => el('cloud').click(), undefined, undefined, 'tool']] : []),
     // Only vaults that already hold these addresses need a way to read them.
     ...(savedEmailAliases().length ? [['tool.oldEmails', 'tool-old-email', openOldEmails, undefined, undefined, 'tool']] : []),
   ]);
   renderBackupReminder();
+  if (wide) {
+    renderLaptopVault();
+    renderLaptopFrame();
+  }
 }
 
 function renderEditorFields() {
@@ -5401,6 +5545,13 @@ function renderEditorFields() {
   el('editor-title').textContent = kind === 'contact' ? t('editor.addContact')
     : kind === 'note' ? t(draft ? 'editor.editNote' : 'editor.addNote')
       : t(draft ? 'editor.editType' : 'editor.addType', { type: label });
+  // On a laptop a new folder asks only for its name.
+  const newFolder = kind === 'folder' && !draft && layout.wide();
+  if (newFolder) el('editor-title').textContent = t('laptop.addFolder');
+  el('editor').toggleAttribute('data-new-folder', newFolder);
+  const titleKey = kind === 'folder' && layout.wide() ? 'folder.nameRequired' : 'editor.titleRequired';
+  el('editor-title-caption').dataset.i18n = titleKey;
+  el('editor-title-caption').textContent = t(titleKey);
   const typeIcon = itemIcon({ type: kind });
   const documentIcon = { id: 'form-id', passport: 'form-passport', license: 'form-license', other: 'form-document', contract: 'form-contract' };
   const glyph = { password: 'empty-password', note: 'empty-note', card: 'empty-card', contact: 'new-contact',
@@ -5930,6 +6081,41 @@ document.querySelector('.skip-link').onclick = event => {
   location.replace('#main');
 };
 for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => { if (layout.closePages()) openTab(control.dataset.tab); };
+el('laptop-account').onclick = () => {
+  if (!layout.closePages()) return;
+  el('active-account').textContent = user?.email || profile?.name || t('profile.local');
+  el('account-menu').showModal();
+};
+// Each of its rows leads somewhere else, so the menu goes first.
+el('account-menu').addEventListener('click', event => {
+  if (event.target.closest('.profile-menu button:enabled')) el('account-menu').close();
+}, { capture: true });
+// The gear is on every page of a laptop, also on one that lies over the others.
+el('profile-settings').addEventListener('click', event => {
+  if (layout.wide() && !layout.closePages()) event.stopImmediatePropagation();
+}, { capture: true });
+for (const kind of ['shared', 'trash']) {
+  el('laptop-frame').querySelector(`[data-side="${kind}"]`).onclick = () => { if (layout.closePages()) openCollection(kind); };
+}
+el('laptop-add-folder').onclick = () => { if (layout.closePages()) void openEditor(undefined, 'folder'); };
+el('laptop-generator').onclick = () => { if (layout.closePages()) passwordGenerator.open(); };
+el('laptop-empty-trash').onclick = () => el('trash-empty-btn').click();
+for (const control of document.querySelectorAll('[data-start-import]')) {
+  const { startImport: from } = control.dataset;
+  control.onclick = () => openImportGuide(from === 'browser' ? 'chrome' : 'other', control.querySelector('[data-i18n]').dataset.i18n);
+}
+// By the place of the key, so both also work with an Arabic keyboard.
+document.addEventListener('keydown', event => {
+  if (!session || !layout.wide() || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+  if (event.code === 'KeyF' && !event.shiftKey && !el('search').closest(':modal') === !document.querySelector(':modal')) {
+    event.preventDefault();
+    el('search').focus();
+    el('search').select();
+  } else if (event.code === 'KeyL' && event.shiftKey) {
+    event.preventDefault();
+    if (!event.repeat) lock('vault.locked');
+  }
+});
 layout.apply();
 editor.elements.documentKind.onchange = renderEditorFields;
 el('editor-add-totp').onclick = () => {
@@ -6504,11 +6690,11 @@ const IMPORT_STEPS = {
   chrome: ['settings', 'manager', 'export', 'save', 'upload', 'delete'],
   other: ['csv', 'upload', 'delete'],
 };
-function openImportGuide(source) {
+function openImportGuide(source, title = `import.${source}`) {
   if (!session) return;
   const guide = el('import-guide');
   const chrome = source === 'chrome';
-  el('import-guide-title').textContent = t(`import.${source}`);
+  el('import-guide-title').textContent = t(title);
   for (const part of guide.querySelectorAll('[data-import-source]')) part.hidden = part.dataset.importSource !== source;
   el('import-steps').replaceChildren(...IMPORT_STEPS[source].map(step => {
     const line = node('span');

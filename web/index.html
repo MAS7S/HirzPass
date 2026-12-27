@@ -18,6 +18,28 @@
   <div id="unlock-splash" aria-label="HirzPass"><img src="./icons/logo.svg" width="72" height="72" alt="HirzPass"></div>
   <a class="skip-link" href="#main" data-i18n="navigation.skip">Skip to content</a>
   <div class="shell" id="shell" data-view="locked">
+    <div class="laptop-frame" id="laptop-frame" hidden>
+      <header class="laptop-head" data-tauri-drag-region>
+        <div id="laptop-start" class="laptop-group"></div>
+        <div id="laptop-search" class="laptop-search"></div>
+        <div class="laptop-group">
+          <button type="button" id="laptop-account" class="laptop-account" data-tab="profile" aria-haspopup="dialog" data-i18n-label="laptop.account" aria-label="Account"><span id="laptop-photo" class="account-photo" aria-hidden="true"></span></button>
+        </div>
+      </header>
+      <aside class="laptop-side">
+        <nav data-i18n-label="workspace.navigation" aria-label="Vault navigation">
+          <button type="button" class="laptop-link" data-tab="home" data-side="vault"><img src="./__ASSETS__/sidebar-vault.svg" width="20" height="20" alt=""><span data-i18n="laptop.vault">Vault</span></button>
+          <button type="button" class="laptop-link" data-side="shared"><img src="./__ASSETS__/sidebar-shared.svg" width="20" height="20" alt=""><span data-i18n="browse.shared">Shared Items</span></button>
+          <button type="button" class="laptop-link" data-side="trash"><img src="./__ASSETS__/sidebar-trash.svg" width="20" height="20" alt=""><span data-i18n="browse.trash">Trash</span></button>
+        </nav>
+        <details id="laptop-folders" open>
+          <summary><span class="icon icon-sidebar-triangle" aria-hidden="true"></span><span data-i18n="browse.folders">Folders</span></summary>
+          <ul id="laptop-folder-list"></ul>
+          <button type="button" class="laptop-link" id="laptop-add-folder"><img src="./__ASSETS__/sidebar-add-folder.svg" width="20" height="20" alt=""><span data-i18n="laptop.addFolder">Add New Folder</span></button>
+        </details>
+        <button type="button" class="laptop-link" id="laptop-generator" data-side="generator"><img src="./__ASSETS__/sidebar-password-generator.svg" width="20" height="20" alt=""><span data-i18n="tool.generator">Password Generator</span></button>
+      </aside>
+    </div>
     <aside class="bottom-bar" id="sidebar" hidden>
       <nav class="workspace-nav" data-i18n-label="workspace.navigation" aria-label="Vault navigation">
         <button type="button" data-tab="home"><span class="icon icon-nav-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
@@ -160,7 +182,8 @@
           </div>
           <div id="collection-actions" class="collection-actions">
             <button id="section-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options"><span class="icon icon-options" aria-hidden="true"></span></button>
-            <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span></button>
+            <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span><span class="wide-only" data-i18n="item.add">Add item</span></button>
+            <button id="laptop-empty-trash" class="side-button wide-only" type="button" data-i18n="trash.emptyAll">Empty Trash</button>
           </div>
         </header>
 
@@ -178,7 +201,7 @@
             <button id="switch-account" type="button" class="profile-card"><span class="icon icon-symbol-switch-account" aria-hidden="true"></span><span data-i18n="profile.switch">Switch account</span></button>
             <button id="profile-settings" type="button" class="profile-card"><span class="icon icon-symbol-settings" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
             <div class="profile-card">
-              <button id="profile-lock" type="button"><span class="icon icon-symbol-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span></button>
+              <button id="profile-lock" type="button"><span class="icon icon-symbol-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span><kbd class="wide-only" dir="ltr">ctrl + ⇧ + L</kbd></button>
               <button id="profile-logout" type="button"><span class="icon icon-symbol-logout" aria-hidden="true"></span><span data-i18n="profile.logout">Log out</span></button>
             </div>
           </div>
@@ -240,7 +263,8 @@
         </section>
         <div id="workspace-records" class="records-panel">
           <div id="workspace-toolbar" class="toolbar">
-            <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search" aria-label="Search items" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
+            <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search" aria-label="Search items" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"><kbd class="wide-only" dir="ltr">ctrl + F</kbd></label>
+            <nav id="vault-kinds" class="vault-kinds wide-only" data-i18n-label="browse.options" aria-label="Section options"></nav>
           </div>
           <div class="records-content">
             <div id="shared-filters" class="shared-filters" hidden>
@@ -257,6 +281,22 @@
               <div id="list-heading" class="list-heading"></div>
             </div>
             <section id="vault-empty" class="vault-empty" hidden>
+              <div id="vault-start" class="vault-start wide-only">
+                <h1 data-i18n="start.title">Create your first item</h1>
+                <div class="start-grid start-imports">
+                  <button type="button" class="start-card start-import" data-start-import="browser"><img src="./__ASSETS__/import-browser.svg" width="32" height="32" alt=""><span data-i18n="start.browser">Import from browser</span></button>
+                  <button type="button" class="start-card start-import" data-start-import="password-manager"><img src="./__ASSETS__/import-password-manager.svg" width="32" height="32" alt=""><span data-i18n="start.manager">Import from password manager</span></button>
+                  <button type="button" class="start-card start-import" data-start-import="spreadsheet"><img src="./__ASSETS__/import-spreadsheet.svg" width="32" height="32" alt=""><span data-i18n="start.spreadsheet">Import from spreadsheet</span></button>
+                </div>
+                <p data-i18n="start.scratch">Prefer a hands-on approach? You can also create an item from scratch.</p>
+                <div class="start-grid">
+                  <button type="button" class="start-card" data-create-item="password"><img src="./__ASSETS__/create-password.svg" width="20" height="20" alt=""><span data-i18n="item.password">Password</span></button>
+                  <button type="button" class="start-card" data-create-item="note"><img src="./__ASSETS__/create-secure-note.svg" width="20" height="20" alt=""><span data-i18n="create.note">Secure Note</span></button>
+                  <button type="button" class="start-card" data-create-item="card"><img src="./__ASSETS__/create-credit-card.svg" width="20" height="20" alt=""><span data-i18n="create.card">Credit Card</span></button>
+                  <button type="button" class="start-card" data-create-item="contact"><img src="./__ASSETS__/create-contact-info.svg" width="20" height="20" alt=""><span data-i18n="browse.contacts">Contact Info</span></button>
+                  <button type="button" class="start-card" data-create-item="document"><img src="./__ASSETS__/create-documents.svg" width="20" height="20" alt=""><span data-i18n="browse.documents">Documents</span></button>
+                </div>
+              </div>
               <span id="empty-vault-art" class="empty-art" aria-hidden="true"><span class="icon icon-layers"></span></span>
               <h2 data-i18n="empty.title">Start adding items</h2>
               <p data-i18n="empty.description">Store passwords and other items in HirzPass</p>
@@ -295,6 +335,9 @@
               <button id="folder-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="folder.create">Create folder</span></button>
             </section>
             <section id="shared-empty" class="collection-empty" data-empty="shared" hidden>
+              <img class="wide-only" src="./__ASSETS__/empty-shared-items.svg" width="64" height="64" alt="">
+              <h3 class="wide-only" data-i18n="shared.noneTitle">No shared items</h3>
+              <p class="muted wide-only" data-i18n="shared.noneDescription">Items shared between you and someone else will appear here</p>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-people"></i></span>
               <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
               <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
@@ -331,6 +374,7 @@
     </main>
   </div>
 
+  <dialog id="account-menu" class="action-sheet account-menu" aria-label="Account" data-i18n-label="laptop.account"></dialog>
   <dialog id="vault-picker" class="action-sheet vault-menu" aria-label="Vault" data-i18n-label="vault.field">
     <div id="profile-options" class="sheet-group"></div>
   </dialog>
@@ -405,13 +449,14 @@
       <header class="screen-heading">
         <button type="button" class="action-icon" data-close data-i18n-label="action.close" aria-label="Close"><span class="screen-cross" aria-hidden="true">×</span></button>
         <h2 id="tool-generator-heading" data-i18n="tool.generator">Password Generator</h2>
-        <button id="generator-history-open" type="button" class="action-icon" data-i18n-label="generator.history" aria-label="History"><span class="icon icon-clock-history" aria-hidden="true"></span></button>
+        <button id="generator-history-open" type="button" class="action-icon" data-i18n-label="generator.history" aria-label="History"><span class="icon icon-clock-history" aria-hidden="true"></span><span class="wide-only" data-i18n="generator.viewHistory">View History</span></button>
       </header>
       <div class="generator-preview">
         <output id="generator-result" dir="ltr" aria-label="Password" data-i18n-label="field.password"></output>
         <p id="generator-strength" class="generator-strength" role="status"></p>
       </div>
       <div class="generator-modes" role="group" aria-label="Password type" data-i18n-label="generator.mode">
+        <span class="wide-only" data-i18n="generator.type">Type</span>
         <button type="button" data-generator-mode="characters" data-i18n="generator.characters" aria-pressed="true">Characters</button>
         <button type="button" data-generator-mode="words" data-i18n="generator.words" aria-pressed="false">Words</button>
       </div>
@@ -542,10 +587,10 @@
       <header class="editor-bar">
         <button class="browse-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
         <h2 id="editor-title"></h2>
-        <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span class="icon icon-check-line" aria-hidden="true"></span></button>
+        <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span class="icon icon-check-line" aria-hidden="true"></span><span class="wide-only" data-i18n="action.save">Save</span></button>
       </header>
       <div class="editor-body">
-        <label class="editor-title-field editor-float"><span id="editor-kind-icon" aria-hidden="true"></span><span class="editor-floating-label" data-i18n="editor.titleRequired">Title*</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
+        <label class="editor-title-field editor-float"><span id="editor-kind-icon" aria-hidden="true"></span><span id="editor-title-caption" class="editor-floating-label" data-i18n="editor.titleRequired">Title*</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
         <p id="title-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
         <div id="editor-note-slot"></div>
         <section data-editor-kind="password">
@@ -744,6 +789,9 @@
         <h2 id="security-title" data-i18n="profile.settings">Settings</h2>
       </div>
       <div class="settings-column">
+        <section class="setting-group wide-only">
+          <button type="button" data-tab="tools"><span class="icon icon-nav-tools" aria-hidden="true"></span><span data-i18n="tab.tools">Tools</span></button>
+        </section>
         <section class="setting-group fill-settings-group">
           <button id="fill-settings" type="button" hidden><span class="icon icon-tabler-forms" aria-hidden="true"></span><span data-i18n="settings.autofill"></span><small id="autofill-enabled-state"></small></button>
         </section>
