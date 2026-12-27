@@ -3205,6 +3205,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .form-page > :is(form, .form-body) > :is(.tool-list, .form-card, #health-results, #breach-results, #comparison) { max-width: none; }
   & .form-page > :is(form, .form-body) > h2 { grid-column: 2; align-self: center; }
   & .form-page > :is(form, .form-body) > h2 ~ :is(p.muted, #recovery-reason) { max-width: 760px; padding-inline-start: 40px; }
+  & #mfa-dialog form > p.muted:first-child { padding-inline-start: 40px; }
   & .form-page :is(p, h3) { text-align: start; }
   & .form-page h2 + :is(.muted, .eye-field, form) { margin-block: 0; }
   & :is(#health-results, #breach-results) { text-align: start; }
@@ -3212,6 +3213,8 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .form-page > form > .link, & #recovery-reset-form summary { justify-self: start; width: fit-content; margin-inline: 0; }
   & .form-end { display: flex; flex-wrap: wrap; justify-content: flex-end; margin: 6px 0 0; padding: 0; }
   & .form-end::before { content: none; }
+  & :is(#compare, #breach-scanner:has(#breach-results:not(:empty))) .form-end { max-width: none; }
+  & .emergency-kit-box::before { inset-inline: 0; width: auto; margin: 0; }
   & .form-page :is(.main-button, .side-button, .danger):not(.health-filters *, .access-row *, .tool-row *) { width: auto; min-width: 140px; justify-self: end; }
   & .form-page .item-view-header { grid-column: 1 / -1; display: flex; gap: 6px; text-align: start; }
   & .form-page .item-view-header h2 { margin: 0; }
@@ -3236,6 +3239,9 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .collection-categories { margin: 6px 0 0; padding: 6px 12px; }
 
   /* The item page and the history of its password. */
+  & .shell:has(:is(#note-view, #password-history-view):not([hidden])) .app-bar { display: none; }
+  & .shell:not(.collection-layout) :is(#note-view, #password-history-view) { padding-block: calc(var(--wide-top) - 12px) 28px; }
+  & .shell.tool-record-layout .accounts-view { padding-block-start: 12px; }
   & #note-view { grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 18px 6px; }
   & #note-view .note-view-nav, & #note-view .note-view-hero { display: contents; }
   & #note-view #note-back { grid-area: 1 / 1; }
@@ -3267,23 +3273,24 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & #editor[data-kind] .editor-bar .browse-back { width: 48px; height: 48px; margin-inline-start: -14px; }
   & #editor[data-kind] .editor-body { grid-template-columns: minmax(0, var(--wide-form)); padding: 28px var(--wide-side) 44px; border-radius: 0; }
 
+  & #editor[data-kind] :is(#generate, #editor-scan-note, #editor-generate-identity) { justify-self: start; width: auto; padding-inline: 20px; }
+
   /* Import: the picture beside the choices. */
-  & .import-page .dialog-content { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; min-height: 0; padding: var(--wide-top) var(--wide-side) 28px; column-gap: 6px; }
-  & .import-panel { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 420px) minmax(0, var(--wide-form)); align-content: start; gap: 18px 40px; padding: 0; border: 0; background: none; }
-  & .import-panel .art-card { grid-column: 1; grid-row: 1 / span 4; }
-  & .import-panel > :not(.art-card) { grid-column: 2; margin: 0; }
-  & #import-data :is(h2, p) { text-align: start; }
-  & #import-data .import-panel > p { margin: 0; padding: 0; }
-  & .import-end { display: flex; flex-wrap: wrap; justify-content: flex-end; padding: 0; border: 0; }
+  & .import-page .dialog-content { display: grid; grid-template-columns: 34px 380px minmax(0, var(--wide-form)); align-content: start; align-items: start; min-height: 0; padding: var(--wide-top) var(--wide-side) 28px; gap: 18px 6px; }
+  & .import-panel { display: contents; }
+  & .import-panel > h2 { grid-area: 1 / 2 / auto / -1; align-self: center; }
+  & .import-panel > .art-card { grid-area: 2 / 1 / span 4 / 3; }
+  & .import-panel > :not(h2, .art-card) { grid-column: 3; margin: 0; margin-inline-start: 34px; padding: 0; text-align: start; }
+  & .import-end { display: flex; flex-wrap: wrap; justify-content: flex-end; border: 0; }
   & .import-end .form-message { flex-basis: 100%; }
 
   /* Manage access has its own columns, on the shared page. */
-  & #manage-access > #manage-form { grid-template-columns: auto minmax(0, 1fr) auto; width: auto; gap: 0; }
-  & #manage-form > :not(.accounts-back, h2) { max-width: none; }
-  & #manage-form h2 { grid-column: 2 / -1; margin-inline-start: 6px; }
-  & #manage-form > .eye-field { grid-column: 1 / 3; }
-  & #manage-form > .form-end { grid-column: 3; display: block; width: auto; padding-inline-start: 12px; border: solid var(--panel); border-width: 18px 0 12px; }
-  & #manage-form > .link { grid-column: 1 / -1; justify-self: end; }
+  & #manage-access > #manage-form { grid-template-columns: 34px minmax(0, 606px) auto minmax(0, 1fr); gap: 0; }
+  & #manage-access > #manage-form > :not(.accounts-back, h2, .eye-field) { max-width: none; }
+  & #manage-access > #manage-form > h2 { grid-column: 2 / -1; margin-inline-start: 6px; }
+  & #manage-access > #manage-form > .eye-field { grid-column: 1 / 3; }
+  & #manage-access > #manage-form > .form-end { grid-column: 3; display: block; width: auto; margin: 0; padding-inline-start: 12px; }
+  & #manage-access > #manage-form > .link { grid-column: 1 / -1; justify-self: end; }
 }
 @media (max-width: 999.98px) {
   :root[data-wide]:not(#narrow) .overview-layout .collection-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -699,3 +699,11 @@ html[dir="rtl"] .switch-row input[type="checkbox"][role="switch"]:checked::after
 .settings-subpanel { display: flex; flex-direction: column; background: var(--field-bg); border-block-start: 1px solid var(--line); }
 .settings-subpanel .settings-list-row { padding-inline-start: 28px; }
 .settings-list-row #settings-avatar { border-radius: 50%; }
+
+/* A laptop: the same widths as the app, and the settings in two columns of whole groups. */
+@media (min-width: 1100px) {
+  .content-view { max-width: 1160px; width: 100%; }
+  .generator-card { max-width: 640px; }
+  .settings-stack { display: block; max-width: none; columns: 2; column-gap: 20px; }
+  .settings-section { break-inside: avoid; padding-block-end: 22px; }
+}
