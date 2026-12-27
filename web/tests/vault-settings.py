@@ -132,6 +132,11 @@ def leave(page):
         document.dispatchEvent(new Event('visibilitychange'));
         return document.querySelector('#shell').dataset.view === 'unlocked'; }'''
     stayed = page.evaluate(show, True)
+    if page.evaluate('Boolean(globalThis.isTauri)'):
+        # In the Windows app only the window knows when the user has left.
+        assert stayed, 'A covered window must not lock on Windows'
+        page.evaluate("fixtureEmit('hirz-left')")
+        stayed = page.evaluate("document.querySelector('#shell').dataset.view === 'unlocked'")
     page.evaluate(show, False)
     return stayed
 

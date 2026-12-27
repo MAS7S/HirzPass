@@ -2,6 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { language } from './i18n.js';
 
 let newest = 0;
+let open = 0;
+/** While Google's window is open, the user is in the browser because the app sent them there. */
+export const googleWindowOpen = () => open > 0;
 
 /**
  * Google sign-in of the Windows app. `use` checks the token, and `accepted` tells whether the account may use the app. The
@@ -10,7 +13,8 @@ let newest = 0;
  */
 export async function withGoogleWindow(use, isCurrent = () => true, accepted = async () => true) {
   const mine = ++newest;
-  const token = await invoke('sign_in_google', { arabic: language() === 'ar' });
+  open++;
+  const token = await invoke('sign_in_google', { arabic: language() === 'ar' }).finally(() => { open--; });
   let signedIn = false;
   try {
     if (!isCurrent()) throw 'access.windowsGoogleCanceled';

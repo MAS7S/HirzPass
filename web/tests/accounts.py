@@ -71,7 +71,11 @@ ANDROID = '(() => {' + QUICK_UNLOCK + '''window.androidBridge = {};
         } };
 })();'''
 WINDOWS = '(() => {' + QUICK_UNLOCK + '''globalThis.isTauri = true;
-    globalThis.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
+    const callbacks = [], listeners = [];
+    globalThis.fixtureEmit = (event, payload) => listeners.filter(item => item.event === event)
+        .forEach(item => callbacks[item.handler]({ event, payload }));
+    globalThis.__TAURI_INTERNALS__ = { transformCallback: callback => callbacks.push(callback) - 1, async invoke(command, args) {
+        if (command === 'plugin:event|listen') return listeners.push(args);
         if (localStorage.getItem('fixture.fail') === command) throw 'Not possible now';
         if (['set_capture_allowed', 'hello_remove'].includes(command)) record(command, args);
         if (command === 'legacy_available') return localStorage.getItem('fixture.legacy') === '1';

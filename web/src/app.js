@@ -21,7 +21,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { accountCount, applyLanguage, language, loadLanguage, number, setLanguage, t } from './i18n.js';
 import { VaultUiError } from './errors.js';
-import { withGoogleWindow } from './google-window.js';
+import { googleWindowOpen, withGoogleWindow } from './google-window.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import {
@@ -970,14 +970,19 @@ function clearNonKeyboardButtonFocus() {
 }
 window.addEventListener('blur', clearNonKeyboardButtonFocus);
 window.addEventListener('focus', clearNonKeyboardButtonFocus);
+/** "Lock when leaving the app". A window that the app itself opened does not count. Tells whether it locked. */
+function lockOnLeaving() {
+  if (!session || preference('lockOnHide') !== 'true' || passkeyRequest || totpRequest || filePickerPending || googleWindowOpen()) return false;
+  lock('vault.locked');
+  return true;
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hideRecordCode?.(true);
     hideItemCode?.(true);
   }
-  if (document.hidden && session && preference('lockOnHide') === 'true' && !passkeyRequest && !totpRequest && !filePickerPending) {
-    lock('vault.locked');
-  } else {
+  // The Windows app does not hear about it here. Its window tells when the user has left: `hirz-left`.
+  if (!document.hidden || desktop || !lockOnLeaving()) {
     checkIdle();
     if (!document.hidden) {
       clearNonKeyboardButtonFocus();
@@ -5010,6 +5015,7 @@ async function start() {
       if (session) lock('vault.locked');
       else showSplash(false);
     });
+    await listen('hirz-left', lockOnLeaving);
     await listen('hirz-session-unlock', () => {
       windowsSessionLocked = false;
     });
