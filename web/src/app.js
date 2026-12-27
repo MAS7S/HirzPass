@@ -7,6 +7,7 @@ import { bindEyes, hidePasswords, nameEyes, withEye } from './eye-field.js';
 import { createAccountPages } from './account-pages.js';
 import { createWideLayout, placeSubmit } from './wide-layout.js';
 import { initials, markPage, renderFolders, timeAgo } from './laptop-frame.js';
+import { createWideSettings } from './wide-settings.js';
 import { createWindowFrame } from './window-frame.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
@@ -166,6 +167,7 @@ const editor = el('record-form');
 const authForm = el('sync-form');
 const manageForm = el('manage-form');
 const windowFrame = createWindowFrame(desktop);
+const placeSettings = createWideSettings(el('wide-settings'));
 const layout = createWideLayout({ allowed: !android, dialogs, bar: el('laptop-frame'), changed: wideChanged });
 const navigation = createNavigation({
   dialogs,
@@ -181,11 +183,7 @@ const navigation = createNavigation({
 
 /** The parts of a page that stand in another place on a wide window. Their order is also the order of the Tab key. */
 function wideChanged(wide) {
-  const icons = el('site-icons').closest('section'), screenshots = el('allow-screenshots').closest('section');
-  const focused = document.activeElement;
-  if (wide) document.querySelector('.settings-column').append(icons);
-  else screenshots.after(icons);
-  if (icons.contains(focused)) focused.focus({ preventScroll: true });
+  placeSettings(wide);
   placeSubmit(el('unlock-submit'), el('confirm-field'), document.querySelector('.auth-end'), wide);
   // Side by side, the button that does it stands last, as in every small box.
   const signOut = el('session-sheet-submit').parentElement;

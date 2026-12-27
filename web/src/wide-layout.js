@@ -2,9 +2,8 @@
 // rules at the end of style.css. Android and narrow windows never get it.
 
 const WIDE = '(min-width: 900px)';
-// Pages that keep the header and the sidebar. Settings and its pages fill the window instead, with Back at the top.
-// A page with a form to fill is a box over the app, so a click never drops what was typed.
-const BAR_PAGES = '#password-health, #breach-scanner, #tool-old-emails, #tool-generator, #generator-history, #item-view.form-page';
+// Pages that keep the header and the sidebar. A page with a form to fill is a box over the app, so a click never drops what was typed.
+const BAR_PAGES = '#security-settings, .feature-settings-dialog, #password-health, #breach-scanner, #tool-old-emails, #tool-generator, #generator-history, #item-view.form-page';
 const MENUS = '.action-sheet, .field-sheet';
 const EDGE = 8, GAP = 6;
 

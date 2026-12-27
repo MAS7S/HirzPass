@@ -954,7 +954,7 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .settings-column { display: contents; }
 .settings-title { justify-content: start; gap: 8px; }
 .settings-title .close { background: transparent; color: var(--ink); }
-[dir="rtl"] .settings-title .close > span { display: inline-block; transform: scaleX(-1); }
+[dir="rtl"] .settings-title .close > span:not(.icon) { display: inline-block; transform: scaleX(-1); }
 .setting-group, .settings-privacy { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
 .setting-group > :not([hidden]), .settings-privacy summary {
   padding: 12px 15px;
@@ -3175,13 +3175,21 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
     box-sizing: border-box; width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; overflow: hidden auto;
   }
 
-  /* Settings and its pages: one column in the middle of the window. Back and the title stay at the top while it scrolls. */
-  & dialog:is(#security-settings, .feature-settings-dialog:not(.import-page)) { --wide-side: max(32px, (100vw - 760px) / 2); scrollbar-gutter: stable; }
+  /* Settings: a cross and the title, then every group under its heading, as wide as the page beside the sidebar. */
+  & dialog:is(#security-settings, .feature-settings-dialog:not(.import-page)):has(> #laptop-frame:not([hidden])) { --wide-side: 40px; }
   & .settings-content { display: grid; align-content: start; gap: var(--wide-gap); padding: 0 var(--wide-side) 72px; }
-  & .settings-title { position: sticky; z-index: 1; top: 0; margin: 0 0 calc(var(--wide-head) - var(--wide-gap) - 12px); padding: 32px 0 12px; background: var(--canvas); }
+  & .settings-title { margin: 0; padding: 18px 0 8px; }
   & .settings-content > p { margin: 0; }
-  & .settings-column { display: flex; flex-direction: column; gap: var(--wide-gap); }
-  & .settings-column > .setting-group:not(:has(> :not([hidden]))) { display: none; }
+  & #security-settings .settings-column, & #security-settings .close > span:not(.icon) { display: none; }
+  & #security-settings .settings-title .close > .icon { --icon: url("./icon-tabler-x.svg"); display: block; width: 24px; height: 24px; background: currentColor; mask: var(--icon) center / contain no-repeat; }
+  & #wide-settings { display: grid; gap: 32px; }
+  & #wide-settings > section:not(:has(.setting-group > :not([hidden]))) { display: none; }
+  & #wide-settings h3 { margin: 0 0 12px; font-size: 1.2rem; font-weight: 650; line-height: 1.35; }
+  & #security-settings .setting-group > :not([hidden], p) { min-height: 68px; }
+  & #security-settings .setting-group :is(.setting-copy, .setting-copy > span) { font-weight: 550; }
+  & #security-settings .setting-group .icon { display: none; }
+  & #security-settings .setting-copy small { margin-block-start: 2px; color: var(--soft); }
+  & #security-settings .setting-group > label select { min-width: 150px; min-height: 38px; border: 1px solid var(--side-line); border-radius: 10px; background: var(--side); font-size: var(--wide-text); font-weight: 500; }
   & .setting-group { border-radius: var(--wide-corner); }
   & .setting-group > :not([hidden], p, small) { min-height: var(--wide-row); font-size: var(--wide-text); font-weight: 600; }
   & .setting-group > :not([hidden], .split-setting, p, small), & .split-setting > button { padding: 8px 20px; font-size: var(--wide-text); font-weight: 600; }
@@ -3419,7 +3427,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .laptop-group > :is(.action-icon, #profile-settings) { display: grid; flex: none; place-items: center; width: 36px; height: 36px; min-height: 0; margin: 0; padding: 0; border-radius: 10px; background: none; box-shadow: none; color: var(--ink); }
   & .laptop-group .icon { width: 20px; height: 20px; }
   & #profile-settings > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  & #laptop-frame[data-page="notifications"] #notifications-open { background: var(--chosen); }
+  & #laptop-frame[data-page="notifications"] #notifications-open, & #security-settings #profile-settings { background: var(--chosen); }
   & .laptop-search .search { position: relative; display: block; }
   & .laptop-search #search, &[data-theme] .shell .laptop-search #search { box-sizing: border-box; width: 100%; min-height: 36px; height: 36px; padding: 0 84px 0 40px; border: 1px solid var(--search-line, var(--side-line)); border-radius: 10px; background: var(--search-field); color: var(--ink); font-size: var(--wide-text); font-weight: 400; }
   &[data-theme][dir="rtl"] .laptop-search #search { padding: 0 40px 0 84px; }
@@ -3443,7 +3451,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .account-photo::after { font-size: .8rem; }
 
   /* The sidebar. */
-  & .laptop-side { position: fixed; z-index: 3; inset-block: var(--wide-bar) 0; inset-inline-start: 0; box-sizing: border-box; display: flex; flex-direction: column; width: var(--wide-nav); padding: 16px 12px 10px; border-block-start: 1px solid var(--nav-line); border-inline-end: 1px solid var(--nav-line); background: var(--nav); overflow: hidden auto; scrollbar-width: thin; }
+  & .laptop-side { position: fixed; z-index: 3; inset-block: var(--wide-bar) 0; inset-inline-start: 0; box-sizing: border-box; display: flex; flex-direction: column; width: var(--wide-nav); padding: 16px 12px 10px; padding-inline-end: 11px; border-block-start: 1px solid var(--nav-line); border-inline-end: 1px solid var(--nav-line); background: var(--nav); overflow: hidden auto; scrollbar-width: none; /* A scrollbar would take the room of one side. */ }
   & .laptop-side nav { display: grid; }
   & .laptop-link { box-sizing: border-box; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 5px 8px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--nav-ink); font-size: var(--wide-text); font-weight: 500; text-align: start; }
   & .laptop-link :is(bdi, span:last-child) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3498,7 +3506,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .window-buttons button:hover { background-color: var(--chosen); }
   & .window-buttons [data-window="close"]:hover { background-color: #c42b1c; color: #fff; }
   &[data-window] .window-drag { position: fixed; z-index: 1; inset: 0 0 auto; display: block; height: 28px; }
-  &[data-window] dialog:not(:has(> #laptop-frame), #security-settings, .feature-settings-dialog) > .window-buttons button { color: #fff; }
+  &[data-window] dialog:not(:has(> #laptop-frame)) > .window-buttons button { color: #fff; }
 
   /* The title row of a page. */
   & .shell:is(.home-layout, .collection-layout) .page-title { min-height: 40px; margin: 0; padding: var(--wide-top) var(--wide-side) var(--wide-head); }
