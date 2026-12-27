@@ -4581,6 +4581,18 @@ el('sync-replace-submit').onclick = event => {
 el('access-management').onclick = openManageAccess;
 el('access-refresh').onclick = () => void action(manageForm, refreshAccessList, el('access-refresh'));
 
+// On a wide window "Approve email" stands beside the field, so it also comes after it for the Tab key.
+const wideAccess = matchMedia('(min-width: 900px)');
+function placeApprove() {
+  const end = manageForm.querySelector('.form-end');
+  const focused = end.contains(document.activeElement) && document.activeElement;
+  if (wideAccess.matches) manageForm.querySelector('.eye-field').after(end);
+  else manageForm.append(end);
+  if (focused) focused.focus();
+}
+wideAccess.addEventListener('change', placeApprove);
+placeApprove();
+
 function openManageAccess() {
   if (!accessAdmin || session) return;
   el('manage-access').showModal();
@@ -4604,9 +4616,9 @@ async function refreshAccessList() {
     details.append(label, node('p', t(status), 'muted'));
     if (row.firstAccess) {
       const date = new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'short' }).format(row.firstAccess);
-      details.append(node('p', date, 'muted'));
+      details.append(node('p', date, 'muted access-date'));
     }
-    if (!row.active && !row.legacy) details.append(node('p', t('admin.revoked'), 'muted'));
+    if (!row.active && !row.legacy) details.append(node('p', t('admin.revoked'), 'muted access-revoked'));
     const toggle = button(t(row.active ? 'admin.revoke' : 'admin.restore'), () => {
       void action(manageForm, async () => {
         if (!accessAdmin) return;
