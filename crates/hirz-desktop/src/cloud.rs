@@ -45,6 +45,14 @@ pub struct CloudVault {
     pub records: Vec<BackupRecord>,
 }
 
+struct SystemBrowser;
+
+impl crate::google_oauth::Browser for SystemBrowser {
+    fn open(&mut self, address: &Url) -> std::result::Result<(), crate::google_oauth::GoogleError> {
+        webbrowser::open(address.as_str()).map_err(|_| crate::google_oauth::GoogleError::Browser)
+    }
+}
+
 pub fn uses_bundled_google_configuration() -> bool {
     crate::google_oauth::uses_bundled_configuration()
 }
@@ -65,7 +73,7 @@ impl Session {
     pub fn sign_in_google(credentials: &Path) -> Result<Self> {
         let client = client()?;
         let config: Config = serde_json::from_str(FIREBASE_CONFIG)?;
-        let google_token = crate::google_oauth::sign_in(&client, Some(credentials))?;
+        let (google_token, page) = crate::google_oauth::sign_in(&client, Some(credentials), &mut SystemBrowser)?;
         let mut post = Url::parse("https://oauth.example/")?;
         post.query_pairs_mut()
             .append_pair("providerId", "google.com")
@@ -80,6 +88,7 @@ impl Session {
                 "returnSecureToken": true,
             }),
         )?;
+        page.finish(true);
         Self::verify_access(client, config, identity, true)
     }
 

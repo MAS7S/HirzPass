@@ -20,6 +20,7 @@ fn main() {
                 "clear_clipboard",
                 "set_capture_allowed",
                 "sign_in_google",
+                "finish_google_sign_in",
                 "choose_backup_directory",
                 "backup_directory_permission",
                 "write_device_backup",

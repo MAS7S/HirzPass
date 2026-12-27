@@ -6,7 +6,10 @@ use std::{
     os::windows::ffi::OsStringExt,
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use vault_desktop_store::{
@@ -237,31 +240,78 @@ fn set_capture_allowed(window: WebviewWindow, allowed: bool) -> Result<(), Strin
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command]
-async fn sign_in_google() -> Result<String, &'static str> {
-    use crate::google_oauth::{self, GoogleError};
-    static SIGN_IN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The browser page of a sign-in that waits for the app's own checks, with its small window.
+struct WaitingSignIn {
+    page: crate::google_oauth::Page,
+    window: Option<crate::sign_in_window::SmallWindow>,
+    arabic: bool,
+}
 
-    tauri::async_runtime::spawn_blocking(|| {
-        let _pending = SIGN_IN.try_lock().map_err(|_| "access.windowsGoogleBusy")?;
+/// The number of the newest sign-in, and its page once Google has answered. An older sign-in never counts.
+static SIGN_IN: Mutex<(u64, Option<WaitingSignIn>)> = Mutex::new((0, None));
+
+fn sign_in_state() -> MutexGuard<'static, (u64, Option<WaitingSignIn>)> {
+    SIGN_IN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Returns Google's token. The page in the browser waits until `finish_google_sign_in`.
+#[tauri::command]
+async fn sign_in_google(window: WebviewWindow, arabic: bool) -> Result<String, &'static str> {
+    use crate::google_oauth::{self, GoogleError};
+
+    let app = window.hwnd().map_err(|_| "access.googleFailed")?.0 as isize;
+    let (mine, older) = {
+        let mut state = sign_in_state();
+        state.0 += 1;
+        (state.0, state.1.take())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        drop(older); // Its page says that this sign-in did not work.
         let client = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| "access.googleFailed")?;
-        google_oauth::sign_in(&client, None)
-            .map(|token| token.to_string())
-            .map_err(|error| match error {
+        let mut browser =
+            crate::sign_in_window::SignInBrowser::new(app, arabic, move || sign_in_state().0 == mine);
+        let (token, page) =
+            google_oauth::sign_in(&client, None, &mut browser).map_err(|error| match error {
                 GoogleError::MissingConfig => "access.windowsGoogleMissing",
                 GoogleError::InvalidConfig => "access.windowsGoogleInvalid",
                 GoogleError::Browser => "access.windowsGoogleBrowser",
                 GoogleError::Canceled => "access.windowsGoogleCanceled",
                 GoogleError::Timeout => "access.windowsGoogleTimeout",
                 GoogleError::Failed => "access.googleFailed",
-            })
+            })?;
+        let mut state = sign_in_state();
+        if state.0 != mine {
+            return Err("access.windowsGoogleCanceled");
+        }
+        state.1 = Some(WaitingSignIn { page, window: browser.window, arabic });
+        Ok(token.to_string())
     })
     .await
     .map_err(|_| "access.googleFailed")?
+}
+
+/// Tells the browser page how the sign-in ended. Only a sign-in that the user started here, that passed the checks of
+/// `sign_in_google` and that the app accepted brings the window back.
+#[tauri::command]
+fn finish_google_sign_in(window: WebviewWindow, signed_in: bool) -> Result<(), &'static str> {
+    let Some(waiting) = sign_in_state().1.take() else {
+        return Ok(());
+    };
+    let app = window.hwnd().map_err(|_| "access.googleFailed")?.0 as isize;
+    std::thread::spawn(move || {
+        waiting.page.finish(signed_in);
+        if signed_in {
+            if let Some(small) = &waiting.window {
+                small.close(crate::google_oauth::signed_in_title(waiting.arabic));
+            }
+            crate::sign_in_window::bring_back(app);
+        }
+    });
+    Ok(())
 }
 
 const MAX_BACKUP_BYTES: usize = 128 * 1024 * 1024;
@@ -942,6 +992,7 @@ pub fn run() {
             clear_clipboard,
             set_capture_allowed,
             sign_in_google,
+            finish_google_sign_in,
             choose_backup_directory,
             backup_directory_permission,
             write_device_backup,

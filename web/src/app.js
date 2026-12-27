@@ -21,6 +21,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { accountCount, applyLanguage, language, loadLanguage, number, setLanguage, t } from './i18n.js';
 import { VaultUiError } from './errors.js';
+import { withGoogleWindow } from './google-window.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import {
@@ -1177,7 +1178,8 @@ const twoStep = createTwoStep({
   getSession: () => session,
   copy: key => copySecret(session, Promise.resolve(key), 'item.copied'),
   // Google's sign-in window cannot open inside the web app page, only on the sign-in page.
-  googleToken: desktop ? () => invoke('sign_in_google') : android ? () => undefined : null,
+  withGoogle: desktop ? withGoogleWindow : android ? use => use() : null,
+  googleAgain: desktop,
 });
 
 function renderSecurity() {
