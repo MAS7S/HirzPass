@@ -3341,6 +3341,24 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .import-end { display: flex; flex-wrap: wrap; justify-content: flex-end; border: 0; }
   & .import-end .form-message { flex-basis: 100%; }
 
+  /* Unlock, create a vault and sign in: one form in the middle of the window, with its button under the last field. */
+  & .unlock-layout .locked-view { box-sizing: border-box; align-items: center; padding-block: 24px; background: var(--canvas); }
+  & .unlock-layout .auth-layout, & .unlock-layout .auth-panel { height: auto; max-height: none; margin-block: 0; padding-block: 0; }
+  & .unlock-layout .auth-panel { position: static; }
+  & .unlock-layout .locked-view { position: relative; }
+  & .unlock-layout .auth-panel > .accounts-back { position: absolute; inset-block-start: var(--wide-top); inset-inline-start: var(--wide-side); }
+  & .unlock-layout .auth-logo { margin-block-start: 0; }
+  & .unlock-layout :is(#unlock-submit, .lock-submit) { margin: 0; }
+  & .unlock-layout :is(#unlock-submit, .lock-submit)::before { content: none; }
+  & .unlock-layout #unlock-form { margin-block-end: 0; }
+  & .unlock-layout .lock-account { margin-block: 38px 0; padding-block-end: 0; }
+  & .unlock-layout.choose-layout .auth-end { margin-block-end: 0; }
+  & #second-step { flex: none; gap: 18px; }
+  & #second-step .form-end { order: 1; margin: 0; }
+  & #second-step .form-end .main-button { width: 100%; }
+  & #second-step .eye-field ~ .muted { order: 2; }
+  & .unlock-layout #lock-actions:not(:has(> :not([hidden]))) { display: none; }
+
   /* Manage access has its own columns, on the shared page. */
   & #manage-access > #manage-form { grid-template-columns: 34px minmax(0, 606px) auto minmax(0, 1fr); gap: 0; }
   & #manage-access > #manage-form > :not(.accounts-back, h2, .eye-field) { max-width: none; }

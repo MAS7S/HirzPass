@@ -5,7 +5,7 @@ import {
 } from './accounts.js';
 import { bindEyes, hidePasswords, nameEyes, withEye } from './eye-field.js';
 import { createAccountPages } from './account-pages.js';
-import { createWideLayout } from './wide-layout.js';
+import { createWideLayout, placeSubmit } from './wide-layout.js';
 import { dropAutofillSnapshot, keepAutofillSnapshotOf } from './autofill-snapshot.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
 import { connectCardReader, formatCardExpiry } from './editor-card.js';
@@ -182,6 +182,7 @@ function wideChanged(wide) {
   if (wide) document.querySelector('.settings-column').append(icons);
   else screenshots.after(icons);
   if (icons.contains(focused)) focused.focus({ preventScroll: true });
+  placeSubmit(el('unlock-submit'), el('confirm-field'), document.querySelector('.auth-end'), wide);
   renderAccounts();
 }
 

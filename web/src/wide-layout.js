@@ -19,6 +19,26 @@ export function menuPlace(anchor, menu, room) {
   };
 }
 
+/** Turn `data-wide` on and off with the width of the window. The sign-in page has only this part. */
+export function followWide(allowed, changed, root = window) {
+  const query = root.matchMedia(WIDE);
+  const apply = () => {
+    const wide = allowed && query.matches;
+    root.document.documentElement.toggleAttribute('data-wide', wide);
+    changed(wide);
+  };
+  query.addEventListener('change', apply);
+  apply();
+}
+
+/** The main button of an unlock page stands under its last field on a wide page, and else at the end of the page. */
+export function placeSubmit(button, field, end, wide) {
+  const focused = button.ownerDocument.activeElement === button;
+  if (wide) field.after(button);
+  else end.append(button);
+  if (focused) button.focus({ preventScroll: true });
+}
+
 /** The height at which the rows of the shorter column are as tall as they may get. Both columns end there. */
 export const columnHeight = columns => `min(${columns.map(groups =>
   `${groups.reduce((sum, rows) => sum + rows, 0)} * var(--wide-row-most) + ${groups.length - 1} * var(--wide-gap)`).join(', ')})`;

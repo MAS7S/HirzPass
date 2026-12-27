@@ -1176,6 +1176,11 @@ function bindEvents() {
     await refreshState({ onlyChanges: true });
   });
 
+  // On a wide page the fingerprint stands under the main button, as in the app.
+  const wide = matchMedia('(min-width: 900px)');
+  const placeFingerprint = () => (wide.matches ? $('unlock-form') : $('unlock-error')).after($('btn-biometric-unlock'));
+  wide.addEventListener('change', placeFingerprint);
+  placeFingerprint();
   $('btn-biometric-unlock').addEventListener('click', () => {
     promptDue = false;
     void handleBiometricUnlock();

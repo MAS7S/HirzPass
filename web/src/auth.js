@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { isTauri } from '@tauri-apps/api/core';
 import { firebaseOptions, useEmulators } from './config.js';
 import { firebaseConnection } from './sync/firebase.js';
@@ -8,6 +9,7 @@ import { applyLanguage, loadLanguage, t } from './i18n.js';
 import { bindBackControls } from './navigation.js';
 import { bindPressEffect } from './press-effect.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
+import { followWide, placeSubmit } from './wide-layout.js';
 
 const desktop = isTauri();
 const backLink = document.getElementById('sign-in-back');
@@ -32,6 +34,9 @@ loadLanguage();
 applyLanguage();
 bindEyes();
 hidePasswords(document);
+const emailForm = document.getElementById('email-sign-in');
+followWide(Capacitor.getPlatform() !== 'android', wide =>
+  placeSubmit(emailForm.querySelector('.lock-submit'), emailForm.elements.password.closest('.eye-field'), emailForm.querySelector('.auth-end'), wide));
 const mode = localStorage.getItem(settingName('theme'));
 const system = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 document.documentElement.dataset.theme = ['light', 'dark'].includes(mode) ? mode : system;
