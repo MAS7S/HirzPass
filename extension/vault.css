@@ -493,6 +493,12 @@ button {
 .icon-tabler-x { --icon: url("icons/icon-tabler-x.svg"); }
 .icon-chevron { --icon: url("icons/icon-chevron.svg"); }
 .icon-more { --icon: url("icons/icon-more.svg"); }
+.icon-eye-filled { --icon: url("icons/icon-eye-filled.svg"); }
+.icon-form-id { --icon: url("icons/icon-form-id.svg"); }
+.icon-form-license { --icon: url("icons/icon-form-license.svg"); }
+.icon-form-passport { --icon: url("icons/icon-form-passport.svg"); }
+.icon-form-contract { --icon: url("icons/icon-form-contract.svg"); }
+.icon-form-page { --icon: url("icons/icon-form-page.svg"); }
 
 /* ---------- The open vault: the laptop design of the app ---------- */
 /* A header and a sidebar around the page. Menus and boxes stand outside the shell, so they get its look by name. */
@@ -707,6 +713,23 @@ input[role="switch"]:checked::before { content: "✓"; margin-inline-start: 17px
 .modal-actions-stack { flex-direction: column; align-items: stretch; }
 :is(.drawer, .modal-card) :is(.field input, .field textarea, .compact-select) { border-color: transparent; background: var(--modal-field); }
 :is(.drawer, .modal-card) :is(.field input, .field textarea, .compact-select):focus { border-color: var(--main); box-shadow: none; }
+/* The name of a field stands inside it, as in the app. */
+.drawer .field { position: relative; }
+.drawer .field > label { position: absolute; z-index: 1; inset-inline-start: 14px; top: 7px; color: var(--muted); font-size: .8rem; font-weight: 500; pointer-events: none; }
+.drawer .field :is(input, textarea, select) { width: 100%; max-width: none; min-height: 56px; padding: 22px 13px 5px; border-radius: 10px; font-size: var(--text); font-weight: 550; text-align: start; }
+.drawer .input-with-action input { padding-inline-end: 48px; }
+[dir="rtl"] .drawer .field input[dir="ltr"] { text-align: right; }
+.drawer .field textarea { min-height: 96px; padding-block-start: 26px; }
+.drawer .field #btn-edit-gen { align-self: flex-start; padding: 2px 14px; }
+.reveal-btn > .icon { width: 20px; height: 20px; }
+.detail-other .reveal-btn { position: relative; }
+.reveal-btn[aria-pressed="true"]:has(> .icon)::after { content: ""; position: absolute; width: 22px; height: 2px; rotate: -45deg; background: currentColor; }
+.detail-other .reveal-btn { inset: auto; }
+.detail-other:empty, .field-error:empty { display: none; }
+.detail-other > .detail-field ~ .detail-field, .detail-field:not([hidden]) ~ .detail-other > .detail-field, .detail-other:not(:empty) ~ .detail-field { border-block-start: 1px solid var(--line); }
+.detail-field[hidden] ~ .detail-other > .detail-field:first-child:not(.detail-field:not([hidden]) ~ .detail-other > *) { border-block-start: 0; }
+.field-error { margin: 0; color: var(--danger); font-weight: 500; }
+#other-more { margin: 0; }
 .detail-hero { display: flex; align-items: center; gap: 14px; }
 .avatar-lg { width: 48px; height: 48px; border-radius: 12px; font-size: 1.2rem; }
 .avatar-lg:is(.tone-blue, .tone-violet, .tone-green, .tone-amber, .tone-red):not([class*="type-"]) { background: var(--teal); color: #111; }
@@ -734,6 +757,10 @@ input[role="switch"]:checked::before { content: "✓"; margin-inline-start: 17px
 /* ---------- Menus ---------- */
 .popover { position: fixed; z-index: 45; padding: 6px; border: 1px solid var(--modal-line); border-radius: 12px; background: var(--modal); box-shadow: 0 18px 42px #0006; }
 .create-menu, .row-menu { min-width: 200px; }
+.document-menu { min-width: 228px; padding: 10px; border-radius: 19px; }
+.document-menu .menu-item { min-height: 48px; gap: 17px; padding-inline: 22px; border-radius: 10px; }
+.document-menu .icon { width: 23px; height: 23px; }
+:root:has(#document-menu:not([hidden])) .start-card[data-create="document"] { border-color: color-mix(in srgb, var(--line) 94%, var(--ink)); background: color-mix(in srgb, var(--card) 94%, var(--ink)); }
 .menu-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 6px 12px; border: 0; border-radius: 8px; background: none; color: var(--ink); font-size: var(--text); font-weight: 500; text-align: start; }
 .menu-item:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .menu-item-main { display: flex; align-items: center; gap: 12px; }

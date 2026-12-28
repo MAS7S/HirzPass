@@ -595,6 +595,8 @@
             </div>
           </div>
 
+          <div id="detail-other" class="detail-other"></div>
+
           <div class="detail-field">
             <div class="detail-field-text">
               <label for="detail-move-select" class="detail-label" data-label="move.title">Move to folder</label>
@@ -626,11 +628,9 @@
         </div>
 
         <div class="field">
-          <div class="field-label-row">
-            <label for="edit-password" data-label="editor.passwordLabel">Password</label>
-            <button type="button" id="btn-edit-gen" class="btn-link edit-link" data-label="editor.generateInline">Generate</button>
-          </div>
+          <label for="edit-password" data-label="editor.passwordLabel">Password</label>
           <div class="input-with-action"><input id="edit-password" type="password" autocomplete="new-password"><button type="button" id="toggle-edit-password" class="reveal-btn" aria-pressed="false" data-title="action.show"><svg class="svg-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="svg-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg></button></div>
+          <button type="button" id="btn-edit-gen" class="btn-link edit-link" data-label="editor.generateInline">Generate</button>
         </div>
 
         <div class="field">
@@ -661,6 +661,25 @@
     </aside>
   </div>
 
+  <!-- Drawer: Create / Edit a note, card, contact or document. src/vault/other-items.js draws the fields. -->
+  <div id="other-drawer" class="drawer-backdrop" hidden>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="other-heading">
+      <div class="drawer-header">
+        <h2 id="other-heading" class="drawer-title"></h2>
+        <button type="button" id="btn-other-close" class="icon-btn icon-btn-sm" data-title="full.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
+      </div>
+      <form id="other-form" class="drawer-body stack-form" novalidate autocomplete="off">
+        <div id="other-fields" class="stack-form"></div>
+        <p id="other-more" class="settings-muted" data-label="item.more"></p>
+        <p id="other-error" class="field-error" role="alert"></p>
+        <div class="drawer-footer">
+          <button type="button" id="btn-other-cancel" class="btn btn-secondary" data-label="editor.cancel">Cancel</button>
+          <button type="submit" id="btn-other-save" class="btn btn-primary" data-label="generator.save">Save</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
   <!-- Dialog: Create Folder -->
   <div id="folder-dialog" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="folder-dialog-title" tabindex="-1">
@@ -682,6 +701,15 @@
     </div>
     <ul id="notifications-list" class="notifications-list"></ul>
     <p id="notifications-empty" class="popover-empty" data-label="notifications.empty">You're all caught up.</p>
+  </div>
+
+  <!-- Popover: the kinds of a document -->
+  <div id="document-menu" class="popover document-menu" role="menu" data-title="document.choose" hidden>
+    <button type="button" class="menu-item" role="menuitem" data-document="id"><span class="icon icon-form-id" aria-hidden="true"></span><span data-label="editor.documentTitle.id"></span></button>
+    <button type="button" class="menu-item" role="menuitem" data-document="license"><span class="icon icon-form-license" aria-hidden="true"></span><span data-label="editor.documentTitle.license"></span></button>
+    <button type="button" class="menu-item" role="menuitem" data-document="passport"><span class="icon icon-form-passport" aria-hidden="true"></span><span data-label="editor.documentTitle.passport"></span></button>
+    <button type="button" class="menu-item" role="menuitem" data-document="contract"><span class="icon icon-form-contract" aria-hidden="true"></span><span data-label="editor.documentTitle.contract"></span></button>
+    <button type="button" class="menu-item" role="menuitem" data-document="other"><span class="icon icon-form-page" aria-hidden="true"></span><span data-label="laptop.documentOther"></span></button>
   </div>
 
   <!-- Popover: Account -->

@@ -366,6 +366,28 @@ def nothing_secret_is_stored(ext):
         assert re.fullmatch(r'HirzPass fingerprint unlock: [A-Za-z.]{1,60}', line), line
 
 
+def other_items_in_the_full_view(ext):
+    """A card is made, read and changed in the full page. The popup leads there, and the lock leaves nothing of it."""
+    ext.reset(unlocked=True)
+    full = ext.full()
+    unlocked(full)
+    full.locator('#btn-create-item').click()
+    full.locator('#create-menu [data-create=card]').click()
+    full.locator('#other-title').fill('Card fixture')
+    full.locator('#btn-other-save').click()
+    expect(full.locator('#other-error')).not_to_be_empty()
+    full.locator('#other-cardNumber').fill('4111 1111 1111 1111')
+    full.locator('#btn-other-save').click()
+    expect(full.locator('#other-drawer')).to_be_hidden(timeout=20000)
+    full.locator('.item-title', has_text='Card fixture').click()
+    expect(full.locator('#detail-other')).not_to_contain_text('4111')
+    full.locator('#detail-other .reveal-btn').click()
+    expect(full.locator('#detail-other')).to_contain_text('4111')
+    full.keyboard.press('Control+Shift+L')
+    expect(full.locator('#state-locked')).to_be_visible()
+    assert '4111' not in full.content()
+
+
 def sign_out_ends_both(ext):
     ext.reset(unlocked=True)
     full, popup = ext.full(), ext.popup()
@@ -415,7 +437,7 @@ CHECKS = [
     full_view_opens_unlocked, popup_opens_unlocked, unlocking_one_unlocks_the_other, lock_in_popup_locks_full_view,
     lock_in_full_view_locks_popup, timeout_locks_both, opening_does_not_extend_the_time, fingerprint_popup,
     fingerprint_full_view, cancel_then_retry, password_works_while_the_prompt_is_open, update_keeps_setup,
-    nothing_secret_is_stored, windows_hello, sign_out_ends_both,
+    nothing_secret_is_stored, other_items_in_the_full_view, windows_hello, sign_out_ends_both,
 ]
 failed = []
 

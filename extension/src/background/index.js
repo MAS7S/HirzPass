@@ -29,6 +29,7 @@ import {
   unlockSessionWithPasskey,
   wrapPasskey,
 } from '../core/crypto.js';
+import { ITEM_FIELDS, buildItem, readItemFields } from '../core/item-fields.js';
 import { findMatchingItems, matchPageUrl, parseMatchUrl } from '../core/domain-match.js';
 import { createExtensionFirebase } from '../core/firebase-sync.js';
 import { createSessionManager } from '../core/session-manager.js';
@@ -1605,11 +1606,12 @@ export function createBackgroundController({
             return { ok: false, errorKey: 'error.missingLocal' };
           }
         }
-        const previous = cryptoOps.openRecordFull(session, existingRow.id, existingRow.envelope);
+        const previous = cryptoOps.openRecordForUpdate(session, existingRow.id, existingRow.envelope);
+        if (previous.trashed === true || previous.type === 'sharedItem') return { ok: false, errorKey: 'error.passwordUnavailable' };
         if ((previous.folderId || '') === folderId) {
           return { ok: true, id, synced: true, unchanged: true };
         }
-        const nextData = { ...previous, type: 'password', folderId, modifiedAt: now() };
+        const nextData = { ...previous, type: previous.type || 'password', folderId, modifiedAt: now() };
         const saved = await persistAndSyncRecord({ id, nextData, existingRow });
         await sessionManager.touchActivity();
         return { ok: true, id: saved.id, synced: saved.synced, item: saved.summary };
@@ -1755,6 +1757,54 @@ export function createBackgroundController({
           item: saved.summary,
           state: await buildState(),
         };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
+      }
+    },
+
+    /** A note, card, contact or document. Its hidden values come only with `secrets`. */
+    async 'hirz:getOtherItem'(payload) {
+      if (!sessionManager.isUnlocked()) return { ok: false, errorKey: 'error.locked' };
+      try {
+        const session = sessionManager.getSession();
+        const valid = guardSession(session);
+        const cache = await storage.loadVaultCache();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
+        const row = (cache?.records ?? []).find(entry => entry.id === payload?.id);
+        if (!row) return { ok: false, errorKey: 'error.missingLocal' };
+        const item = cryptoOps.openRecordForUpdate(session, row.id, row.envelope);
+        if (item.trashed === true || !Object.hasOwn(ITEM_FIELDS, item.type)) return { ok: false, errorKey: 'error.passwordUnavailable' };
+        await sessionManager.touchActivity();
+        if (!valid()) return { ok: false, errorKey: 'error.locked' };
+        return { ok: true, item: readItemFields(item, { secrets: payload.secrets === true }) };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
+      }
+    },
+
+    async 'hirz:saveOtherItem'(payload) {
+      if (!sessionManager.isUnlocked()) return { ok: false, errorKey: 'error.locked' };
+      try {
+        const session = sessionManager.getSession();
+        const records = (await storage.loadVaultCache())?.records ?? [];
+        let existingRow = null, previous;
+        if (payload?.id) {
+          existingRow = records.find(entry => entry.id === payload.id);
+          if (!existingRow) return { ok: false, errorKey: 'error.missingLocal' };
+          previous = cryptoOps.openRecordForUpdate(session, existingRow.id, existingRow.envelope);
+          if (previous.trashed === true || previous.type !== payload.type) return { ok: false, errorKey: 'error.passwordUnavailable' };
+        }
+        if (payload?.folderId) {
+          const row = records.find(entry => entry.id === payload.folderId);
+          const folder = row && cryptoOps.openRecordSummary(session, row.id, row.envelope);
+          if (folder?.type !== 'folder' || folder.trashed) return { ok: false, errorKey: 'error.missingLocal' };
+        }
+        const nextData = buildItem(payload ?? {}, previous, now());
+        if (!nextData) return { ok: false, errorKey: 'error.inputLength' };
+        const id = existingRow?.id ?? await cryptoOps.generateNewRecordId();
+        const saved = await persistAndSyncRecord({ id, nextData, existingRow });
+        await sessionManager.touchActivity();
+        return { ok: true, id: saved.id, synced: saved.synced, item: saved.summary };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
       }
@@ -2383,7 +2433,7 @@ export function createBackgroundController({
     return result;
   }
   const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signInCode', 'hirz:cancelSignIn', 'hirz:signOut', 'hirz:syncVault',
-    'hirz:saveItem', 'hirz:moveItem', 'hirz:trashItem', 'hirz:restoreItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
+    'hirz:saveItem', 'hirz:saveOtherItem', 'hirz:moveItem', 'hirz:trashItem', 'hirz:restoreItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
     'hirz:disableBiometric', 'hirz:resolvePending', 'hirz:unlockVault', 'hirz:unlockInline', 'hirz:unlockWithBiometric']);
 
   async function verifyPasskey(cache, password, active, signal) {

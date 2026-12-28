@@ -313,7 +313,7 @@
             <div id="detail-trashed" class="banner banner-info" data-label="detail.trashed" hidden></div>
             <div id="detail-email-warning" class="banner banner-info" data-label="detail.emailWarning" hidden></div>
 
-            <div id="detail-in-app" class="banner banner-info" data-label="detail.inApp" hidden></div>
+            <div id="detail-in-app" class="banner banner-info" hidden></div>
 
             <div id="detail-actions" class="detail-actions">
               <button type="button" id="btn-detail-fill" class="action-tile" hidden>
@@ -324,7 +324,7 @@
                 <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
                 <span class="btn-label" data-label="row.open">Open website</span>
               </button>
-              <button type="button" id="btn-detail-app" class="action-tile" hidden><span class="icon icon-external-link" aria-hidden="true"></span><span class="btn-label" data-label="detail.openApp">Open the app</span></button>
+              <button type="button" id="btn-detail-app" class="action-tile" hidden><span class="icon icon-external-link" aria-hidden="true"></span><span id="btn-detail-app-label" class="btn-label">Open the app</span></button>
             </div>
 
             <div id="detail-card" class="detail-card">
@@ -805,10 +805,10 @@
       <div class="sheet-head"><h2 class="sheet-title" data-label="sheet.create">Create new</h2><button type="button" class="sheet-close" data-close-sheet data-title="full.close"><span class="icon icon-close-bold" aria-hidden="true"></span></button></div>
       <div class="sheet-group">
         <button type="button" class="menu-item" role="menuitem" data-add="password"><span class="icon icon-empty-password" aria-hidden="true"></span><span class="menu-label" data-label="add.password">Password</span></button>
-        <button type="button" class="menu-item" role="menuitem" data-add="note" data-app-only="true"><span class="icon icon-empty-note" aria-hidden="true"></span><span class="menu-label" data-label="add.note">Secure note</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
-        <button type="button" class="menu-item" role="menuitem" data-add="card" data-app-only="true"><span class="icon icon-empty-card" aria-hidden="true"></span><span class="menu-label" data-label="add.card">Credit card</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
-        <button type="button" class="menu-item" role="menuitem" data-add="contact" data-app-only="true"><span class="icon icon-new-contact" aria-hidden="true"></span><span class="menu-label" data-label="add.contact">Contact</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
-        <button type="button" class="menu-item" role="menuitem" data-add="document" data-app-only="true"><span class="icon icon-new-document" aria-hidden="true"></span><span class="menu-label" data-label="add.document">Document</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
+        <button type="button" class="menu-item" role="menuitem" data-add="note"><span class="icon icon-empty-note" aria-hidden="true"></span><span class="menu-label" data-label="add.note">Secure note</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
+        <button type="button" class="menu-item" role="menuitem" data-add="card"><span class="icon icon-empty-card" aria-hidden="true"></span><span class="menu-label" data-label="add.card">Credit card</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
+        <button type="button" class="menu-item" role="menuitem" data-add="contact"><span class="icon icon-new-contact" aria-hidden="true"></span><span class="menu-label" data-label="add.contact">Contact</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
+        <button type="button" class="menu-item" role="menuitem" data-add="document"><span class="icon icon-new-document" aria-hidden="true"></span><span class="menu-label" data-label="add.document">Document</span><span class="icon icon-external-link menu-external" aria-hidden="true"></span></button>
         <button type="button" class="menu-item" role="menuitem" data-add="folder"><span class="icon icon-empty-folder" aria-hidden="true"></span><span class="menu-label" data-label="add.folder">Folder</span></button>
       </div>
     </div>

@@ -4269,3 +4269,29 @@ test('the full page has the parts of the laptop design and no word without a tra
   assert.match(script, /state\.lastSyncedAt = s\.lastSyncAt/);
   assert.match(script, /res\?\.health\?\.\[key\]/);
 });
+
+test('a note, card, contact or document keeps what the extension does not show', async () => {
+  const { buildItem, readItemFields } = await import('../extension/src/core/item-fields.js');
+  const card = buildItem({ type: 'card', title: ' Visa ', notes: '', fields: { cardNumber: '4111', cardCode: '123', other: 'x' } }, undefined, 5);
+  assert.deepEqual([card.title, card.cardNumber, card.other, card.modifiedAt, card.trashed], ['Visa', '4111', undefined, 5, false]);
+  const shown = readItemFields(card);
+  assert.deepEqual(shown.hidden, ['cardNumber', 'cardCode']);
+  assert.doesNotMatch(JSON.stringify(shown), /4111|123/);
+  assert.equal(readItemFields(card, { secrets: true }).fields.cardNumber, '4111');
+
+  const previous = { ...card, attachments: [{ id: 'a' }], customFields: [{ label: 'x' }], sharedWith: [{ email: 'y' }], favorite: true };
+  const next = buildItem({ type: 'card', title: 'Visa', notes: 'n', fields: { cardNumber: '4242' } }, previous, 9);
+  for (const key of ['attachments', 'customFields', 'sharedWith', 'favorite']) assert.deepEqual(next[key], previous[key], key);
+  assert.equal(next.cardNumber, '4242');
+
+  assert.equal(buildItem({ type: 'card', title: 'No number', fields: {} }, undefined, 1), null);
+  assert.equal(buildItem({ type: 'note', title: ' ', fields: {} }, undefined, 1), null);
+  assert.equal(buildItem({ type: 'note', title: 'Long', notes: 'x'.repeat(4097) }, undefined, 1), null);
+  assert.equal(buildItem({ type: 'password', title: 'No', fields: {} }, undefined, 1), null);
+  const pass = buildItem({ type: 'document', title: 'P', fields: { documentKind: 'nothing', reminderDaysBefore: '0' } }, undefined, 1);
+  assert.deepEqual([pass.documentKind, pass.reminderDaysBefore], ['id', 0]);
+
+  const background = await readFile(new URL('extension/src/background/index.js', ROOT), 'utf8');
+  const allowed = background.slice(background.indexOf('CONTENT_ALLOWED_ACTIONS = new Set('), background.indexOf(']);', background.indexOf('CONTENT_ALLOWED_ACTIONS = new Set(')));
+  assert.doesNotMatch(allowed, /OtherItem/, 'a website must never read these items');
+});

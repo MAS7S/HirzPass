@@ -12,6 +12,8 @@ import { normalizeLanguage, translate, formatSyncTime } from '../popup/i18n.js';
 import { firebaseOptions, useEmulators } from '../core/config.js';
 import { parseMatchUrl } from '../core/domain-match.js';
 import { generatePassphrase } from '../popup/passphrase.js';
+import { ITEM_FIELDS } from '../core/item-fields.js';
+import { createOtherItems } from './other-items.js';
 
 const $ = (id) => document.getElementById(id);
 // The web app, for what only the app can do. A local build has none.
@@ -236,6 +238,7 @@ function showSecret(toggle, input, show) {
 }
 
 function clearSensitiveDom() {
+  otherItems.clear();
   state.detailPassword = null;
   state.detailRevealed = false;
   const pwdEl = $('detail-password');
@@ -311,6 +314,8 @@ function setShellState(mode) {
 function closeAllOverlays() {
   $('detail-drawer').hidden = true;
   $('editor-drawer').hidden = true;
+  $('other-drawer').hidden = true;
+  $('document-menu').hidden = true;
   $('folder-dialog').hidden = true;
   $('notifications-popover').hidden = true;
   $('row-menu').hidden = true;
@@ -329,7 +334,17 @@ function closeAllOverlays() {
 }
 
 function applyHashView() {
-  const hash = (globalThis.location?.hash || '').replace(/^#/, '').toLowerCase();
+  const hash = (globalThis.location?.hash || '').replace(/^#/, '');
+  const [, action, target] = /^(new|item)-([\w-]+)$/.exec(hash) ?? [];
+  if (action) {
+    // The popup asks for this once. A reload or an unlock must not open it again.
+    globalThis.history?.replaceState(null, '', globalThis.location.pathname);
+    setView('vault');
+    const item = action === 'item' && state.items.find((entry) => entry.id === target);
+    if (item) void openDetail(item);
+    else if (action === 'new' && Object.hasOwn(ITEM_FIELDS, target)) void otherItems.open(target);
+    return;
+  }
   if (hash === 'settings') setView('settings');
   else if (hash === 'generator') setView('generator');
   else if (hash === 'trash' || hash === 'shared') setView(hash);
@@ -646,7 +661,7 @@ function openRowMenu(itemId, anchor) {
   menu.querySelector('[data-action="copy-pass"]').hidden = !isPassword || isTrashed;
   menu.querySelector('[data-action="copy-note"]').hidden = !item?.hasNotes || isTrashed;
   menu.querySelector('[data-action="open-url"]').hidden = !isPassword || !(item?.url || item?.websites?.[0]);
-  menu.querySelector('[data-action="edit"]').hidden = !isPassword || isTrashed;
+  menu.querySelector('[data-action="edit"]').hidden = isTrashed || !(isPassword || Object.hasOwn(ITEM_FIELDS, item.type));
   menu.querySelector('[data-action="move"]').hidden = isTrashed;
   menu.querySelector('[data-action="remove-folder"]').hidden = isTrashed || !item?.folderId;
   menu.querySelector('[data-action="trash"]').hidden = isTrashed;
@@ -690,6 +705,11 @@ async function copyText(text, clearAfter = true) {
   }
 }
 
+const otherItems = createOtherItems({
+  $, t, language: () => state.lang, folders: () => state.folders, send: sendBackgroundMessage, unlocked: () => shell === 'unlocked',
+  toast: showToast, copy: copyText, closeAll: closeAllOverlays, reload: loadVaultItems, showing: (id) => state.detailItem?.id === id,
+});
+
 async function openDetail(item) {
   closeAllOverlays();
   state.detailItem = item;
@@ -706,11 +726,12 @@ async function openDetail(item) {
   $('detail-host').textContent = host;
   $('detail-fav').hidden = !item.favorite;
   const isPassword = !item.type || item.type === 'password';
-  $('detail-in-app').hidden = isPassword;
+  const isOther = Object.hasOwn(ITEM_FIELDS, item.type || '');
+  $('detail-in-app').hidden = isPassword || (isOther && !item.trashed);
   $('detail-move-select').disabled = item.type === 'sharedItem' || Boolean(item.trashed);
   $('detail-trashed').hidden = !item.trashed;
   $('detail-email-warning').hidden = !item.undeliveredEmail;
-  $('btn-detail-edit').hidden = Boolean(item.trashed) || !isPassword;
+  $('btn-detail-edit').hidden = Boolean(item.trashed) || !(isPassword || isOther);
   $('detail-row-username').hidden = !isPassword;
   $('detail-row-password').hidden = !isPassword;
   $('detail-health-card').hidden = !isPassword || Boolean(item.trashed);
@@ -739,6 +760,8 @@ async function openDetail(item) {
     if (state.detailItem !== item) return;
     $('detail-notes').textContent = notesRes?.ok ? (notesRes.value || '') : '';
   }
+
+  if (isOther && !item.trashed && !await otherItems.show(item.id)) return;
 
   // Move select
   const moveSelect = $('detail-move-select');
@@ -1093,6 +1116,7 @@ function bindEvents() {
       account.hidden = true;
       $('btn-top-profile').setAttribute('aria-expanded', 'false');
     }
+    if (!e.target.closest('[data-create="document"]') && !$('document-menu').contains(e.target)) $('document-menu').hidden = true;
     const createMenu = $('create-menu');
     if (createMenu && !createMenu.hidden && !createMenu.contains(e.target) && !$('btn-create-item')?.contains(e.target)) {
       createMenu.hidden = true;
@@ -1389,7 +1413,7 @@ function bindEvents() {
     else if (action === 'copy-pass') await copySecretField(item.id, 'password');
     else if (action === 'copy-note') await copySecretField(item.id, 'notes');
     else if (action === 'open-url') safeOpenUrl(item.url || item.websites?.[0] || '');
-    else if (action === 'edit') await openEditor(item.id);
+    else if (action === 'edit') await (Object.hasOwn(ITEM_FIELDS, item.type || '') ? otherItems.open(item.type, { id: item.id }) : openEditor(item.id));
     else if (action === 'move') await openDetail(item);
     else if (action === 'remove-folder') {
       const res = await sendBackgroundMessage('hirz:moveItem', { id: item.id, folderId: '' });
@@ -1423,13 +1447,15 @@ function bindEvents() {
     $('create-menu').hidden = true;
     $('btn-create-item').setAttribute('aria-expanded', 'false');
     if (choice.dataset.create === 'password') void openEditor(null);
-    else inApp('full.settingsInAppHint');
+    else if (choice.dataset.create === 'document') otherItems.chooseDocument(choice.closest('#create-menu') ? $('btn-create-item') : choice);
+    else void otherItems.open(choice.dataset.create, { folderId: state.activeFolderId || '' });
   });
 
   // Detail drawer
   $('btn-detail-close').addEventListener('click', closeAllOverlays);
   $('btn-detail-edit').addEventListener('click', () => {
-    if (state.detailItem) void openEditor(state.detailItem.id);
+    const item = state.detailItem;
+    if (item) void (Object.hasOwn(ITEM_FIELDS, item.type || '') ? otherItems.open(item.type, { id: item.id }) : openEditor(item.id));
   });
   $('btn-detail-copy-user').addEventListener('click', () => {
     if (state.detailItem) void copySecretField(state.detailItem.id, 'username');
@@ -1500,6 +1526,12 @@ function bindEvents() {
     closeAllOverlays();
     await loadVaultItems();
   });
+
+  $('btn-other-close').addEventListener('click', closeAllOverlays);
+  $('btn-other-cancel').addEventListener('click', closeAllOverlays);
+  for (const kind of document.querySelectorAll('[data-document]')) {
+    kind.addEventListener('click', () => void otherItems.open('document', { kind: kind.dataset.document, folderId: state.activeFolderId || '' }));
+  }
 
   // Generator controls
   for (const mode of ['random', 'memorable']) {

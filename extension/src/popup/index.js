@@ -994,7 +994,11 @@ function openDetail(item, { trashed = false } = {}) {
   els.detailEmailWarning.hidden = !item.undeliveredEmail;
   els.btnDetailEdit.hidden = trashed || !isPassword;
   els.detailInApp.hidden = isPassword || trashed;
-  els.btnDetailApp.hidden = els.detailInApp.hidden || !APP_URL;
+  // The full page shows every kind of item. Only what was shared stands in the app alone.
+  const inApp = item.type === 'sharedItem';
+  els.detailInApp.textContent = t(inApp ? 'detail.inApp' : 'detail.inFull');
+  $('btn-detail-app-label').textContent = t(inApp ? 'detail.openApp' : 'detail.openFull');
+  els.btnDetailApp.hidden = els.detailInApp.hidden || (inApp && !APP_URL);
 
   const matching = !trashed && isMatchingItem(item);
   const primaryUrl = safeWebUrl(item.url || item.websites?.[0] || '');
@@ -1164,9 +1168,8 @@ function handleAddChoice(kind) {
     els.folderNameInput.value = '';
     setActivePanel('folder');
     els.folderNameInput.focus();
-  } else if (APP_URL) {
-    openExternal(APP_URL);
-    showToast(t('add.inApp'));
+  } else {
+    openFullscreen(`new-${kind}`); // Its form needs more room than the popup has.
   }
 }
 
@@ -2902,7 +2905,11 @@ function bindEvents() {
   }
   for (const entry of document.querySelectorAll('[data-app-only]')) entry.hidden = !APP_URL;
   for (const entry of document.querySelectorAll('[data-open-app]')) entry.addEventListener('click', () => openExternal(APP_URL));
-  els.btnDetailApp.addEventListener('click', () => openExternal(APP_URL));
+  els.btnDetailApp.addEventListener('click', () => {
+    const item = state.detail?.item;
+    if (item?.type === 'sharedItem') openExternal(APP_URL);
+    else if (item) openFullscreen(`item-${item.id}`);
+  });
   for (const button of document.querySelectorAll('[data-fullscreen]')) {
     button.hidden = IS_TAB_VIEW;
     button.addEventListener('click', () => openFullscreen({ generator: 'generator', settings: 'settings' }[state.activeTabPanel] ?? (state.view === 'trash' ? 'trash' : '')));
