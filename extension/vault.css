@@ -681,7 +681,7 @@ input[role="switch"]:checked::before { content: "✓"; margin-inline-start: 17px
 
 /* ---------- Boxes: an item, the editor, a new folder ---------- */
 .drawer-backdrop, .modal-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0009; }
-.drawer, .modal-card { display: flex; flex-direction: column; width: 100%; max-height: calc(100vh - 88px); border: 1px solid var(--modal-line); border-radius: 24px; background: var(--modal); box-shadow: 0 24px 80px #0008; overflow: hidden; }
+.drawer, .modal-card { display: flex; flex-direction: column; width: 100%; max-height: calc(100vh - 88px); border: 1px solid var(--line); border-radius: 20px; background: var(--modal); box-shadow: 0 24px 80px #0008; overflow: hidden; }
 .drawer { max-width: 620px; }
 .drawer-header, .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; padding: 20px 20px 10px; padding-inline-start: 34px; }
 .drawer-header-label, .drawer-title, .card-title { margin: 0; font-size: 1.27rem; font-weight: 600; }
@@ -690,8 +690,19 @@ input[role="switch"]:checked::before { content: "✓"; margin-inline-start: 17px
 .drawer-body { flex: 1; display: flex; flex-direction: column; gap: 16px; min-height: 0; padding: 6px 34px 28px; overflow-y: auto; scrollbar-width: thin; }
 .drawer-footer { display: flex; justify-content: flex-end; gap: 10px; padding-block-start: 8px; }
 .modal-card { max-width: 496px; gap: 14px; padding: 28px 34px; overflow-y: auto; }
-#folder-dialog .modal-card { padding: 0; }
-#folder-form { padding: 6px 34px 28px; }
+#folder-dialog .modal-card { gap: 0; padding: 0; outline: 0; }
+#folder-dialog .modal-head { padding: 17px 28px 0 34px; }
+[dir="rtl"] #folder-dialog .modal-head { padding: 17px 34px 0 28px; }
+#folder-dialog .modal-head .icon-btn { width: 48px; height: 48px; }
+#folder-form { gap: 32px; padding: 11px 34px 28px; }
+/* The name stands in the field, and moves up when something is written there. */
+.folder-field { position: relative; display: block; height: 57px; border: 2px solid transparent; border-radius: 10px; background: var(--modal-field); }
+.folder-field:focus-within { border-color: var(--main); }
+.folder-field > img { position: absolute; inset-inline-start: 7px; top: 12px; }
+.folder-field > input { width: 100%; height: 100%; padding: 19px 11px 4px; padding-inline-start: 52px; border: 0; outline: 0; background: none; color: var(--ink); font-size: var(--text); font-weight: 600; text-align: start; }
+.folder-field > span { position: absolute; inset-inline-start: 51px; top: 14px; color: var(--muted); font-size: 1.08rem; font-weight: 500; pointer-events: none; }
+.folder-field:is(:focus-within, :has(input:not(:placeholder-shown))) > span { top: 5px; font-size: .8rem; }
+#btn-folder-save { min-height: 37px; padding-inline: 19px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .modal-actions-stack { flex-direction: column; align-items: stretch; }
 :is(.drawer, .modal-card) :is(.field input, .field textarea, .compact-select) { border-color: transparent; background: var(--modal-field); }

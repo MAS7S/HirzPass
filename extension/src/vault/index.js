@@ -1289,7 +1289,7 @@ function bindEvents() {
   $('btn-add-folder').addEventListener('click', () => {
     $('folder-name-input').value = '';
     $('folder-dialog').hidden = false;
-    $('folder-name-input').focus();
+    $('folder-dialog').querySelector('.modal-card')?.focus(); // As in the app: the name stays readable in the field until a press.
   });
 
   // Folder dialog

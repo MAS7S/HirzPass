@@ -133,7 +133,7 @@
       <label class="search-box" for="vault-search">
         <span class="icon icon-search-line search-icon" aria-hidden="true"></span>
         <input id="vault-search" type="search" autocomplete="off" spellcheck="false" data-placeholder="full.searchPlaceholder" placeholder="Search all items">
-        <kbd aria-hidden="true" data-label="full.shortcutFindSpaced">Ctrl + F</kbd>
+        <kbd dir="ltr" aria-hidden="true">ctrl + F</kbd>
       </label>
       <div class="topbar-actions">
         <button type="button" id="btn-top-sync" class="icon-btn" data-title="unlock.syncNow"><span class="icon icon-top-sync" aria-hidden="true"></span><span id="sync-dot" class="notify-dot" hidden></span></button>
@@ -173,11 +173,11 @@
                 </button>
                 <button type="button" class="menu-item" role="menuitem" data-create="note">
                   <span class="icon icon-empty-note" aria-hidden="true"></span>
-                  <span data-label="add.note">Secure note</span>
+                  <span data-label="add.note">Secure Note</span>
                 </button>
                 <button type="button" class="menu-item" role="menuitem" data-create="card">
                   <span class="icon icon-empty-card" aria-hidden="true"></span>
-                  <span data-label="add.card">Credit card</span>
+                  <span data-label="add.card">Credit Card</span>
                 </button>
                 <button type="button" class="menu-item" role="menuitem" data-create="contact">
                   <span class="icon icon-new-contact" aria-hidden="true"></span>
@@ -663,15 +663,12 @@
 
   <!-- Dialog: Create Folder -->
   <div id="folder-dialog" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="folder-dialog-title">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="folder-dialog-title" tabindex="-1">
       <div class="modal-head"><h2 id="folder-dialog-title" class="card-title" data-label="laptop.addFolder">Add New Folder</h2><button type="button" id="btn-folder-cancel" class="icon-btn" data-title="full.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button></div>
       <form id="folder-form" class="stack-form" novalidate>
-        <div class="field">
-          <label for="folder-name-input" data-label="folder.nameRequired">Folder name · Required</label>
-          <input id="folder-name-input" type="text" maxlength="80" required>
-        </div>
+        <label class="folder-field"><img src="icons/folder-filled.svg" width="30" height="28" alt=""><input id="folder-name-input" type="text" maxlength="80" dir="auto" autocomplete="off" placeholder=" " required><span data-label="folder.nameRequired">Folder name · Required</span></label>
         <div class="modal-actions">
-          <button type="submit" id="btn-folder-save" class="btn btn-primary" data-label="folder.create">Create folder</button>
+          <button type="submit" id="btn-folder-save" class="btn btn-primary" data-label="generator.save">Save</button>
         </div>
       </form>
     </div>
@@ -691,7 +688,7 @@
   <div id="account-menu" class="popover account-menu" role="dialog" data-title="header.account" hidden>
     <div class="account-hero"><span id="account-avatar" class="account-avatar" aria-hidden="true"></span><bdi id="account-email"></bdi><span id="sidebar-sync-status" class="settings-muted" aria-live="polite"></span></div>
     <div class="account-rows">
-      <button type="button" id="btn-top-lock" class="menu-item"><span data-label="account.lock">Lock app</span><kbd aria-hidden="true">Ctrl + Shift + L</kbd></button>
+      <button type="button" id="btn-top-lock" class="menu-item"><span data-label="account.lock">Lock app</span><kbd dir="ltr" aria-hidden="true">ctrl + ⇧ + L</kbd></button>
       <button type="button" id="btn-menu-signout" class="menu-item" data-label="account.logout">Log out</button>
     </div>
   </div>
