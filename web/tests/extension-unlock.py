@@ -179,6 +179,7 @@ def lock_in_full_view_locks_popup(ext):
     popup, full = ext.popup(), ext.full()
     unlocked(popup)
     unlocked(full)
+    full.locator('#btn-top-profile').click()
     full.locator('#btn-top-lock').click()
     locked(full)
     locked(popup)
@@ -226,6 +227,7 @@ def fingerprint_full_view(ext):
     unlocked(full)
     assert full.evaluate('prompts') == 1
     # After "Lock" it waits for the button.
+    full.locator('#btn-top-profile').click()
     full.locator('#btn-top-lock').click()
     locked(full)
     full.mouse.move(20, 20)
@@ -298,6 +300,7 @@ def windows_hello(ext):
     ext.reset(unlocked=True)
     ext.worker.evaluate(WINDOWS_HELLO)
     popup = ext.popup()
+    popup.locator('#btn-account').click()
     popup.locator('#btn-settings').click()
     if popup.locator('#btn-biometric-disable').is_visible():
         popup.locator('#btn-biometric-disable').click()
@@ -323,6 +326,7 @@ def windows_hello(ext):
     full.locator('#btn-biometric-unlock').click()
     unlocked(full)
     assert ext.worker.evaluate('hello.prompts') == 2
+    full.locator('#btn-top-profile').click()
     full.locator('#btn-top-lock').click()
     locked(full)
     unlocked(ext.popup())  # The popup asks as soon as it opens.
@@ -376,6 +380,7 @@ def sign_out_ends_both(ext):
 
 def enroll_fingerprint(ext):
     page = ext.popup(ext.finger)
+    page.locator('#btn-account').click()
     page.locator('#btn-settings').click()
     page.locator('#btn-biometric-enable').click()
     page.locator('#biometric-enroll-master').fill(MASTER)

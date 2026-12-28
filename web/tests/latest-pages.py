@@ -113,7 +113,7 @@ def at_the_bottom(page, selector):
 def save_password(page, title, password, website=''):
     page.locator('[data-tab=home]').click()
     page.locator('#add:visible, #empty-add:visible').click()
-    page.locator('[data-create-item=password]').click()
+    page.locator('.sheet-action[data-create-item=password]').click()
     page.locator('#editor [name=title]').fill(title)
     page.locator('#editor [name=password]').fill(password)
     if website:

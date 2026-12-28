@@ -122,6 +122,10 @@ try {
     await cp(join('web/icons', icon), join(staging, 'icons', icon));
   }
   await cp('web/icons/logo/icon.svg', join(staging, 'icons', 'logo.svg'));
+  // The pages use the drawings of the app itself. Every one they name is copied, and a missing one stops the build.
+  const pages = await Promise.all(['popup.html', 'popup.css', 'vault.html', 'vault.css'].map(file => readFile(join('extension', file), 'utf8')));
+  const drawings = new Set(pages.join('\n').match(/(?<=icons\/)(?!logo\b)[\w-]+(?=\.svg)/g));
+  await Promise.all([...drawings].map(name => cp(join('web/icons/ui', `${name}.svg`), join(staging, 'icons', `${name}.svg`))));
 
   const output = emulator ? 'dist-extension-emulator' : 'dist-extension';
   await rm(output, { recursive: true, force: true });

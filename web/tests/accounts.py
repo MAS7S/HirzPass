@@ -221,7 +221,7 @@ class Device:
         page = self.page
         page.locator('[data-tab=home]').click()
         page.locator('#add:visible, #empty-add:visible').click()
-        page.locator('[data-create-item=password]').click()
+        page.locator('.sheet-action[data-create-item=password]').click()
         page.locator('#editor [name=title]').fill(title)
         page.locator('#editor [name=username]').fill('person@example.test')
         page.get_by_role('button', name='Save account').click()

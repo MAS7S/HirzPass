@@ -838,6 +838,7 @@ export function createBackgroundController({
     const folders = [];
     const trash = [];
     const otherItems = [];
+    const shared = []; // Only their names. They are opened and changed in the app.
     for (const row of cache?.records ?? []) {
       const summary = cryptoOps.openRecordSummary(session, row.id, row.envelope);
       if (!summary) continue;
@@ -845,14 +846,17 @@ export function createBackgroundController({
         folders.push({ id: summary.id, title: summary.title });
       } else if (OTHER_ITEM_TYPES.has(summary.type) && !summary.trashed) {
         otherItems.push(summary);
+      } else if (summary.type === 'sharedItem' && !summary.trashed) {
+        shared.push({ id: summary.id, type: summary.type, title: summary.title, modifiedAt: summary.modifiedAt });
       } else if ((summary.type === 'password' || OTHER_ITEM_TYPES.has(summary.type)) && summary.trashed) {
         trash.push(summary);
       }
     }
     folders.sort((a, b) => a.title.localeCompare(b.title));
     otherItems.sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title));
+    shared.sort((a, b) => a.title.localeCompare(b.title));
     trash.sort((a, b) => b.modifiedAt - a.modifiedAt || a.title.localeCompare(b.title));
-    return { folders, trash, otherItems };
+    return { folders, trash, otherItems, shared };
   }
 
   function assessPasswordHealth(session, cache, id) {
@@ -1490,9 +1494,9 @@ export function createBackgroundController({
         const session = sessionManager.getSession();
         const cache = await storage.loadVaultCache();
         const items = listActivePasswordItems(session, cache);
-        const { folders, trash, otherItems } = listVaultExtras(session, cache);
+        const { folders, trash, otherItems, shared } = listVaultExtras(session, cache);
         if (!passive) await sessionManager.touchActivity();
-        return { ok: true, items, otherItems, folders, trash, hasSyncConflict: cache.records.some(row => row.conflict) };
+        return { ok: true, items, otherItems, shared, folders, trash, hasSyncConflict: cache.records.some(row => row.conflict) };
       } catch (error) {
         return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
       }

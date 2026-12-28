@@ -158,7 +158,7 @@ def create_account(browser, title):
         if page.locator('#recovery-later').is_visible():
             page.locator('#recovery-later').click()
         page.locator('#add:visible, #empty-add:visible').click()
-        page.locator('[data-create-item=password]').click()
+        page.locator('.sheet-action[data-create-item=password]').click()
         page.locator('#editor [name=title]').fill(title)
         page.locator('#editor [name=username]').fill('person@example.test')
         page.get_by_role('button', name='Save account').click()

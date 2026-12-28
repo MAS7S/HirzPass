@@ -59,12 +59,12 @@ def create_menu(page):
             assert places == sorted(places, reverse=direction == 'rtl'), (direction, places)
         expect(menu.locator('.sheet-more').first).to_have_css('transform', 'none' if direction == 'rtl' else 'matrix(-1, 0, 0, 1, 0, 0)')
     for kind in ('password', 'note', 'card', 'contact'):
-        menu.locator(f'[data-create-item={kind}]').click()
+        menu.locator(f'.sheet-action[data-create-item={kind}]').click()
         expect(page.locator('#editor [name=type]')).to_have_value(kind)
         page.locator('#editor [data-close]').first.click()
         expect(page.locator('#editor')).to_be_hidden()
         page.locator('#empty-add').click()
-    menu.locator('[data-create-item=document]').click()
+    menu.locator('.sheet-action[data-create-item=document]').click()
     expect(page.locator('#choose-document')).to_be_visible()
     page.locator('#choose-document [data-close]').click()
     expect(page.locator('#choose-document')).to_be_hidden()
@@ -227,9 +227,9 @@ def add_pages(page, platform):
     for kind, (title, icon, color, fields) in ADD_PAGES.items():
         page.locator('#add:visible, #empty-add:visible').click()
         if kind in ('password', 'note', 'card', 'contact'):
-            page.locator(f'[data-create-item={kind}]').click()
+            page.locator(f'.sheet-action[data-create-item={kind}]').click()
         else:
-            page.locator('[data-create-item=document]').click()
+            page.locator('.sheet-action[data-create-item=document]').click()
             page.locator(f'[data-document-type={kind}]').click()
         expect(page.locator('#editor-title')).to_have_text(title)
         glyph = editor.locator('#editor-kind-icon .icon')

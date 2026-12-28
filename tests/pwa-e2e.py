@@ -246,7 +246,7 @@ def save_record(page, title, *, username="", editing=False, generate=False):
         page.get_by_role("button", name="Edit", exact=True).click()
     else:
         page.locator("#add:visible, #empty-add:visible").click()
-        page.locator("[data-create-item=password]").click()
+        page.locator(".sheet-action[data-create-item=password]").click()
     page.locator("#editor [name=title]").fill(title)
     if username:
         page.locator("#editor [name=username]").fill(username)
@@ -449,7 +449,7 @@ def language_test(browser, url):
     nav_bounds = page.locator("#sidebar").bounding_box()
     assert nav_bounds["y"] + nav_bounds["height"] == page.viewport_size["height"]
     page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=password]").click()
+    page.locator(".sheet-action[data-create-item=password]").click()
     expect(page.locator("#editor [name=title]")).to_be_visible()
     expect(page.locator("#editor").get_by_role("button", name=AR["generator.generate"])).to_be_visible()
     page.locator("#editor [name=title]").fill("Bilingual account")
@@ -1342,7 +1342,7 @@ def workspace_test(browser, url):
     def add_item(title, kind, **values):
         page.locator("#add:visible, #empty-add:visible, #folder-empty-add:visible").click()
         if kind != "folder":
-            page.locator(f"[data-create-item={kind}]").click()
+            page.locator(f".sheet-action[data-create-item={kind}]").click()
         editor = page.locator("#editor")
         expect(editor.locator("[name=type]")).to_have_value(kind)
         expect(editor.locator(".editor-organization")).to_have_count(0)
@@ -1383,7 +1383,7 @@ def workspace_test(browser, url):
     expect(page.locator(".folder-item-count")).to_have_text("0 items")
     nav.get_by_role("button", name="Home", exact=True).click()
     page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=document]").click()
+    page.locator(".sheet-action[data-create-item=document]").click()
     expect(page.locator("#choose-document button[data-document-type]")).to_have_text(
         ["ID card", "Driver’s license", "Passport", "Contract", "Other document"]
     )
@@ -2543,7 +2543,7 @@ def totp_test(browser, url):
         page.clock.install()
         open_vault(page, create=True)
         page.locator("#add:visible, #empty-add:visible").click()
-        page.locator("[data-create-item=password]").click()
+        page.locator(".sheet-action[data-create-item=password]").click()
         page.locator("#editor [name=title]").fill("Two-step account")
         page.locator("#editor [name=username]").fill("alice@example.test")
         page.locator("#editor [name=password]").fill("a strong account secret")
@@ -2712,7 +2712,7 @@ def android_autofill_test(browser, url):
     page.goto(url)
     open_vault(page, create=True)
     page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=card]").click()
+    page.locator(".sheet-action[data-create-item=card]").click()
     nfc = page.locator("#editor-card-nfc")
     expect(nfc).to_contain_text("Turn on NFC")
     nfc.click()
@@ -2866,7 +2866,7 @@ def android_autofill_test(browser, url):
     expect(page.locator("#security-settings")).to_be_hidden()
     go_home(page)
     page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=password]").click()
+    page.locator(".sheet-action[data-create-item=password]").click()
     page.locator("#editor [name=title]").fill("فيسبوك")
     expect(page.locator("#editor [name=url]")).to_have_value("https://www.facebook.com")
     for label in ["Example App", "Second App"]:
@@ -3024,7 +3024,7 @@ def android_autofill_test(browser, url):
                            ("Site logo", "logos.example.test:8443/login?token=hidden"),
                            ("Unavailable account", "unreachable.example.test")]:
         page.locator("#add:visible, #empty-add:visible").click()
-        page.locator("[data-create-item=password]").click()
+        page.locator(".sheet-action[data-create-item=password]").click()
         page.locator("#editor [name=title]").fill(title)
         page.locator("#editor [name=url]").fill(address)
         page.get_by_role("button", name="Save account").click()

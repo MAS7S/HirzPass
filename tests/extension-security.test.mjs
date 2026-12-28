@@ -1611,7 +1611,6 @@ test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard,
     'tabs.vault',
     'tabs.generator',
     'vault.matchingTitle',
-    'vault.allAccountsTitle',
     'vault.fillAction',
     'vault.fillTotp',
     'vault.filled',
@@ -3338,7 +3337,9 @@ test('settings are bilingual, keep lock accessible and persist interception acro
     'biometric-bar', 'settings-language', 'settings-theme', 'vault-autolock', 'settings-email',
     'settings-sync-status', 'btn-settings-sync', 'btn-vault-signout']) assert.ok(panel.includes('id="' + id + '"'));
   assert.match(html, /id="btn-header-lock"[\s\S]+<\/header>/);
-  assert.match(html, /<\/header>[\s\S]+id="popup-bottombar"[\s\S]+id="btn-settings"[\s\S]+id="btn-add-account"[\s\S]+id="btn-fullscreen"/);
+  assert.match(html, /id="btn-fullscreen"[\s\S]+id="btn-add-account"[\s\S]+<\/header>/);
+  assert.match(html, /id="panel-account"[\s\S]+id="btn-settings"[\s\S]+id="btn-account-lock"[\s\S]+id="btn-account-signout"[\s\S]+id="view-settings"/);
+  assert.match(html, /id="popup-bottombar"[\s\S]+id="btn-home"[\s\S]+id="btn-browse"[\s\S]+id="btn-tools"[\s\S]+id="btn-account"/);
   assert.doesNotMatch(html, /vault-footer/);
   for (const [, key] of panel.matchAll(/data-label="([^"]+)"/g)) {
     assert.notEqual(translate('en', key), key);
@@ -4250,4 +4251,21 @@ test('native ports close after ping, timeout or manual lock and ignore late mess
   assert.ok(last.closed);
   last.onMessage.emit({ ok: true, secret: 'ignored' });
   assert.equal(bg.isUnlocked(), false);
+});
+
+test('the full page has the parts of the laptop design and no word without a translation', async () => {
+  const html = await readFile(new URL('extension/vault.html', ROOT), 'utf8');
+  const script = await readFile(new URL('extension/src/vault/index.js', ROOT), 'utf8');
+  for (const id of ['btn-notifications', 'nav-settings', 'vault-search', 'btn-top-sync', 'btn-top-profile', 'nav-vault', 'nav-shared',
+    'nav-trash', 'btn-toggle-folders', 'btn-add-folder', 'nav-generator', 'vault-start', 'account-menu', 'btn-top-lock', 'btn-menu-signout', 'btn-settings-close',
+  ]) assert.equal(html.split(`id="${id}"`).length, 2, id);
+  for (const [, key] of html.matchAll(/data-(?:label|title|placeholder)="([^"]+)"/g)) {
+    for (const language of ['en', 'ar']) assert.notEqual(translate(language, key), key, key);
+  }
+  for (const [, id] of script.matchAll(/\$\('([\w-]+)'\)[.;]/g)) assert.ok(html.includes(`id="${id}"`), id);
+  assert.doesNotMatch(html, /premium|upgrade|free plan/i);
+  // The answer of the background worker holds these beside each other, not in a part of their own.
+  assert.match(script, /state\.autoCopyTotp = s\.autoCopyTotp !== false/);
+  assert.match(script, /state\.lastSyncedAt = s\.lastSyncAt/);
+  assert.match(script, /res\?\.health\?\.\[key\]/);
 });

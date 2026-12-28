@@ -145,7 +145,7 @@ def sheet_motion(page):
     page.locator('#add:visible, #empty-add:visible').click()
     still(page)
     state = page.evaluate("""() => {
-        document.querySelector('[data-create-item=document]').click();
+        document.querySelector('.sheet-action[data-create-item=document]').click();
         const [menu, types] = ['#create-item', '#choose-document'].map(name => document.querySelector(name));
         const seen = () => [menu, types].map(item => { const style = getComputedStyle(item);
             return [style.display, Number(style.opacity), parseFloat(style.translate.split(' ')[1] ?? 0), getComputedStyle(item, '::backdrop').opacity]; });

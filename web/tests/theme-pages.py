@@ -98,7 +98,7 @@ def screens(page):
         still(page)
         if kind == 'password':
             yield 'create new'
-        page.locator(f'[data-create-item={kind}]').click()
+        page.locator(f'.sheet-action[data-create-item={kind}]').click()
         still(page)
         if kind == 'document':
             yield 'choose document'

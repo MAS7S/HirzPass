@@ -127,89 +127,33 @@
   <div id="state-unlocked" class="app-shell" hidden>
     <header class="topbar">
       <div class="topbar-start">
-        <button type="button" id="brand-home" class="brand-home" data-title="nav.vault">
-          <img class="brand-logo" src="icons/logo.svg" alt="" width="28" height="28">
-          <span class="brand-name" data-label="app.name">HirzPass</span>
-        </button>
+        <button type="button" id="btn-notifications" class="icon-btn" data-title="header.notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notifications-popover"><span class="icon icon-bell" aria-hidden="true"></span><span id="notifications-dot" class="notify-dot" hidden></span></button>
+        <button type="button" id="nav-settings" class="icon-btn" data-title="settings.title"><span class="icon icon-symbol-settings" aria-hidden="true"></span></button>
       </div>
-
-      <div class="topbar-search">
-        <label class="search-box" for="vault-search">
-          <svg class="svg-icon search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
-          <input id="vault-search" type="search" autocomplete="off" spellcheck="false" data-placeholder="full.searchPlaceholder" placeholder="Search all items">
-          <kbd class="kbd-hint" aria-hidden="true" data-label="full.shortcutFindSpaced">Ctrl + F</kbd>
-        </label>
-      </div>
-
+      <label class="search-box" for="vault-search">
+        <span class="icon icon-search-line search-icon" aria-hidden="true"></span>
+        <input id="vault-search" type="search" autocomplete="off" spellcheck="false" data-placeholder="full.searchPlaceholder" placeholder="Search all items">
+        <kbd aria-hidden="true" data-label="full.shortcutFindSpaced">Ctrl + F</kbd>
+      </label>
       <div class="topbar-actions">
-        <button type="button" id="btn-notifications" class="icon-btn" data-title="header.notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notifications-popover">
-          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>
-          <span id="notifications-dot" class="notify-dot" hidden></span>
-        </button>
-
-        <button type="button" id="btn-top-settings" class="icon-btn" data-title="settings.title">
-          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path></svg>
-        </button>
-
-        <button type="button" id="btn-top-profile" class="icon-btn profile-btn" data-title="header.account">
-          <svg id="top-profile-icon" class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="10" r="3"></circle><path d="M7 20.66V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.66"></path></svg>
-          <img id="top-profile-avatar" class="top-profile-avatar" alt="" hidden>
-        </button>
-
-        <button type="button" id="btn-top-lock" class="icon-btn" data-title="vault.lockLabel">
-          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-        </button>
+        <button type="button" id="btn-top-sync" class="icon-btn" data-title="unlock.syncNow"><span class="icon icon-top-sync" aria-hidden="true"></span><span id="sync-dot" class="notify-dot" hidden></span></button>
+        <button type="button" id="btn-top-profile" class="icon-btn" data-title="header.account" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-menu"><span id="top-initials" class="account-initials"></span></button>
       </div>
     </header>
 
     <div class="app-body">
       <aside class="sidebar" aria-label="Vault navigation">
-        <div class="sidebar-quick-bar">
-          <button type="button" id="btn-side-notifications" class="icon-btn icon-btn-sm" data-title="header.notifications">
-            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>
-          </button>
-          <button type="button" id="btn-side-settings" class="icon-btn icon-btn-sm" data-title="settings.title">
-            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path></svg>
-          </button>
-        </div>
-
         <nav class="sidebar-group">
-          <button type="button" id="nav-vault" class="nav-item is-active" aria-current="page">
-            <svg class="svg-icon nav-icon-filled" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H5Zm7 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"></path></svg>
-            <span class="nav-label" data-label="nav.vault">Vault</span>
-          </button>
-          <button type="button" id="nav-trash" class="nav-item">
-            <svg class="svg-icon nav-icon-filled" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3a1 1 0 0 0-1 1v1H4a1 1 0 1 0 0 2h1v12a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V7h1a1 1 0 1 0 0-2h-4V4a1 1 0 0 0-1-1H9Zm1 6a1 1 0 1 1 2 0v8a1 1 0 1 1-2 0V9Zm4 0a1 1 0 1 1 2 0v8a1 1 0 1 1-2 0V9Z"></path></svg>
-            <span class="nav-label" data-label="nav.trash">Trash</span>
-          </button>
+          <button type="button" id="nav-vault" class="nav-item is-active" aria-current="page"><img src="icons/sidebar-vault.svg" width="22" height="22" alt=""><span class="nav-label" data-label="nav.vault">Vault</span></button>
+          <button type="button" id="nav-shared" class="nav-item"><img src="icons/sidebar-shared.svg" width="22" height="22" alt=""><span class="nav-label" data-label="browse.shared">Shared Items</span></button>
+          <button type="button" id="nav-trash" class="nav-item"><img src="icons/sidebar-trash.svg" width="22" height="22" alt=""><span class="nav-label" data-label="nav.trash">Trash</span></button>
         </nav>
-
         <div class="sidebar-folders">
-          <div class="sidebar-section-header">
-            <button type="button" id="btn-toggle-folders" class="folders-toggle" aria-expanded="true" aria-controls="folder-list" data-title="full.folderToggle">
-              <svg class="svg-icon chevron-toggle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
-              <span class="sidebar-section-title" data-label="nav.folders">Folders</span>
-            </button>
-            <button type="button" id="btn-add-folder" class="icon-btn icon-btn-sm" data-title="full.addFolder">
-              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
-            </button>
-          </div>
+          <button type="button" id="btn-toggle-folders" class="folders-toggle" aria-expanded="true" aria-controls="folder-list"><span class="icon icon-sidebar-chevron" aria-hidden="true"></span><span data-label="nav.folders">Folders</span></button>
           <div id="folder-list" class="folder-list" role="list"></div>
+          <button type="button" id="btn-add-folder" class="nav-item"><img src="icons/sidebar-add-folder.svg" width="22" height="22" alt=""><span class="nav-label" data-label="laptop.addFolder">Add New Folder</span></button>
         </div>
-
-        <div class="sidebar-bottom">
-          <button type="button" id="nav-generator" class="nav-item">
-            <span class="warm-circle-icon" aria-hidden="true">
-              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>
-            </span>
-            <span class="nav-label" data-label="full.navGenerator">Password Generator</span>
-          </button>
-          <button type="button" id="nav-settings" class="nav-item">
-            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path></svg>
-            <span class="nav-label" data-label="settings.title">Settings</span>
-          </button>
-          <div id="sidebar-sync-status" class="sidebar-sync" aria-live="polite"></div>
-        </div>
+        <button type="button" id="nav-generator" class="nav-item"><img src="icons/sidebar-password-generator.svg" width="26" height="26" alt=""><span class="nav-label" data-label="full.navGenerator">Password Generator</span></button>
       </aside>
 
       <main class="main-content">
@@ -219,64 +163,56 @@
             <h1 id="vault-heading" class="page-title" data-label="nav.vault">Vault</h1>
             <div class="create-wrap">
               <button type="button" id="btn-create-item" class="btn btn-primary" aria-haspopup="menu" aria-expanded="false" aria-controls="create-menu">
-                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                  <span class="icon icon-plus-line" aria-hidden="true"></span>
                 <span data-label="full.createItem">Create Item</span>
               </button>
               <div id="create-menu" class="popover create-menu" role="menu" hidden>
                 <button type="button" class="menu-item" role="menuitem" data-create="password">
-                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>
+                  <span class="icon icon-empty-password" aria-hidden="true"></span>
                   <span data-label="add.password">Password</span>
                 </button>
                 <button type="button" class="menu-item" role="menuitem" data-create="note">
-                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+                  <span class="icon icon-empty-note" aria-hidden="true"></span>
                   <span data-label="add.note">Secure note</span>
                 </button>
                 <button type="button" class="menu-item" role="menuitem" data-create="card">
-                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+                  <span class="icon icon-empty-card" aria-hidden="true"></span>
                   <span data-label="add.card">Credit card</span>
                 </button>
                 <button type="button" class="menu-item" role="menuitem" data-create="contact">
-                  <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"></path></svg>
+                  <span class="icon icon-new-contact" aria-hidden="true"></span>
                   <span data-label="add.contact">Contact info</span>
                 </button>
                 <button type="button" class="menu-item menu-item-split" role="menuitem" data-create="document">
                   <span class="menu-item-main">
-                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                    <span class="icon icon-new-document" aria-hidden="true"></span>
                     <span data-label="add.document">Document</span>
                   </span>
-                  <svg class="svg-icon menu-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
                 </button>
               </div>
             </div>
           </div>
 
-          <div class="category-tabs" role="tablist" aria-label="Item categories">
+          <div id="category-tabs" class="category-tabs" role="tablist" aria-label="Item categories">
             <button type="button" class="category-tab is-active" role="tab" aria-selected="true" data-category="all">
-              <svg class="svg-icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
               <span data-label="full.catAll">All Items</span>
             </button>
             <button type="button" class="category-tab" role="tab" aria-selected="false" data-category="password">
-              <svg class="svg-icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>
               <span data-label="full.catPasswords">Passwords</span>
             </button>
             <button type="button" class="category-tab" role="tab" aria-selected="false" data-category="passkey">
-              <svg class="svg-icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path><path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path><path d="M2 12a10 10 0 0 1 18-6"></path><path d="M9 6.8a6 6 0 0 1 9 5.2v2"></path></svg>
               <span data-label="full.catPasskeys">Passkeys</span>
             </button>
             <button type="button" class="category-tab" role="tab" aria-selected="false" data-category="note">
-              <svg class="svg-icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line></svg>
               <span data-label="full.catNotes">Secure Notes</span>
             </button>
             <button type="button" class="category-tab" role="tab" aria-selected="false" data-category="card">
-              <svg class="svg-icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
               <span data-label="full.catCards">Credit Cards</span>
             </button>
             <button type="button" class="category-tab" role="tab" aria-selected="false" data-category="contact">
-              <svg class="svg-icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"></path></svg>
               <span data-label="full.catContacts">Contact Info</span>
             </button>
             <button type="button" id="btn-cat-more" class="category-tab category-tab-more" role="tab" aria-selected="false" aria-haspopup="menu" aria-expanded="false" aria-controls="more-categories-menu">
-              <svg class="svg-icon tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg>
               <span data-label="full.catMore">More</span>
             </button>
           </div>
@@ -304,21 +240,18 @@
                       <input type="checkbox" id="select-all-items" data-title="full.selectAll" aria-label="Select all items">
                     </th>
                     <th class="col-title">
-                      <button type="button" class="sort-btn is-active" data-sort="title">
+                      <button type="button" class="sort-btn" data-sort="title" data-direction="up">
                         <span data-label="full.colTitle">Title</span>
-                        <svg class="svg-icon sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"></path><path d="m7 9 5-5 5 5"></path></svg>
                       </button>
                     </th>
                     <th class="col-used">
                       <button type="button" class="sort-btn" data-sort="lastUsed">
                         <span data-label="full.colLastUsed">Last Used</span>
-                        <svg class="svg-icon sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"></path><path d="m7 9 5-5 5 5"></path></svg>
                       </button>
                     </th>
                     <th class="col-folder">
                       <button type="button" class="sort-btn" data-sort="folder">
                         <span data-label="full.colFolder">Folder</span>
-                        <svg class="svg-icon sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"></path><path d="m7 9 5-5 5 5"></path></svg>
                       </button>
                     </th>
                     <th class="col-actions"><span class="visually-hidden" data-label="full.colActions">Actions</span></th>
@@ -328,10 +261,25 @@
               </table>
             </div>
 
-            <div id="vault-empty" class="empty-state" hidden>
-              <div class="empty-icon" aria-hidden="true">
-                <svg class="svg-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <div id="vault-start" class="vault-start" hidden>
+              <h1 data-label="start.title">Create your first item</h1>
+              <div class="start-grid start-imports">
+                <button type="button" class="start-card start-import" data-start-import><img src="icons/import-browser.svg" width="40" height="40" alt=""><span data-label="start.browser"></span></button>
+                <button type="button" class="start-card start-import" data-start-import><img src="icons/import-password-manager.svg" width="40" height="40" alt=""><span data-label="start.manager"></span></button>
+                <button type="button" class="start-card start-import" data-start-import><img src="icons/import-spreadsheet.svg" width="40" height="40" alt=""><span data-label="start.spreadsheet"></span></button>
               </div>
+              <p data-label="start.scratch">Prefer a hands-on approach? You can also create an item from scratch.</p>
+              <div class="start-grid">
+                <button type="button" class="start-card" data-create="password"><img src="icons/create-password.svg" width="24" height="24" alt=""><span data-label="add.password"></span></button>
+                <button type="button" class="start-card" data-create="note"><img src="icons/create-secure-note.svg" width="24" height="24" alt=""><span data-label="add.note"></span></button>
+                <button type="button" class="start-card" data-create="card"><img src="icons/create-credit-card.svg" width="24" height="24" alt=""><span data-label="add.card"></span></button>
+                <button type="button" class="start-card" data-create="contact"><img src="icons/create-contact-info.svg" width="24" height="24" alt=""><span data-label="full.catContacts"></span></button>
+                <button type="button" class="start-card" data-create="document"><img src="icons/create-documents.svg" width="24" height="24" alt=""><span data-label="full.catDocuments"></span></button>
+              </div>
+            </div>
+
+            <div id="vault-empty" class="empty-state" hidden>
+              <span id="empty-icon" class="empty-icon" aria-hidden="true"></span>
               <h2 id="empty-title" class="empty-title" data-label="vault.emptyTitle">No password items</h2>
               <p id="empty-desc" class="empty-desc" data-label="vault.emptyDescription">Your synced vault has no saved logins yet.</p>
             </div>
@@ -344,20 +292,20 @@
             <h1 class="page-title" data-label="generator.title">Password generator</h1>
           </div>
 
-          <div class="panel-card generator-card">
-            <div class="generator-output-box">
-              <div id="gen-output" class="generator-output" dir="ltr" aria-live="polite"></div>
-              <div class="strength-row">
-                <div class="strength-track" aria-hidden="true">
-                  <div id="gen-strength-bar" class="strength-fill"></div>
-                </div>
-                <span id="gen-strength-label" class="strength-label"></span>
-              </div>
+          <div class="generator-card">
+            <div id="gen-output" class="generator-output" dir="ltr" aria-live="polite"></div>
+            <div class="generator-bar">
+              <span id="gen-strength-label" class="strength-label"></span>
+              <button type="button" id="gen-copy" class="btn btn-secondary"><span class="icon icon-copy" aria-hidden="true"></span><span data-label="generator.copy">Copy</span></button>
+              <button type="button" id="gen-save" class="btn btn-secondary"><span class="icon icon-plus-line" aria-hidden="true"></span><span data-label="generator.save">Save</span></button>
+              <button type="button" id="gen-regenerate" class="btn btn-primary" data-label="generator.generate">Generate</button>
             </div>
-
-            <div class="segmented" role="group" data-title="generator.mode">
-              <button type="button" id="gen-mode-random" class="segmented-btn is-active" aria-pressed="true" data-label="full.genRandom">Random</button>
-              <button type="button" id="gen-mode-memorable" class="segmented-btn" aria-pressed="false" data-label="full.genMemorable">Memorable</button>
+            <div class="generator-type">
+              <span data-label="generator.type">Type</span>
+              <div class="segmented" role="group" data-title="generator.mode">
+                <button type="button" id="gen-mode-random" class="segmented-btn is-active" aria-pressed="true" data-label="generator.characters">Characters</button>
+                <button type="button" id="gen-mode-memorable" class="segmented-btn" aria-pressed="false" data-label="generator.words">Words</button>
+              </div>
             </div>
 
             <div class="generator-controls">
@@ -369,119 +317,43 @@
                 <input id="gen-length" type="range" min="8" max="64" value="20" class="length-slider">
               </div>
 
-              <label class="switch-row">
+              <label class="switch-row" data-gen="random">
                 <span data-label="generator.uppercase">Uppercase (A–Z)</span>
                 <input id="gen-upper" type="checkbox" role="switch" checked>
               </label>
-              <label class="switch-row">
+              <label class="switch-row" data-gen="random">
                 <span data-label="generator.lowercase">Lowercase (a–z)</span>
                 <input id="gen-lower" type="checkbox" role="switch" checked>
               </label>
-              <label class="switch-row">
+              <label class="switch-row" data-gen="random">
                 <span data-label="generator.digits">Numbers (0–9)</span>
                 <input id="gen-digits" type="checkbox" role="switch" checked>
               </label>
-              <label class="switch-row">
+              <label class="switch-row" data-gen="random">
                 <span data-label="generator.symbols">Symbols (!@#$)</span>
                 <input id="gen-symbols" type="checkbox" role="switch" checked>
               </label>
-              <label class="switch-row">
+              <label class="switch-row" data-gen="memorable" hidden>
                 <span data-label="generator.capitalize">Capitalize a word</span>
                 <input id="gen-words-cap" type="checkbox" role="switch" checked>
               </label>
-              <label class="switch-row">
+              <label class="switch-row" data-gen="memorable" hidden>
                 <span data-label="generator.includeNumber">Include a number</span>
                 <input id="gen-words-num" type="checkbox" role="switch" checked>
               </label>
             </div>
 
-            <div class="generator-actions">
-              <button type="button" id="gen-copy" class="btn btn-primary">
-                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                <span data-label="generator.copy">Copy</span>
-              </button>
-              <button type="button" id="gen-regenerate" class="btn btn-secondary">
-                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
-                <span data-label="generator.regenerate">Regenerate</span>
-              </button>
-            </div>
-          </div>
+                      </div>
         </section>
 
         <!-- View: Settings -->
         <section id="view-settings" class="content-view" hidden>
           <div class="view-header">
+            <button type="button" id="btn-settings-close" class="icon-btn" data-title="full.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
             <h1 class="page-title" data-label="settings.title">Settings</h1>
           </div>
 
           <div class="settings-stack">
-            <!-- Section: Account -->
-            <div class="settings-section">
-              <h2 class="settings-section-title" data-label="header.account">Account</h2>
-              <div class="panel-card settings-list-card">
-                <div class="settings-list-row">
-                  <div class="settings-account-head">
-                    <span id="settings-avatar" class="avatar-tile avatar-lg" aria-hidden="true"></span>
-                    <div class="settings-account-info">
-                      <bdi id="settings-email" class="settings-email"></bdi>
-                      <span id="settings-sync-status" class="settings-muted"></span>
-                    </div>
-                  </div>
-                  <button type="button" id="btn-sign-out" class="btn btn-danger-outline btn-sm" data-label="account.logout">Log out</button>
-                </div>
-                <div class="settings-list-row">
-                  <div class="setting-text">
-                    <span data-label="full.settingsVersion">Version</span>
-                    <span id="settings-version" class="settings-hint">0.1.0</span>
-                  </div>
-                  <button type="button" id="btn-sync-now" class="btn btn-secondary btn-sm" data-label="unlock.syncNow">Sync now</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Section: Security -->
-            <div class="settings-section">
-              <h2 class="settings-section-title" data-label="full.settingsSecurity">Security &amp; Biometrics</h2>
-              <div class="panel-card settings-list-card">
-                <button type="button" id="btn-change-master" class="settings-list-row settings-row-btn">
-                  <div class="setting-text">
-                    <span data-label="full.settingsChangeMaster">Change Master Password</span>
-                    <span class="settings-hint" data-label="full.settingsChangeMasterHint">Update your master password in the HirzPass app.</span>
-                  </div>
-                  <svg class="svg-icon row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
-                </button>
-                <div id="settings-biometric-row" class="settings-list-row">
-                  <div class="setting-text">
-                    <span data-label="settings.biometric">Biometric unlock</span>
-                    <span id="settings-biometric-status" class="settings-hint"></span>
-                  </div>
-                  <button type="button" id="btn-settings-biometric" class="btn btn-secondary btn-sm"></button>
-                </div>
-                <div class="settings-list-row">
-                  <label for="settings-autolock" data-label="settings.autolock">Auto-lock</label>
-                  <select id="settings-autolock" class="compact-select">
-                    <option value="1">1 min</option>
-                    <option value="5">5 min</option>
-                    <option value="15">15 min</option>
-                    <option value="30">30 min</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <!-- Section: Item Security -->
-            <div class="settings-section">
-              <h2 class="settings-section-title" data-label="full.settingsItemSecurity">Item Security</h2>
-              <div class="panel-card settings-list-card">
-                <div class="settings-list-row">
-                  <label for="settings-clipboard-clear" data-label="full.settingsClipboardClear">Clear copied data from clipboard</label>
-                  <select id="settings-clipboard-clear" class="compact-select" disabled>
-                    <option value="30" data-label="full.settingsClipboard30s">30 seconds</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
             <!-- Section: Language -->
             <div class="settings-section">
               <h2 class="settings-section-title" data-label="settings.language">Language</h2>
@@ -520,15 +392,58 @@
                     <span data-label="full.settingsImport">Import</span>
                     <span class="settings-hint" data-label="full.settingsImportHint">Import logins and vaults from the HirzPass app.</span>
                   </div>
-                  <svg class="svg-icon row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+                  <span class="icon icon-chevron row-chevron" aria-hidden="true"></span>
                 </button>
                 <button type="button" id="btn-settings-export" class="settings-list-row settings-row-btn">
                   <div class="setting-text">
                     <span data-label="full.settingsExport">Export</span>
                     <span class="settings-hint" data-label="full.settingsExportHint">Export an encrypted backup from the HirzPass app.</span>
                   </div>
-                  <svg class="svg-icon row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+                  <span class="icon icon-chevron row-chevron" aria-hidden="true"></span>
                 </button>
+              </div>
+            </div>
+
+            <!-- Section: Security -->
+            <div class="settings-section">
+              <h2 class="settings-section-title" data-label="full.settingsSecurity">Security &amp; Biometrics</h2>
+              <div class="panel-card settings-list-card">
+                <button type="button" id="btn-change-master" class="settings-list-row settings-row-btn">
+                  <div class="setting-text">
+                    <span data-label="full.settingsChangeMaster">Change Master Password</span>
+                    <span class="settings-hint" data-label="full.settingsChangeMasterHint">Update your master password in the HirzPass app.</span>
+                  </div>
+                  <span class="icon icon-chevron row-chevron" aria-hidden="true"></span>
+                </button>
+                <div id="settings-biometric-row" class="settings-list-row">
+                  <div class="setting-text">
+                    <span data-label="settings.biometric">Biometric unlock</span>
+                    <span id="settings-biometric-status" class="settings-hint"></span>
+                  </div>
+                  <button type="button" id="btn-settings-biometric" class="btn btn-secondary btn-sm"></button>
+                </div>
+                <div class="settings-list-row">
+                  <label for="settings-autolock" data-label="settings.autolock">Auto-lock</label>
+                  <select id="settings-autolock" class="compact-select">
+                    <option value="1">1 min</option>
+                    <option value="5">5 min</option>
+                    <option value="15">15 min</option>
+                    <option value="30">30 min</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section: Item Security -->
+            <div class="settings-section">
+              <h2 class="settings-section-title" data-label="full.settingsItemSecurity">Item Security</h2>
+              <div class="panel-card settings-list-card">
+                <div class="settings-list-row">
+                  <label for="settings-clipboard-clear" data-label="full.settingsClipboardClear">Clear copied data from clipboard</label>
+                  <select id="settings-clipboard-clear" class="compact-select" disabled>
+                    <option value="30" data-label="full.settingsClipboard30s">30 seconds</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -541,7 +456,7 @@
                     <span data-label="full.settingsAutofill">Autofill and Autosave</span>
                     <span class="settings-hint" data-label="full.settingsAutofillHint">Manage browser autofill, passkeys, and verification codes.</span>
                   </div>
-                  <svg class="svg-icon row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+                  <span class="icon icon-chevron row-chevron" aria-hidden="true"></span>
                 </button>
                 <div id="autofill-controls-body" class="settings-subpanel">
                   <label class="switch-row settings-list-row">
@@ -558,6 +473,30 @@
                 </div>
               </div>
             </div>
+
+            <!-- Section: Account -->
+            <div class="settings-section">
+              <h2 class="settings-section-title" data-label="header.account">Account</h2>
+              <div class="panel-card settings-list-card">
+                <div class="settings-list-row">
+                  <div class="settings-account-head">
+                    <span id="settings-avatar" class="avatar-tile avatar-lg" aria-hidden="true"></span>
+                    <div class="settings-account-info">
+                      <bdi id="settings-email" class="settings-email"></bdi>
+                      <span id="settings-sync-status" class="settings-muted"></span>
+                    </div>
+                  </div>
+                  <button type="button" id="btn-sign-out" class="btn btn-danger-outline btn-sm" data-label="account.logout">Log out</button>
+                </div>
+                <div class="settings-list-row">
+                  <div class="setting-text">
+                    <span data-label="full.settingsVersion">Version</span>
+                    <span id="settings-version" class="settings-hint">0.1.0</span>
+                  </div>
+                  <button type="button" id="btn-sync-now" class="btn btn-secondary btn-sm" data-label="unlock.syncNow">Sync now</button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </main>
@@ -571,9 +510,7 @@
         <span class="drawer-header-label" data-label="nav.vault">Vault</span>
         <div class="drawer-header-actions">
           <button type="button" id="btn-detail-edit" class="btn-link edit-link" data-label="detail.edit">Edit</button>
-          <button type="button" id="btn-detail-close" class="icon-btn icon-btn-sm" data-title="full.close">
-            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          </button>
+          <button type="button" id="btn-detail-close" class="icon-btn icon-btn-sm" data-title="full.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
         </div>
       </div>
 
@@ -591,6 +528,8 @@
 
         <div id="detail-trashed" class="banner banner-info" data-label="detail.trashed" hidden></div>
         <div id="detail-email-warning" class="banner banner-info" data-label="detail.emailWarning" hidden></div>
+
+        <div id="detail-in-app" class="banner banner-info" data-label="detail.inApp" hidden></div>
 
         <div class="detail-card">
           <div id="detail-row-username" class="detail-field">
@@ -672,9 +611,7 @@
     <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="editor-heading">
       <div class="drawer-header">
         <h2 id="editor-heading" class="drawer-title" data-label="editor.addTitle">Add account</h2>
-        <button type="button" id="btn-editor-close" class="icon-btn icon-btn-sm" data-title="full.close">
-          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-        </button>
+        <button type="button" id="btn-editor-close" class="icon-btn icon-btn-sm" data-title="full.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
       </div>
 
       <form id="item-editor-form" class="drawer-body stack-form" novalidate>
@@ -727,14 +664,13 @@
   <!-- Dialog: Create Folder -->
   <div id="folder-dialog" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="folder-dialog-title">
-      <h2 id="folder-dialog-title" class="card-title" data-label="folder.newTitle">New folder</h2>
+      <div class="modal-head"><h2 id="folder-dialog-title" class="card-title" data-label="laptop.addFolder">Add New Folder</h2><button type="button" id="btn-folder-cancel" class="icon-btn" data-title="full.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button></div>
       <form id="folder-form" class="stack-form" novalidate>
         <div class="field">
-          <label for="folder-name-input" data-label="folder.name">Folder name</label>
+          <label for="folder-name-input" data-label="folder.nameRequired">Folder name · Required</label>
           <input id="folder-name-input" type="text" maxlength="80" required>
         </div>
         <div class="modal-actions">
-          <button type="button" id="btn-folder-cancel" class="btn btn-secondary" data-label="editor.cancel">Cancel</button>
           <button type="submit" id="btn-folder-save" class="btn btn-primary" data-label="folder.create">Create folder</button>
         </div>
       </form>
@@ -749,6 +685,15 @@
     </div>
     <ul id="notifications-list" class="notifications-list"></ul>
     <p id="notifications-empty" class="popover-empty" data-label="notifications.empty">You're all caught up.</p>
+  </div>
+
+  <!-- Popover: Account -->
+  <div id="account-menu" class="popover account-menu" role="dialog" data-title="header.account" hidden>
+    <div class="account-hero"><span id="account-avatar" class="account-avatar" aria-hidden="true"></span><bdi id="account-email"></bdi><span id="sidebar-sync-status" class="settings-muted" aria-live="polite"></span></div>
+    <div class="account-rows">
+      <button type="button" id="btn-top-lock" class="menu-item"><span data-label="account.lock">Lock app</span><kbd aria-hidden="true">Ctrl + Shift + L</kbd></button>
+      <button type="button" id="btn-menu-signout" class="menu-item" data-label="account.logout">Log out</button>
+    </div>
   </div>
 
   <!-- Popover: Row Context Menu -->

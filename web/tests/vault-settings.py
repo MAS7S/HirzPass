@@ -145,7 +145,7 @@ def leaves_the_page_alone(page):
     """With the switch off, coming back changes nothing, also when the server fails to answer just then."""
     page.locator('[data-tab=home]').click()
     page.locator('#add:visible, #empty-add:visible').first.click()
-    page.locator('[data-create-item=password]').click()
+    page.locator('.sheet-action[data-create-item=password]').click()
     title = page.locator('#editor [name=title]')
     title.fill('Half written')
     failing = '**/securetoken.googleapis.com/**'

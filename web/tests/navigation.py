@@ -132,7 +132,7 @@ def seed(page):
     shows(page, 'profile')
     tab(page, 'home')
     page.locator('#add:visible, #empty-add:visible').click()
-    page.locator('[data-create-item=document]').click()
+    page.locator('.sheet-action[data-create-item=document]').click()
     page.locator('[data-document-type=passport]').click()
     page.locator('#editor [name=title]').fill('Old passport')
     page.locator('#editor-document-details summary').click()

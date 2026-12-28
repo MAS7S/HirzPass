@@ -9,15 +9,19 @@ import {
 } from '../popup/rpc.js';
 import { unlockWithFingerprint } from '../popup/biometric.js';
 import { normalizeLanguage, translate, formatSyncTime } from '../popup/i18n.js';
+import { firebaseOptions, useEmulators } from '../core/config.js';
 import { parseMatchUrl } from '../core/domain-match.js';
 import { generatePassphrase } from '../popup/passphrase.js';
 
 const $ = (id) => document.getElementById(id);
+// The web app, for what only the app can do. A local build has none.
+const APP_URL = !useEmulators && firebaseOptions?.projectId ? `https://${firebaseOptions.projectId}.web.app/` : '';
 
 const state = {
   lang: 'en',
   theme: 'system',
-  view: 'vault', // 'vault' | 'trash' | 'folder' | 'generator' | 'settings'
+  view: 'vault', // 'vault' | 'shared' | 'trash' | 'folder' | 'generator' | 'settings'
+  before: ['vault', null], // The view under Settings
   activeFolderId: null,
   category: 'all',
   sortBy: 'title',
@@ -26,6 +30,7 @@ const state = {
   items: [],
   folders: [],
   trash: [],
+  shared: [],
   lastUsed: new Map(),
   selectedIds: new Set(),
   userEmail: '',
@@ -138,33 +143,15 @@ function applyAvatarTone(el, host) {
   el.classList.add(`tone-${avatarTone(host)}`);
 }
 
-function makeSvgIcon(paths, className = 'svg-icon', viewBox = '0 0 24 24', fill = 'none') {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('class', className);
-  svg.setAttribute('viewBox', viewBox);
-  svg.setAttribute('fill', fill);
-  svg.setAttribute('aria-hidden', 'true');
-  if (fill === 'none') {
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-  }
-  for (const [tag, attrs] of paths) {
-    const node = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-    svg.append(node);
-  }
-  return svg;
+/** A drawing of the app. vault.css gives each name its picture. */
+function makeIcon(name) {
+  const icon = document.createElement('span');
+  icon.className = `icon icon-${name}`;
+  icon.setAttribute('aria-hidden', 'true');
+  return icon;
 }
 
-const ITEM_TYPE_ICONS = {
-  note: [['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }], ['polyline', { points: '14 2 14 8 20 8' }], ['line', { x1: '8', y1: '13', x2: '16', y2: '13' }], ['line', { x1: '8', y1: '17', x2: '13', y2: '17' }]],
-  card: [['rect', { x: '2', y: '5', width: '20', height: '14', rx: '2' }], ['line', { x1: '2', y1: '10', x2: '22', y2: '10' }]],
-  contact: [['circle', { cx: '12', cy: '8', r: '4' }], ['path', { d: 'M4 20c0-4 3.6-7 8-7s8 3 8 7' }]],
-  document: [['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }], ['polyline', { points: '14 2 14 8 20 8' }]],
-};
+const OTHER_TYPES = { note: 'full.catNotes', card: 'full.catCards', contact: 'full.catContacts', document: 'full.catDocuments', sharedItem: 'shared.item' };
 
 function chromeLocalFaviconUrl(rawUrl) {
   if (typeof chrome === 'undefined' || typeof chrome?.runtime?.getURL !== 'function') return null;
@@ -226,15 +213,7 @@ function clearAvatarAndFavicons() {
     settingsAvatar.replaceChildren();
     settingsAvatar.textContent = '';
   }
-  const topBtn = $('btn-top-profile');
-  if (topBtn) topBtn.classList.remove('has-avatar');
-  const topAvatar = $('top-profile-avatar');
-  if (topAvatar) {
-    topAvatar.removeAttribute('src');
-    topAvatar.hidden = true;
-  }
-  const topIcon = $('top-profile-icon');
-  if (topIcon) topIcon.removeAttribute('hidden');
+  for (const id of ['top-initials', 'account-avatar', 'account-email']) $(id)?.replaceChildren();
 }
 
 // The eye of each hidden field.
@@ -310,6 +289,8 @@ function setShellState(mode) {
     state.items = [];
     state.folders = [];
     state.trash = [];
+    state.shared = [];
+    state.before = ['vault', null];
     state.selectedIds.clear();
     $('vault-table-body')?.replaceChildren();
     closeAllOverlays();
@@ -333,6 +314,8 @@ function closeAllOverlays() {
   $('folder-dialog').hidden = true;
   $('notifications-popover').hidden = true;
   $('row-menu').hidden = true;
+  $('account-menu').hidden = true;
+  $('btn-top-profile').setAttribute('aria-expanded', 'false');
   const createMenu = $('create-menu');
   if (createMenu) createMenu.hidden = true;
   $('btn-create-item')?.setAttribute('aria-expanded', 'false');
@@ -349,35 +332,35 @@ function applyHashView() {
   const hash = (globalThis.location?.hash || '').replace(/^#/, '').toLowerCase();
   if (hash === 'settings') setView('settings');
   else if (hash === 'generator') setView('generator');
-  else if (hash === 'trash') setView('trash');
+  else if (hash === 'trash' || hash === 'shared') setView(hash);
   else setView('vault');
 }
 
 function setView(view, folderId = null) {
+  if (view === 'settings' && state.view !== 'settings') state.before = [state.view, state.activeFolderId];
   state.view = view;
   state.activeFolderId = view === 'folder' ? folderId : null;
   state.selectedIds.clear();
   updateSelectionBar();
 
-  const isTableView = view === 'vault' || view === 'trash' || view === 'folder';
+  const isTableView = !['generator', 'settings'].includes(view);
   $('view-vault').hidden = !isTableView;
   $('view-generator').hidden = view !== 'generator';
   $('view-settings').hidden = view !== 'settings';
 
-  for (const el of document.querySelectorAll('.sidebar .nav-item')) {
+  for (const el of document.querySelectorAll('.sidebar .nav-item, #nav-settings')) {
     el.classList.remove('is-active');
     el.removeAttribute('aria-current');
   }
-  if (view === 'vault') markActive($('nav-vault'));
-  if (view === 'trash') markActive($('nav-trash'));
-  if (view === 'generator') markActive($('nav-generator'));
-  if (view === 'settings') markActive($('nav-settings'));
+  markActive($(`nav-${view}`));
   if (view === 'folder' && folderId) {
     const folderBtn = $('folder-list')?.querySelector(`[data-folder-id="${CSS.escape(folderId)}"]`);
     if (folderBtn) markActive(folderBtn);
   }
 
-  $('btn-create-item').hidden = view === 'trash';
+  $('btn-create-item').hidden = view === 'trash' || view === 'shared';
+  $('category-tabs').hidden = view === 'shared';
+  $('view-vault').dataset.view = view;
   updateHeading();
   if (isTableView) renderTable();
   if (view === 'generator' && !state.genValue) void regeneratePassword();
@@ -394,6 +377,7 @@ function updateHeading() {
   const h = $('vault-heading');
   if (!h) return;
   if (state.view === 'trash') h.textContent = t('nav.trash');
+  else if (state.view === 'shared') h.textContent = t('browse.shared');
   else if (state.view === 'folder') h.textContent = folderNameById(state.activeFolderId);
   else h.textContent = t('nav.vault');
 }
@@ -408,6 +392,7 @@ function updateSyncLabels() {
   if (settingsSync) settingsSync.textContent = state.lastSyncedAt ? formatSyncTime(state.lang, state.lastSyncedAt) : '';
   const dot = $('notifications-dot');
   if (dot) dot.hidden = !state.hasSyncConflict;
+  $('sync-dot').hidden = !state.hasSyncConflict;
 }
 
 function renderFolders() {
@@ -423,12 +408,7 @@ function renderFolders() {
     if (state.view === 'folder' && state.activeFolderId === folder.id) {
       markActive(btn);
     }
-    const folderIcon = makeSvgIcon(
-      [['path', { d: 'M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z' }]],
-      'folder-row-icon',
-      '0 0 24 24',
-      'currentColor',
-    );
+    const folderIcon = makeIcon('sidebar-folder');
     const label = document.createElement('span');
     label.className = 'nav-label';
     label.textContent = folder.title || folder.id;
@@ -441,13 +421,15 @@ function renderFolders() {
 function filteredItems() {
   const base = state.view === 'trash'
     ? state.trash
+    : state.view === 'shared'
+    ? state.shared
     : state.view === 'folder'
       ? state.items.filter((item) => item.folderId === state.activeFolderId)
       : state.items;
 
   const query = state.search.trim().toLowerCase();
   const byCategory = base.filter((item) => {
-    if (state.category === 'all') return true;
+    if (state.category === 'all' || state.view === 'shared') return true;
     if (state.category === 'password') return item.type === 'password' && !item.passkeyOnly;
     if (state.category === 'passkey') return Boolean(item.hasSiteKey || item.passkeyOnly);
     return item.type === state.category;
@@ -480,16 +462,25 @@ function filteredItems() {
   });
 }
 
+const EMPTY_ICONS = { trash: 'tabler-trash', folder: 'empty-folder', passkey: 'category-passkey', note: 'empty-note', card: 'empty-card', contact: 'new-contact', document: 'new-document' };
+
 function renderTable() {
   const rows = filteredItems();
   const body = $('vault-table-body');
   const empty = $('vault-empty');
   const table = $('vault-table');
   body.replaceChildren();
+  // A vault without items starts with the ways to fill it.
+  const start = state.view === 'vault' && !state.items.length && !state.search.trim();
+  $('vault-start').hidden = !start;
+  $('view-vault').classList.toggle('is-start', start);
+  $('view-vault').classList.toggle('is-bare', !rows.length && !state.search.trim() && (state.view === 'shared' || state.view === 'trash' && !state.trash.length));
 
   if (rows.length === 0) {
     table.hidden = true;
-    empty.hidden = false;
+    empty.hidden = start;
+    $('empty-icon').className = `empty-icon${state.view === 'shared' ? ' is-shared' : ''}`;
+    $('empty-icon').replaceChildren(...(state.view === 'shared' ? [] : [makeIcon(EMPTY_ICONS[state.view] ?? EMPTY_ICONS[state.category] ?? 'empty-password')]));
     const emptyMap = {
       passkey: 'vault.emptyPasskeys',
       note: 'vault.emptyNotes',
@@ -497,9 +488,18 @@ function renderTable() {
       contact: 'vault.emptyContacts',
       document: 'vault.emptyDocuments',
     };
-    if (state.view === 'trash') {
-      $('empty-title').textContent = t('vault.emptyTrash');
-      $('empty-desc').textContent = '';
+    if (state.search.trim()) {
+      $('empty-title').textContent = t('vault.noMatchTitle');
+      $('empty-desc').textContent = t('vault.noMatchDescription');
+    } else if (state.view === 'shared') {
+      $('empty-title').textContent = t('shared.noneTitle');
+      $('empty-desc').textContent = t('shared.noneDescription');
+    } else if (state.view === 'trash') {
+      $('empty-title').textContent = t('trash.emptyTitle');
+      $('empty-desc').textContent = t('trash.emptyDesc');
+    } else if (state.view === 'folder' && state.category === 'all') {
+      $('empty-title').textContent = t('folder.emptyTitle');
+      $('empty-desc').textContent = t('folder.emptyDesc');
     } else if (emptyMap[state.category]) {
       $('empty-title').textContent = t(emptyMap[state.category]);
       $('empty-desc').textContent = '';
@@ -525,13 +525,14 @@ function renderTable() {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = state.selectedIds.has(item.id);
-    cb.setAttribute('aria-label', item.title || 'Item');
+    cb.setAttribute('aria-label', t('list.selectItem', { title: item.title || extractHost(item) || '—' }));
     cb.addEventListener('click', (e) => e.stopPropagation());
     cb.addEventListener('change', () => {
       if (cb.checked) state.selectedIds.add(item.id);
       else state.selectedIds.delete(item.id);
       tr.classList.toggle('is-selected', cb.checked);
       updateSelectionBar();
+      updateSelectAll(rows);
     });
     tdCheck.append(cb);
 
@@ -543,15 +544,13 @@ function renderTable() {
     const avatar = document.createElement('span');
     avatar.className = 'avatar-tile';
     const host = extractHost(item);
-    if (ITEM_TYPE_ICONS[item.type]) {
+    if (OTHER_TYPES[item.type]) {
       avatar.classList.add(`type-${item.type}`);
-      avatar.append(makeSvgIcon(ITEM_TYPE_ICONS[item.type], 'type-svg'));
     } else {
-      applyAvatarTone(avatar, host);
-      const fallbackLetter = (item.title || host || '?').trim().charAt(0).toUpperCase();
+      // Without the picture of its website an item shows the badge of its kind.
       const showLetter = () => {
         avatar.replaceChildren();
-        avatar.textContent = fallbackLetter;
+        avatar.classList.add(item.passkeyOnly ? 'type-passkey' : 'type-password');
       };
       const tryChromeLocal = () => {
         const localUrl = chromeLocalFaviconUrl(item.url || item.websites?.[0] || '');
@@ -584,10 +583,7 @@ function renderTable() {
     titleEl.textContent = item.title || host || '—';
     const subEl = document.createElement('span');
     subEl.className = 'item-subtitle';
-    if (item.type === 'note') subEl.textContent = t('full.catNotes');
-    else if (item.type === 'card') subEl.textContent = t('full.catCards');
-    else if (item.type === 'contact') subEl.textContent = t('full.catContacts');
-    else if (item.type === 'document') subEl.textContent = t('full.catDocuments');
+    if (OTHER_TYPES[item.type]) subEl.textContent = t(OTHER_TYPES[item.type]);
     else subEl.textContent = item.username || host || '';
     textWrap.append(titleEl, subEl);
     cell.append(avatar, textWrap);
@@ -608,9 +604,10 @@ function renderTable() {
     tdAct.className = 'col-actions';
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
-    menuBtn.className = 'icon-btn icon-btn-sm';
+    menuBtn.className = 'icon-btn';
+    menuBtn.hidden = item.type === 'sharedItem'; // The app opens and changes these.
     menuBtn.setAttribute('aria-label', t('full.colActions'));
-    menuBtn.textContent = '⋯';
+    menuBtn.append(makeIcon('more'));
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       openRowMenu(item.id, menuBtn);
@@ -622,7 +619,14 @@ function renderTable() {
     body.append(tr);
   }
 
-  $('select-all-items').checked = rows.length > 0 && rows.every((item) => state.selectedIds.has(item.id));
+  updateSelectAll(rows);
+}
+
+function updateSelectAll(rows = filteredItems()) {
+  const chosen = rows.filter((item) => state.selectedIds.has(item.id)).length;
+  $('select-all-items').checked = chosen > 0 && chosen === rows.length;
+  $('select-all-items').indeterminate = chosen > 0 && chosen < rows.length;
+  $('vault-table').classList.toggle('is-selecting', chosen > 0);
 }
 
 function updateSelectionBar() {
@@ -696,11 +700,14 @@ async function openDetail(item) {
   const host = extractHost(item);
   const heroAvatar = $('detail-initial').parentElement;
   applyAvatarTone(heroAvatar, host);
+  for (const type of Object.keys(OTHER_TYPES)) heroAvatar.classList.toggle(`type-${type}`, item.type === type);
   $('detail-initial').textContent = (item.title || host || '?').trim().charAt(0).toUpperCase();
   $('detail-title').textContent = item.title || host || '—';
   $('detail-host').textContent = host;
   $('detail-fav').hidden = !item.favorite;
   const isPassword = !item.type || item.type === 'password';
+  $('detail-in-app').hidden = isPassword;
+  $('detail-move-select').disabled = item.type === 'sharedItem' || Boolean(item.trashed);
   $('detail-trashed').hidden = !item.trashed;
   $('detail-email-warning').hidden = !item.undeliveredEmail;
   $('btn-detail-edit').hidden = Boolean(item.trashed) || !isPassword;
@@ -753,7 +760,9 @@ async function openDetail(item) {
   healthBadge.textContent = '…';
   void sendBackgroundMessage('hirz:getItemHealth', { id: item.id }).then((res) => {
     if (state.detailItem?.id !== item.id) return;
-    healthBadge.textContent = res?.ok ? (res.label || t('health.good')) : '';
+    const issues = ['weak', 'reused', 'old', 'unknownAge'].filter((key) => res?.health?.[key]);
+    healthBadge.classList.toggle('is-bad', issues.some((key) => key !== 'unknownAge'));
+    healthBadge.textContent = !res?.ok ? '' : (issues.length ? issues : ['strong']).map((key) => t(`health.${key}`)).join(' · ');
   });
 
   // TOTP
@@ -786,7 +795,7 @@ async function refreshTotp(itemId) {
   state.totpExpiresAt = Date.now() + (Number(res.remaining) || state.totpPeriod) * 1000;
 }
 
-async function openEditor(itemId = null) {
+async function openEditor(itemId = null, password = '') {
   closeAllOverlays();
   state.editingId = itemId;
   $('item-editor-form').reset();
@@ -808,6 +817,7 @@ async function openEditor(itemId = null) {
     $('edit-notes').value = item.notes || '';
     $('edit-favorite').checked = Boolean(item.favorite);
   }
+  if (password) $('edit-password').value = password;
   $('editor-drawer').hidden = false;
   $('edit-title').focus();
 }
@@ -825,22 +835,9 @@ function renderGeneratorOutput(value) {
       out.append(ch);
     }
   }
-  const len = value.length;
-  const bar = $('gen-strength-bar');
-  const label = $('gen-strength-label');
-  if (len >= 18) {
-    bar.style.width = '100%';
-    bar.style.background = 'var(--strength-strong)';
-    label.textContent = t('health.strong') || 'Strong';
-  } else if (len >= 12) {
-    bar.style.width = '68%';
-    bar.style.background = 'var(--strength-fair)';
-    label.textContent = t('health.fair') || 'Fair';
-  } else {
-    bar.style.width = '36%';
-    bar.style.background = 'var(--strength-weak)';
-    label.textContent = t('health.weak') || 'Weak';
-  }
+  const strength = value.length >= 18 ? 'strong' : value.length >= 12 ? 'fair' : 'weak';
+  $('gen-strength-label').dataset.strength = strength;
+  $('gen-strength-label').textContent = t(`generator.${strength}Long`);
 }
 
 async function regeneratePassword() {
@@ -869,22 +866,19 @@ async function regeneratePassword() {
   }
 }
 
+/** The first letters of the address, as in the app. */
+function accountInitials() {
+  const [first = 'H', second = ''] = Array.from(state.userEmail.split('@')[0].replace(/[^\p{L}\p{N}]/gu, ''));
+  return first.toLocaleUpperCase() + second.toLocaleLowerCase();
+}
+
+/** The header always shows the letters. The account menu shows the photo when there is one. */
 function renderTopProfileAvatar() {
-  const btn = $('btn-top-profile');
-  const img = $('top-profile-avatar');
-  const icon = $('top-profile-icon');
-  if (!img || !icon) return;
-  if (state.avatarPhoto && VALID_AVATAR_RE.test(state.avatarPhoto)) {
-    img.src = state.avatarPhoto;
-    img.hidden = false;
-    icon.setAttribute('hidden', '');
-    btn?.classList.add('has-avatar');
-  } else {
-    img.removeAttribute('src');
-    img.hidden = true;
-    icon.removeAttribute('hidden');
-    btn?.classList.remove('has-avatar');
-  }
+  $('top-initials').textContent = accountInitials();
+  $('account-email').textContent = state.userEmail;
+  const avatar = $('account-avatar');
+  avatar.textContent = accountInitials();
+  if (state.avatarPhoto && VALID_AVATAR_RE.test(state.avatarPhoto)) setAvatarImage(avatar, state.avatarPhoto, () => { avatar.textContent = accountInitials(); });
 }
 
 function renderSettings() {
@@ -903,8 +897,7 @@ function renderSettings() {
     img.alt = '';
     avatarEl.append(img);
   } else {
-    avatarEl.textContent = (email.charAt(0) || 'H').toUpperCase();
-    applyAvatarTone(avatarEl, email.split('@')[1] || '');
+    avatarEl.textContent = accountInitials();
   }
   $('settings-lang').value = state.lang;
   $('settings-theme').value = state.theme;
@@ -949,24 +942,22 @@ async function loadVaultItems() {
   state.items = [...pwItems, ...otherItems];
   state.folders = Array.isArray(res.folders) ? res.folders : [];
   state.trash = Array.isArray(res.trash) ? res.trash : [];
+  state.shared = Array.isArray(res.shared) ? res.shared : [];
   state.hasSyncConflict = Boolean(res.hasSyncConflict);
   renderFolders();
   renderTable();
   updateSyncLabels();
+  renderTopProfileAvatar();
   void loadAvatar();
 }
 
 function applyState(s) {
   if (!s) return;
   state.userEmail = s.email || s.userEmail || '';
-  state.lastSyncedAt = s.lastSyncedAt || null;
+  state.lastSyncedAt = s.lastSyncAt || null;
   state.pending = s.pending || null;
-  if (s.preferences) {
-    if (s.preferences.language) applyLanguage(s.preferences.language);
-    if (s.preferences.theme) applyTheme(s.preferences.theme);
-    state.passkeysEnabled = s.preferences.passkeysEnabled !== false;
-    state.autoCopyTotp = Boolean(s.preferences.autoCopyTotp);
-  }
+  state.passkeysEnabled = s.passkeysEnabled !== false;
+  state.autoCopyTotp = s.autoCopyTotp !== false;
   if (Number.isFinite(s.autoLockMinutes)) state.autoLockMinutes = s.autoLockMinutes;
   state.biometricEnabled = Boolean(s.biometricEnabled);
   state.biometricAvailable = Boolean(s.biometricAvailable);
@@ -1066,15 +1057,24 @@ function handleBiometricUnlock() {
   return unlocking;
 }
 
+async function lockVault() {
+  await sendBackgroundMessage('hirz:lockVault');
+  clearSensitiveDom();
+  await refreshState({ onlyChanges: true });
+}
+
 function bindEvents() {
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
       if (!$('state-unlocked').hidden) {
         e.preventDefault();
         $('vault-search').focus();
         $('vault-search').select();
       }
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyL' && shell === 'unlocked') {
+      e.preventDefault();
+      if (!e.repeat) void lockVault();
     } else if (e.key === 'Escape') {
       closeAllOverlays();
     }
@@ -1084,9 +1084,14 @@ function bindEvents() {
     const menu = $('row-menu');
     if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
     const notif = $('notifications-popover');
-    if (!notif.hidden && !notif.contains(e.target) && !$('btn-notifications').contains(e.target) && !$('btn-side-notifications')?.contains(e.target)) {
+    if (!notif.hidden && !notif.contains(e.target) && !$('btn-notifications').contains(e.target)) {
       notif.hidden = true;
       $('btn-notifications').setAttribute('aria-expanded', 'false');
+    }
+    const account = $('account-menu');
+    if (!account.hidden && !account.contains(e.target) && !$('btn-top-profile').contains(e.target)) {
+      account.hidden = true;
+      $('btn-top-profile').setAttribute('aria-expanded', 'false');
     }
     const createMenu = $('create-menu');
     if (createMenu && !createMenu.hidden && !createMenu.contains(e.target) && !$('btn-create-item')?.contains(e.target)) {
@@ -1201,18 +1206,31 @@ function bindEvents() {
 
   $('btn-locked-signout').addEventListener('click', handleSignOut);
   $('btn-sign-out').addEventListener('click', handleSignOut);
+  $('btn-menu-signout').addEventListener('click', handleSignOut);
 
   // Topbar
-  $('brand-home').addEventListener('click', () => setView('vault'));
   $('vault-search').addEventListener('input', (e) => {
     state.search = e.target.value;
     if (state.view === 'settings' || state.view === 'generator') setView('vault');
     else renderTable();
   });
-  $('btn-top-settings').addEventListener('click', () => setView('settings'));
-  $('btn-top-profile')?.addEventListener('click', () => setView('settings'));
-  $('btn-side-settings')?.addEventListener('click', () => setView('settings'));
-  $('btn-side-notifications')?.addEventListener('click', () => $('btn-notifications')?.click());
+  $('btn-settings-close').addEventListener('click', () => {
+    const [view, folderId] = state.before;
+    setView(view === 'folder' && !state.folders.some((folder) => folder.id === folderId) ? 'vault' : view, folderId);
+    $('nav-settings').focus();
+  });
+  $('btn-top-profile').addEventListener('click', () => {
+    const opening = $('account-menu').hidden;
+    $('account-menu').hidden = !opening;
+    $('btn-top-profile').setAttribute('aria-expanded', String(opening));
+    if (opening) $('btn-top-lock').focus();
+  });
+  // What only the app can do opens there. A local build says so instead.
+  const inApp = (hint) => {
+    if (APP_URL) safeOpenUrl(APP_URL);
+    else showToast(t(hint));
+  };
+  for (const card of document.querySelectorAll('[data-start-import]')) card.addEventListener('click', () => inApp('full.settingsImportHint'));
   $('btn-toggle-folders')?.addEventListener('click', () => {
     const btn = $('btn-toggle-folders');
     const list = $('folder-list');
@@ -1220,9 +1238,9 @@ function bindEvents() {
     btn.setAttribute('aria-expanded', String(!expanded));
     list.hidden = expanded;
   });
-  $('btn-change-master')?.addEventListener('click', () => showToast(t('full.settingsChangeMasterHint')));
-  $('btn-settings-import')?.addEventListener('click', () => showToast(t('full.settingsImportHint')));
-  $('btn-settings-export')?.addEventListener('click', () => showToast(t('full.settingsExportHint')));
+  $('btn-change-master')?.addEventListener('click', () => inApp('full.settingsChangeMasterHint'));
+  $('btn-settings-import')?.addEventListener('click', () => inApp('full.settingsImportHint'));
+  $('btn-settings-export')?.addEventListener('click', () => inApp('full.settingsExportHint'));
   $('btn-toggle-autofill')?.addEventListener('click', () => {
     const btn = $('btn-toggle-autofill');
     const body = $('autofill-controls-body');
@@ -1230,11 +1248,7 @@ function bindEvents() {
     btn.setAttribute('aria-expanded', String(!expanded));
     body.hidden = expanded;
   });
-  $('btn-top-lock').addEventListener('click', async () => {
-    await sendBackgroundMessage('hirz:lockVault');
-    clearSensitiveDom();
-    await refreshState({ onlyChanges: true });
-  });
+  $('btn-top-lock').addEventListener('click', lockVault);
   $('btn-notifications').addEventListener('click', () => {
     const pop = $('notifications-popover');
     const opening = pop.hidden;
@@ -1253,7 +1267,8 @@ function bindEvents() {
   });
 
   const handleSync = async () => {
-    const res = await sendBackgroundMessage('hirz:syncVault');
+    $('btn-top-sync').classList.add('is-spinning');
+    const res = await sendBackgroundMessage('hirz:syncVault').finally(() => $('btn-top-sync').classList.remove('is-spinning'));
     if (!res?.ok) {
       showToast(t(res?.errorKey || 'error.sync'));
       return;
@@ -1263,9 +1278,11 @@ function bindEvents() {
   };
   $('btn-notifications-sync').addEventListener('click', handleSync);
   $('btn-sync-now').addEventListener('click', handleSync);
+  $('btn-top-sync').addEventListener('click', handleSync);
 
   // Sidebar
   $('nav-vault').addEventListener('click', () => setView('vault'));
+  $('nav-shared').addEventListener('click', () => setView('shared'));
   $('nav-trash').addEventListener('click', () => setView('trash'));
   $('nav-generator').addEventListener('click', () => setView('generator'));
   $('nav-settings').addEventListener('click', () => setView('settings'));
@@ -1334,7 +1351,10 @@ function bindEvents() {
         state.sortBy = col;
         state.sortDir = col === 'lastUsed' ? 'desc' : 'asc';
       }
-      document.querySelectorAll('.sort-btn').forEach((el) => el.classList.toggle('is-active', el === btn));
+      document.querySelectorAll('.sort-btn').forEach((el) => {
+        if (el === btn) el.dataset.direction = state.sortDir === 'asc' ? 'up' : 'down';
+        else delete el.dataset.direction;
+      });
       renderTable();
     });
   });
@@ -1397,13 +1417,13 @@ function bindEvents() {
     menu.hidden = !opening;
     $('btn-create-item').setAttribute('aria-expanded', String(opening));
   });
-  $('create-menu')?.addEventListener('click', (e) => {
+  $('state-unlocked').addEventListener('click', (e) => {
     const choice = e.target.closest('[data-create]');
     if (!choice) return;
     $('create-menu').hidden = true;
     $('btn-create-item').setAttribute('aria-expanded', 'false');
     if (choice.dataset.create === 'password') void openEditor(null);
-    else showToast(t('add.inApp'));
+    else inApp('full.settingsInAppHint');
   });
 
   // Detail drawer
@@ -1428,8 +1448,8 @@ function bindEvents() {
       state.detailRevealed = false;
       $('detail-password').textContent = '••••••••••••';
       btn.setAttribute('aria-pressed', 'false');
-      btn.querySelector('.eye-open').hidden = false;
-      btn.querySelector('.eye-closed').hidden = true;
+      btn.querySelector('.eye-open').removeAttribute('hidden');
+      btn.querySelector('.eye-closed').setAttribute('hidden', '');
       return;
     }
     if (!state.detailPassword) {
@@ -1440,8 +1460,8 @@ function bindEvents() {
     state.detailRevealed = true;
     $('detail-password').textContent = state.detailPassword;
     btn.setAttribute('aria-pressed', 'true');
-    btn.querySelector('.eye-open').hidden = true;
-    btn.querySelector('.eye-closed').hidden = false;
+    btn.querySelector('.eye-open').setAttribute('hidden', '');
+    btn.querySelector('.eye-closed').removeAttribute('hidden');
   });
   $('detail-move-select').addEventListener('change', async (e) => {
     if (!state.detailItem) return;
@@ -1482,21 +1502,21 @@ function bindEvents() {
   });
 
   // Generator controls
-  $('gen-mode-random').addEventListener('click', () => {
-    state.genMode = 'random';
-    $('gen-mode-random').classList.add('is-active');
-    $('gen-mode-memorable').classList.remove('is-active');
-    void regeneratePassword();
-  });
-  $('gen-mode-memorable').addEventListener('click', () => {
-    state.genMode = 'memorable';
-    $('gen-mode-memorable').classList.add('is-active');
-    $('gen-mode-random').classList.remove('is-active');
-    void regeneratePassword();
-  });
+  for (const mode of ['random', 'memorable']) {
+    $(`gen-mode-${mode}`).addEventListener('click', () => {
+      state.genMode = mode;
+      for (const other of ['random', 'memorable']) {
+        $(`gen-mode-${other}`).classList.toggle('is-active', other === mode);
+        $(`gen-mode-${other}`).setAttribute('aria-pressed', String(other === mode));
+      }
+      for (const row of document.querySelectorAll('[data-gen]')) row.hidden = row.dataset.gen !== mode;
+      void regeneratePassword();
+    });
+  }
   for (const id of ['gen-length', 'gen-upper', 'gen-lower', 'gen-digits', 'gen-symbols', 'gen-words-cap', 'gen-words-num']) {
     $(id).addEventListener('input', () => void regeneratePassword());
   }
+  $('gen-save').addEventListener('click', () => void openEditor(null, state.genValue));
   $('gen-regenerate').addEventListener('click', () => void regeneratePassword());
   $('gen-copy').addEventListener('click', () => {
     if (state.genValue) void copyText(state.genValue, true);
