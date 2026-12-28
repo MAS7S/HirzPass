@@ -1517,6 +1517,7 @@ section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .icon-tabler-world { --icon: url("./icon-tabler-world.svg"); }
 .icon-tabler-keyboard-show { --icon: url("./icon-tabler-keyboard-show.svg"); }
 .icon-tabler-user-key { --icon: url("./icon-tabler-user-key.svg"); }
+.icon-symbol-more-horiz { --icon: url("./icon-symbol-more-horiz.svg"); }
 .icon-tabler-x { --icon: url("./icon-tabler-x.svg"); }
 .icon-tabler-terminal-2 { --icon: url("./icon-tabler-terminal-2.svg"); }
 
