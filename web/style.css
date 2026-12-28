@@ -1890,6 +1890,7 @@ dialog #notice { inset-block-end: 12px; }
 
 .icon-options { --icon: url("./icon-options.svg"); }
 .icon-more { --icon: url("./icon-more.svg"); }
+.icon-create-item { --icon: url("./icon-create-item.svg"); }
 .icon-add-card { --icon: url("./icon-add-card.svg"); }
 .icon-copy { --icon: url("./icon-copy.svg"); }
 .icon-move { --icon: url("./icon-move.svg"); }
@@ -3397,7 +3398,8 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   &[data-theme][dir="rtl"] .laptop-search #search { padding: 0 40px 0 84px; }
   & .laptop-search #search::placeholder { color: var(--muted); font-weight: 400; }
   & .laptop-search .icon, & .shell .laptop-search .search .icon { --icon: url("./icon-search-line.svg"); inset-inline-start: 11px; width: 19px; height: 19px; color: var(--ink); }
-  & .laptop-search kbd { position: absolute; inset-inline-end: 8px; top: 50%; translate: 0 -50%; }
+  & .laptop-search kbd { position: absolute; right: 8px; top: 50%; translate: 0 -50%; }
+  &[dir="rtl"] .laptop-search kbd { right: auto; left: 8px; }
   & .laptop-search #search:not(:placeholder-shown) + kbd { display: none; }
   & kbd { padding: 1px 6px; border: 1px solid var(--side-line); border-radius: 5px; background: var(--side); color: var(--soft); font: 500 .76rem / 1.4 Inter, "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
   /* The state of the cloud copy: a small dot on the icon. */
@@ -3479,8 +3481,8 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .collection-actions { gap: 6px; }
   & .collection-actions .action-icon { width: 36px; height: 36px; min-height: 36px; border-radius: 10px; color: var(--ink); }
   & .collection-actions .action-icon .icon { width: 20px; height: 20px; }
-  & .collection-actions #add { display: inline-flex; align-items: center; gap: 8px; width: auto; margin-inline-start: 6px; padding: 0 16px; background: var(--main); color: var(--main-ink); font-size: var(--wide-text); font-weight: 600; }
-  & .collection-actions #add .icon { --icon: url("./icon-plus-line.svg"); width: 16px; height: 16px; }
+  & .collection-actions #add { display: inline-flex; align-items: center; gap: 10px; width: auto; height: 40px; margin-inline-start: 6px; padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: var(--wide-text); font-weight: 550; }
+  & .collection-actions #add .icon { --icon: url("./icon-create-item.svg"); width: 18px; height: 18px; }
   & #laptop-empty-trash { min-height: 36px; padding: 5px 16px; border: 1px solid var(--side-line); border-radius: 10px; font-size: var(--wide-text); font-weight: 600; }
   & .shell:not(:has(#laptop-frame [data-side="trash"][aria-current])) #laptop-empty-trash, & .section-empty-layout #laptop-empty-trash { display: none; }
   & .shell:has([data-side="trash"][aria-current]) #section-options, & #collection-options .sheet-group:has(> #collection-select), & #trash-empty-group { display: none; }
@@ -3489,9 +3491,29 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* The kinds of items above the list. */
   & .shell:is(.home-layout, .collection-layout) #workspace-toolbar { display: block; padding: 0 var(--wide-side) 16px; border: 0; }
   & .shell.vault-empty-layout #workspace-toolbar, & .shell:has(#vault-kinds[hidden]) #workspace-toolbar { display: none; }
-  & .vault-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
-  & .vault-kinds button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: var(--wide-note); font-weight: 500; }
-  & .vault-kinds button[aria-pressed="true"] { border-color: var(--main); background: var(--main); color: var(--main-ink); }
+  & .vault-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: -13px; }
+  & .vault-kinds button { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 13px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--soft); font-size: var(--wide-text); font-weight: 500; }
+  & .vault-kinds button[aria-pressed="true"] { border-color: var(--line); background: var(--surface); color: var(--ink); }
+  & .vault-kinds .icon { width: 18px; height: 18px; }
+  /* The drawings of the badges have a margin of a quarter, which a small icon leaves out. */
+  & :is(.vault-kinds, #more-kinds, #create-item) [class*="icon-category-"], & #create-item .sheet-tile .icon { mask-size: 190%; }
+  & .vault-kinds .icon-chevron { width: 12px; height: 12px; rotate: -90deg; }
+  & .kinds-more { position: relative; margin-inline-start: 12px; }
+  & .kinds-more::before { content: ""; position: absolute; inset-inline-start: -10px; width: 1px; height: 13px; background: var(--line); }
+  &[lang="en"] .vault-kinds button { text-transform: capitalize; }
+
+  /* What can still be done, above the list of all items. */
+  & .vault-tips { margin-block: 6px 30px; }
+  & .vault-tips h2 { margin: 0 0 13px; font-size: var(--wide-note); font-weight: 500; }
+  & #vault-tips-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  & .vault-tip { position: relative; display: flex; }
+  & .vault-tip > button:first-child { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 74px; padding: 10px 46px 10px 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; line-height: 1.4; text-align: start; }
+  &[dir="rtl"] .vault-tip > button:first-child { padding: 10px 14px 10px 46px; }
+  & .vault-tip-badge { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 27%; background: #d6f54a; color: #111; }
+  & .vault-tip-badge .icon { width: 23px; height: 23px; }
+  & .vault-tip-badge .icon-category-contact { width: 40px; height: 40px; }
+  & .vault-tip-hide { position: absolute; inset-block-start: 11px; inset-inline-end: 11px; display: grid; place-items: center; width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 8px; color: var(--ink); }
+  & .vault-tip-hide .icon { width: 16px; height: 16px; }
 
   /* Every list is one table: select, title, last used and the menu of the row. */
   & .shell .accounts-view { padding: 0; }
@@ -3503,6 +3525,10 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .shell .list-meta { display: none; }
   & .shell:is(.home-layout, .collection-layout) #records, & .shell.collection-layout #records:has(> .record) { padding: 0; border: 0; border-radius: 0; background: none; }
   & :is(.list-head, .shell .record) { box-sizing: border-box; display: grid; grid-template-columns: 20px minmax(0, 1.28fr) minmax(110px, 1fr); align-items: center; gap: 22px; margin-inline-start: -42px; padding: 0; }
+  & .with-folders > :is(.list-head, .record) { grid-template-columns: 20px minmax(0, 1.28fr) minmax(140px, .8fr) minmax(110px, 1fr); }
+  & .list-sort:disabled { opacity: .4; }
+  & .with-folders .record-used { padding: 0; }
+  & .record-folder { overflow: hidden; padding-inline-end: 40px; color: var(--soft); font-size: var(--wide-note); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
   & .list-head { position: relative; min-height: 40px; margin-block-end: 7px; }
   & .list-head::after { content: ""; position: absolute; inset-inline: 42px 0; bottom: 0; height: 1px; background: color-mix(in srgb, var(--line) 45%, transparent); }
   & .shell:is(.home-layout, .collection-layout) #records .record { position: relative; min-height: var(--wide-list-row); border: 0; border-radius: 0; background: none; }
@@ -3654,8 +3680,18 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & :is(.action-sheet .sheet-group, .field-sheet-options) .icon { width: 18px; height: 18px; }
   & #item-view.action-sheet .sheet-group { background: none; }
   /* The kinds of a document: only the list, which stands above the Documents card of the start page. */
-  & dialog#choose-document { min-width: 228px; padding: 10px; border-radius: 19px; }
-  & #choose-document .dialog-title { display: none; }
+  & dialog:is(#choose-document, #create-item, #more-kinds) { min-width: 228px; padding: 10px; border-radius: 19px; }
+  & :is(#create-item, #more-kinds) .sheet-group > button { min-height: 46px; gap: 18px; padding-inline: 18px; border: 1px solid transparent; border-radius: 12px; }
+  &:not(.touch-input) :is(#create-item, #more-kinds) .sheet-group > button:is(:hover, :focus-visible) { border-color: var(--line); background: color-mix(in srgb, var(--sheet) 94%, var(--ink)); }
+  & #create-item .sheet-tile { display: grid; place-items: center; width: 19px; min-width: 0; height: 19px; border-radius: 0; background: none; box-shadow: none; color: var(--ink); }
+  & #create-item .sheet-tile .icon, & #more-kinds .icon { width: 19px; height: 19px; }
+  & #create-item .icon-empty-password { --icon: url("./icon-category-password.svg"); }
+  & #create-item .icon-empty-note { --icon: url("./icon-category-note.svg"); }
+  & #create-item .icon-empty-card { --icon: url("./icon-category-card.svg"); }
+  & #create-item .icon-new-contact { --icon: url("./icon-category-contact.svg"); }
+  & #create-item .icon-new-document { --icon: url("./icon-category-document.svg"); }
+  & #create-item .sheet-more { margin-inline: auto 0; }
+  & :is(#choose-document, #create-item) .dialog-title { display: none; }
   & #choose-document .sheet-group > button { min-height: 48px; gap: 17px; padding-inline: 22px; border-radius: 10px; }
   & #choose-document .sheet-group .icon { width: 23px; height: 23px; }
   & #choose-document .icon-form-document { --icon: url("./icon-form-page.svg"); }

@@ -182,7 +182,7 @@
           </div>
           <div id="collection-actions" class="collection-actions">
             <button id="section-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options"><span class="icon icon-options" aria-hidden="true"></span></button>
-            <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span><span class="wide-only" data-i18n="item.add">Add item</span></button>
+            <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span><span class="wide-only" data-i18n="laptop.createItem">Create Item</span></button>
             <button id="laptop-empty-trash" class="side-button wide-only" type="button" data-i18n="trash.emptyAll">Empty Trash</button>
           </div>
         </header>
@@ -276,6 +276,10 @@
               <button id="shared-import-btn" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
             </div>
             <div id="documents-reminders" class="document-reminders-banner" role="status" hidden></div>
+            <section id="vault-tips" class="vault-tips wide-only" aria-labelledby="vault-tips-title" hidden>
+              <h2 id="vault-tips-title"></h2>
+              <div id="vault-tips-list"></div>
+            </section>
             <div class="list-meta">
               <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
               <div id="list-heading" class="list-heading"></div>
@@ -413,6 +417,14 @@
         <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-empty-card"></span></span><span data-i18n="create.card">Credit Card</span></button>
         <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-contact"></span></span><span data-i18n="browse.contacts">Contact info</span></button>
         <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-document"></span></span><span data-i18n="item.document">Document</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="more-kinds" class="action-sheet create-sheet" data-i18n-label="item.more" aria-label="More">
+    <div class="dialog-content">
+      <div class="sheet-group">
+        <button class="sheet-action" type="button" data-kind="contact"><span class="icon icon-category-contact" aria-hidden="true"></span><span data-i18n="browse.contacts">Contact Info</span></button>
+        <button class="sheet-action" type="button" data-kind="document"><span class="icon icon-category-document" aria-hidden="true"></span><span data-i18n="browse.documents">Documents</span></button>
       </div>
     </div>
   </dialog>

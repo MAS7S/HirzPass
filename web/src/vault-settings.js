@@ -15,6 +15,7 @@ export const DEFAULTS = Object.freeze({
   siteIcons: 'false',
   authenticator: 'false',
   totpVerification: 'true',
+  hiddenTips: '',
   'browserAutofill.chrome': 'false',
   'browserAutofill.brave': 'false',
 });
