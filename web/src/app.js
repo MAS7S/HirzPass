@@ -1290,7 +1290,8 @@ async function confirmOwner() {
       if (session !== worker || controller.signal.aborted) return false;
       if (error?.code !== 'password') {
         reason = quickUnlockError(error, { desktop, android });
-        if (!reason) return false; // Closed by the person: nothing happens.
+        // Closed by the person: nothing happens. Windows Hello has no button for the other way, so there the box follows.
+        if (!reason && !desktop) return false;
       }
     } finally {
       if (secret?.byteLength) secret.fill(0);
