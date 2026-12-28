@@ -2630,6 +2630,7 @@ dialog.tool-screen {
 .icon-map-pin { --icon: url("./icon-map-pin.svg"); }
 .icon-card-menu { --icon: url("./icon-card-menu.svg"); }
 .icon-trash-solid { --icon: url("./icon-trash-solid.svg"); }
+.icon-trash-off { --icon: url("./icon-trash-off.svg"); }
 
 #item-view.item-action-menu {
   --line: var(--light-line, #414141);

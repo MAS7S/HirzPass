@@ -2343,6 +2343,17 @@ function renderRecord(row, folderCount) {
       const mark = node('span', '', 'icon icon-trash-solid');
       mark.setAttribute('aria-hidden', 'true');
       name.append(mark);
+      // Restore and Delete stand in the row itself. A click on the row still opens its menu.
+      const act = (key, icon, className, handler) => {
+        const control = button('', handler, className);
+        control.append(node('span', '', 'icon ' + icon));
+        control.title = t(key);
+        control.setAttribute('aria-label', `${t(key)}: ${title}`);
+        return control;
+      };
+      tile.append(act('item.restore', 'icon-trash-off', 'launch-item', () => void action(null, () => changeItem(row, { trashed: false, trashedAt: 0 }))),
+        act('item.purge', 'icon-trash-solid', 'more-item', () => confirmRemove(row)));
+      return tile;
     }
   }
   tile.append(more);
