@@ -42,6 +42,17 @@ import org.json.JSONArray;
 public final class HirzDevicePlugin extends Plugin {
     private static final String MARK = "app.hirz.clipboard";
     private final Handler clipboardTimer = new Handler(Looper.getMainLooper());
+    /** The pages of the app that are alive, also behind another app. */
+    private static final java.util.Set<HirzDevicePlugin> alive = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    @Override
+    public void load() { alive.add(this); }
+
+    /** A website or app just saved a passkey. A vault that is open behind it takes the passkey over right away. */
+    static void passkeySaved() {
+        for (HirzDevicePlugin plugin : alive) plugin.notifyListeners("passkeySaved", new JSObject());
+    }
+
     private final Runnable clearTask = () -> clearOwnedClipboard(false);
     private String clipboardMark;
     private long clipboardExpiry;
@@ -164,6 +175,7 @@ public final class HirzDevicePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        alive.remove(this);
         foreground = false;
         finishCardRead(null);
         if (unlockPrompt != null) unlockPrompt.cancel();
@@ -240,6 +252,13 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void autofillWaiting(PluginCall call) {
         call.resolve(new JSObject().put("waiting", NativeVault.Companion.isWaiting(getContext(), call.getString("profile", ""))));
+    }
+
+    /** Asks for the fingerprint or the screen lock, so that the open vault may take over what waits for it. */
+    @PluginMethod
+    public void autofillAuthorize(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 30) { call.reject("Unavailable"); return; }
+        getActivity().runOnUiThread(() -> WaitingPrompt.INSTANCE.start(getActivity(), call));
     }
 
     @PluginMethod

@@ -66,6 +66,8 @@ internal class VaultUnlockPrompt(private val activity: FragmentActivity) {
                             }
                         } else keys.open(id, cipher)
                         check(secret.size == 32)
+                        // Opening a vault also lets it take over the logins and passkeys that wait for it.
+                        call.getString("vault")?.takeIf { it.isNotEmpty() }?.let { FillMemory.authorize(activity, it) }
                         call.resolve(JSObject().put("secret", Base64.encodeToString(secret, Base64.NO_WRAP)))
                         created = false
                     } catch (_: Exception) { call.reject("Device unlock unavailable") }

@@ -165,6 +165,10 @@ class SiteCredentialAuth : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Only the windows of Android are seen: no empty box and no dark layer of this one.
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setWindowAnimations(0)
         // Back/outside dismissal must still complete the framework request.
         setResult(RESULT_OK, failureResult(PasskeyFailure.BIOMETRIC_CANCELLED))
     }
@@ -304,7 +308,8 @@ class SiteCredentialAuth : Activity() {
                         .put("username", user.getString("name")).put("password", "").put("url", "https://$rp")
                         .put("modifiedAt", System.currentTimeMillis()).put("siteKey", key)
                     stage = "SAVE"
-                    try { vault.savePasskey(profile, account) } catch (_: Exception) { throw PasskeyFailure.SAVE_FAILED.error() }
+                    // Sealed on this phone and read back, before the website or app hears anything. It works for signing in from now on.
+                    try { vault.keepPasskey(profile, account) } catch (_: Exception) { throw PasskeyFailure.SAVE_FAILED.error() }
                 } else {
                     val key = vault.passkey(requireNotNull(intent.getStringExtra("record")), profile)
                     id = key.getString("id")
@@ -317,7 +322,7 @@ class SiteCredentialAuth : Activity() {
                 val result = Intent()
                 if (create) PendingIntentHandler.setCreateCredentialResponse(result, CreatePublicKeyCredentialResponse(json))
                 else PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PublicKeyCredential(json)))
-                runOnUiThread { passkeyTrace("RESULT", "SUCCESS"); complete(result) }
+                runOnUiThread { passkeyTrace("RESULT", "SUCCESS"); complete(result); if (create) HirzDevicePlugin.passkeySaved() }
             } catch (e: Exception) {
                 passkeyTrace("ERROR_AT", stage)
                 val reason = when (e) {

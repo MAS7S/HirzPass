@@ -1074,6 +1074,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden || desktop || !lockOnLeaving()) {
     checkIdle();
     if (!document.hidden) {
+      void takeSavedOutside().catch(() => message('error.generic'));
       clearNonKeyboardButtonFocus();
       if (filePickerPending) clearFilePickerPendingSoon(1000);
       if (navigator.onLine && authUser) {
@@ -3150,10 +3151,36 @@ for (const id of ['avatar-upload', 'avatar-camera']) {
   };
 }
 
+const outsideKey = 'hirz.saved-outside';
+const outsideMark = () => { try { return localStorage.getItem(outsideKey); } catch { return null; } };
+let seenOutside = outsideMark();
+let waitingAskedBy;
+/** Android opens what waits only after the fingerprint or the screen lock. The Master Password is neither, so ask once. */
+async function authorizeWaiting(worker, item) {
+  if (document.hidden || waitingAskedBy === worker) return;
+  waitingAskedBy = worker;
+  const allowed = await devicePlugin.autofillAuthorize({ profile: item.id }).then(() => true, () => false);
+  if (allowed && session === worker) await refresh();
+}
+/** Another window of the app may have saved a passkey, or one waits, while this vault stayed open. */
+async function takeSavedOutside() {
+  const worker = session, item = profile;
+  if (!android || !worker || !item) return;
+  const { waiting } = await devicePlugin.autofillWaiting({ profile: item.id }).catch(() => ({}));
+  if (session !== worker || (!waiting && outsideMark() === seenOutside)) return;
+  seenOutside = outsideMark();
+  waitingAskedBy = undefined;
+  await refresh();
+  void runSync();
+}
+
 /** Saves the logins that Android kept while this vault was locked. Tells whether the vault changed. */
 async function takeAutofillChanges(worker, item, ticket) {
   let changed = false;
-  const pending = await devicePlugin.autofillPending({ profile: item.id }).catch(() => ({}));
+  const pending = await devicePlugin.autofillPending({ profile: item.id }).catch(error => {
+    if (error?.code === 'AUTH_REQUIRED') void authorizeWaiting(worker, item).catch(() => message('error.generic'));
+    return {};
+  });
   for (const change of pending.changes ?? []) {
     if (worker !== session || ticket !== renderVersion) return changed;
     const id = change.recordId ?? change.token.slice(8).replaceAll('-', '');
@@ -3229,13 +3256,19 @@ async function refresh(takeChanges = true) {
     await new Promise(resolve => setTimeout(resolve)); // The list shows first.
     const changed = takeChanges && await takeAutofillChanges(worker, item, ticket);
     if (worker !== session || ticket !== renderVersion) return;
-    if (changed) return refresh(false);
+    if (changed) {
+      seenOutside = String(Date.now());
+      try { localStorage.setItem(outsideKey, seenOutside); } catch { /* The other window shows it after its next unlock. */ }
+      await refresh(false);
+      void runSync();
+      return;
+    }
     const logins = await worker.call('autofill', rows.filter(row => row.info?.type === 'password' && !row.info.trashed && !row.conflict)
       .map(({ id, envelope }) => ({ id, envelope })));
     if (worker !== session || ticket !== renderVersion) return;
     const index = logins.map(record => ({ id: record.id, title: record.title,
       ...(record.username ? { login: record.username } : {}),
-      ...(record.siteKey ? { siteKey: { rp: record.siteKey.rp, id: record.siteKey.id } } : {}),
+      ...(record.siteKey ? { siteKey: { rp: record.siteKey.rp, id: record.siteKey.id, createdAt: record.siteKey.createdAt } } : {}),
       pkg: record.androidPackage, signature: record.androidSigner, apps: linkedApps(record).map(({ pkg, signature }) => ({ pkg, signature })),
       hosts: [record.url, ...(record.websites ?? [])].map(safeWebsite)
         .filter(url => url?.protocol === 'https:' && !url.port).map(url => url.hostname) }));
@@ -4067,6 +4100,7 @@ function bindCopy(target, handler) {
   pressToCopy(target, t('clipboard.hold'), handler);
 }
 
+/** Ctrl+C copies the whole field while nothing in it is marked. */
 function bindInputCopy(input) {
   keysToCopy(input, () => {
     if (session && input.value) void copySecret(session, Promise.resolve(input.value), 'item.copied');
@@ -4100,7 +4134,6 @@ function fieldReveal(value, row, field, mask, active, updateIcon, read = worker 
     visible = !visible;
     const label = t(visible ? 'action.hide' : 'action.show');
     reveal.setAttribute('aria-label', label);
-/** Ctrl+C copies the whole field while nothing in it is marked. */
     if (updateIcon) updateIcon(visible);
     else reveal.textContent = label;
   }, 'field-reveal');
@@ -6284,6 +6317,8 @@ if (android) {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refreshFillSettings().catch(() => {});
   });
+  // Also behind the browser, while this vault is open.
+  void devicePlugin.addListener('passkeySaved', () => void takeSavedOutside().catch(() => {})).catch(() => {});
   void devicePlugin.addListener('serviceSettingsChanged', () => {
     void cardReader?.refresh();
     void refreshFillSettings().catch(() => {});

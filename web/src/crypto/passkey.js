@@ -91,7 +91,8 @@ export async function readVaultPasskey(registration, signal, profileId, other) {
   }
   if (isAndroid()) {
     if (!isVaultPasskeyUsable(registration)) throw new VaultUiError('passkey.androidRenew');
-    const result = await device.vaultUnlock({ id: registration.credentialId, ...(other && { other }) });
+    // Without another way it opens the vault, which may then take over what waits for it. A check inside the app may not.
+    const result = await device.vaultUnlock({ id: registration.credentialId, ...(other ? { other } : { vault: profileId }) });
     if (signal.aborted) throw new VaultUiError('passkey.failed');
     return decodeNativeSecret(result.secret);
   }

@@ -8,6 +8,7 @@ import android.os.OutcomeReceiver
 import androidx.annotation.RequiresApi
 import androidx.credentials.exceptions.*
 import androidx.credentials.provider.*
+import java.time.Instant
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,16 +37,19 @@ class SiteCredentialService : CredentialProviderService() {
             val profile = vault.profile
             val entries = mutableListOf<CredentialEntry>()
             if (profile != null) for (option in request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()) {
-                val options = JSONObject(option.requestJson)
-                val rp = runCatching {
-                    requestRpId(options, false) { request.callingAppInfo?.let { browserOrigin(it) } }
+                val (options, rp) = runCatching {
+                    val options = JSONObject(option.requestJson)
+                    options to requestRpId(options, false) { request.callingAppInfo?.let { browserOrigin(it) } }
                 }.getOrNull() ?: continue
                 for (row in vault.index().objects()) {
                     if (cancellationSignal.isCanceled) return
                     val key = row.optJSONObject("siteKey") ?: continue
-                    if (key.getString("rp") == rp && options.permits("allowCredentials", key.getString("id"))) {
-                        entries.add(PublicKeyCredentialEntry(this, row.getString("title"),
+                    if (key.optString("rp") == rp && options.permits("allowCredentials", key.optString("id"))) {
+                        // Android shows only the newest of several passkeys with the same name, so it needs the time.
+                        // It accepts no empty name, and one refused entry would hide all the others.
+                        entries.add(PublicKeyCredentialEntry(this, row.optString("title").ifBlank { rp },
                             launch(profile, rp, row.getString("id")), option,
+                            lastUsedTime = key.optLong("createdAt").takeIf { it > 0 }?.let(Instant::ofEpochMilli),
                             icon = Icon.createWithResource(this, R.drawable.badge_passkey)))
                     }
                 }
