@@ -59,7 +59,7 @@ import { appendPasswordHistory } from './crypto/password-history.js';
 import { createSharePackage, openSharePackage, SHAREABLE_TYPES } from './crypto/sharing.js';
 import {
   MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_ITEM, MAX_ITEM_ATTACHMENTS_BYTES,
-  reassembleAttachmentChunks, sanitizeAttachmentName, sanitizeMimeType, splitAttachmentIntoChunks,
+  reassembleAttachmentChunks, sanitizeAttachmentName, sanitizeMimeType, splitAttachmentIntoChunks, toBase64,
 } from './crypto/attachments.js';
 import { deleteGeneratorHistory, readGeneratorHistory } from './tools/generator-history.js';
 import { createPasswordGenerator } from './tools/password-generator.js';
@@ -328,6 +328,7 @@ const keepEarlierSettings = item => store.updateProfile(item.id, current => curr
 const credentialChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-credentials') : undefined;
 const attemptUnlock = vaultAttempts(() => localStorage, navigator.locks);
 let totpRequest, hideRecordCode;
+let recordFolderName = ''; // As the open item shows it.
 let browserCopyRevision = 0;
 let breachedAccounts = new Map();
 let pendingImportEntries = [];
@@ -2584,13 +2585,32 @@ function renderItemFields(item, row, worker, ticket) {
     bindValue(card, name);
   };
   const finish = () => {
+    const inFolder = folderName(row);
+    if (inFolder) {
+      const open = button('', () => openCollection('folder', item.folderId), 'item-field password-view-card folder-row');
+      const line = node('span', '', 'folder-line');
+      line.append(node('i', '', 'icon icon-folder-filled'), Object.assign(node('span', inFolder), { dir: 'auto' }));
+      open.append(node('small', t('item.folder')), line);
+      extra.append(open);
+    }
+    recordFolderName = inFolder;
     if (source.notes) {
       const { card } = section('item.noteText', source.notes, extra);
       bindValue(card, 'notes');
     }
-    for (const att of item.attachments ?? []) {
-      const { card } = section('editor.attachments', `${att.name} (${Math.max(1, Math.round(att.size / 1024))} KB)`, extra);
-      card.append(button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain'));
+    if (item.attachments?.length) {
+      const files = node('section', '', 'item-field password-view-card');
+      files.append(node('small', t('item.files')), ...item.attachments.map(att => {
+        const file = node('div', '', 'file-line');
+        const about = node('span');
+        about.append(Object.assign(node('strong', att.name), { dir: 'auto' }), node('small', `${number(Math.max(1, Math.round(att.size / 1024)))} KB`));
+        const save = button('', () => void downloadEncryptedAttachment(row, att), 'file-save');
+        save.setAttribute('aria-label', `${t('attach.download')}: ${att.name}`);
+        save.append(node('i', '', 'icon icon-tabler-download'));
+        file.append(about, save);
+        return file;
+      }));
+      extra.append(files);
     }
     place();
   };
@@ -3068,7 +3088,7 @@ async function refresh(takeChanges = true) {
   if (recordViewRow) {
     const latest = rows.find(row => row.id === recordViewRow.id && row.info?.type === recordViewRow.info.type && !row.info.trashed && !row.conflict);
     if (!latest) navigation.previous();
-    else if (!sameEnvelope(latest.envelope, recordViewRow.envelope)) await openRecordView(latest, false);
+    else if (!sameEnvelope(latest.envelope, recordViewRow.envelope) || folderName(latest) !== recordFolderName) await openRecordView(latest, false);
   }
   if (android) {
     await new Promise(resolve => setTimeout(resolve)); // The list shows first.
@@ -6775,16 +6795,7 @@ function renderImportApp() {
   el('import-drop-text').replaceChildren(...marked(t('import.dropHere')));
   el('import-step-count').textContent = t('import.stepCount', { step: number(1), count: number(2) });
 }
-function saveTemplate() {
-  const url = URL.createObjectURL(new Blob(['\uFEFF' + CSV_TEMPLATE], { type: 'text/csv' }));
-  const link = node('a');
-  link.href = url;
-  link.download = 'hirzpass-template.csv';
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const saveTemplate = () => void action(null, () => saveFile('hirzpass-template.csv', new TextEncoder().encode('\uFEFF' + CSV_TEMPLATE), 'text/csv'));
 el('import-drop').onclick = () => takeImportFile();
 /** Opens the page that reads the file: with the dropped file, or after a file is chosen. */
 function takeImportFile(files) {
@@ -7731,6 +7742,20 @@ async function attachFileToVaultRecord(worker, item, targetRow, parentRecord, fi
   }
 }
 
+/** Gives a file to the user and tells whether it was saved. The Android app has no downloads, so it asks where to keep the file. */
+async function saveFile(name, bytes, type = 'application/octet-stream') {
+  if (android) return (await devicePlugin.saveFile({ name, type, data: toBase64(bytes) })).saved;
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const link = node('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
 async function downloadEncryptedAttachment(row, att) {
   const worker = session;
   const item = profile;
@@ -7749,15 +7774,7 @@ async function downloadEncryptedAttachment(row, att) {
     }
     const bytes = await reassembleAttachmentChunks(chunkRecords, att.sha256, att.size);
     try {
-      const blob = new Blob([bytes], { type: 'application/octet-stream' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = sanitizeAttachmentName(att.name);
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (await saveFile(sanitizeAttachmentName(att.name), bytes) && session === worker) message('attach.saved');
     } finally {
       bytes.fill(0);
     }
@@ -7961,15 +7978,8 @@ async function exportEmergencyKitForContact(row, passphrase) {
       waitDays: row.info.waitDays,
       passphrase,
     });
-    const blob = new Blob([kitJson], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `hirz-emergency-${row.info.contactEmail.replace(/[^a-z0-9]/gi, '_')}.json`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!await saveFile(`hirz-emergency-${row.info.contactEmail.replace(/[^a-z0-9]/gi, '_')}.json`, new TextEncoder().encode(kitJson), 'application/json')) return;
+    if (session !== worker) return;
     await changeItem(row, { status: 'kit_issued' });
     renderEmergencyContactsList();
     message('emergency.kitExported');

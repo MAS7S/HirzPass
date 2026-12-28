@@ -1006,5 +1006,7 @@
   "item.lastEdited": "Last edited: {date}",
   "item.noteText": "Note",
   "contact.address": "Address",
-  "document.kind": "Document type"
+  "document.kind": "Document type",
+  "item.files": "Attached files",
+  "attach.saved": "File saved."
 }

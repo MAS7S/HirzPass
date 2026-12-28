@@ -1006,5 +1006,7 @@
   "item.lastEdited": "آخر تعديل: {date}",
   "item.noteText": "ملاحظة",
   "contact.address": "العنوان",
-  "document.kind": "نوع المستند"
+  "document.kind": "نوع المستند",
+  "item.files": "الملفات المرفقة",
+  "attach.saved": "تم حفظ الملف."
 }

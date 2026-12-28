@@ -1399,6 +1399,14 @@ dialog.create-sheet {
 /* The start of the page, also for text in the other direction, which still reads its own way. */
 .item-card :is(p, .address-line) { text-align: left; unicode-bidi: plaintext; }
 [dir="rtl"] .item-card :is(p, .address-line) { text-align: right; }
+.folder-row { width: 100%; border: 0; border-radius: 0; color: var(--ink); font: inherit; text-align: start; }
+.item-card > .folder-row { margin: 0; background: none; }
+.folder-row > .folder-line, .file-line { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.folder-line > .icon { flex: none; width: 24px; height: 22px; }
+.folder-line > span, .file-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.file-line strong { display: block; font-weight: 500; }
+.file-line small { color: var(--muted); }
+.file-save { display: grid; flex: none; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink); }
 .address-line { display: block; width: fit-content; padding-block: 2px; overflow-wrap: anywhere; }
 .password-view-card { padding: 12px 16px; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
 .password-view-card > small { grid-column: 1 / -1; color: var(--muted); }
