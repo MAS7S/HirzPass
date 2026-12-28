@@ -24,7 +24,8 @@ el('toggle-master').addEventListener('click', () => showMaster(el('master').type
 
 function tryAutoUnlock() {
   if (finished || busy || autoBiometricAttempted || autoBiometricSuppressed ||
-      !currentView?.locked || !currentView.hello || document.body.hidden ||
+      !currentView?.locked || !currentView.hello || currentView.create || // The person first chooses to save.
+      document.body.hidden ||
       document.visibilityState !== 'visible' || !document.hasFocus()) return;
   autoBiometricAttempted = true;
   submit({}, 'unlock');
@@ -115,6 +116,10 @@ port.onMessage.addListener(result => {
   el('verify').disabled = false;
   if (result.prompt) show(result.prompt);
   else if (result.passwordRequired) password(result.wrongPassword);
+  else if (result.failed) {
+    show(currentView);
+    el('status').textContent = t('error.generic');
+  }
 });
 port.onDisconnect.addListener(() => finish());
 form.addEventListener('submit', event => {

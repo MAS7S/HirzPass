@@ -2531,7 +2531,12 @@ export function createBackgroundController({
   const connectPasskey = passkeyPorts({
     preferences: ensurePrefsLoaded, storage, sessions: sessionManager, available: checkNativeAvailability,
     verify: verifyPasskey, serialize,
-    sync: () => { void serialize(() => handlers['hirz:syncVault']()); },
+    lock: () => lockForTransition('manual'),
+    sync: () => {
+      // A page of the extension that is open shows the new passkey too.
+      void globalThis.chrome?.runtime?.sendMessage?.({ action: 'hirz:refresh' })?.catch(() => {});
+      void serialize(() => handlers['hirz:syncVault']());
+    },
   }, globalThis.chrome?.runtime);
 
   async function handleMessage(message, sender) {

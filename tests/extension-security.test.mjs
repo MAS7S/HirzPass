@@ -3299,7 +3299,12 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
     saveBiometricEnrollment: bio => saveBiometricEnrollment(bio, backend),
   };
   await storage.saveVaultCache({ account: makeFakeCipherFixture().account, header, records: [] });
-  const runtime = { id: sender.id, getURL: path => 'chrome-extension://fixture/' + path };
+  let refreshes = 0;
+  let full = false;
+  const write = storage.saveVaultCache;
+  storage.saveVaultCache = async cache => { if (full) throw new Error('disk full'); return write(cache); };
+  const runtime = { id: sender.id, getURL: path => 'chrome-extension://fixture/' + path,
+    async sendMessage({ action }) { if (action === 'hirz:refresh') refreshes++; } };
   const previous = globalThis.chrome;
   globalThis.chrome = { runtime };
   t.after(() => { globalThis.chrome = previous; });
@@ -3389,11 +3394,12 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
   assert.equal(prompts, 1);
   const before = syncs;
   const { credential } = await operation.confirm();
-  assert.ok(bg.isUnlocked());
+  assert.equal(bg.isUnlocked(), false, 'a vault that was opened only to save a passkey is locked again');
   assert.equal(prompts, 1);
   assert.equal(bridges, 0);
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(syncs > before);
+  assert.ok(refreshes > 0, 'an open page of the extension shows the new passkey');
   assert.doesNotMatch(JSON.stringify(operation.port.messages), /sealedKey|keyId|scalar|seed|pkcs8|password|envelope/i);
   const checks = { expectedOrigin: origin, expectedRPID: rp, requireUserVerification: true };
   const registration = await verifyRegistrationResponse({ ...checks, response: credential, expectedChallenge: challenge });
@@ -3437,6 +3443,20 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
     await call('lock');
   } finally { globalThis.self = previousSelf; }
 
+  // A failed write is shown in the window. Nothing is stored, the website is not told anything, and the next try works.
+  full = true;
+  const failing = await start('create', { ...create, user: { ...create.user, id: 'Yg' } });
+  assert.deepEqual(await failing.confirm(), { failed: true });
+  assert.ok(!failing.port.closed);
+  assert.equal((await storage.loadVaultCache()).records.length, 1);
+  full = false;
+  const beforeRetry = prompts;
+  assert.ok((await failing.confirm()).credential);
+  assert.equal(prompts, beforeRetry, 'the same check covers the second try');
+  await storage.saveVaultCache(await storage.loadVaultCache().then(cache => ({ ...cache, records: [row], outbox: [] })));
+  prompts = 1;
+
+  assert.ok((await bg.handleMessage({ action: 'hirz:unlockVault', masterPassword })).ok);
   assert.deepEqual((await start('get', { ...get, allowCredentials: ['Yg'] })).result, { fallback: true });
   assert.deepEqual((await start('get', { ...get, rpId: 'evil.test' })).result, { error: 'SecurityError' });
   const excluded = { ...create, excludeCredentials: [credential.id] };
@@ -3712,7 +3732,7 @@ test('bundled passkey prompt waits for visible focus and auto-unlocks once per r
     return { port, el, focus, render, flush };
   }
 
-  for (const create of [false, true]) {
+  for (const create of [false]) {
     for (const result of ['cancel', 'browser', 'passwordRequired', 'disconnect']) {
       const { port, el, focus, render } = setup(create);
       focus();
@@ -3737,12 +3757,22 @@ test('bundled passkey prompt waits for visible focus and auto-unlocks once per r
   manual.el('choices').children[1].click();
   manual.focus();
   assert.equal(manual.port.messages.length, 0);
+  // A registration waits for a click. After it one unlock saves, and the window closes by itself.
+  const chosen = setup(true);
+  chosen.focus();
+  assert.deepEqual(chosen.port.messages, []);
+  chosen.el('choices').firstElementChild.click();
+  assert.deepEqual(chosen.port.messages, [{ action: 'confirm' }]);
+  chosen.port.onMessage.emit({ failed: true });
+  assert.equal(chosen.el('status').textContent, 'Something went wrong. Try again.');
+  chosen.el('choices').firstElementChild.click();
+  assert.deepEqual(chosen.port.messages, [{ action: 'confirm' }, { action: 'confirm' }]);
   const registration = setup(true);
   registration.focus();
   registration.port.onMessage.emit({ prompt: { create: true, hello: false, locked: false,
     origin, rp: 'example.org', language: 'en', theme: 'light', accounts: [] } });
   registration.focus();
-  assert.deepEqual(registration.port.messages, [{ action: 'unlock' }]);
+  assert.deepEqual(registration.port.messages, []);
   registration.el('choices').firstElementChild.click();
   assert.deepEqual(registration.port.messages.at(-1), { action: 'confirm' });
 });
