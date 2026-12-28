@@ -252,6 +252,9 @@ def save_record(page, title, *, username="", editing=False, generate=False):
         page.locator("#editor [name=username]").fill(username)
     if generate:
         page.locator("#generate").click()
+        expect(page.locator("#generator-result")).not_to_be_empty()
+        page.locator("#generator-use-btn").click()
+        expect(page.locator("#tool-generator")).to_be_hidden()
         expect(page.locator("#editor [name=password]")).not_to_have_value("")
     page.get_by_role("button", name="Save account").click()
     expect(page.locator("#editor")).not_to_be_visible()
@@ -1353,7 +1356,6 @@ def workspace_test(browser, url):
                 editor.locator("#editor-add-totp").click()
             editor.locator(f"[name={key}]").fill(value)
         if website:
-            expect(editor.locator("#editor-generator-options")).not_to_have_attribute("open", "")
             editor.locator("#editor-add-website").click()
             editor.locator("[name=extraWebsite]").fill(website)
         if "password" in values:

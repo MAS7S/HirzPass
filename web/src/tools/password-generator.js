@@ -14,6 +14,7 @@ export function createPasswordGenerator({
   const strength = el('generator-strength');
   const copy = el('generator-copy-btn');
   const saveButton = el('generator-save-btn');
+  const useButton = el('generator-use-btn');
   const history = el('generator-history');
   const historyList = el('generator-history-list');
   const options = el('generator-history-options');
@@ -23,6 +24,7 @@ export function createPasswordGenerator({
   const revealed = new Map();
   const pendingReveal = new Set();
   let mode = 'characters';
+  let use; // Set while the form of an item has the generator open: it takes the password.
   let preview;
   let request = 0;
   let historyRequest = 0;
@@ -47,6 +49,7 @@ export function createPasswordGenerator({
     result.replaceChildren();
     copy.disabled = !next;
     saveButton.disabled = !next;
+    useButton.disabled = !next;
     strength.replaceChildren();
     strength.removeAttribute('data-strength');
     if (!next) return;
@@ -153,6 +156,17 @@ export function createPasswordGenerator({
       if (worker === getSession()) message('generator.historyWriteError');
     });
     void save(entry.password, worker);
+  };
+
+  useButton.onclick = () => {
+    const worker = getSession();
+    const entry = preview;
+    if (!worker || !entry || !use) return;
+    void remember(entry, worker).catch(() => {
+      if (worker === getSession()) message('generator.historyWriteError');
+    });
+    use(entry.password);
+    generator.close();
   };
 
   function entries() {
@@ -293,7 +307,13 @@ export function createPasswordGenerator({
   history.addEventListener('close', () => { if (!history.open) resetHistory(); });
 
   return {
-    open() {
+    /** With `fill` the page belongs to the form that opened it: a small window on a laptop, whose main button calls `fill`. */
+    open(fill) {
+      if (generator.open) generator.close(); // It is still under a form that it opened itself.
+      use = fill;
+      for (const page of [generator, history]) page.toggleAttribute('data-fill', Boolean(fill));
+      saveButton.hidden = Boolean(fill);
+      useButton.hidden = !fill;
       updateOptions();
       generator.showModal();
       void generate({ record: true });

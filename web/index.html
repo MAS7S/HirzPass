@@ -485,8 +485,8 @@
           </details>
         </div>
         <div id="generator-word-options" hidden>
-          <label class="generator-option"><span><span data-i18n="generator.words">Words</span> <output for="generator-words"></output></span><input id="generator-words" name="words" type="range" value="4" min="3" max="12"></label>
-          <label class="generator-option"><span data-i18n="generator.separator">Separate words with</span><select name="separator"><option value="-" data-i18n="generator.hyphen">Hyphen</option><option value=" " data-i18n="generator.space">Space</option><option value="," data-i18n="generator.comma">Comma</option><option value="." data-i18n="generator.period">Period</option><option value="_" data-i18n="generator.underscore">Underscore</option><option value="" data-i18n="generator.noSeparator">None</option></select></label>
+          <label class="generator-option"><span><span class="phone-only" data-i18n="generator.words">Words</span><span class="wide-only" data-i18n="generator.wordCount">Number of words</span> <output for="generator-words"></output></span><input id="generator-words" name="words" type="range" value="4" min="3" max="12"></label>
+          <label class="generator-option"><span data-i18n="generator.separator">Separate words with</span><select name="separator"><option value="_" data-i18n="generator.underscore">Underscore</option><option value="-" selected data-i18n="generator.hyphen">Hyphen</option><option value=" " data-i18n="generator.space">Space</option><option value="," data-i18n="generator.comma">Comma</option><option value="." data-i18n="generator.period">Period</option><option value="" data-i18n="generator.noSeparator">None</option></select></label>
           <label class="generator-option"><span data-i18n="generator.useUpper">Use capital letters (A–Z)</span><input type="checkbox" role="switch" name="wordUpper" checked></label>
           <label class="generator-option"><span data-i18n="generator.wordDigits">Use digits (e.g. replace A with 4)</span><input type="checkbox" role="switch" name="wordDigits"></label>
         </div>
@@ -496,6 +496,7 @@
         <button id="generator-copy-btn" type="button"><span class="icon icon-copy" aria-hidden="true"></span><span data-i18n="generator.copyShort">Copy</span></button>
         <button id="generator-regenerate" type="submit"><span class="icon icon-regenerate" aria-hidden="true"></span><span data-i18n="generator.generateShort">Generate</span></button>
         <button id="generator-save-btn" type="button"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="action.save">Save</span></button>
+        <button id="generator-use-btn" type="button" hidden><span class="icon icon-symbol-check-circle" aria-hidden="true"></span><span class="phone-only" data-i18n="generator.use">Use</span><span class="wide-only" data-i18n="generator.fill">Fill Password</span></button>
       </footer>
     </form>
   </dialog>
@@ -619,15 +620,6 @@
           </div>
           <div class="generator editor-generator">
             <button id="generate" class="plain" type="button" data-i18n="generator.generate">Generate password</button>
-            <details id="editor-generator-options" hidden>
-              <summary data-i18n="editor.generatorOptions">Generator options</summary>
-              <label><span data-i18n="generator.length">Length</span> <input id="length" type="number" value="24" min="8" max="256"></label>
-            <div class="choices"><label><input type="checkbox" name="upper" checked><span data-i18n="generator.uppercase">Uppercase</span></label>
-              <label><input type="checkbox" name="lower" checked><span data-i18n="generator.lowercase">Lowercase</span></label>
-              <label><input type="checkbox" name="digits" checked><span data-i18n="generator.numbers">Numbers</span></label>
-              <label><input type="checkbox" name="symbols" checked><span data-i18n="generator.symbols">Symbols</span></label>
-            </div>
-            </details>
           </div>
           <button id="editor-add-totp" class="editor-option" type="button"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addTotp"></span></button>
           <div id="editor-totp-section" hidden>

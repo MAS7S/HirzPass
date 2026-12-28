@@ -4,6 +4,7 @@ Run with the Firebase emulators, after `npm run build:emulator`: python3 web/tes
 HIRZ_UI_SCREENSHOTS names a folder for pictures of every screen, in both themes, as a phone and as a desktop.
 """
 import os
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -252,11 +253,21 @@ def add_pages(page, platform):
             expect(field).to_have_attribute('type', 'password')
             field.fill('')
         if kind == 'password':
-            # The options come with the first generated password.
-            expect(page.locator('#editor-generator-options')).to_be_hidden()
+            # The generator opens over the form. Closing it changes nothing, and its main button fills the password.
             page.locator('#generate').click()
-            expect(page.locator('#editor-generator-options')).to_be_visible()
-            expect(page.locator('#editor-password')).not_to_have_value('')
+            made = page.locator('#generator-result')
+            expect(made).not_to_be_empty()
+            expect(page.locator('#generator-save-btn')).to_be_hidden()
+            page.locator('#tool-generator [data-close]').click()
+            expect(page.locator('#editor-password')).to_have_value('')
+            page.locator('#generate').click()
+            page.locator('[data-generator-mode=words]').click()
+            page.locator('#tool-generator [name=separator]').select_option('_')
+            expect(made).to_have_text(re.compile(r'^\w+$'))
+            words = made.text_content()
+            page.locator('#generator-use-btn').click()
+            expect(page.locator('#tool-generator')).to_be_hidden()
+            expect(page.locator('#editor-password')).to_have_value(words)
             page.locator('#editor-password').fill('')
             apps = page.locator('#editor-add-app')
             if platform == 'android':

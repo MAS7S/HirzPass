@@ -3632,8 +3632,6 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     editorApps = [...linkedApps(account)];
     autoWebsite = '';
     renderEditorApps();
-    el('editor-generator-options').open = false;
-    el('editor-generator-options').hidden = true; // They follow the first generated password.
     websiteInputs.replaceChildren();
     addWebsite.disabled = false;
     for (const website of account?.websites ?? []) addWebsiteInput(website);
@@ -3678,14 +3676,9 @@ function setEditorPasswordVisibility(visible) {
 }
 el('editor-reveal').onclick = () => setEditorPasswordVisibility(editor.elements.password.type === 'password');
 
-el('generate').onclick = () => void action(editor, async () => {
-  const worker = session;
-  const bits = ['upper', 'lower', 'digits', 'symbols'].map(key => editor.elements[key].checked);
-  const value = await worker.call('generate', el('length').valueAsNumber, ...bits);
-  if (session !== worker || !el('editor').open) return;
-  editor.elements.password.value = value;
-  el('editor-generator-options').hidden = false;
-}, el('generate'));
+el('generate').onclick = () => passwordGenerator.open(value => {
+  if (el('editor').open) editor.elements.password.value = value;
+});
 
 editor.onsubmit = event => {
   event.preventDefault();

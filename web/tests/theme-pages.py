@@ -116,7 +116,12 @@ def screens(page):
             page.locator(f'#editor [name={name}]').first.fill(value)
         if kind == 'password':
             page.locator('#generate').click()
-            page.locator('#editor-generator-options summary').click()
+            expect(page.locator('#generator-result')).not_to_be_empty()
+            yield 'generator of the form'
+            page.locator('[data-generator-mode=words]').click()
+            yield 'generator of the form, words'
+            page.locator('[data-generator-mode=characters]').click()
+            page.locator('#generator-use-btn').click()
             page.locator('#editor-add-field').click()
             if not page.evaluate('document.documentElement.hasAttribute("data-wide")'):  # A laptop asks for the type in the same box.
                 yield 'custom field types'

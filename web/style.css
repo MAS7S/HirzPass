@@ -1384,10 +1384,6 @@ dialog.create-sheet {
 
 #editor .editor-generator { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .editor-generator #generate { width: 100%; }
-#editor-generator-options summary { cursor: pointer; color: var(--muted); padding: 6px; }
-#editor-generator-options[open] { display: grid; gap: 10px; }
-#editor-generator-options .choices { display: flex; flex-wrap: wrap; gap: 8px 14px; }
-#editor-generator-options .choices label { display: flex; align-items: center; }
 #editor-websites:empty { display: none; }
 #editor-websites { display: grid; gap: 10px; }
 .editor-website-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
@@ -2387,7 +2383,6 @@ dialog.field-sheet {
 #editor :is(#generate, #editor-generate-identity) { justify-content: center; background: var(--light-raised, #303030); border: 1px solid var(--light-edge, #555); border-radius: 8px; color: var(--light-ink, #fff); }
 #editor #generate { width: 100%; }
 #editor .editor-generator { background: transparent; border: 0; padding: 0; }
-#editor-generator-options { width: 100%; }
 #editor .editor-nfc { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 10px 12px; text-align: start; background: var(--light-raised, #262c2c); border: 1px solid var(--light-line, #455554); border-radius: 12px; color: var(--light-muted, #dff7f2); }
 .editor-nfc .icon { flex: none; width: 26px; height: 26px; color: var(--light-accent, #48e4ca); }
 #editor-document-details { padding: 11px 12px; border: 1px solid var(--light-edge, #595959); border-radius: 12px; }
@@ -2546,6 +2541,21 @@ dialog.tool-screen {
 .generator-option output { color: var(--light-ink, #fff); font-weight: 700; }
 .generator-option input[type=range] { width: 46%; padding: 0; accent-color: var(--light-accent, #f8f8f8); }
 .generator-option select { width: auto; max-width: 48%; padding: 7px; border: 0; background: var(--canvas); color: var(--light-ink, #fff); font-weight: 650; }
+/* The length and the number of words read as one line on a phone: "Length: 20". */
+:root:not([data-wide]) .generator-option span:has(+ output)::after, :root:not([data-wide]) .generator-option .phone-only::after { content: ":"; }
+.tool-screen .generator-option :is(select, input[type=range]) { background-color: transparent; }
+/* The buttons stay on the screen of a short phone and of the popup. */
+:root:not([data-wide]) .generator-actions { position: sticky; inset-block-end: 0; z-index: 1; background: var(--canvas); }
+/* The list of the separators opens under its value, in the colors of the page. */
+@supports (appearance: base-select) {
+  .generator-option select, .generator-option select::picker(select) { appearance: base-select; }
+  .generator-option select { display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .generator-option select::picker-icon { content: ""; flex: none; width: 9px; height: 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+  .generator-option select::picker(select) { min-width: 124px; margin-block: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--light-surface, #2c2c2e); color: var(--ink); box-shadow: 0 10px 30px #0006; }
+  .generator-option option { min-height: 44px; padding: 4px 12px; border-radius: 7px; font-weight: 500; }
+  .generator-option option::checkmark { display: none; }
+  .generator-option option:checked { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+}
 .generator-option input[role=switch] {
   appearance: none;
   position: relative;
@@ -3404,7 +3414,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
 }
 
 /* Parts that only a laptop shows. A phone has the same functions on its own pages. */
-:root:not([data-wide]) .wide-only { display: none; }
+:root:not([data-wide]) .wide-only, :root[data-wide] .phone-only { display: none; }
 .laptop-frame, .window-buttons, .window-drag { display: none; }
 
 :root[data-wide]:not(#narrow) {
@@ -3795,6 +3805,47 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .generator-extra .generator-option { border-block-start: 1px solid var(--line); margin-inline: -26px; padding-inline: 26px; }
   & .generator-extra > summary { padding-block: 23px; min-height: 66px; }
   & .generator-option input[type="range"] { width: 40%; margin-inline-start: auto; }
+
+  /* The generator that the form of a password opens: a small window with one main button. */
+  & dialog:is(#tool-generator, #generator-history)[data-fill] { width: min(400px, 100vw - 64px); height: fit-content; max-height: calc(100dvh - 48px); margin: auto; border: 1px solid var(--menu-line); border-radius: 26px; background: var(--modal); box-shadow: 0 24px 80px #0008; scrollbar-width: none; }
+  & dialog#generator-history[data-fill] { min-height: min(420px, 100dvh - 48px); }
+  & dialog:is(#tool-generator, #generator-history)[data-fill] .screen-heading { box-sizing: border-box; min-height: 72px; margin: 0; padding: 10px 14px; border-block-end: 1px solid var(--line); background: var(--modal); }
+  & dialog:is(#tool-generator, #generator-history)[data-fill] .screen-heading h2 { color: var(--soft); font-size: 1.12rem; text-align: center; }
+  & dialog:is(#tool-generator, #generator-history)[data-fill] .screen-heading > .action-icon { width: 44px; min-width: 44px; height: 44px; min-height: 44px; margin: 0; }
+  & #tool-generator[data-fill] #tool-generator-form { grid-template: repeat(6, auto) / minmax(0, 1fr) 46px 46px; padding: 0; }
+  & #tool-generator[data-fill] #tool-generator-form::before { grid-area: 2 / 1 / 5 / 4; border: 0; border-block-end: 1px solid var(--line); border-radius: 0; background: var(--modal-field); }
+  & #tool-generator[data-fill] .screen-heading { grid-area: 1 / 1 / 2 / 4; }
+  & #tool-generator[data-fill] .screen-heading > [data-close] { display: grid; }
+  & #tool-generator[data-fill] .screen-heading .screen-cross { display: block; mask-image: url("./icon-tabler-x.svg"); }
+  & #tool-generator[data-fill] #generator-history-open { display: grid; place-content: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; }
+  & #tool-generator[data-fill] #generator-history-open .wide-only { display: none; }
+  & #tool-generator[data-fill] #generator-history-open .icon { width: 21px; height: 21px; }
+  & #tool-generator[data-fill] #generator-result { grid-area: 2 / 1 / 3 / 4; box-sizing: border-box; min-height: 112px; padding: 20px 18px 8px; font-size: 1.42rem; }
+  & #tool-generator[data-fill] .generator-strength { grid-area: 3 / 1; padding: 4px 22px; }
+  & #tool-generator[data-fill] .generator-actions { display: contents; }
+  & #tool-generator[data-fill] .generator-actions button { width: 40px; min-height: 40px; padding: 0; place-content: center; border: 0; background: none; color: var(--ink); }
+  & #tool-generator[data-fill] .generator-actions button .icon { width: 19px; height: 19px; }
+  & #tool-generator[data-fill] #generator-regenerate { grid-area: 3 / 2; }
+  & #tool-generator[data-fill] #generator-copy-btn { grid-area: 3 / 3; }
+  & #tool-generator[data-fill] :is(#generator-regenerate, #generator-copy-btn) > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  & #tool-generator[data-fill] #generator-use-btn { grid-area: 4 / 1 / 5 / 4; width: auto; min-height: 42px; margin: 12px 18px 14px; border-radius: 12px; background: var(--main); color: var(--main-ink); }
+  & #tool-generator[data-fill] #generator-use-btn .icon { display: none; }
+  & #tool-generator[data-fill] .generator-modes { grid-area: 5 / 1 / 6 / 4; gap: 14px; min-height: 72px; margin: 0; padding: 0 18px; border: 0; border-block-end: 1px solid var(--line); border-radius: 0; background: none; }
+  & #tool-generator[data-fill] .generator-modes button { display: inline-flex; align-items: center; gap: 12px; min-width: 0; padding: 0; border-radius: 8px; background: none; box-shadow: none; }
+  & #tool-generator[data-fill] .generator-modes button::before { content: ""; box-sizing: border-box; flex: none; width: 22px; height: 22px; border: 1px solid var(--muted); border-radius: 50%; background: var(--modal-field); }
+  & #tool-generator[data-fill] .generator-modes button[aria-pressed="true"]::before { border: 7px solid var(--main); background: var(--main-ink); }
+  & #tool-generator[data-fill] .generator-settings { grid-area: 6 / 1 / 7 / 4; margin: 0; padding: 0 18px 12px; border: 0; border-radius: 0; background: none; }
+  & #tool-generator[data-fill] :is(#generator-character-options, #generator-word-options) > * { margin-inline: 0; padding-inline: 0; }
+  & #tool-generator[data-fill] :is(.generator-option, .generator-extra > summary) { min-height: 44px; padding-block: 2px; border: 0; color: var(--ink); }
+  & #tool-generator[data-fill] .generator-extra .generator-option { margin: 0; padding-inline: 0; border: 0; }
+  & #tool-generator[data-fill] .generator-extra > summary { align-content: center; }
+  & #tool-generator[data-fill] .generator-option:has([type="range"]) { min-height: 72px; margin: 0 -18px 8px; padding-inline: 18px; border-block-end: 1px solid var(--line); color: var(--soft); }
+  & #tool-generator[data-fill] .generator-option:has([type="range"]) > span { display: contents; }
+  & #tool-generator[data-fill] .generator-option output { order: 3; min-width: 28px; text-align: end; }
+  & #tool-generator[data-fill] .generator-option select { box-sizing: border-box; width: 180px; max-width: none; min-height: 40px; padding: 6px 14px; border: 1px solid var(--menu-line); border-radius: 11px; background-color: var(--modal-field); font-weight: 500; }
+  & #generator-history[data-fill] .generator-history-panel { padding: 0; background: none; }
+  & #generator-history[data-fill] #generator-history-list:not(:empty) { border: 0; border-radius: 0; background: none; }
+  & #generator-history[data-fill] :is(.history-retention, .history-empty) { padding-inline: 18px; }
 
   /* Every switch is green when it is on. */
   & .setting-group .check-setting input[type="checkbox"], & .generator-option input[role="switch"] { width: 41px; height: 24px; min-height: 0; border-radius: 24px; background: #77777d; }
