@@ -20,7 +20,7 @@ import { pressToCopy } from './press-copy.js';
 import { bindPressEffect } from './press-effect.js';
 import { androidIconPackage, providerSiteIcon, safeWebsite } from './site-icons.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { browseSections, renderWorkspaceCards } from './workspace.js';
+import { badgeOf, browseSections, renderWorkspaceCards } from './workspace.js';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { accountCount, applyLanguage, language, loadLanguage, number, setLanguage, t } from './i18n.js';
@@ -2110,14 +2110,10 @@ async function showAccountIcon(box, info) {
   for (const source of sources.filter(Boolean)) {
     const image = await loadIcon(source);
     if (image) {
+      box.classList.remove(badgeOf('password').tone);
       box.replaceChildren(image.cloneNode());
       return;
     }
-  }
-  if (host || packages.length) {
-    const label = info?.title?.trim() || host || packages[0].split('.').at(-1);
-    box.classList.add('item-icon-letter', 'item-icon-' + (websiteTone(site) || 'violet'));
-    box.textContent = Array.from(label)[0].toLocaleUpperCase();
   }
 }
 
@@ -2127,19 +2123,10 @@ function folderCountLabel(count) {
 
 function itemIcon(info) {
   const type = info?.type || 'password';
-  const box = node('span', '', 'item-icon type-' + type);
+  const badge = badgeOf(info?.siteKey || info?.hasSiteKey ? 'passkey' : type === 'sharedItem' ? 'shared' : type);
+  const box = node('span', '', `item-icon type-${type} ${badge.tone}`);
   box.setAttribute('aria-hidden', 'true');
-  const glyph = info?.siteKey || info?.hasSiteKey ? 'browse-passkey' :
-    ({
-      password: 'key',
-      note: 'note',
-      card: 'card',
-      folder: 'folder-filled',
-      contact: 'browse-contact-book',
-      document: 'browse-id-card',
-      sharedItem: 'browse-shared',
-    }[type] || 'key');
-  box.append(node('i', '', 'icon icon-' + glyph));
+  box.append(node('i', '', 'icon ' + badge.icon));
   if (type === 'password' && preference('siteIcons') === 'true' &&
       preference('hideIdentifiers') !== 'true') {
     void showAccountIcon(box, info);
@@ -2717,11 +2704,7 @@ async function showItem(row, menu, update = false) {
     if (!menu) close.append(node('span', '', 'icon icon-symbol-back'));
     if (referenceMenu) close.replaceChildren(node('span', '', 'icon icon-menu-close'));
     close.setAttribute('aria-label', t(menu ? 'action.close' : 'action.back'));
-    const headerIcon = itemIcon(item);
-    if (referenceMenu && item.type === 'note') {
-      headerIcon.replaceChildren(node('i', '', 'icon icon-note-menu'));
-    }
-    header.append(headerIcon, caption, close);
+    header.append(itemIcon(item), caption, close);
     content.replaceChildren(header);
     if (!menu && usesUndeliveredEmail(item)) content.append(node('p', t('oldEmail.warning'), 'undelivered-email'));
     function group(...controls) {
@@ -5592,7 +5575,7 @@ function renderEditorFields() {
   el('editor-title-caption').textContent = t(titleKey);
   const typeIcon = itemIcon({ type: kind });
   const documentIcon = { id: 'form-id', passport: 'form-passport', license: 'form-license', other: 'form-document', contract: 'form-contract' };
-  const glyph = { password: 'empty-password', note: 'empty-note', card: 'empty-card', contact: 'new-contact',
+  const glyph = { password: 'empty-password', note: 'empty-note', card: 'empty-card', contact: 'new-contact', folder: 'folder-filled',
     document: documentIcon[editor.elements.documentKind.value] ?? documentIcon.other }[kind];
   if (glyph) typeIcon.firstElementChild.className = 'icon icon-' + glyph;
   el('editor-kind-icon').replaceChildren(typeIcon);
@@ -6038,12 +6021,7 @@ function findingRow(row, title, lines, open) {
     text.dir = 'auto';
     return text;
   }));
-  const icon = itemIcon(row?.info ?? { type: 'password', title });
-  if (icon.querySelector('i')) { // The icon of the website replaces this letter when there is one.
-    icon.classList.add('item-icon-letter');
-    icon.textContent = Array.from(title.trim())[0]?.toLocaleUpperCase() ?? '';
-  }
-  control.append(icon, copy);
+  control.append(itemIcon(row?.info ?? { type: 'password', title }), copy);
   if (row) {
     const arrow = node('span', '', 'icon icon-chevron sheet-more');
     arrow.setAttribute('aria-hidden', 'true');

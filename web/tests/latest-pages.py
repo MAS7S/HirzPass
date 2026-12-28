@@ -155,7 +155,7 @@ def tools(page, platform):
     expect(rows.first.locator('small')).to_have_text('Weak · Reused')
     # Without an icon of the website, the row shows the first letter.
     for title in ('Garden forum', 'Quiet shop'):
-        expect(rows.filter(has_text=title).locator('.item-icon-letter')).to_have_text(title[0])
+        expect(rows.filter(has_text=title).locator('.item-icon.tone-turquoise > .icon-category-password')).to_have_count(1)
     rows.first.locator('button').click()
     expect(page.locator('#note-view')).to_be_visible()
     page.locator('#note-back').click()

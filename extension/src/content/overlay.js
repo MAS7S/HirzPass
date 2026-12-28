@@ -1,6 +1,7 @@
 import { translate } from '../popup/i18n.js';
 import { classifyInput, generationFields, isVisibleInput, prepareFill } from './detector.js';
 import { createGenerator } from './generator.js';
+import { createItemBadge } from './item-badge.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -175,6 +176,11 @@ const OVERLAY_CSS = `
   .hirz-dd-item:focus-visible {
     background: #edf6ff;
     outline: none;
+  }
+  .hirz-dd-badge {
+    flex: none;
+    border-radius: 27%;
+    background: #12d6c5;
   }
   .hirz-dd-meta {
     min-width: 0;
@@ -689,7 +695,7 @@ export function createAutofillOverlay({
       user.textContent = item.username || '';
 
       meta.append(title, user);
-      btn.appendChild(meta);
+      btn.append(createItemBadge(item), meta);
 
       if (item.hasTotp) {
         const tag = document.createElement('span');

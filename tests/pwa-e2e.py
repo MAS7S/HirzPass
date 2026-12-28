@@ -3034,7 +3034,7 @@ def android_autofill_test(browser, url):
     records = page.locator("#records .record-open")
     installed_image = records.filter(has_text="Native account").locator(".item-icon img")
     expect(installed_image).to_have_attribute("src", re.compile(r"^data:image/png;base64,"))
-    expect(records.filter(has_text="Unavailable account").locator(".item-icon-letter")).to_have_text("U")
+    expect(records.filter(has_text="Unavailable account").locator(".item-icon > .icon-category-password")).to_have_count(1)
     website = records.filter(has_text="Site logo")
     expect(website.locator(".item-icon img")).to_have_attribute("src", website_image)
     website.click()

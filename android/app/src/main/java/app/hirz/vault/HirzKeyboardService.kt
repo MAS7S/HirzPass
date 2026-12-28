@@ -621,11 +621,15 @@ class HirzKeyboardService : InputMethodService() {
         row.addView(scroll, LinearLayout.LayoutParams(0, -1, 1f))
         val choices = LinearLayout(this)
         scroll.addView(choices)
-        fun option(label: String, click: () -> Unit) {
+        fun option(label: String, badge: Int? = null, click: () -> Unit) {
             choices.addView(TextView(this).apply {
                 text = label
                 gravity = android.view.Gravity.CENTER
                 setPadding(dp(12), 0, dp(12), 0)
+                badge?.let {
+                    setCompoundDrawablesRelative(requireNotNull(context.getDrawable(it)).apply { setBounds(0, 0, dp(24), dp(24)) }, null, null, null)
+                    compoundDrawablePadding = dp(8)
+                }
                 setTextColor(Color.WHITE)
                 background = keyBackground(Color.TRANSPARENT)
                 setOnClickListener { click() }
@@ -637,7 +641,7 @@ class HirzKeyboardService : InputMethodService() {
             option(query.ifBlank { getString(R.string.autofill_search) }) { query = ""; render() }
             accounts.filter { it.optString("title").contains(query, true) || it.optString("username").contains(query, true) }
                 .forEach { account ->
-                    option(listOf(account.optString("title"), account.optString("username")).filter(String::isNotBlank).joinToString(" · ")) {
+                    option(listOf(account.optString("title"), account.optString("username")).filter(String::isNotBlank).joinToString(" · "), account.badge()) {
                         selected = account; searching = false; render()
                     }
                 }
@@ -771,7 +775,7 @@ class HirzKeyboardService : InputMethodService() {
             list.adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1,
                 visible.map { it.optString("title") + " · " + it.optString("username") }) {
                 override fun getView(position: Int, recycled: View?, parent: android.view.ViewGroup): View =
-                    super.getView(position, recycled, parent).apply { (this as TextView).setTextColor(Color.WHITE) }
+                    withBadge(super.getView(position, null, parent).apply { (this as TextView).setTextColor(Color.WHITE) }, visible[position].badge())
             }
             list.setOnItemClickListener { _, _, position, _ ->
                 pendingAccountId = visible[position].optString("id")

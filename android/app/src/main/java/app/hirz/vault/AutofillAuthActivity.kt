@@ -82,8 +82,9 @@ class AutofillAuthActivity : FillAuthentication() {
             }.sortedBy { matches[it.getString("id")] ?: 2 }
             list.adapter = object : ArrayAdapter<JSONObject>(this, android.R.layout.simple_list_item_2, visible) {
                 override fun getView(position: Int, recycled: android.view.View?, parent: android.view.ViewGroup): android.view.View {
-                    val row = recycled ?: layoutInflater.inflate(android.R.layout.simple_list_item_2, parent, false)
-                    val record = getItem(position) ?: return row
+                    val record = requireNotNull(getItem(position))
+                    val row = recycled ?: withBadge(layoutInflater.inflate(android.R.layout.simple_list_item_2, parent, false), record.badge())
+                    ((row as LinearLayout).getChildAt(0) as android.widget.ImageView).setImageResource(record.badge())
                     row.findViewById<TextView>(android.R.id.text1).apply {
                         text = record.optString("title")
                         setTextColor(primary)

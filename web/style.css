@@ -255,14 +255,10 @@ h3 { font-size: 1.03rem; line-height: 1.4; }
 
 .icon-grid { --icon: url("./icon-grid.png"); }
 .icon-search { --icon: url("./icon-search.png"); }
-.icon-globe { --icon: url("./icon-globe.png"); }
-.icon-lock { --icon: url("./icon-lock.png"); }
 .icon-cloud { --icon: url("./icon-cloud-outline.svg"); }
 .icon-download { --icon: url("./icon-download.png"); }
-.icon-key { --icon: url("./icon-key.png"); }
 .icon-shield { --icon: url("./icon-shield.png"); }
 .icon-device { --icon: url("./icon-device.png"); }
-.icon-logout { --icon: url("./icon-logout.svg"); }
 .icon-users { --icon: url("./icon-users.svg"); }
 .icon-plus { --icon: url("./icon-plus.png"); }
 .icon-settings { --icon: url("./icon-settings.svg"); }
@@ -880,7 +876,6 @@ input[type="file"]::file-selector-button {
 @media (max-width: 760px) {
   .collection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.icon-note { --icon: url("./icon-note.png"); }
 .icon-trash { --icon: url("./icon-trash.png"); }
 .icon-nav-home { --icon: url("./icon-nav-home.svg"); }
 .icon-nav-browse { --icon: url("./icon-nav-browse.svg"); }
@@ -892,7 +887,6 @@ input[type="file"]::file-selector-button {
 .icon-nav-profile { --icon: url("./icon-nav-profile.svg"); }
 .icon-search-line { --icon: url("./icon-search-line.svg"); }
 .icon-nav-tools { --icon: url("./icon-nav-tools.svg"); }
-.icon-card { --icon: url("./icon-card.png"); }
 .list-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
 .list-meta h2 { font-size: .92rem; padding: 13px 17px 10px; }
 #workspace-records { scroll-margin-block-start: 80px; }
@@ -902,10 +896,12 @@ input[type="file"]::file-selector-button {
 .browse-back { color: var(--ink); font-size: 1.8rem; }
 :root[dir="rtl"] .browse-back { transform: scaleX(-1); }
 :root[dir="rtl"] .action-icon > .icon-symbol-back { transform: scaleX(-1); }
-.collection-icon.tone-turquoise { background: #14b8a6; color: #042f2e; }
-.collection-icon.tone-lime { background: #b8e62e; color: #192605; }
-.collection-icon.tone-white { background: #f3f5f8; color: #0f172a; }
-.collection-icon.tone-neutral { background: #e4e8ed; color: #263341; }
+/* The badge of each kind of item, on Browse and beside every item without a picture. The drawings are as large as the badge. */
+:is(.collection-icon, .item-icon):is(.tone-turquoise, .tone-lime, .tone-white) { border-radius: 27%; color: #111; }
+:is(.collection-icon, .item-icon).tone-turquoise { background: #12d6c5; }
+:is(.collection-icon, .item-icon).tone-lime { background: #d6f54a; }
+:is(.collection-icon, .item-icon).tone-white { background: #f5f5f5; }
+:is(.collection-icon, .item-icon) > [class*="icon-category-"] { width: 100%; height: 100%; }
 
 /* Compact vault workspace */
 :root[data-theme="dark"] .accounts-view, :root[data-theme="dark"] #security-settings { background: #000; }
@@ -920,16 +916,6 @@ input[type="file"]::file-selector-button {
 .record-body small, .item-view-header small { color: var(--muted); }
 .item-icon { display: inline-grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; overflow: hidden; border-radius: 11px; color: #264ea4; background: #c9d9ff; }
 .item-icon img { width: 25px; height: 25px; object-fit: contain; }
-.item-icon-letter { font-weight: 700; }
-.item-icon-amber { color: #654503; background: #ffe4a8; }
-.item-icon-red { color: #8e2635; background: #fbd4db; }
-.item-icon-violet { color: #552984; background: #e9d9ff; }
-.item-icon-green { color: #176048; background: #cff3e0; }
-.type-note { color: #301526; background: #f4a4d4; }
-.type-card { color: #105f59; background: #acf0d8; }
-.type-folder { color: #64cafa; background: transparent; }
-.type-folder .icon { width: 33px; height: 33px; }
-.type-contact { color: #211307; background: #f8a34e; }
 .field-reveal, .more-item, .field-actions button { display: grid; place-items: center; min-width: 40px; min-height: 44px; color: var(--muted); }
 #item-view { background: var(--canvas); color: var(--ink); }
 #item-content { display: grid; gap: 12px; }
@@ -1073,7 +1059,6 @@ dialog.action-sheet { margin-block: auto 0; padding-block-end: max(18px, env(saf
 .icon-symbol-photo-camera { --icon: url("./icon-symbol-photo-camera.svg"); }
 .icon-symbol-back { --icon: url("./icon-symbol-back.svg"); }
 .icon-symbol-check-circle { --icon: url("./icon-symbol-check-circle.svg"); }
-.icon-symbol-more-horiz { --icon: url("./icon-symbol-more-horiz.svg"); }
 .icon-symbol-add { --icon: url("./icon-symbol-add.svg"); }
 .icon-symbol-manage-accounts { --icon: url("./icon-symbol-manage-accounts.svg"); }
 .icon-symbol-cancel { --icon: url("./icon-symbol-cancel.svg"); }
@@ -1519,7 +1504,6 @@ section.fill-settings-group:not(:has(> :not([hidden]))) { display: none; }
 .icon-tabler-download { --icon: url("./icon-tabler-download.svg"); }
 .icon-tabler-upload { --icon: url("./icon-tabler-upload.svg"); }
 .icon-tabler-folder { --icon: url("./icon-tabler-folder.svg"); }
-.icon-tabler-folder-open { --icon: url("./icon-tabler-folder-open.svg"); }
 .icon-tabler-edit { --icon: url("./icon-tabler-edit.svg"); }
 .icon-tabler-logout { --icon: url("./icon-tabler-logout.svg"); }
 .icon-tabler-switch-horizontal { --icon: url("./icon-tabler-switch-horizontal.svg"); }
@@ -1647,10 +1631,8 @@ dialog #notice { inset-block-end: 12px; }
 .icon-category-shared { --icon: url("./icon-category-shared.svg"); }
 .icon-category-folder { --icon: url("./icon-category-folder.svg"); }
 .icon-category-trash { --icon: url("./icon-category-trash.svg"); }
-.icon-browse-passkey { --icon: url("./icon-browse-passkey.svg"); }
 .icon-browse-contact-book { --icon: url("./icon-browse-contact-book.svg"); }
 .icon-browse-id-card { --icon: url("./icon-browse-id-card.svg"); }
-.icon-browse-shared { --icon: url("./icon-browse-shared.svg"); }
 
 .icon-tool-email-mask { --icon: url("./icon-tool-email-mask.svg"); }
 .icon-tool-old-email { --icon: url("./icon-tool-old-email.svg"); }
@@ -1905,7 +1887,6 @@ dialog #notice { inset-block-end: 12px; }
 
 
 
-.icon-back { --icon: url("./icon-back.svg"); }
 .icon-options { --icon: url("./icon-options.svg"); }
 .icon-more { --icon: url("./icon-more.svg"); }
 .icon-add-card { --icon: url("./icon-add-card.svg"); }
@@ -2216,14 +2197,7 @@ dialog #notice { inset-block-end: 12px; }
 .browse-overview #browse-panel .collection-icon {
   width: calc(var(--browse-row) * .349);
   height: calc(var(--browse-row) * .349);
-  border-radius: 27%;
-  color: #111;
 }
-/* The drawings are as large as the badge. */
-.browse-overview #browse-panel .collection-icon .icon { width: 100%; height: 100%; }
-.browse-overview #browse-panel .tone-turquoise { background: #12d6c5; }
-.browse-overview #browse-panel .tone-lime { background: #d6f54a; }
-.browse-overview #browse-panel .tone-white { background: #f5f5f5; }
 
 /* Shared custom fields and document reminder picker. */
 #editor :is(#editor-add-field, #editor-attach-file, #editor-set-reminder) {
@@ -2363,6 +2337,8 @@ dialog.field-sheet {
 #editor .editor-title-field input::placeholder, #editor input[name=expiry]:not(:focus)::placeholder { color: transparent; }
 #editor .editor-title-field #editor-kind-icon { inset: auto; inset-inline-start: 7px; position: absolute; }
 #editor .editor-title-field #editor-kind-icon .item-icon { inline-size: 34px; block-size: 34px; flex-basis: 34px; border-radius: 10px; }
+#editor-kind-icon .type-folder { background: none; }
+#editor-kind-icon .icon-folder-filled { width: 33px; height: 33px; }
 #editor-kind-icon .type-card { background: #dac7ff; color: #412477; }
 #editor-kind-icon .type-contact { background: #ff825c; color: #6a210e; }
 #editor-kind-icon .type-document { background: #0ee0b1; color: #005644; }
@@ -2409,8 +2385,6 @@ dialog.field-sheet {
   background: center / contain no-repeat url("./folder-filled.svg");
   mask: none;
 }
-.item-icon.type-folder { flex-basis: 44px; width: 44px; height: 43px; }
-.type-folder .icon-folder-filled { width: 44px; height: 40px; }
 .folder-layout .records-content { background: var(--light-canvas, #131313); }
 .folder-layout .letter-divider { padding: 12px 4px 4px; color: var(--light-ink, #fff); font-size: 1.05rem; }
 .folder-layout .record { min-height: 64px; }
@@ -2645,13 +2619,6 @@ dialog.tool-screen {
 .icon-pin::before { content: "PIN"; }
 .icon-password-menu { --icon: url("./icon-password-menu.svg"); }
 .icon-expiration-menu { --icon: url("./icon-expiration-menu.svg"); }
-.item-action-menu .item-view-header .type-note { background: #f9c5ed; }
-.item-action-menu .icon-note-menu {
-  width: 25px;
-  height: 25px;
-  background: center / contain no-repeat url("./icon-note-menu.svg");
-  mask: none;
-}
 
 /* The main button of the unlock, empty vault, import and password screens, and the one beside it. */
 .main-button, .side-button {
@@ -3572,18 +3539,6 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* One badge for every kind of item. */
   & .item-icon { flex-basis: 32px; width: 32px; height: 32px; border-radius: 8px; font-size: var(--wide-text); }
   & .item-icon img { width: 22px; height: 22px; }
-  & .item-icon.type-password:has(> .icon-key) { background: url("./badge-password-teal.svg") center / contain no-repeat; }
-  & .item-icon.type-password > .icon-key { display: none; }
-  & .item-icon:has(> .icon-browse-passkey) { background: var(--teal); color: #111; }
-  & .item-icon:is(.type-note, .type-card, .type-contact, .type-document, .type-sharedItem) { background: var(--lime); color: #111; }
-  & .item-icon > .icon { width: 20px; height: 20px; }
-  & .item-icon:is(.type-note, .type-card, .type-contact, .type-document) > .icon { background: center / contain no-repeat; mask: none; filter: invert(1); }
-  & .item-icon.type-note > .icon { background-image: url("./create-secure-note.svg"); }
-  & .item-icon.type-card > .icon { background-image: url("./create-credit-card.svg"); }
-  & .item-icon.type-contact > .icon { background-image: url("./create-contact-info.svg"); }
-  & .item-icon.type-document > .icon { background-image: url("./create-documents.svg"); }
-  & .item-icon.type-folder { background: none; }
-  & .item-icon.type-folder > .icon { width: 30px; height: 28px; }
 
   /* The empty vault. */
   & .vault-empty { display: flex; padding: 0; text-align: start; }

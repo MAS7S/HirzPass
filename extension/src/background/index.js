@@ -2034,6 +2034,7 @@ export function createBackgroundController({
           title: item.title,
           username: item.username,
           hasTotp: Boolean(item.hasTotp),
+          passkey: Boolean(item.hasSiteKey),
           matchType: match.matchType,
         }));
         await sessionManager.touchActivity();

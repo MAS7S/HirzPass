@@ -12,6 +12,12 @@ export const browseSections = [
   ['trash', 'browse.trash', 'category-trash', 'white'],
 ];
 
+/** The badge of a kind of item: its drawing and its color, the same on Browse and beside every item without a picture. */
+export function badgeOf(kind) {
+  const [, , icon, tone] = browseSections.find(([name]) => name === kind) ?? browseSections[0];
+  return { icon: `icon-${icon}`, tone: `tone-${tone}` };
+}
+
 export function renderWorkspaceCards(region, entries) {
   region.replaceChildren(...entries.map(([label, icon, open, active, tone = 'turquoise', variant = '']) => {
     const card = document.createElement('button');
