@@ -363,20 +363,28 @@ def local_test(browser, url):
     expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
     account = page.locator("#records article").filter(has_text="Offline fixture").locator(".record-open")
     expect(page.get_by_role("button", name="Copy password", exact=True)).to_have_count(0)
+    page.evaluate("navigator.clipboard.writeText('before')")
     hold(account)
     expect(page.locator("#note-view")).to_be_hidden()
-    expect(page.locator("#notice")).to_contain_text("Password copied")
+    expect(page.locator("#select-count")).to_have_text("1 Selected")
+    assert page.evaluate("navigator.clipboard.readText()") == "before"
+    page.locator("#select-close").click()
+
+    def copy_with_keys():
+        account.focus()
+        page.keyboard.press("Control+c")
+        expect(page.locator("#notice")).to_contain_text("Password copied")
+
+    copy_with_keys()
     assert len(page.evaluate("navigator.clipboard.readText()")) == 20
     open_settings(page)
     page.locator("#clear-clipboard-btn").click()
     assert page.evaluate("navigator.clipboard.readText()") == ""
     close_settings(page)
-    hold(account)
-    expect(page.locator("#notice")).to_contain_text("Password copied")
+    copy_with_keys()
     page.clock.fast_forward(15_100)
     wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
-    hold(account)
-    expect(page.locator("#notice")).to_contain_text("Password copied")
+    copy_with_keys()
     lock_app(page)
     wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     open_vault(page)
@@ -3105,6 +3113,7 @@ CHECKS = {
     "latest pages windows": ["latest-pages.py", "windows"],
     # Unlock, create, empty vault and import, and the box that asks for the master password.
     "unlock and import": ["unlock-import.py"],
+    "passkey items": ["passkey-items.py"],
     # After a sign-in: the page for choosing a vault, or the only vault at once. A vault opens before the server answers.
     "choose vault web": ["choose-vault.py", "web"],
     "choose vault android": ["choose-vault.py", "android"],
@@ -3131,7 +3140,7 @@ PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
     ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
-    ["passkey", "navigation", "navigation windows"],
+    ["passkey", "passkey items", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
     ["extension unlock", "switch account update", "theme windows",
