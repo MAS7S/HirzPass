@@ -2054,7 +2054,7 @@ function renderRows() {
     if (collection === 'shared') return info.type === 'sharedItem' && !info.trashed;
     if (info.trashed) return false;
     if (folder) return info.folderId === folder;
-    return (info.type ?? 'password') === collection;
+    return (info.type ?? 'password') === collection && !(collection === 'password' && info.passkeyOnly);
   });
   const categories = [...new Set(view.flatMap(row => row.info?.categories ?? []))].sort((a, b) => a.localeCompare(b, language()));
   if (filter && !categories.includes(filter)) filter = '';

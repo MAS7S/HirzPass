@@ -186,6 +186,7 @@ function summarize(account) {
   } = account;
   return {
     hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp),
+    passkeyOnly: Boolean(account.siteKey?.id && account.siteKey?.rp) && !account.password,
     androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner,
     type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
     ...(type === 'contact' ? { email: account.email } : {}),
