@@ -327,7 +327,7 @@ const keepEarlierSettings = item => store.updateProfile(item.id, current => curr
 
 const credentialChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hirz-vault-credentials') : undefined;
 const attemptUnlock = vaultAttempts(() => localStorage, navigator.locks);
-let totpRequest, hideRecordCode, hideItemCode;
+let totpRequest, hideRecordCode;
 let browserCopyRevision = 0;
 let breachedAccounts = new Map();
 let pendingImportEntries = [];
@@ -928,7 +928,6 @@ function lock(reason = '') {
   photoProfile = undefined;
   renderPhoto('');
   el('item-content').replaceChildren();
-  hideItemCode?.();
   draft = undefined;
   draftItem = undefined;
   clearRecoveryCode();
@@ -1067,7 +1066,6 @@ function lockOnLeaving() {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hideRecordCode?.(true);
-    hideItemCode?.(true);
   }
   // The Windows app does not hear about it here. Its window tells when the user has left: `hirz-left`.
   if (!document.hidden || desktop || !lockOnLeaving()) {
@@ -1308,7 +1306,6 @@ el('totp-verification').onchange = event => {
   if (!session) return;
   totpRequest?.abort();
   hideRecordCode?.();
-  hideItemCode?.();
   savePreference('totpVerification', event.target.checked);
 };
 
@@ -2005,7 +2002,7 @@ function renderRows() {
             : t('document.dueSoonBadge', { count: number(reminder.daysRemaining) });
         line.append(
           node('span', `${docInfo.title} · ${badgeText}`),
-          rowMatch ? button(t('action.show'), () => void showItem(rowMatch, false), 'plain') : null,
+          rowMatch ? button(t('action.show'), () => void openRecordView(rowMatch), 'plain') : null,
         );
         return line;
       });
@@ -2226,11 +2223,10 @@ function renderRecord(row, folderCount) {
   const tile = node('article', '', 'record');
   const primary = button('', () => {
     if (row.conflict) return void review(row);
-    if (!info || info.trashed) return void showItem(row, true);
+    if (!info || info.trashed) return void showItem(row);
     noteItemUse(row.id);
     if (info.type === 'folder') return openCollection('folder', row.id);
-    if (['note', 'password', 'card', ...(besideList() ? ['contact', 'document'] : [])].includes(info.type)) return void openRecordView(row);
-    void showItem(row, false);
+    void openRecordView(row);
   }, 'record-open');
   primary.dataset.recordId = row.id;
   const body = node('span', '', 'record-body');
@@ -2288,7 +2284,7 @@ function renderRecord(row, folderCount) {
     const isNote = info.type === 'note';
     bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
   }
-  const more = button('', () => void showItem(row, true), 'more-item');
+  const more = button('', () => void showItem(row), 'more-item');
   const moreIcon = node('span', '', 'icon icon-more');
   moreIcon.setAttribute('aria-hidden', 'true');
   more.append(moreIcon);
@@ -2355,7 +2351,6 @@ function clearRecordView() {
   el('note-view-title').textContent = '';
   el('note-view').classList.remove('passkey-view');
   delete el('note-view').dataset.siteTone;
-  el('note-view-text').textContent = '';
 }
 
 // `from` is the dialog page the record was opened from, and how to open that page again.
@@ -2368,7 +2363,8 @@ async function openRecordView(row, focus = true, from = undefined) {
     const item = await worker.call('detail', row.id, row.envelope);
     if (session !== worker || recordViewRequest !== ticket || !item) return;
     // Another item in the panel takes the place of the first, so its button closes the panel.
-    if (focus && (from || !recordViewRow || !besideList())) navigation.visit({ ...currentPage(), record: row.id }, from?.reopen);
+    if (focus && (from || notificationsOpen || !recordViewRow || !besideList())) navigation.visit({ ...currentPage(), notifications: false, record: row.id }, from?.reopen);
+    if (focus) notificationsOpen = false;
     from?.dialog.close();
     recordViewRow = row;
     const passkeyView = collection === 'passkey' && Boolean(item.siteKey?.rp);
@@ -2377,14 +2373,12 @@ async function openRecordView(row, focus = true, from = undefined) {
     const passkeySite = passkeyView ? safeWebsite('https://' + item.siteKey.rp) : undefined;
     el('record-view-icon').replaceChildren(itemIcon(passkeySite
       ? { ...item, url: passkeySite.href } : item));
-    const note = item.type === 'note';
     const site = passkeySite ?? (item.type === 'password' && [item.url, ...item.websites].map(safeWebsite).find(Boolean));
     el('note-view').dataset.siteTone = websiteTone(site);
-    el('note-view-card').hidden = !note;
-    el('password-view-fields').hidden = note;
-    el('note-view-text').textContent = note ? item.notes : '';
     el('note-view-email-warning').hidden = !usesUndeliveredEmail(item);
-    if (!note) renderCredentialView(item, row, worker, ticket);
+    // Something shared stays with the person who shared it, so it takes no file, no change and no new share.
+    for (const id of ['note-edit', 'note-attach', 'note-share']) el(id).hidden = item.type === 'sharedItem';
+    renderItemFields(item, row, worker, ticket);
     el('note-view-dates').textContent = item.modifiedAt > 0 ? t('item.lastEdited', {
       date: new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'short' }).format(item.modifiedAt) }) : '';
     renderWorkspace();
@@ -2396,15 +2390,11 @@ async function openRecordView(row, focus = true, from = undefined) {
     }
   });
 }
-bindCopy(el('note-view-card'), () => {
-  const row = recordViewRow;
-  if (row && el('note-view-text').textContent) void copyField(row, 'notes', undefined, () => recordViewRow === row);
-});
 el('note-back').onclick = navigation.back;
 el('note-attach').onclick = () => { if (recordViewRow) void openAttachmentsDialog(recordViewRow); };
 el('note-share').onclick = () => { if (recordViewRow) void openShareDialog(recordViewRow); };
 el('note-edit').onclick = () => { if (recordViewRow) void openEditor(recordViewRow); };
-el('note-more').onclick = () => { if (recordViewRow) void showItem(recordViewRow, true); };
+el('note-more').onclick = () => { if (recordViewRow) void showItem(recordViewRow); };
 
 function clearPasswordHistoryView() {
   historyViewRow = undefined;
@@ -2542,18 +2532,67 @@ el('history-toggle-all').onclick = () => {
   });
 };
 
-function renderCredentialView(item, row, worker, ticket) {
-  const fields = el('password-view-fields');
-  fields.replaceChildren();
+const ADDRESS = ['street', 'unit', 'city', 'region', 'postal', 'country'];
+const MASK = '••••••••';
+
+/** The page of every kind of item: a card with its own fields, and one with its note and its files. Nothing empty shows. */
+function renderItemFields(item, row, worker, ticket) {
   hideRecordCode?.();
   hideRecordCode = undefined;
-  const section = (label, text) => {
+  const own = node('div', '', 'item-card'), extra = node('div', '', 'item-card');
+  const shared = item.type === 'sharedItem';
+  const source = shared ? item.payload ?? {} : item;
+  const shows = value => session === worker && recordViewRequest === ticket && value.isConnected;
+  const read = (field, index) => shared ? worker.call('sharedField', row.id, row.envelope, field, index)
+    : field === 'customFields' ? worker.call('customFieldValue', row.id, row.envelope, index)
+      : worker.call('field', row.id, row.envelope, field);
+  const place = () => {
+    el('password-view-fields').replaceChildren(...[own, extra].filter(card => card.childElementCount));
+    el('note-view').querySelector('.note-view-body').hidden = !own.childElementCount && !extra.childElementCount && el('note-view-email-warning').hidden;
+  };
+  const section = (label, text, into = own) => {
     const card = node('section', '', 'item-field password-view-card');
     const value = node('p', text);
     value.dir = 'auto';
     card.append(node('small', t(label)), value);
-    fields.append(card);
+    into.append(card);
     return { card, value };
+  };
+  // Here a short press copies too. A press on a link or a button does what it says, and marked text stays marked.
+  const bindTap = (target, copy) => {
+    bindCopy(target, copy);
+    target.addEventListener('click', event => {
+      if (event.target.closest('a, button, summary') || event.target.closest('[data-press-copy]') !== target || !getSelection().isCollapsed) return;
+      copy();
+    });
+  };
+  const bindValue = (target, field, index) => bindTap(target, shared || field === 'customFields'
+    ? () => void copySecret(worker, read(field, index), 'item.copied', () => shows(target))
+    : () => void copyField(row, field, index, () => shows(target)));
+  function hide(card, value, field, mask = MASK, index = undefined) {
+    const eye = el('eye-line').content.firstElementChild.cloneNode(true);
+    const slash = eye.querySelector('.editor-eye-slash');
+    const reveal = fieldReveal(value, row, field, mask, () => shows(value), visible => slash.toggleAttribute('hidden', !visible), () => read(field, index));
+    slash.hidden = true;
+    reveal.append(eye);
+    card.append(reveal);
+  }
+  const field = (name, label, secret = false, mask = MASK) => {
+    if (!source[name]) return;
+    const { card, value } = section(label, secret ? mask : source[name]);
+    if (secret) hide(card, value, name, mask);
+    bindValue(card, name);
+  };
+  const finish = () => {
+    if (source.notes) {
+      const { card } = section('item.noteText', source.notes, extra);
+      bindValue(card, 'notes');
+    }
+    for (const att of item.attachments ?? []) {
+      const { card } = section('editor.attachments', `${att.name} (${Math.max(1, Math.round(att.size / 1024))} KB)`, extra);
+      card.append(button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain'));
+    }
+    place();
   };
   if (collection === 'passkey' && item.siteKey?.rp) {
     const dateValue = item.siteKey.createdAt || item.modifiedAt;
@@ -2561,8 +2600,8 @@ function renderCredentialView(item, row, worker, ticket) {
       section(item.siteKey.createdAt ? 'passkey.created' : 'passkey.saved',
         new Intl.DateTimeFormat(language(), { dateStyle: 'long', timeStyle: 'short' }).format(dateValue));
     }
-    if (item.username) section('editor.username', item.username);
-    if (item.siteKey.id) fields.append(button(t('passkey.copyId'), () => {
+    field('username', 'editor.username');
+    if (item.siteKey.id) own.append(button(t('passkey.copyId'), () => {
       void copySecret(worker, Promise.resolve(item.siteKey.id), 'item.copied',
         () => recordViewRequest === ticket && recordViewRow === row);
     }, 'plain'));
@@ -2573,52 +2612,33 @@ function renderCredentialView(item, row, worker, ticket) {
       link.className = 'credential-website-link';
       value.replaceChildren(link);
     }
-    return;
+    return finish();
   }
-  function revealField(card, value, field, mask) {
-    const eye = el('eye-line').content.firstElementChild.cloneNode(true);
-    const slash = eye.querySelector('.editor-eye-slash');
-    const reveal = fieldReveal(value, row, field, mask,
-      () => recordViewRequest === ticket && value.isConnected, visible => slash.toggleAttribute('hidden', !visible));
-    slash.hidden = true;
-    reveal.append(eye);
-    card.append(reveal);
+  field('cardholder', 'card.holder');
+  field('cardNumber', 'card.number', true, source.cardLastFour ? '•••• ' + source.cardLastFour : MASK);
+  field('expiry', 'card.expiry');
+  field('cardCode', 'card.code', true, '••••');
+  field('cardPin', 'card.pin', true, '••••');
+  field('cardPostal', 'card.postal');
+  for (const [name, label] of Object.entries(contactFields)) if (!ADDRESS.includes(name)) field(name, label);
+  const address = ADDRESS.filter(name => source[name]);
+  if (address.length) {
+    const { value } = section('contact.address', '');
+    value.removeAttribute('dir');
+    value.append(...address.map(name => {
+      const line = node('span', source[name], 'address-line');
+      line.dir = 'auto';
+      line.tabIndex = 0;
+      line.setAttribute('role', 'button');
+      bindValue(line, name);
+      return line;
+    }));
   }
-  if (item.type === 'card') {
-    const details = node('div', '', 'card-view-group');
-    for (const [field, label] of Object.entries({
-      cardholder: 'card.holder', cardNumber: 'card.number', expiry: 'card.expiry',
-      cardCode: 'card.code', cardPin: 'card.pin', cardPostal: 'card.postal',
-    })) {
-      if (!item[field]) continue;
-      const secret = ['cardNumber', 'cardCode', 'cardPin'].includes(field);
-      const mask = field === 'cardNumber' ? '•••• ' + item.cardLastFour : '••••';
-      const { card, value } = section(label, secret ? mask : item[field]);
-      if (secret) revealField(card, value, field, mask);
-      bindFieldCopy(card, row, field);
-      details.append(card);
-    }
-    if (details.childElementCount) fields.append(details);
-    const folderName = rows.find(entry => entry.id === item.folderId && entry.info?.type === 'folder' && !entry.info.trashed)?.info.title;
-    if (folderName) section('item.folder', folderName);
-  }
-  if (['contact', 'document'].includes(item.type)) {
-    for (const [field, label] of Object.entries(item.type === 'contact' ? contactFields : documentFields)) {
-      if (!item[field]) continue;
-      const secret = field === 'documentNumber';
-      const { card, value } = section(label, secret ? '••••••••' : item[field]);
-      if (secret) revealField(card, value, field, '••••••••');
-      bindFieldCopy(card, row, field);
-    }
-  }
-  if (item.username) {
-    const { card } = section('editor.username', item.username);
-    bindFieldCopy(card, row, 'username');
-  }
+  if (item.type === 'document') section('document.kind', t('document.' + item.documentKind));
+  for (const [name, label] of Object.entries(documentFields)) field(name, label, name === 'documentNumber');
+  field('username', 'editor.username');
+  field('password', 'field.password', true);
   if (item.password) {
-    const { card, value } = section('field.password', '••••••••');
-    revealField(card, value, 'password', '••••••••');
-    bindFieldCopy(card, row, 'password');
     const breachCount = breachedAccounts.get(row.id) ?? 0;
     if (breachCount > 0) {
       const { value: breachEl } = section('breach.title', t('breach.exposures', { count: number(breachCount) }));
@@ -2709,18 +2729,20 @@ function renderCredentialView(item, row, worker, ticket) {
       });
       const openFullBtn = button(t('history.view'), () => void openPasswordHistoryScreen(row), 'plain');
       details.append(list, openFullBtn);
-      fields.append(details);
+      own.append(details);
     }
   }
-  if (item.totp && authenticatorEnabled()) {
+  if (shared) field('totp', 'item.code', true);
+  else if (item.totp && authenticatorEnabled()) {
     const { card, value } = section('item.code', '');
     hideRecordCode = renderTotp(card, value, row,
       () => session === worker && recordViewRequest === ticket && !document.hidden && !document.querySelector('dialog:modal'));
   }
-  for (const [index, website] of [item.url, ...item.websites].entries()) {
+  for (const [index, website] of [source.url, ...source.websites ?? []].entries()) {
     if (!website) continue;
     const { card, value } = section('field.website', website);
-    bindFieldCopy(card, row, index === 0 ? 'url' : 'websites', index - 1);
+    if (index && shared) bindTap(card, () => void copySecret(worker, Promise.resolve(website), 'item.copied', () => shows(card)));
+    else bindValue(card, index === 0 ? 'url' : 'websites', index ? index - 1 : undefined);
     const site = safeWebsite(website);
     if (!site) continue;
     const link = websiteLink(site, website);
@@ -2728,62 +2750,26 @@ function renderCredentialView(item, row, worker, ticket) {
     link.append(Object.assign(node('span', '↗'), { ariaHidden: 'true' }));
     value.replaceChildren(link);
   }
-  if (item.notes) {
-    const { card } = section('field.notes', item.notes);
-    bindFieldCopy(card, row, 'notes');
+  for (const [index, custom] of (source.customFields ?? []).entries()) {
+    const { card, value } = section('', custom.secret ? MASK : custom.value);
+    card.querySelector('small').textContent = custom.label;
+    if (custom.secret) hide(card, value, 'customFields', MASK, index);
+    if (custom.secret) bindValue(card, 'customFields', index);
+    else bindTap(card, () => void copySecret(worker, Promise.resolve(custom.value), 'item.copied', () => shows(card)));
   }
-  if (item.customFields?.length) {
-    item.customFields.forEach((cf, idx) => {
-      const { card, value } = section(cf.label, cf.secret ? '••••••••' : cf.value);
-      card.querySelector('small').textContent = cf.label;
-      if (cf.secret) {
-        let shown = false;
-        const toggle = button(t('action.show'), async () => {
-          if (shown) {
-            value.textContent = '••••••••';
-            shown = false;
-            toggle.textContent = t('action.show');
-            return;
-          }
-          const secret = await worker.call('customFieldValue', row.id, row.envelope, idx);
-          if (session !== worker || recordViewRequest !== ticket || !value.isConnected) return;
-          value.textContent = secret || '';
-          shown = true;
-          toggle.textContent = t('action.hide');
-        }, 'plain');
-        card.append(toggle);
-        bindCopy(card, () => {
-          const active = () => session === worker && recordViewRequest === ticket && card.isConnected;
-          void copySecret(worker, worker.call('customFieldValue', row.id, row.envelope, idx), 'item.copied', active);
-        });
-      } else {
-        bindCopy(card, () => {
-          const active = () => session === worker && recordViewRequest === ticket && card.isConnected;
-          void copySecret(worker, Promise.resolve(cf.value), 'item.copied', active);
-        });
-      }
-    });
+  if (shared && item.direction === 'incoming' && item.status === 'active') {
+    own.append(button(t('shared.saveToVault'), () => void saveIncomingShareToVault(row), 'plain'));
   }
-  if (item.attachments?.length) {
-    for (const att of item.attachments) {
-      const { card } = section('editor.attachments', `${att.name} (${Math.max(1, Math.round(att.size / 1024))} KB)`);
-      const dlBtn = button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain');
-      card.append(dlBtn);
-    }
-  }
+  finish();
 }
 
 function closeItem() {
-  hideItemCode?.();
-  hideItemCode = undefined;
   el('item-view').close();
   el('item-content').replaceChildren();
 }
 
-// Set while the full page of an item is open, not its menu.
-let itemPageRow;
-
-async function showItem(row, menu, update = false) {
+/** The menu of an item, a folder or something in Trash. */
+async function showItem(row) {
   hideRecordCode?.();
   if (row.conflict) return review(row);
   const worker = session;
@@ -2791,9 +2777,7 @@ async function showItem(row, menu, update = false) {
   await action(null, async () => {
     const item = await worker.call('detail', row.id, row.envelope);
     const dialog = el('item-view');
-    if (session !== worker || !item || dialog.open !== update) return;
-    itemPageRow = menu ? undefined : row;
-    const { scrollTop } = dialog;
+    if (session !== worker || !item || dialog.open) return;
     const content = el('item-content');
     const header = node('div', '', 'item-view-header');
     const title = node('h2', item.title);
@@ -2802,18 +2786,18 @@ async function showItem(row, menu, update = false) {
     const caption = node('div');
     caption.append(title);
     if (item.type === 'document') caption.append(node('small', t('document.' + item.documentKind)));
-    if (menu && item.username && preference('hideIdentifiers') !== 'true') {
+    if (item.username && preference('hideIdentifiers') !== 'true') {
       const user = node('small', item.username);
       bindFieldCopy(user, row, 'username');
       caption.append(user);
     }
-    if (menu && item.type === 'contact' && item.fullName && preference('hideIdentifiers') !== 'true') {
+    if (item.type === 'contact' && item.fullName && preference('hideIdentifiers') !== 'true') {
       const fullName = node('small', item.fullName);
       fullName.dir = 'auto';
       bindFieldCopy(fullName, row, 'fullName');
       caption.append(fullName);
     }
-    if (menu && item.type === 'card') {
+    if (item.type === 'card') {
       const lastFour = item.cardLastFour;
       if (lastFour) {
         const masked = node('small', '•••• ' + lastFour);
@@ -2821,21 +2805,19 @@ async function showItem(row, menu, update = false) {
         caption.append(masked);
       }
     }
-    if (menu && item.type === 'folder' && !item.trashed) {
+    if (item.type === 'folder' && !item.trashed) {
       const count = rows.filter(entry => entry.info?.folderId === row.id && !entry.info.trashed).length;
       caption.append(node('small', folderCountLabel(count), 'folder-item-count'));
     }
     if (row.info.trashed) caption.append(node('small', trashExpiryLabel(item)));
-    dialog.classList.toggle('folder-menu', menu && item.type === 'folder' && !item.trashed);
-    const referenceMenu = menu && !item.trashed && ['password', 'card', 'note', 'contact'].includes(item.type);
+    dialog.classList.toggle('folder-menu', item.type === 'folder' && !item.trashed);
+    const referenceMenu = !item.trashed && ['password', 'card', 'note', 'contact'].includes(item.type);
     dialog.classList.toggle('item-action-menu', referenceMenu);
-    const close = button(menu ? '×' : '', closeItem, menu ? 'sheet-close' : 'accounts-back');
-    if (!menu) close.append(node('span', '', 'icon icon-symbol-back'));
+    const close = button('×', closeItem, 'sheet-close');
     if (referenceMenu) close.replaceChildren(node('span', '', 'icon icon-menu-close'));
-    close.setAttribute('aria-label', t(menu ? 'action.close' : 'action.back'));
+    close.setAttribute('aria-label', t('action.close'));
     header.append(itemIcon(item), caption, close);
     content.replaceChildren(header);
-    if (!menu && usesUndeliveredEmail(item)) content.append(node('p', t('oldEmail.warning'), 'undelivered-email'));
     function group(...controls) {
       const group = node('div', '', 'sheet-group');
       group.append(...controls.filter(Boolean));
@@ -2850,17 +2832,15 @@ async function showItem(row, menu, update = false) {
     }
     function go(key, handler, style, icon = 'grid') {
       const control = button(t(key), () => { closeItem(); handler(); }, style);
-      return menu ? decorate(control, key, icon) : control;
+      return decorate(control, key, icon);
     }
-    // The editor opens over the page of the item, so Back returns to it.
-    const edit = menu ? go('account.edit', () => void openEditor(row), '', 'edit')
-      : button(t('account.edit'), () => void openEditor(row), 'main-button');
+    const edit = go('account.edit', () => void openEditor(row), '', 'edit');
     const passkey = item.type === 'password' && Boolean(item.siteKey?.id);
     const site = safeWebsite(passkey && item.siteKey.rp ? 'https://' + item.siteKey.rp : item.url);
     if (row.info.trashed) {
       group(go('item.restore', () => void action(null, () => changeItem(row, { trashed: false, trashedAt: 0 }))),
         go('item.purge', () => confirmRemove(row), 'destructive'));
-    } else if (menu) {
+    } else {
       if (item.type === 'sharedItem') {
         if (item.direction === 'incoming' && item.status === 'active') {
           group(go('shared.saveToVault', () => void saveIncomingShareToVault(row), '', 'download'));
@@ -2921,149 +2901,12 @@ async function showItem(row, menu, update = false) {
         );
         group(go('item.moveTrash', () => confirmRemove(row), '', 'trash-solid'));
       }
-    } else {
-      if (item.type === 'sharedItem') {
-        const src = item.payload ?? {};
-        const sharedFieldsMap = {
-          username: 'field.username', password: 'field.password', url: 'field.website',
-          totp: 'item.code', cardholder: 'card.holder', cardNumber: 'card.number',
-          expiry: 'card.expiry', cardCode: 'card.code', cardPin: 'card.pin',
-          cardPostal: 'card.postal', ...contactFields, ...documentFields, notes: 'field.notes',
-        };
-        for (const [field, label] of Object.entries(sharedFieldsMap)) {
-          if (!src[field]) continue;
-          const section = node('section', '', 'item-field');
-          const sensitive = ['password', 'cardNumber', 'cardCode', 'cardPin', 'documentNumber', 'totp'].includes(field);
-          const mask = field === 'cardNumber' && src.cardLastFour ? '•••• ' + src.cardLastFour : '••••••••';
-          const value = node('p', sensitive ? mask : String(src[field]));
-          value.dir = 'auto';
-          section.append(node('small', t(label)), value);
-          if (sensitive) {
-            let shown = false;
-            const rev = button(t('action.show'), async () => {
-              if (shown) {
-                value.textContent = mask;
-                shown = false;
-                rev.textContent = t('action.show');
-                return;
-              }
-              const secret = await worker.call('sharedField', row.id, row.envelope, field);
-              if (session !== worker || !value.isConnected || !dialog.open) return;
-              value.textContent = secret || '';
-              shown = true;
-              rev.textContent = t('action.hide');
-            }, 'plain');
-            const tools = node('div', '', 'field-actions');
-            tools.append(rev);
-            section.append(tools);
-          }
-          bindCopy(section, () => void copySecret(worker, worker.call('sharedField', row.id, row.envelope, field), 'item.copied'));
-          group(section);
-        }
-        if (Array.isArray(src.customFields) && src.customFields.length) {
-          src.customFields.forEach((cf, idx) => {
-            const section = node('section', '', 'item-field');
-            const val = node('p', cf.secret ? '••••••••' : cf.value);
-            val.dir = 'auto';
-            section.append(node('small', cf.label), val);
-            if (cf.secret) {
-              let shown = false;
-              const rev = button(t('action.show'), async () => {
-                if (shown) { val.textContent = '••••••••'; shown = false; rev.textContent = t('action.show'); return; }
-                const secret = await worker.call('sharedField', row.id, row.envelope, 'customFields', idx);
-                if (session === worker && val.isConnected && dialog.open) {
-                  val.textContent = secret || '';
-                  shown = true;
-                  rev.textContent = t('action.hide');
-                }
-              }, 'plain');
-              const tools = node('div', '', 'field-actions');
-              tools.append(rev);
-              section.append(tools);
-            }
-            bindCopy(section, () => void copySecret(worker, worker.call('sharedField', row.id, row.envelope, 'customFields', idx), 'item.copied'));
-            group(section);
-          });
-        }
-        if (item.direction === 'incoming' && item.status === 'active') {
-          group(go('shared.saveToVault', () => void saveIncomingShareToVault(row)));
-        }
-      } else {
-        for (const [field, label] of Object.entries({ username: 'field.username', password: 'field.password',
-          url: 'field.website', totp: 'item.code', cardholder: 'card.holder', cardNumber: 'card.number',
-          expiry: 'card.expiry', cardCode: 'card.code', cardPin: 'card.pin', cardPostal: 'card.postal', ...contactFields, ...documentFields, notes: 'field.notes' })) {
-          if (!item[field] || field === 'totp' && !authenticatorEnabled()) continue;
-          const section = node('section', '', 'item-field');
-          const sensitive = ['password', 'cardNumber', 'cardCode', 'cardPin', 'documentNumber'].includes(field);
-          const value = node('p', sensitive ? '••••••••' : field === 'totp' ? '' : item[field]);
-          value.dir = 'auto';
-          section.append(node('small', t(label)), value);
-          if (field === 'totp') {
-            hideItemCode = renderTotp(section, value, row,
-              () => session === worker && section.isConnected && dialog.open && !document.hidden);
-          } else {
-            bindFieldCopy(section, row, field);
-          }
-          const tools = node('div', '', 'field-actions');
-          if (sensitive) {
-            const reveal = fieldReveal(value, row, field, '••••••••', () => value.isConnected && dialog.open);
-            reveal.textContent = t('action.show');
-            tools.append(reveal);
-          }
-          if (tools.childElementCount) section.append(tools);
-          group(section);
-        }
-        if (item.customFields?.length) {
-          item.customFields.forEach((cf, idx) => {
-            const section = node('section', '', 'item-field');
-            const val = node('p', cf.secret ? '••••••••' : cf.value);
-            val.dir = 'auto';
-            section.append(node('small', cf.label), val);
-            if (cf.secret) {
-              let shown = false;
-              const rev = button(t('action.show'), async () => {
-                if (shown) { val.textContent = '••••••••'; shown = false; rev.textContent = t('action.show'); return; }
-                const secret = await worker.call('customFieldValue', row.id, row.envelope, idx);
-                if (session === worker && val.isConnected) {
-                  val.textContent = secret || '';
-                  shown = true;
-                  rev.textContent = t('action.hide');
-                }
-              }, 'plain');
-              section.append(rev);
-            }
-            group(section);
-          });
-        }
-        if (item.attachments?.length) {
-          for (const att of item.attachments) {
-            const section = node('section', '', 'item-field');
-            section.append(
-              node('small', t('editor.attachments')),
-              node('p', `${att.name} (${Math.max(1, Math.round(att.size / 1024))} KB)`),
-              button(t('attach.download'), () => void downloadEncryptedAttachment(row, att), 'plain'),
-            );
-            group(section);
-          }
-        }
-        const end = node('div', '', 'form-end');
-        end.append(edit);
-        content.append(end);
-      }
     }
-    dialog.classList.toggle('action-sheet', menu);
-    dialog.classList.toggle('form-page', !menu);
-    if (update) dialog.scrollTop = scrollTop;
-    else dialog.showModal();
+    dialog.showModal();
   });
 }
 el('item-view').addEventListener('close', () => {
-  if (!el('item-view').open) {
-    hideItemCode?.();
-    hideItemCode = undefined;
-    itemPageRow = undefined;
-    el('item-content').replaceChildren();
-  }
+  if (!el('item-view').open) el('item-content').replaceChildren();
 });
 
 let currentPhoto = '';
@@ -3227,11 +3070,6 @@ async function refresh(takeChanges = true) {
     if (!latest) navigation.previous();
     else if (!sameEnvelope(latest.envelope, recordViewRow.envelope)) await openRecordView(latest, false);
   }
-  if (itemPageRow && el('item-view').open) {
-    const latest = rows.find(row => row.id === itemPageRow.id && row.info && !row.info.trashed && !row.conflict);
-    if (!latest) closeItem();
-    else if (!sameEnvelope(latest.envelope, itemPageRow.envelope)) await showItem(latest, false, true);
-  }
   if (android) {
     await new Promise(resolve => setTimeout(resolve)); // The list shows first.
     const changed = takeChanges && await takeAutofillChanges(worker, item, ticket);
@@ -3315,7 +3153,7 @@ const collectionOptions = el('collection-options');
 el('home-options').onclick = el('section-options').onclick = () => {
   // The columns of a laptop sort and select, so a folder has room for its own menu here.
   const opened = layout.wide() && folder && rows.find(row => row.id === folder);
-  if (opened) return void showItem(opened, true);
+  if (opened) return void showItem(opened);
   const sort = collectionSort();
   for (const mode of ['title', 'used']) {
     const control = el('collection-sort-' + mode);
@@ -3926,7 +3764,7 @@ function bindFieldCopy(target, row, field, index) {
   bindCopy(target, () => void copyField(row, field, index, () => target.isConnected && !target.closest('[hidden]')));
 }
 
-function fieldReveal(value, row, field, mask, active, updateIcon) {
+function fieldReveal(value, row, field, mask, active, updateIcon, read = worker => worker.call('field', row.id, row.envelope, field)) {
   let visible = false;
   const reveal = button('', async () => {
     const worker = session;
@@ -3936,7 +3774,7 @@ function fieldReveal(value, row, field, mask, active, updateIcon) {
     } else {
       reveal.disabled = true;
       try {
-        const text = await worker.call('field', row.id, row.envelope, field);
+        const text = await read(worker);
         if (session !== worker || !active() || !text) return;
         value.textContent = text;
       } catch (error) {
@@ -5546,7 +5384,7 @@ function renderNotifications() {
       const row = documents.find(current => current.id === item.id);
       if (!row) return;
       noteItemUse(row.id);
-      void showItem(row, false);
+      void openRecordView(row);
     }, 'notification-entry');
     const body = node('span');
     const status = reminder.status === 'expired'
@@ -5647,7 +5485,7 @@ function renderLaptopVault() {
   renderFolders(el('laptop-folder-list'), rows.filter(row => row.info?.type === 'folder' && !row.info.trashed && !row.conflict)
     .sort((a, b) => a.place - b.place), {
     open: row => { if (layout.closePages()) openCollection('folder', row.id); },
-    menu: row => { if (layout.closePages()) void showItem(row, true); },
+    menu: row => { if (layout.closePages()) void showItem(row); },
     menuLabel: t('item.actions'),
   });
 }

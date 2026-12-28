@@ -1003,5 +1003,8 @@
   "tips.autolockText": "Take control of how often HirzPass locks itself so that you can securely access your items when needed, without any unwanted interruptions.",
   "folder.isEmpty": "{name} is empty",
   "folder.fill": "Stay organized by adding passwords or other items to this folder",
-  "item.lastEdited": "Last edited: {date}"
+  "item.lastEdited": "Last edited: {date}",
+  "item.noteText": "Note",
+  "contact.address": "Address",
+  "document.kind": "Document type"
 }

@@ -3,7 +3,7 @@
 
 const WIDE = '(min-width: 900px)';
 // Pages that keep the header and the sidebar. A page with a form to fill is a box over the app, so a click never drops what was typed.
-const BAR_PAGES = '#security-settings, .feature-settings-dialog, #password-health, #breach-scanner, #tool-old-emails, #tool-generator, #generator-history, #vault-tip-page, #item-view.form-page';
+const BAR_PAGES = '#security-settings, .feature-settings-dialog, #password-health, #breach-scanner, #tool-old-emails, #tool-generator, #generator-history, #vault-tip-page';
 const MENUS = '.action-sheet, .field-sheet';
 const EDGE = 8, GAP = 6;
 

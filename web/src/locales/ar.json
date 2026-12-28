@@ -1003,5 +1003,8 @@
   "tips.autolockText": "تحكّم في عدد مرات قفل HirzPass لنفسه، لتصل إلى عناصرك بأمان عند الحاجة ومن دون مقاطعات غير مرغوبة.",
   "folder.isEmpty": "المجلد {name} فارغ",
   "folder.fill": "حافظ على التنظيم بإضافة كلمات مرور أو عناصر أخرى إلى هذا المجلد",
-  "item.lastEdited": "آخر تعديل: {date}"
+  "item.lastEdited": "آخر تعديل: {date}",
+  "item.noteText": "ملاحظة",
+  "contact.address": "العنوان",
+  "document.kind": "نوع المستند"
 }
