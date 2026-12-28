@@ -12,9 +12,11 @@ saved.set('hirz.@second.siteIcons', 'false');
 const { DEFAULTS, earlierSettings, settingOf } = await import('../web/src/vault-settings.js');
 
 test('a new vault starts with every optional switch off and every protection on', () => {
-  for (const name of ['lockOnHide', 'siteIcons', 'authenticator', 'hideIdentifiers', 'browserAutofill.chrome', 'browserAutofill.brave']) {
+  for (const name of ['lockOnHide', 'siteIcons', 'hideIdentifiers', 'browserAutofill.chrome', 'browserAutofill.brave']) {
     assert.equal(settingOf({}, name), 'false', name);
   }
+  assert.equal(settingOf({}, 'authenticator'), 'true', 'a password can have a two-factor code');
+  assert.equal(settingOf({ authenticator: 'false' }, 'authenticator'), 'false', 'turned off by the user');
   assert.equal(settingOf({}, 'autolock'), '5');
   assert.equal(settingOf({}, 'clipboardDelay'), '15');
   assert.equal(settingOf({}, 'totpVerification'), 'true');

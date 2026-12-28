@@ -14,14 +14,14 @@ from playwright.sync_api import expect, sync_playwright
 from accounts import PLATFORMS, SECOND_MASTER, WITHOUT_SETTINGS, Device
 from extension_browser import MASTER, choose_new, confirm_master, create_user, serve
 
-# A new vault: every optional switch is off, and every built-in protection is on.
+# A new vault: every optional switch is off except the authenticator, and every built-in protection is on.
 DEFAULTS = {
     'autolock-minutes': '5', 'lock-on-hide': False, 'clipboard-seconds': '15', 'allow-screenshots': False,
-    'hide-identifiers': False, 'site-icons': False, 'authenticator-switch': False, 'totp-verification': True,
+    'hide-identifiers': False, 'site-icons': False, 'authenticator-switch': True, 'totp-verification': True,
     'biometric-switch': False, 'chrome-autofill': False, 'brave-autofill': False,
 }
 # What a vault from before used when nobody had changed a thing except the lock timer.
-EARLIER = {**DEFAULTS, 'autolock-minutes': '15', 'lock-on-hide': True, 'site-icons': True, 'authenticator-switch': True}
+EARLIER = {**DEFAULTS, 'autolock-minutes': '15', 'lock-on-hide': True, 'site-icons': True}
 READ = '''ids => Object.fromEntries(ids.map(id => {
     const control = document.getElementById(id);
     return [id, control.type === 'checkbox' ? control.checked : control.value];
