@@ -7417,6 +7417,8 @@ el('password-empty-import').onclick = openImportPage;
 if (desktop || android) el('passkey-empty-more').onclick = websiteLink(el('passkey-empty-more')).onclick;
 el('shared-import-btn').onclick = () => openShareImportDialog();
 el('shared-empty-import').onclick = el('shared-empty-receive').onclick = () => openShareImportDialog();
+// The empty Shared Items page of a phone has no button, so the first shared item is received from the list of new items.
+el('create-receive').onclick = () => { el('create-item').close(); openShareImportDialog(); };
 for (const btn of el('shared-filters').querySelectorAll('[data-shared-filter]')) {
   btn.onclick = () => {
     sharedFilter = btn.dataset.sharedFilter;

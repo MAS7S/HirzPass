@@ -340,10 +340,10 @@
               <img class="wide-only" src="./__ASSETS__/empty-shared-items.svg" width="64" height="64" alt="">
               <h3 class="wide-only" data-i18n="shared.noneTitle">No shared items</h3>
               <p class="muted wide-only" data-i18n="shared.noneDescription">Items shared between you and someone else will appear here</p>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-people"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-shared"></i></span>
               <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
               <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
-              <button id="shared-empty-receive" type="button" class="main-button"><span data-i18n="shared.receive">Receive shared item</span></button>
+              <button id="shared-empty-receive" type="button" class="main-button wide-only"><span data-i18n="shared.receive">Receive shared item</span></button>
             </section>
             <section id="documents-empty" class="collection-empty" data-empty="document" hidden>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-id-card"></i></span>
@@ -416,6 +416,7 @@
         <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-empty-card"></span></span><span data-i18n="create.card">Credit Card</span></button>
         <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-contact"></span></span><span data-i18n="browse.contacts">Contact info</span></button>
         <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-document"></span></span><span data-i18n="item.document">Document</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+        <button id="create-receive" class="sheet-action phone-only" type="button"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-people"></span></span><span data-i18n="shared.receive">Receive shared item</span></button>
       </div>
     </div>
   </dialog>

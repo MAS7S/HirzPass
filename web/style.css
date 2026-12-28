@@ -2051,6 +2051,9 @@ dialog #notice { inset-block-end: 12px; }
 .collection-empty[hidden] { display: none; }
 .collection-layout :is(.collection-empty-icon, .empty-icon) { display: grid; flex: none; place-items: center; width: 65px; height: 65px; margin: 0; border-radius: 0; background: #dbee67; color: #121212; mask: url("./empty-tile.svg") center / contain no-repeat; }
 .collection-layout :is(.collection-empty-icon, .empty-icon) .icon { width: 36px; height: 36px; }
+:root:not([data-wide]) .collection-layout #shared-empty .collection-empty-icon { width: 60px; height: 60px; background: #d5ef4b; }
+:root:not([data-wide]) .collection-layout #shared-empty .collection-empty-icon .icon { width: 100%; height: 100%; }
+:root:not([data-wide]) .collection-layout #shared-empty p { margin-inline: -10px; }
 .collection-layout :is(.collection-empty, .empty) h3 { margin: 24px 0 0; color: var(--ink); font-size: 1.33rem; font-weight: 700; line-height: 27px; letter-spacing: normal; }
 .collection-layout :is(.collection-empty, .empty) p { max-width: 340px; margin: 2px 0 0; color: var(--empty-ink); font-size: .925rem; font-weight: 500; line-height: 20.55px; }
 .collection-empty > :is(.main-button, .side-button) { display: flex; align-items: center; justify-content: center; gap: 7.8px; box-sizing: border-box; width: min(100%, 340px); min-height: 48.6px; margin-block-start: 16.3px; padding: 6px 12px; border-radius: 13px; font-size: .94rem; font-weight: 500; line-height: 1.4; letter-spacing: .4px; text-decoration: none; }

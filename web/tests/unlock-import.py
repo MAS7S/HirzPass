@@ -43,10 +43,10 @@ def picture(page, platform, name):
 
 
 def create_menu(page):
-    """Create new: the title, the close button and five rows, mirrored in Arabic. Each row opens its own page."""
+    """Create new: the title, the close button and six rows, mirrored in Arabic. Each row opens its own page."""
     menu = page.locator('#create-item')
     expect(menu.locator('h2')).to_have_text('Create new')
-    expect(menu.locator('.sheet-action')).to_have_text(['Password', 'Secure Note', 'Credit Card', 'Contact Info', 'Document'])
+    expect(menu.locator('.sheet-action')).to_have_text(['Password', 'Secure Note', 'Credit Card', 'Contact Info', 'Document', 'Receive shared item'])
     for color, circle in (('light', 'rgb(17, 17, 17)'), ('dark', 'rgb(247, 247, 247)')):
         theme(page, color)
         expect(menu.locator('.close')).to_have_css('background-color', circle)
@@ -54,7 +54,7 @@ def create_menu(page):
         page.evaluate('value => { document.documentElement.dir = value; }', direction)
         lines = [[menu.locator('h2'), menu.locator('.close')]] + [
             [row.locator('.sheet-tile'), row.locator('[data-i18n]'), *row.locator('.sheet-more').all()] for row in menu.locator('.sheet-action').all()]
-        assert [len(line) for line in lines] == [2, 2, 2, 2, 2, 3]  # Only Document leads to one more list.
+        assert [len(line) for line in lines] == [2, 2, 2, 2, 2, 3, 2]  # Only Document leads to one more list.
         for line in lines:
             places = [item.bounding_box()['x'] for item in line]
             assert places == sorted(places, reverse=direction == 'rtl'), (direction, places)
@@ -69,6 +69,11 @@ def create_menu(page):
     expect(page.locator('#choose-document')).to_be_visible()
     page.locator('#choose-document [data-close]').click()
     expect(page.locator('#choose-document')).to_be_hidden()
+    # A phone receives a shared item from here: its empty Shared Items page has no button.
+    page.locator('#empty-add').click()
+    menu.locator('#create-receive').click()
+    expect(page.locator('#share-import-dialog')).to_be_visible()
+    page.locator('#share-import-dialog').evaluate('dialog => dialog.close()')
 
 
 def main_buttons(page, main, side, dark_gray='rgb(40, 40, 40)'):
@@ -134,7 +139,7 @@ SECTIONS = {
     'card': ('Credit Cards', 'empty-card', 'Make super-fast online payments', ['Add Credit Card']),
     'contact': ('Contact Info', None, 'Fill online forms in one go', ['Add contact info']),
     'document': ('Documents', None, 'All your documents, on demand', ['Add document']),
-    'shared': ('Shared Items', None, 'Securely share items', ['Receive shared item']),
+    'shared': ('Shared Items', None, 'Securely share items', []),
     'folder': ('Folders', 'empty-folder', 'Organize items in Folders', ['Create folder']),
     'trash': ('Trash', None, 'Trash is empty', []),
 }
@@ -172,7 +177,7 @@ def empty_sections(page, platform):
         empty = page.locator(f'[data-empty={kind}]')
         expect(page.locator('[data-empty]:visible')).to_have_count(1)
         expect(empty.get_by_role('heading')).to_have_text(title)
-        expect(empty.locator('button, a')).to_have_text(buttons)
+        expect(empty.locator('button:visible, a:visible')).to_have_text(buttons)
         # The header has only Back and the name of the section.
         expect(page.locator('#workspace-title-bar button:visible')).to_have_count(1)
         expect(page.locator('#records .empty')).to_have_count(0)

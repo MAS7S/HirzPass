@@ -251,7 +251,7 @@ def menu_and_bar(page):
                     const style = getComputedStyle(sheet), close = sheet.querySelector('.close');
                     return { sheet: box(sheet), page: [innerWidth, innerHeight], corners: [style.borderTopLeftRadius, style.borderBottomLeftRadius],
                         close: box(close), round: getComputedStyle(close).borderRadius, title: box(sheet.querySelector('h2')),
-                        rows: [...sheet.querySelectorAll('.sheet-action')].map(row => {
+                        rows: [...sheet.querySelectorAll('[data-create-item]')].map(row => {
                             const line = getComputedStyle(row), item = row.querySelector('.icon');
                             return { kind: row.dataset.createItem, box: box(row), tile: box(row.firstElementChild), name: box(row.children[1]),
                                 more: Boolean(row.querySelector('.sheet-more')), icon: MASK, line: line.borderTopWidth };
