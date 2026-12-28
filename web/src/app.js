@@ -1226,12 +1226,13 @@ const masterForm = el('master-prompt-form');
 let answerMaster;
 /**
  * Asks for the master password of the open vault. Gives its checked bytes, which the caller must clear,
- * or nothing when the user cancels or the vault locks.
+ * or nothing when the user cancels or the vault locks. `reason` says why the device could not answer instead.
  */
-function askMaster() {
+function askMaster(reason) {
   if (!session || masterDialog.open) return Promise.resolve();
   masterForm.reset();
   hidePasswords(masterForm);
+  masterForm.querySelector('.form-message').textContent = reason ? t(reason) : '';
   masterDialog.showModal();
   masterForm.elements.password.focus();
   return new Promise(resolve => { answerMaster = resolve; });
@@ -1262,6 +1263,44 @@ masterDialog.addEventListener('close', () => {
   answerMaster?.();
   answerMaster = undefined;
 });
+
+/**
+ * Asks who is there before one action of the open vault: with the device when quick unlock is on, otherwise with
+ * the master password. The device has to give the key that opens this vault, so a plain yes is not enough.
+ * Gives true only for a pass, which nothing keeps. An action that needs the password itself uses `askMaster`.
+ */
+async function confirmOwner() {
+  const worker = session;
+  if (!worker || passkeyRequest || masterDialog.open) return false;
+  let reason;
+  // Through its Windows app the extension opens the vault without giving the key, so there the password stays.
+  if (canQuickUnlock(profile) && profile.passkey.provider !== 'native') {
+    const controller = new AbortController();
+    passkeyRequest = controller;
+    let secret;
+    try {
+      const item = (await store.profiles()).find(value => value.id === profile?.id);
+      if (session !== worker || controller.signal.aborted) return false;
+      if (!sameUnlockState(profile, item)) throw new VaultUiError('passkey.failed');
+      secret = await readVaultPasskey(item.passkey, controller.signal, item.id, t('unlock.useMaster'));
+      if (session !== worker || controller.signal.aborted) return false;
+      await worker.call('verifyPasskey', secret, item.header, item.passkey.envelope);
+      return session === worker && !controller.signal.aborted;
+    } catch (error) {
+      if (session !== worker || controller.signal.aborted) return false;
+      if (error?.code !== 'password') {
+        reason = quickUnlockError(error, { desktop, android });
+        if (!reason) return false; // Closed by the person: nothing happens.
+      }
+    } finally {
+      if (secret?.byteLength) secret.fill(0);
+      if (passkeyRequest === controller) passkeyRequest = undefined;
+    }
+  }
+  const password = await askMaster(reason);
+  password?.fill(0);
+  return Boolean(password) && session === worker;
+}
 
 const securityDialog = el('security-settings');
 const twoStep = createTwoStep({
@@ -6596,11 +6635,8 @@ el('allow-screenshots').onchange = async event => {
   const input = event.target;
   const allowed = input.checked;
   if (allowed) {
-    const worker = session;
     input.checked = false;
-    const password = await askMaster();
-    password?.fill(0);
-    if (!password || session !== worker) return;
+    if (!await confirmOwner()) return;
     input.checked = true;
   }
   const id = profile?.id;

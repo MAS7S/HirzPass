@@ -32,6 +32,8 @@ internal class VaultUnlockPrompt(private val activity: FragmentActivity) {
         }
         val id = call.getString("id").orEmpty()
         val enroll = call.getBoolean("enroll", false) == true
+        // The name of another way to go on, in place of Cancel. Back still cancels.
+        val other = call.getString("other")?.takeIf { it.isNotBlank() }
         var created = false
         val keys = try { VaultUnlockKey(activity) } catch (_: Exception) {
             call.reject("Device unlock unavailable"); return
@@ -50,7 +52,7 @@ internal class VaultUnlockPrompt(private val activity: FragmentActivity) {
             val info = BiometricPrompt.PromptInfo.Builder()
                 .setTitle(activity.getString(R.string.app_name))
                 .setAllowedAuthenticators(BIOMETRIC_STRONG)
-                .setNegativeButtonText(activity.getString(android.R.string.cancel))
+                .setNegativeButtonText(other ?: activity.getString(android.R.string.cancel))
                 .build()
             prompt = BiometricPrompt(activity, VaultUnlockCallback(
                 succeeded = { result ->
@@ -72,7 +74,8 @@ internal class VaultUnlockPrompt(private val activity: FragmentActivity) {
                 ended = { reason ->
                     cleanup()
                     call.reject("Device authentication cancelled or unavailable", reason)
-                }
+                },
+                otherWay = other != null
             ))
             prompt!!.authenticate(info, BiometricPrompt.CryptoObject(cipher))
         } catch (_: Exception) {
@@ -84,10 +87,12 @@ internal class VaultUnlockPrompt(private val activity: FragmentActivity) {
     fun cancel() { prompt?.cancelAuthentication() }
 }
 
-/** `ended` gets "closed" after a timeout or a closed prompt, "lockout" after too many tries, otherwise null. */
+/** `ended` gets "closed" after a timeout or a closed prompt, "lockout" after too many tries, "password" when the person chose
+ *  the other way, otherwise null. */
 internal class VaultUnlockCallback(
     private val succeeded: (BiometricPrompt.AuthenticationResult) -> Unit,
-    private val ended: (String?) -> Unit
+    private val ended: (String?) -> Unit,
+    private val otherWay: Boolean = false
 ) : BiometricPrompt.AuthenticationCallback() {
     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = succeeded(result)
 
@@ -96,7 +101,8 @@ internal class VaultUnlockCallback(
 
     override fun onAuthenticationError(code: Int, message: CharSequence) = ended(when (code) {
         BiometricPrompt.ERROR_TIMEOUT, BiometricPrompt.ERROR_CANCELED,
-        BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON -> "closed"
+        BiometricPrompt.ERROR_USER_CANCELED -> "closed"
+        BiometricPrompt.ERROR_NEGATIVE_BUTTON -> if (otherWay) "password" else "closed"
         BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> "lockout"
         else -> null
     })

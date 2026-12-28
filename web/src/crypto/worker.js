@@ -237,6 +237,12 @@ const operations = {
     verification.lock();
     verification.free();
   },
+  /** Whether the key of the device opens this vault. The open vault stays as it is. */
+  verifyPasskey: (secret, header, envelope) => {
+    const verification = VaultSession.unlockWithPasskey(secret, JSON.stringify(header), JSON.stringify(envelope));
+    verification.lock();
+    verification.free();
+  },
   prepareRecoveryReset: (password, header) =>
     JSON.parse(VaultSession.prepareRecoveryReset(password, JSON.stringify(header))),
   recoverHeader: (code, password, header, recovery) =>

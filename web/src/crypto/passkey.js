@@ -80,7 +80,8 @@ export async function createVaultPasskey(vaultId, signal) {
   return { registration, secret };
 }
 
-export async function readVaultPasskey(registration, signal, profileId) {
+/** `other` names a second way on the prompt of Android. Choosing it ends the prompt with the code `password`. */
+export async function readVaultPasskey(registration, signal, profileId, other) {
   if (isTauri()) {
     if (!isVaultPasskeyUsable(registration)) throw new VaultUiError('passkey.windowsRenew');
     const secret = await windowsConsent('hello_assert', { profileId, credentialId: registration.credentialId });
@@ -90,7 +91,7 @@ export async function readVaultPasskey(registration, signal, profileId) {
   }
   if (isAndroid()) {
     if (!isVaultPasskeyUsable(registration)) throw new VaultUiError('passkey.androidRenew');
-    const result = await device.vaultUnlock({ id: registration.credentialId });
+    const result = await device.vaultUnlock({ id: registration.credentialId, ...(other && { other }) });
     if (signal.aborted) throw new VaultUiError('passkey.failed');
     return decodeNativeSecret(result.secret);
   }

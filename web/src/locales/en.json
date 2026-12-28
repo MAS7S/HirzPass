@@ -884,6 +884,7 @@
   "create.note": "Secure Note",
   "create.card": "Credit Card",
   "unlock.master": "Master Password",
+  "unlock.useMaster": "Use Master Password",
   "unlock.confirm": "Confirm Master Password",
   "unlock.forgot": "Forgot your Master Password?",
   "unlock.fingerprint": "Use fingerprint",

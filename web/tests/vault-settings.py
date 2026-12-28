@@ -72,8 +72,12 @@ def change(device, wanted, master=None):
         if isinstance(value, str):
             control.select_option(value)
         elif name in ('biometric-switch', 'allow-screenshots') and value:
+            by_device = name == 'allow-screenshots' and page.locator('#biometric-switch').is_checked()
             control.click()
-            confirm_master(page, master)
+            if by_device:  # The device answers at once here, so the box never opens.
+                expect(page.locator('#master-prompt')).to_be_hidden()
+            else:
+                confirm_master(page, master)
             expect(control).to_be_checked(timeout=20000)
         elif control.is_visible():
             control.click()
