@@ -185,6 +185,13 @@
             <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span><span class="wide-only" data-i18n="laptop.createItem">Create Item</span></button>
             <button id="laptop-empty-trash" class="side-button wide-only" type="button" data-i18n="trash.emptyAll">Empty Trash</button>
           </div>
+          <div id="select-bar" class="select-bar" hidden>
+            <button id="select-close" class="action-icon" type="button" data-i18n-label="action.close" aria-label="Close"><span class="icon icon-close-bold" aria-hidden="true"></span></button>
+            <h2 id="select-count" role="status"></h2>
+            <button id="select-share" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="item.share" aria-label="Share"><span class="icon icon-share-person" aria-hidden="true"></span></button>
+            <button id="select-all" class="action-icon" type="button"><span class="icon icon-select-all" aria-hidden="true"></span></button>
+            <button id="select-more" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="item.more" aria-label="More"><span class="icon icon-options" aria-hidden="true"></span></button>
+          </div>
         </header>
 
         <div id="browse-panel" class="collection-grid" hidden></div>
@@ -403,6 +410,8 @@
       </nav>
     </details>
   </dialog>
+
+  <dialog id="select-menu" class="action-sheet vault-menu" aria-label="More" data-i18n-label="item.more"></dialog>
 
   <dialog id="create-item" class="action-sheet create-sheet" aria-labelledby="create-item-title">
     <div class="dialog-content">

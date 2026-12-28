@@ -16,7 +16,7 @@ import { createEditorExtras } from './editor-extras.js';
 import { contactFields, documentFields } from './item-types.js';
 import { avatarId, coverId, smallPhoto, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
 import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
-import { pressToCopy } from './press-copy.js';
+import { holdToSelect, keysToCopy, pressToCopy } from './press-copy.js';
 import { bindPressEffect } from './press-effect.js';
 import { androidIconPackage, providerSiteIcon, safeWebsite } from './site-icons.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
@@ -178,7 +178,7 @@ function duration(key, choices, fallback) {
 const idleMs = () => duration('autolock', autolockChoices, 5) * 60_000;
 const copyMs = () => duration('clipboardDelay', clipboardChoices, 15) * 1_000;
 let tab = 'home', collection = 'password', folder = '', draftItem;
-let selecting = false, visibleRows = [];
+let selecting = false, visibleRows = [], sectionRows = [];
 const selectedRows = new Set();
 let bulkRemoval;
 let lastUsed = {};
@@ -203,6 +203,7 @@ const navigation = createNavigation({
   current: currentPage,
   show: showPage,
   scrolled: () => pageScroller().scrollTop,
+  mode: { on: () => selectingItems(), end: () => stopSelecting() },
   dialogsChanged: top => {
     if (top !== el('editor')) cardReader?.stop();
     holdPage(Boolean(top));
@@ -887,6 +888,7 @@ function lock(reason = '') {
   rows = [];
   searches.clear();
   visibleRows = [];
+  sectionRows = [];
   selecting = false;
   selectedRows.clear();
   bulkRemoval = undefined;
@@ -1811,18 +1813,56 @@ function noteItemUse(id) {
   }
 }
 
+/** The nine sections of Browse, on a phone: a bar at the top, and a box before each item. */
+const selectsItems = () => Boolean(session) && !layout.wide() && tab === 'browse' && Boolean(collection) && !folder;
+const selectingItems = () => selecting && selectsItems();
+/** The selected items. A search in a section hides some of them, but does not clear them. */
+const pickedRows = () => (selectingItems() ? sectionRows : visibleRows).filter(row => selectedRows.has(row.id));
+
+function renderSelectBar() {
+  const on = selectingItems();
+  if (session && on !== el('shell').classList.contains('selecting-layout')) el('sidebar').hidden = on;
+  el('shell').classList.toggle('selecting-layout', on);
+  el('select-bar').hidden = !on;
+  navigation.modeChanged();
+  if (!on) return;
+  el('select-count').textContent = t('collection.selectedTitle', { count: number(selectedRows.size) });
+  el('select-share').hidden = !VAULT_KINDS.includes(collection);
+  el('select-share').disabled = el('select-more').disabled = !selectedRows.size;
+  el('select-all').disabled = !visibleRows.length && !selectedRows.size;
+  el('select-all').setAttribute('aria-label', t(allSelected() ? 'collection.deselectAll' : 'collection.selectAll'));
+}
+const allSelected = () => visibleRows.length > 0 && visibleRows.every(row => selectedRows.has(row.id));
+
+function startSelecting(id) {
+  selecting = true;
+  if (selectsItems()) {
+    selectedRows.clear();
+    if (id) selectedRows.add(id);
+  }
+  renderRows();
+}
+
+function stopSelecting() {
+  selecting = false;
+  selectedRows.clear();
+  renderRows();
+}
+
 function renderCollectionSelection(shown) {
   visibleRows = shown.filter(row => !row.conflict);
-  const candidates = new Set(visibleRows.map(row => row.id));
+  const candidates = new Set((selectingItems() ? sectionRows : visibleRows).map(row => row.id));
   for (const id of selectedRows) if (!candidates.has(id)) selectedRows.delete(id);
-  el('selection-toolbar').hidden = !(selecting || (layout.wide() && selectedRows.size)) || !visibleRows.length;
+  if (selectingItems() && !sectionRows.length) selecting = false;
+  renderSelectBar();
+  el('selection-toolbar').hidden = selectingItems() || !(selecting || (layout.wide() && selectedRows.size)) || !visibleRows.length;
   el('selection-count').textContent = t('collection.selectedCount', { count: number(selectedRows.size) });
   const apply = el('selection-apply');
   apply.textContent = t(tab === 'browse' && collection === 'trash' ? 'item.restore' : 'item.moveTrash');
   apply.disabled = selectedRows.size === 0;
   el('selection-move').hidden = tab === 'browse' && ['trash', 'shared', 'folder'].includes(collection) && !folder;
   el('selection-move').disabled = selectedRows.size === 0;
-  const all = visibleRows.length > 0 && visibleRows.every(row => selectedRows.has(row.id));
+  const all = allSelected();
   el('selection-all').textContent = t(all ? 'collection.deselectAll' : 'collection.selectAll');
   el('collection-select').disabled = visibleRows.length === 0;
   for (const box of el('records').querySelectorAll('[data-select]')) {
@@ -2003,6 +2043,7 @@ function renderRows() {
     return !found || found.has(id);
   });
   el('home-quick-label').hidden = tab !== 'home' || Boolean(terms.length || filter);
+  sectionRows = view.filter(row => !row.conflict);
   renderCollectionSelection(shown);
   el('trash-empty-group').hidden = !(tab === 'browse' && collection === 'trash');
   el('trash-empty-btn').disabled = !view.some(row => !row.conflict);
@@ -2292,6 +2333,18 @@ function renderRecord(row, folderCount) {
     }
     body.append(metaLine);
   } else if (identifier) body.append(node('small', identifier));
+  if (selectingItems()) {
+    const label = node('label', '', 'record-open record-check');
+    const checkbox = node('input');
+    checkbox.type = 'checkbox';
+    checkbox.disabled = Boolean(row.conflict); // Its two versions come first.
+    checkbox.value = row.id;
+    checkbox.checked = selectedRows.has(row.id);
+    checkbox.onchange = () => toggleRowSelection(row.id, checkbox.checked);
+    label.append(checkbox, itemIcon(info), body);
+    tile.append(label);
+    return tile;
+  }
   if (selecting && !row.conflict) {
     const label = node('label', '', 'record-open record-select');
     const checkbox = node('input');
@@ -2306,7 +2359,9 @@ function renderRecord(row, folderCount) {
   tile.append(primary);
   if (!row.conflict && !info?.trashed && ['password', 'note'].includes(info?.type)) {
     const isNote = info.type === 'note';
-    bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
+    // In a section of Browse on a phone a long press selects the item, and only the keys copy.
+    if (selectsItems()) keysToCopy(primary, () => void copyField(row, isNote ? 'notes' : 'password'));
+    else bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
   }
   const more = button('', () => void showItem(row), 'more-item');
   const moreIcon = node('span', '', 'icon icon-more');
@@ -3257,8 +3312,8 @@ el('collection-sync').onclick = () => {
 };
 el('collection-select').onclick = () => {
   collectionOptions.close();
-  selecting = true;
-  renderRows();
+  startSelecting();
+  if (selectingItems()) return el('select-close').focus();
   if (!el('selection-toolbar').hidden) el('selection-all').focus();
 };
 el('selection-all').onclick = () => {
@@ -3270,36 +3325,113 @@ el('selection-all').onclick = () => {
   renderCollectionSelection(visibleRows);
 };
 el('selection-done').onclick = () => {
-  selecting = false;
-  selectedRows.clear();
-  renderRows();
+  stopSelecting();
   el(tab === 'home' ? 'home-options' : 'section-options').focus();
 };
-el('selection-move').onclick = () => {
-  const targets = visibleRows.filter(row => selectedRows.has(row.id));
+holdToSelect(el('records'), 'button.record-open', control => {
+  if (!selectsItems() || selecting || !visibleRows.some(row => row.id === control.dataset.recordId)) return false;
+  startSelecting(control.dataset.recordId);
+  return true;
+});
+el('select-close').onclick = () => {
+  stopSelecting();
+  el('section-options').focus();
+};
+el('select-all').onclick = () => {
+  if (allSelected()) selectedRows.clear();
+  else for (const row of visibleRows) selectedRows.add(row.id);
+  for (const box of el('records').querySelectorAll('.record-check input')) box.checked = selectedRows.has(box.value);
+  renderSelectBar();
+};
+el('select-share').onclick = () => {
+  const targets = pickedRows();
+  // One share holds one item.
+  if (targets.length > 1) message('collection.shareOne');
+  else if (targets.length) void openShareDialog(targets[0]);
+};
+/** What can be done with the selected items: the actions that the menu of one such item has. */
+function selectActions(targets) {
+  const run = (change, done) => () => void action(null, async () => {
+    await change();
+    if (session && done) message(done);
+  });
+  const each = act => run(async () => {
+    const worker = session;
+    stopSelecting();
+    for (const { id } of targets) {
+      const row = session === worker && rows.find(entry => entry.id === id && entry.info && !entry.conflict);
+      if (row) await act(row);
+    }
+  });
+  if (collection === 'trash') return [
+    [['restore', 'item.restore', 'trash-off', run(() => updateSelectedRows(targets, { trashed: false, trashedAt: 0 }), 'collection.restored')]],
+    [['purge', 'item.purge', 'trash-solid', trashSelected]],
+  ];
+  if (collection === 'folder') return [[['trash', 'folder.delete', 'trash', trashSelected]]];
+  if (collection === 'shared') {
+    // Each needs items that all allow it, as in the menu of one item.
+    const every = direction => targets.every(({ info }) => info.direction === direction && info.status === 'active');
+    return [
+      [every('incoming') && ['save', 'shared.saveToVault', 'download', each(saveIncomingShareToVault)],
+        every('outgoing') && ['revoke', 'shared.revoke', 'shield', each(revokeSharedItemRow)]],
+      [['trash', 'item.moveTrash', 'trash', trashSelected]],
+    ];
+  }
+  const filed = targets.filter(row => row.info.folderId);
+  return [
+    [['move', 'item.move', 'move', moveSelected],
+      filed.length > 0 && ['unfile', 'item.unfile', 'unfile', run(() => updateSelectedRows(filed, { folderId: '' }), 'collection.moved')]],
+    [['trash', 'item.moveTrash', 'trash-solid', trashSelected]],
+  ];
+}
+el('select-more').onclick = () => {
+  const groups = selectActions(pickedRows()).map(actions => actions.filter(Boolean)).filter(actions => actions.length);
+  el('select-menu').replaceChildren(...groups.map(actions => {
+    const group = node('div', '', 'sheet-group');
+    group.append(...actions.map(([name, label, icon, act]) => {
+      const control = button('', () => { el('select-menu').close(); act(); }, 'sheet-action');
+      control.id = 'select-' + name;
+      const glyph = node('span', '', 'icon icon-' + icon);
+      glyph.setAttribute('aria-hidden', 'true');
+      control.append(glyph, node('span', t(label)));
+      return control;
+    }));
+    return group;
+  }));
+  el('select-menu').showModal();
+};
+el('selection-move').onclick = moveSelected;
+function moveSelected() {
+  const targets = pickedRows();
   if (!targets.length) return;
   chooseFolder(undefined, folderId => void action(null, async () => {
     await updateSelectedRows(targets, { folderId });
     if (session) message('collection.moved');
   }, el('selection-move')));
-};
+}
 el('selection-apply').onclick = () => {
   if (!selectedRows.size) return;
-  const targets = visibleRows.filter(row => selectedRows.has(row.id));
   const restoring = tab === 'browse' && collection === 'trash';
   if (restoring) {
+    const targets = pickedRows();
     void action(null, async () => {
       await updateSelectedRows(targets, { trashed: false, trashedAt: 0 });
       if (session) message('collection.restored');
     }, el('selection-apply'));
     return;
   }
+  trashSelected();
+};
+/** Asks first. What is already in Trash is deleted for good. */
+function trashSelected() {
+  const targets = pickedRows();
+  if (!targets.length) return;
   removal = undefined;
   emptyTrashMode = false;
   bulkRemoval = targets;
-  el('remove-caption').textContent = t('collection.trashPrompt', { count: number(targets.length) });
+  el('remove-caption').textContent = t(targets[0].info.trashed ? 'collection.purgePrompt' : 'collection.trashPrompt', { count: number(targets.length) });
   el('remove').showModal();
-};
+}
 
 async function updateSelectedRows(targets, changes) {
   const worker = session;
@@ -3312,6 +3444,7 @@ async function updateSelectedRows(targets, changes) {
       await commitItemChange(row, changes);
       selectedRows.delete(row.id);
     }
+    if (selectingItems()) selectedRows.clear();
     selecting = false;
   } finally {
     if (session === worker) {
@@ -3789,33 +3922,44 @@ el('trash-empty-btn').onclick = () => {
   el('remove').showModal();
 };
 
+/** Deletes items for good, each with its files. */
+async function purgeRows(targets) {
+  const worker = session;
+  const item = profile;
+  for (const row of targets) {
+    for (const part of [...rows.filter(entry => entry.info?.type === 'attachmentChunk' && entry.info.parentId === row.id), row]) {
+      if (session !== worker) return;
+      const envelope = await worker.call('remove', part.id, part.envelope.revision + 1);
+      if (session !== worker) return;
+      await store.commit(item.id, part.id, part.envelope, envelope);
+    }
+  }
+}
+
 el('remove-form').onsubmit = event => {
   event.preventDefault();
   void action(event.currentTarget, async () => {
     const worker = session;
-    const item = profile;
     if (bulkRemoval) {
       const targets = bulkRemoval;
-      await updateSelectedRows(targets, { trashed: true, trashedAt: Date.now() });
+      const purging = Boolean(targets[0].info.trashed);
+      if (purging) {
+        const ids = new Set(targets.map(row => row.id));
+        await purgeRows(rows.filter(row => ids.has(row.id) && row.info?.trashed && !row.conflict));
+        if (session !== worker) return;
+        stopSelecting();
+        await refresh();
+        void runSync();
+      } else await updateSelectedRows(targets, { trashed: true, trashedAt: Date.now() });
       if (session !== worker) return;
       bulkRemoval = undefined;
       el('remove').close();
-      message('collection.trashed');
+      message(purging ? 'collection.purged' : 'collection.trashed');
       return;
     }
     if (emptyTrashMode) {
-      const targets = rows.filter(row => row.info?.trashed && !row.conflict);
-      for (const row of targets) {
-        if (session !== worker) return;
-        for (const chunkRow of rows.filter(c => c.info?.type === 'attachmentChunk' && c.info.parentId === row.id)) {
-          const chunkDel = await worker.call('remove', chunkRow.id, chunkRow.envelope.revision + 1);
-          if (session !== worker) return;
-          await store.commit(item.id, chunkRow.id, chunkRow.envelope, chunkDel);
-        }
-        const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
-        if (session !== worker) return;
-        await store.commit(item.id, row.id, row.envelope, envelope);
-      }
+      await purgeRows(rows.filter(row => row.info?.trashed && !row.conflict));
+      if (session !== worker) return;
       emptyTrashMode = false;
       el('remove').close();
       message('trash.emptied');
@@ -3833,14 +3977,7 @@ el('remove-form').onsubmit = event => {
       }
       return;
     }
-    for (const chunkRow of rows.filter(c => c.info?.type === 'attachmentChunk' && c.info.parentId === row.id)) {
-      const chunkDel = await worker.call('remove', chunkRow.id, chunkRow.envelope.revision + 1);
-      if (session !== worker) return;
-      await store.commit(item.id, chunkRow.id, chunkRow.envelope, chunkDel);
-    }
-    const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
-    if (session !== worker) return;
-    await store.commit(item.id, row.id, row.envelope, envelope);
+    await purgeRows([row]);
     if (session !== worker) return;
     el('remove').close();
     message('account.deleted');
@@ -5626,6 +5763,7 @@ function renderWorkspace() {
   el('shell').classList.toggle('tool-record-layout', tab === 'tools' && !tools);
   el('shell').classList.toggle('browse-overview', browsing && !section);
   el('shell').classList.toggle('profile-layout', tab === 'profile');
+  renderSelectBar();
   const wide = layout.wide();
   const beside = Boolean(recordViewRow) && items && !notificationsOpen && besideList();
   el('shell').classList.toggle('panel-layout', beside);
@@ -7646,6 +7784,7 @@ el('share-form').onsubmit = event => {
     el('share-key-text').value = result.shareKey || '';
     el('share-key-box').hidden = !result.shareKey;
     el('share-output').hidden = false;
+    if (selectingItems()) stopSelecting();
     await refresh();
     void runSync();
   }, form.querySelector('button[type=submit]'));

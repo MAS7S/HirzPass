@@ -2402,6 +2402,8 @@ dialog.field-sheet {
 .icon-clock { --icon: url("./icon-clock.svg"); }
 .icon-clock-history { --icon: url("./icon-clock-history.svg"); }
 .icon-select { --icon: url("./icon-select.svg"); }
+.icon-select-all { --icon: url("./icon-select-all.svg"); }
+.icon-close-bold { --icon: url("./icon-close-bold.svg"); }
 .icon-regenerate { --icon: url("./icon-regenerate.svg"); }
 .icon-window-lock { --icon: url("./icon-window-lock.svg"); }
 .icon-sidebar-chevron { --icon: url("./sidebar-chevron.svg"); }
@@ -2494,6 +2496,21 @@ dialog.vault-menu, #item-view.folder-menu {
 .selection-toolbar [role="status"] { color: var(--muted); padding-inline: 4px; }
 .record-select { cursor: pointer; }
 .record-select input { margin-inline-start: auto; margin-inline-end: 10px; width: 20px; height: 20px; accent-color: var(--main); }
+
+/* Selecting items in a section of Browse on a phone: the bar in place of the header, and a box before each item. */
+.selecting-layout.collection-layout .records-content { padding-block-end: calc(18px + env(safe-area-inset-bottom)); }
+.selecting-layout #workspace-title-bar > :not(#select-bar) { display: none; }
+.select-bar { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; margin-inline: -6px; }
+.select-bar h2 { flex: 1; min-width: 0; margin: 0; margin-inline-start: -1px; overflow: hidden; font-size: 1.03rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.select-bar .action-icon:disabled { opacity: .4; }
+.select-bar .icon { width: 23px; height: 23px; }
+.select-bar .icon-close-bold { width: 15px; height: 15px; }
+#records .record-check { gap: 16px; min-height: 58.6px; padding: 0; cursor: pointer; }
+#records .record-check input { appearance: none; display: grid; flex: none; place-items: center; box-sizing: border-box; width: 20px; height: 20px; min-height: 0; margin: 0; margin-inline: 14px 6px; padding: 0; border: 1px solid color-mix(in srgb, var(--ink) 42%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--ink) 12%, transparent); cursor: pointer; }
+#records .record-check input:checked { border-color: var(--main); background: var(--main); }
+#records .record-check input:checked::before { content: ""; width: 9px; height: 9px; background: var(--main-ink); mask: url("./icon-check-line.svg") center / contain no-repeat; }
+#records .record-check:has(:disabled) { opacity: .5; cursor: default; }
+#select-menu .sheet-action { min-height: 49px; padding-block: 10px; }
 
 /* Notifications and generator screens */
 .notifications-layout.home-layout :is(.app-bar, #backup-reminder) { display: none; }

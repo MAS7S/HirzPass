@@ -1,11 +1,53 @@
 const holdMs = 500;
 const movementLimit = 10;
 
+/** Selects a row with a long press, at the moment the time is over. `rows` is the selector of what can be held. */
+export function holdToSelect(list, rows, select) {
+  let press, timer, held = false;
+  const stop = () => { clearTimeout(timer); press = undefined; };
+  list.addEventListener('pointerdown', event => {
+    stop();
+    held = false;
+    const row = event.isPrimary && event.button === 0 && event.target.closest(rows);
+    if (!row) return;
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    timer = setTimeout(() => {
+      press = undefined;
+      held = row.isConnected && select(row);
+    }, holdMs);
+  });
+  // The row is drawn again while it is held, so the end of the press is heard on the whole page.
+  document.addEventListener('pointermove', event => {
+    if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > movementLimit) stop();
+  }, { passive: true });
+  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, stop);
+  list.addEventListener('contextmenu', event => {
+    if (held || press) event.preventDefault();
+  });
+  // The click that ends a long press selects nothing more.
+  list.addEventListener('click', event => {
+    if (!held || event.detail === 0) return;
+    held = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+
+/** Ctrl+C or Command+C on a control copies what it stands for. */
+export function keysToCopy(target, copy, eligible = event => event.target === target) {
+  target.setAttribute('aria-keyshortcuts', 'Control+C Meta+C');
+  target.addEventListener('keydown', event => {
+    if (!eligible(event) || !(event.ctrlKey || event.metaKey) || event.altKey ||
+        event.shiftKey || event.key.toLowerCase() !== 'c') return;
+    event.preventDefault();
+    if (!event.repeat) copy();
+  });
+}
+
 // Run on pointerup so touch browsers grant clipboard user activation.
 export function pressToCopy(target, description, copy) {
   target.dataset.pressCopy = '';
   target.setAttribute('aria-description', description);
-  target.setAttribute('aria-keyshortcuts', 'Control+C Meta+C');
   if (!target.matches('button, input, textarea, a[href], summary')) target.tabIndex = 0;
 
   let press, suppressClick;
@@ -43,11 +85,5 @@ export function pressToCopy(target, description, copy) {
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
-  target.addEventListener('keydown', event => {
-    if (!eligible(event.target) || !(event.ctrlKey || event.metaKey) || event.altKey ||
-        event.shiftKey || event.key.toLowerCase() !== 'c') return;
-    if (editable && target.selectionStart !== target.selectionEnd) return;
-    event.preventDefault();
-    if (!event.repeat) copy();
-  });
+  keysToCopy(target, copy, event => eligible(event.target) && !(editable && target.selectionStart !== target.selectionEnd));
 }
