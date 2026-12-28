@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -62,13 +62,75 @@ const firebaseConfigPlugin = {
   },
 };
 
+// The popup and the full page are the pages of the app itself. Only these parts are the extension's own.
+const root = file => resolve(file);
+const ownParts = new Map([
+  ['web/src/host.js', 'extension/src/app/host.js'],
+  ['web/src/crypto/session.js', 'extension/src/app/crypto-session.js'],
+  ['web/src/crypto/passkey.js', 'extension/src/app/passkey.js'],
+  ['web/src/storage/vault-store.js', 'extension/src/app/vault-store.js'],
+].map(pair => pair.map(root)));
+
+/** Changes a text of the app that must be there. If the app changes it, the build stops instead of going on without it. */
+function replaceOnce(text, from, to, file) {
+  if (text.split(from).length !== 2) throw new Error(`${file} no longer contains "${from}" once.`);
+  return text.replace(from, () => to);
+}
+
+const appPartsPlugin = {
+  name: 'extension-app-parts',
+  setup(plugin) {
+    plugin.onResolve({ filter: /^firebase\/auth$/ }, () => ({ path: root('extension/src/app/firebase-auth.js') }));
+    plugin.onResolve({ filter: /^\.{1,2}\/.*\.js(\?original)?$/ }, ({ path, resolveDir }) => {
+      const original = path.endsWith('?original');
+      const file = resolve(resolveDir, path.replace('?original', ''));
+      const own = !original && ownParts.get(file);
+      return own || original ? { path: own || file } : undefined;
+    });
+    plugin.onLoad({ filter: /web[\\/]src[\\/]config\.js$/ }, () => ({
+      contents: `export const firebaseOptions = ${JSON.stringify(options)};\nexport const useEmulators = ${emulator};\n`, loader: 'js',
+    }));
+    plugin.onLoad({ filter: /web[\\/]src[\\/]auth\.js$/ }, async ({ path }) => ({
+      contents: `import { host } from './host.js';\n${replaceOnce(await readFile(path, 'utf8'), "location.replace('./')", 'location.replace(host.home)', path)}
+// The popup closed while Google's window was open. Its answer is here, so the sign-in goes on.
+if (await host.googleWaiting()) document.getElementById('google-sign-in').click();
+`,
+      loader: 'js',
+    }));
+  },
+};
+
+// The background worker runs the operations of the app's key worker on the vault that its session manager has open.
+const keyWorkerPlugin = {
+  name: 'extension-key-worker',
+  setup(plugin) {
+    plugin.onLoad({ filter: /extension[\\/]src[\\/]core[\\/]app-vault\.js$/ }, async () => {
+      const file = 'web/src/crypto/worker.js';
+      const source = (await readFile(file, 'utf8')).replaceAll('\r\n', '\n');
+      const [body, handler] = replaceOnce(source, 'const ready = init();\n', '', file).split('self.onmessage = ');
+      if (!handler) throw new Error(`${file} no longer ends with its message handler.`);
+      return {
+        contents: `${body}
+export { operations };
+/** Uses the vault that is open now. The text of the one before it is forgotten, and its owner locks it. */
+export function adopt(next) {
+  if (vault === next) return;
+  list?.free();
+  list = undefined;
+  listed = [];
+  vault = next;
+}
+`, loader: 'js', resolveDir: root('web/src/crypto'),
+      };
+    });
+  },
+};
+
 const staging = await mkdtemp(resolve('.extension-build-'));
 try {
   await build({
     entryPoints: {
       background: 'extension/src/background/index.js',
-      popup: 'extension/src/popup/index.js',
-      vault: 'extension/src/vault/index.js',
       passkey: 'extension/src/content/passkey-prompt.js',
       offscreen: 'extension/src/offscreen/index.js',
       'unlock-bridge': 'extension/src/bridge/index.js',
@@ -79,8 +141,34 @@ try {
     outdir: staging,
     target: ['es2022'],
     legalComments: 'linked',
-    plugins: [firebaseConfigPlugin],
+    plugins: [firebaseConfigPlugin, keyWorkerPlugin],
   });
+
+  const assets = join(staging, 'assets/app');
+  await build({
+    entryPoints: ['web/src/app.js', 'web/src/auth.js'], bundle: true, splitting: true, minify: true,
+    format: 'esm', outdir: assets, target: ['es2022'], legalComments: 'linked', plugins: [appPartsPlugin],
+  });
+  await build({
+    entryPoints: ['web/src/crypto/worker.js'], bundle: true, format: 'esm', minify: true,
+    outfile: join(assets, 'worker.js'), target: ['es2022'], legalComments: 'linked',
+  });
+  await cp('web/wasm/vault_bg.wasm', join(assets, 'vault_bg.wasm'));
+  await cp('web/style.css', join(assets, 'style.css'));
+  await cp('extension/app.css', join(assets, 'extension.css'));
+  for (const icon of await readdir('web/icons/ui')) await cp(join('web/icons/ui', icon), join(assets, icon));
+  const signInForms = await readFile('web/sign-in-forms.html', 'utf8');
+  const pageOf = async (name, inPopup) => {
+    let html = (await readFile(name, 'utf8')).replaceAll('\r\n', '\n').replace('<!-- sign-in-forms -->', signInForms.trim());
+    html = html.replace(/ *<link rel="(?:manifest|apple-touch-icon)"[^>]*>\n/g, '');
+    html = replaceOnce(html, '<link rel="stylesheet" href="./__ASSETS__/style.css">',
+      '<link rel="stylesheet" href="./__ASSETS__/style.css">\n  <link rel="stylesheet" href="./__ASSETS__/extension.css">', name);
+    if (inPopup) html = replaceOnce(html, '<html ', '<html class="extension-popup" ', name);
+    return html.replaceAll('__ASSETS__', 'assets/app');
+  };
+  await writeFile(join(staging, 'popup.html'), await pageOf('web/index.html', true));
+  await writeFile(join(staging, 'vault.html'), await pageOf('web/index.html', false));
+  await writeFile(join(staging, 'auth.html'), await pageOf('web/auth.html', false));
 
   await build({
     entryPoints: {
@@ -109,10 +197,6 @@ try {
     await writeFile(join(staging, 'manifest.json'),
       manifest.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:9099 http://127.0.0.1:8187"));
   }
-  await cp('extension/popup.html', join(staging, 'popup.html'));
-  await cp('extension/popup.css', join(staging, 'popup.css'));
-  await cp('extension/vault.html', join(staging, 'vault.html'));
-  await cp('extension/vault.css', join(staging, 'vault.css'));
   await cp('extension/offscreen.html', join(staging, 'offscreen.html'));
   await cp('extension/unlock-bridge.html', join(staging, 'unlock-bridge.html'));
   await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));
@@ -122,11 +206,6 @@ try {
     await cp(join('web/icons', icon), join(staging, 'icons', icon));
   }
   await cp('web/icons/logo/icon.svg', join(staging, 'icons', 'logo.svg'));
-  // The pages use the drawings of the app itself. Every one they name is copied, and a missing one stops the build.
-  const pages = await Promise.all(['popup.html', 'popup.css', 'vault.html', 'vault.css'].map(file => readFile(join('extension', file), 'utf8')));
-  const drawings = new Set(pages.join('\n').match(/(?<=icons\/)(?!logo\b)[\w-]+(?=\.svg)/g));
-  await Promise.all([...drawings].map(name => cp(join('web/icons/ui', `${name}.svg`), join(staging, 'icons', `${name}.svg`))));
-
   const output = emulator ? 'dist-extension-emulator' : 'dist-extension';
   await rm(output, { recursive: true, force: true });
   await rename(staging, output);

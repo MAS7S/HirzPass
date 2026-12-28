@@ -57,6 +57,7 @@ export function createSessionManager({
   let vaultName = '';
   let lastActivityAt = null;
   let lockReason = null;
+  let locked = () => {};
   let autoLockMinutes = ALLOWED_AUTO_LOCK_MINUTES.includes(initialAutoLockMinutes)
     ? initialAutoLockMinutes
     : DEFAULT_AUTO_LOCK_MINUTES;
@@ -107,6 +108,7 @@ export function createSessionManager({
     lastActivityAt = null;
     lockReason = reason;
     crypto.lockSession(active);
+    locked();
     letSleep?.();
     letSleep = null;
     if (wasOpen) announce();
@@ -190,6 +192,8 @@ export function createSessionManager({
   }
 
   return {
+    /** Whatever else belongs to the open vault is forgotten together with it. */
+    onLock(handler) { locked = handler; },
     isUnlocked,
     getStatus,
     getSession,

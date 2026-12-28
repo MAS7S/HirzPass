@@ -49,6 +49,7 @@ import {
 import { synchronize } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
+import { host } from './host.js';
 import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
 import { createNavigation } from './navigation.js';
@@ -100,7 +101,32 @@ async function runAutoQuickUnlock(earlyItem = null) {
     showSplash(false);
   }
 }
+/** Shows the vault that another page of the browser extension has open already. It asks for nothing again. */
+async function openShared() {
+  if (session || passkeyRequest || accountsPage) return false;
+  const ticket = generation;
+  const worker = await host.openVault();
+  if (!worker) return false;
+  const uid = user?.uid ?? cachedApproval(null)?.uid;
+  const owner = uid && `${firebaseOptions.projectId}:${uid}`;
+  const item = owner && (await store.profiles()).find(value =>
+    value.header.vaultId === worker.vaultId && !value.rotation && isVaultOwnedBy(value, owner));
+  const named = item && await readLocalName(worker, item);
+  if (!named || ticket !== generation || session) {
+    worker.release();
+    return false;
+  }
+  worker.hold();
+  automaticUnlock = false;
+  lastActivity = 0;
+  activate(worker, named);
+  showSplash(false);
+  await refresh();
+  void runSync();
+  return true;
+}
 async function resumeVault() {
+  if (host.openVault && await openShared().catch(() => false)) return;
   if (accountsPage && !session) return showSplash(false); // Choosing an account comes before unlocking one.
   const chosen = profiles.find(item => item.id === selectedId);
   const usable = canQuickUnlock(chosen) && !choosing;
@@ -1024,9 +1050,11 @@ function clearNonKeyboardButtonFocus() {
 }
 window.addEventListener('blur', clearNonKeyboardButtonFocus);
 window.addEventListener('focus', clearNonKeyboardButtonFocus);
+const locksOnLeaving = () => Boolean(session) && preference('lockOnHide') === 'true' &&
+  !(passkeyRequest || totpRequest || filePickerPending || googleWindowOpen());
 /** "Lock when leaving the app". A window that the app itself opened does not count. Tells whether it locked. */
 function lockOnLeaving() {
-  if (!session || preference('lockOnHide') !== 'true' || passkeyRequest || totpRequest || filePickerPending || googleWindowOpen()) return false;
+  if (!locksOnLeaving()) return false;
   lock('vault.locked');
   return true;
 }
@@ -3071,6 +3099,7 @@ async function refresh(takeChanges = true) {
     renderLaptopVault();
     renderLaptopFrame();
   }
+  host.refreshed?.();
   if (photo !== currentPhoto || item.id !== photoProfile) {
     photoProfile = item.id;
     renderPhoto(photo);
@@ -5165,6 +5194,8 @@ async function start() {
     : undefined;
   if (mustChooseAccount()) {
     chooseOrSignIn();
+  } else if (host.openVault && await openShared().catch(() => false)) {
+    // It is on screen already.
   } else if (earlyCandidate && !document.hidden && automaticUnlock && !passkeyRequest && !session) {
     automaticUnlock = false;
     selectedId = earlyCandidate.id;
@@ -5185,7 +5216,7 @@ async function start() {
   el('import').disabled = false;
   if (android && 'serviceWorker' in navigator) {
     navigator.serviceWorker.getRegistration().then(old => old?.unregister()).catch(() => {});
-  } else if (!desktop && 'serviceWorker' in navigator) {
+  } else if (!desktop && !host.openVault && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register(new URL('../../sw.js', import.meta.url)).catch(() => {
       message('error.offlineSetup');
     });
@@ -7919,3 +7950,47 @@ el('emergency-import-form').onsubmit = event => {
     resultsEl.replaceChildren(summary, ...itemRows);
   }, form.querySelector('button[type=submit]'));
 };
+
+// Only the browser extension adds something here.
+host.connect?.({
+  vaultId: () => session && profile?.header.vaultId,
+  profileId: () => profile?.id,
+  openShared: () => openShared().catch(() => false),
+  lockedElsewhere: () => {
+    session?.release();
+    lock('vault.locked');
+  },
+  copiedUntil: () => clipboard?.expiry ?? 0,
+  refresh, message, t, locksOnLeaving, noteItemUse, renderRecord, currentPage,
+  rows: () => rows,
+  selecting: () => selecting,
+  openPage: page => {
+    openTab(page.tab, page.collection, page.folder);
+    const record = rows.find(row => row.id === page.record && row.info && !row.info.trashed && !row.conflict);
+    if (record) void openRecordView(record, false);
+  },
+  editor: {
+    form: editor, dialog: el('editor'), open: openEditor,
+    itemId: () => draft?.id ?? '',
+    customFields: () => editorExtras.readFields(),
+    reminderDate: () => editorExtras.reminderDate,
+    restore({ values, websites, customFields, reminderDate }) {
+      for (const [name, value] of Object.entries(values)) {
+        const field = editor.elements.namedItem(name);
+        if (field?.type === 'checkbox') field.checked = value;
+        else if (field) field.value = value;
+      }
+      if (websites) {
+        websiteInputs.replaceChildren();
+        for (const website of websites) addWebsiteInput(website);
+      }
+      if (customFields || reminderDate !== undefined) {
+        editorExtras.load({
+          customFields: customFields ?? editorExtras.readFields(), reminderDate: reminderDate ?? editorExtras.reminderDate,
+        });
+      }
+      if (editor.elements.totp.value) el('editor-totp-section').hidden = false;
+      refreshEditorIcon();
+    },
+  },
+});

@@ -1,4 +1,4 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
+import { deleteApp, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   TotpMultiFactorGenerator,
@@ -106,12 +106,13 @@ function readName(data) {
  * Create an MV3 Service Worker compatible Firebase Auth + Firestore Lite client.
  * Uses pure fetch() via firebase/firestore/lite and indexedDBLocalPersistence via firebase/auth/web-extension.
  */
-export function createExtensionFirebase(options = firebaseOptions, emulators = useEmulators) {
+export function createExtensionFirebase(options = firebaseOptions, emulators = useEmulators, scope = '') {
   if (!options) {
     throw new VaultUiError('error.setup');
   }
 
-  const app = getApps().length ? getApp() : initializeApp(options);
+  // The same names as in the app (web/src/sync/firebase.js), so both read the same saved sign-in.
+  const app = getApps().find(known => known.name === (scope || '[DEFAULT]')) ?? initializeApp(options, scope || undefined);
   const auth = initializeAuth(app, { persistence: indexedDBLocalPersistence });
   const db = getFirestore(app);
 
@@ -246,5 +247,6 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     getVault,
     pull,
     write,
+    close: () => deleteApp(app),
   };
 }

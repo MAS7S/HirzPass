@@ -8,7 +8,10 @@ import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.j
 import { parseTotp } from '../../../web/src/totp.js';
 import { errorType } from '../popup/biometric.js';
 import { translate } from '../popup/i18n.js';
-import { googleClientId } from '../core/config.js';
+import { firebaseOptions, googleClientId, useEmulators } from '../core/config.js';
+import * as appVault from '../core/app-vault.js';
+import { createSharedStore } from '../core/shared-store.js';
+import { pack, unpack } from '../app/bytes.js';
 import {
   ALLOWED_SECRET_FIELDS,
   generateNewRecordId,
@@ -29,7 +32,6 @@ import {
   unlockSessionWithPasskey,
   wrapPasskey,
 } from '../core/crypto.js';
-import { ITEM_FIELDS, buildItem, readItemFields } from '../core/item-fields.js';
 import { findMatchingItems, matchPageUrl, parseMatchUrl } from '../core/domain-match.js';
 import { createExtensionFirebase } from '../core/firebase-sync.js';
 import { createSessionManager } from '../core/session-manager.js';
@@ -242,6 +244,11 @@ function normalizeWebsiteInput(raw) {
   return parsed.href;
 }
 
+// What the pages may ask of the open vault. Creating, opening and closing one goes through the session manager.
+const VAULT_CALLS = new Set(['reseed', 'nativeSiteKey', 'createSitePasskey', 'signSitePasskey', 'open', 'detail', 'sharedField',
+  'customFieldValue', 'historyPassword', 'openAttachmentChunk', 'field', 'totpPeriod', 'totp', 'sealName', 'openName', 'summary', 'list',
+  'search', 'exportRecordsForEmergency', 'hibpPrefixes', 'hibpMatch', 'health', 'seal', 'remove', 'id', 'generate', 'backup', 'importItems']);
+
 export function createBackgroundController({
   getFirebase = createDefaultFirebaseGetter(),
   storage: vaultStorage = {
@@ -280,6 +287,7 @@ export function createBackgroundController({
   clearClipboard = writeClipboardOffscreen,
   copyCode = writeClipboardOffscreen,
   now = () => Date.now(),
+  appVault = null,
 } = {}) {
   let prefsReadyPromise = null;
   let review = null;
@@ -287,6 +295,10 @@ export function createBackgroundController({
   let nativeAvailabilityInFlight = null;
   let inlineBiometricInFlight = null;
   let clipboardDirty = false;
+  let clipboardTimer;
+  let googleWaiting = null;
+  let itemDraft = null; // What was typed into an item when the popup closed. Only in memory, and only while the vault is open.
+  sessionManager.onLock?.(() => { itemDraft = null; });
   const pendingSavesByTab = new Map();
   const pendingFillByTab = new Map();
   const pendingBiometricBridges = new Map();
@@ -721,6 +733,7 @@ export function createBackgroundController({
     const fb = getFirebase();
     const cache = await vaultStorage.loadVaultCache();
     await requireOwner(fb, user, cache);
+    if (cache?.localOnly) return { header: cache.header }; // A vault that was never in the cloud stays as it is.
     try {
       const { header, nameEnvelope } = await fb.getVault(user.uid);
       const accountIdentity = fb.identity(user);
@@ -771,6 +784,7 @@ export function createBackgroundController({
 
       if (cache?.outbox?.length) await requireOwner(fb, await fb.waitForAuthReady(), cache);
       await storage.saveVaultCache({
+        ...((base?.based ?? cache?.based) && { based: base?.based ?? cache.based }),
         account: {
           uid: user.uid,
           email: user.email ?? '',
@@ -934,7 +948,7 @@ export function createBackgroundController({
     try {
       const fb = getFirebase();
       const user = await fb.waitForAuthReady();
-      if (user && ownsCache(fb, user, updatedCache)) {
+      if (user && !updatedCache.localOnly && ownsCache(fb, user, updatedCache)) {
         updatedCache = await flushOutbox(fb, user, updatedCache, id);
         synced = !updatedCache.outbox?.some(entry => entry.id === id);
         if (!synced) throw new VaultUiError('error.syncConflict');
@@ -1335,11 +1349,20 @@ export function createBackgroundController({
         nativeSecret = '';
         const enrollment = {
           vaultId: cache.header.vaultId,
-          credentialId: randomBase64Url(24),
-          salt: randomBase64Url(32),
+          credentialId: typeof payload.credentialId === 'string' ? payload.credentialId : randomBase64Url(24),
+          salt: typeof payload.salt === 'string' ? payload.salt : randomBase64Url(32),
           provider: 'native',
           envelope,
         };
+        nativeAvailabilityCache = { available: true, checkedAt: now() };
+        if (payload.credentialId) {
+          // The page saves it. The popup closes when Windows Hello takes the focus, and then this does it.
+          setTimeout(() => void storage.loadVaultCache().then(current =>
+            sameHeader(current?.header, cache.header) && !current.biometric ? storage.saveBiometricEnrollment(enrollment) : null)
+            .catch(() => {}), 1500);
+          await sessionManager.touchActivity();
+          return { ok: true, envelope };
+        }
         if (typeof storage.saveBiometricEnrollment === 'function') {
           await storage.saveBiometricEnrollment(enrollment);
         } else {
@@ -1763,53 +1786,6 @@ export function createBackgroundController({
     },
 
     /** A note, card, contact or document. Its hidden values come only with `secrets`. */
-    async 'hirz:getOtherItem'(payload) {
-      if (!sessionManager.isUnlocked()) return { ok: false, errorKey: 'error.locked' };
-      try {
-        const session = sessionManager.getSession();
-        const valid = guardSession(session);
-        const cache = await storage.loadVaultCache();
-        if (!valid()) return { ok: false, errorKey: 'error.locked' };
-        const row = (cache?.records ?? []).find(entry => entry.id === payload?.id);
-        if (!row) return { ok: false, errorKey: 'error.missingLocal' };
-        const item = cryptoOps.openRecordForUpdate(session, row.id, row.envelope);
-        if (item.trashed === true || !Object.hasOwn(ITEM_FIELDS, item.type)) return { ok: false, errorKey: 'error.passwordUnavailable' };
-        await sessionManager.touchActivity();
-        if (!valid()) return { ok: false, errorKey: 'error.locked' };
-        return { ok: true, item: readItemFields(item, { secrets: payload.secrets === true }) };
-      } catch (error) {
-        return { ok: false, errorKey: mapErrorKey(error, 'error.passwordUnavailable') };
-      }
-    },
-
-    async 'hirz:saveOtherItem'(payload) {
-      if (!sessionManager.isUnlocked()) return { ok: false, errorKey: 'error.locked' };
-      try {
-        const session = sessionManager.getSession();
-        const records = (await storage.loadVaultCache())?.records ?? [];
-        let existingRow = null, previous;
-        if (payload?.id) {
-          existingRow = records.find(entry => entry.id === payload.id);
-          if (!existingRow) return { ok: false, errorKey: 'error.missingLocal' };
-          previous = cryptoOps.openRecordForUpdate(session, existingRow.id, existingRow.envelope);
-          if (previous.trashed === true || previous.type !== payload.type) return { ok: false, errorKey: 'error.passwordUnavailable' };
-        }
-        if (payload?.folderId) {
-          const row = records.find(entry => entry.id === payload.folderId);
-          const folder = row && cryptoOps.openRecordSummary(session, row.id, row.envelope);
-          if (folder?.type !== 'folder' || folder.trashed) return { ok: false, errorKey: 'error.missingLocal' };
-        }
-        const nextData = buildItem(payload ?? {}, previous, now());
-        if (!nextData) return { ok: false, errorKey: 'error.inputLength' };
-        const id = existingRow?.id ?? await cryptoOps.generateNewRecordId();
-        const saved = await persistAndSyncRecord({ id, nextData, existingRow });
-        await sessionManager.touchActivity();
-        return { ok: true, id: saved.id, synced: saved.synced, item: saved.summary };
-      } catch (error) {
-        return { ok: false, errorKey: mapErrorKey(error, 'error.generic') };
-      }
-    },
-
     async 'hirz:getTotpCode'(payload) {
       if (!sessionManager.isUnlocked()) {
         return { ok: false, errorKey: 'error.locked' };
@@ -2395,13 +2371,16 @@ export function createBackgroundController({
       }
     },
 
-    async 'hirz:scheduleClipboardClear'() {
+    async 'hirz:scheduleClipboardClear'({ after } = {}) {
       clipboardDirty = true;
+      clearTimeout(clipboardTimer);
+      // An alarm cannot ring sooner than in 30 seconds. The timer keeps a shorter time that the user chose.
+      if (after < 30_000) clipboardTimer = setTimeout(() => void clearClipboardIfDirty(), after);
       if (alarms?.clear) {
         await alarms.clear(CLIPBOARD_CLEAR_ALARM).catch(() => {});
       }
       if (alarms?.create) {
-        await alarms.create(CLIPBOARD_CLEAR_ALARM, { delayInMinutes: 0.5 });
+        await alarms.create(CLIPBOARD_CLEAR_ALARM, { delayInMinutes: Math.max(0.5, (after ?? 0) / 60_000) });
       }
       return { ok: true };
     },
@@ -2419,6 +2398,85 @@ export function createBackgroundController({
       }
     },
 
+    // --- For the app's own pages, which run in the popup and in the full page.
+
+    async 'hirz:vaultStatus'() {
+      await ensurePrefsLoaded();
+      const { unlocked, vaultId } = sessionManager.getStatus();
+      return { ok: true, unlocked, vaultId };
+    },
+
+    async 'hirz:vaultOpen'({ password, secret, header, envelope }) {
+      await ensurePrefsLoaded();
+      const bytes = unpack(password ?? secret);
+      try {
+        if (password) await sessionManager.unlock(bytes, header);
+        else if (secret) await sessionManager.unlockWithPasskey(bytes, header, envelope);
+        else if (!sameHeader(sessionManager.getUnlockedHeader(), header)) return { ok: false, errorKey: 'error.locked' };
+        return { ok: true };
+      } catch (error) {
+        return error instanceof VaultUiError ? { ok: false, errorKey: error.key } : { ok: false, raw: error?.message || 'Error' };
+      } finally {
+        bytes?.fill?.(0);
+      }
+    },
+
+    async 'hirz:vaultCall'({ op, args }) {
+      if (!appVault?.operations || !VAULT_CALLS.has(op)) return { ok: false, errorKey: 'error.unsupportedAction' };
+      const values = args.map(unpack);
+      try {
+        appVault.adopt(sessionManager.getSession());
+        return { ok: true, value: pack(await appVault.operations[op](...values)) };
+      } catch (error) {
+        return error instanceof VaultUiError ? { ok: false, errorKey: error.key } : { ok: false, raw: error?.message || 'Error' };
+      } finally {
+        for (const value of values) if (value instanceof Uint8Array) value.fill(0);
+      }
+    },
+
+    async 'hirz:verifyNativeBiometric'() {
+      const cache = await storage.loadVaultCache();
+      if (cache?.biometric?.provider !== 'native') return { ok: false, errorKey: 'totp.setup' };
+      const result = await nativeUnlock(cache.header.vaultId, await ensurePrefsLoaded());
+      return result.ok ? { ok: true } : { ok: false, errorKey: result.errorKey };
+    },
+
+    async 'hirz:removeNativeBiometric'({ vaultId }) {
+      if (typeof vaultId === 'string' && /^[0-9a-f]{32}$/.test(vaultId)) await callNativeHost({ action: 'remove', vaultId });
+      return { ok: true };
+    },
+
+    // The popup closes when Google's window opens. The answer then waits a moment, in memory only, for the popup to come back.
+    async 'hirz:googleToken'() {
+      if (googleWaiting && now() - googleWaiting.at < 120_000) return { ok: true, token: googleWaiting.token };
+      googleWaiting = null;
+      try {
+        const token = await launchGoogleAuth();
+        const mine = googleWaiting = { token, at: now() };
+        setTimeout(() => { if (googleWaiting === mine) void globalThis.chrome?.action?.openPopup?.().catch(() => {}); }, 700);
+        setTimeout(() => { if (googleWaiting === mine) googleWaiting = null; }, 120_000);
+        return { ok: true, token };
+      } catch (error) {
+        return { ok: false, errorKey: mapErrorKey(error, 'access.googleFailed') };
+      }
+    },
+
+    async 'hirz:googleWaiting'({ taken } = {}) {
+      if (taken) googleWaiting = null;
+      return { ok: true, waiting: Boolean(googleWaiting) };
+    },
+
+    async 'hirz:setDraft'({ vaultId, draft }) {
+      const mine = draft && sessionManager.isUnlocked() && sessionManager.getUnlockedHeader()?.vaultId === vaultId;
+      itemDraft = mine ? { vaultId, draft } : null;
+      return { ok: true };
+    },
+
+    async 'hirz:getDraft'({ vaultId }) {
+      if (!sessionManager.isUnlocked()) itemDraft = null;
+      return { ok: true, draft: itemDraft?.vaultId === vaultId ? itemDraft.draft : null };
+    },
+
     async 'hirz:touchActivity'() {
       const touched = await sessionManager.touchActivity();
       return { ok: true, unlocked: sessionManager.isUnlocked(), touched };
@@ -2433,7 +2491,7 @@ export function createBackgroundController({
     return result;
   }
   const mutating = new Set(['hirz:signIn', 'hirz:signInWithGoogle', 'hirz:signInCode', 'hirz:cancelSignIn', 'hirz:signOut', 'hirz:syncVault',
-    'hirz:saveItem', 'hirz:saveOtherItem', 'hirz:moveItem', 'hirz:trashItem', 'hirz:restoreItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
+    'hirz:saveItem', 'hirz:moveItem', 'hirz:trashItem', 'hirz:restoreItem', 'hirz:createFolder', 'hirz:confirmPendingSave', 'hirz:enrollNativeBiometric', 'hirz:enrollBiometric',
     'hirz:disableBiometric', 'hirz:resolvePending', 'hirz:unlockVault', 'hirz:unlockInline', 'hirz:unlockWithBiometric']);
 
   async function verifyPasskey(cache, password, active, signal) {
@@ -2547,7 +2605,50 @@ export function createBackgroundController({
 }
 
 if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
-  const controller = createBackgroundController();
+  const sessionManager = createSessionManager();
+  const shared = createSharedStore({ projectId: firebaseOptions?.projectId, openVaultId: () => sessionManager.getStatus().vaultId });
+  // Each account has its own sign-in. The pages tell which one is in use.
+  let firebase;
+  let scope = '';
+  const ready = shared.account().then(account => { scope = account?.scope ?? ''; }).catch(() => {});
+  const controller = createBackgroundController({
+    sessionManager, appVault,
+    getFirebase: () => firebase ??= createExtensionFirebase(firebaseOptions, useEmulators, scope),
+    storage: { ...shared, loadPrefs, savePrefs },
+  });
+
+  // The settings of the vault in use count, also when a page of the app changes them.
+  async function followVaultSettings() {
+    const minutes = Number((await shared.profileInUse())?.settings?.autolock ?? 5);
+    if ((await controller.ensurePrefsLoaded()).autoLockMinutes !== minutes) {
+      await controller.handleMessage({ action: 'hirz:setAutoLockMinutes', minutes }, { id: chrome.runtime.id });
+    }
+  }
+  if (typeof BroadcastChannel === 'function') {
+    new BroadcastChannel('hirz-vault-settings').addEventListener('message', () => void followVaultSettings().catch(() => {}));
+  }
+
+  const pageActions = {
+    async 'hirz:prepareStore'() {
+      await shared.prepare();
+      return { ok: true };
+    },
+    async 'hirz:useAccount'({ account }) {
+      if (await shared.useAccount(account)) {
+        scope = account?.scope ?? '';
+        const old = firebase;
+        firebase = undefined;
+        await sessionManager.lock('account_changed');
+        await old?.close().catch(() => {});
+      }
+      return { ok: true };
+    },
+    async 'hirz:useVault'({ profileId }) {
+      await shared.useVault(profileId);
+      await followVaultSettings();
+      return { ok: true };
+    },
+  };
 
   chrome.runtime.onConnect?.addListener(controller.connectPasskey);
 
@@ -2583,7 +2684,16 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     if (!sender || sender.id !== chrome.runtime.id) {
       return false;
     }
-    controller.handleMessage(message, sender)
+    const own = sender.url?.startsWith(chrome.runtime.getURL(''));
+    if (own && ['hirz:touchActivity', 'hirz:itemsChanged'].includes(message?.action)) {
+      // The other pages hear of it too, so a page that is only open in the background does not lock the vault.
+      void chrome.runtime.sendMessage({ action: message.action === 'hirz:touchActivity' ? 'hirz:active' : 'hirz:refresh',
+        from: message.page }).catch(() => {});
+      if (message.action === 'hirz:itemsChanged') return false;
+    }
+    const work = own && Object.hasOwn(pageActions, message?.action) ? pageActions[message.action](message)
+      : ready.then(() => controller.handleMessage(message, sender));
+    work
       .then(result => sendResponse(result))
       .catch(error => sendResponse({ ok: false, errorKey: mapErrorKey(error, 'error.generic') }));
     return true;
