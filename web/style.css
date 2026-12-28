@@ -3531,10 +3531,10 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   &[lang="en"] .vault-kinds button { text-transform: capitalize; }
 
   /* What can still be done, above the list of all items. */
-  & .vault-tips { margin-block: 6px 30px; }
+  & .vault-tips { margin-block: 15px 37px; }
   & .vault-tips h2 { margin: 0 0 13px; font-size: var(--wide-note); font-weight: 500; }
   & #vault-tips-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  & .vault-tip { position: relative; display: flex; }
+  & .vault-tip { position: relative; display: flex; container-type: inline-size; }
   & .vault-tip > button:first-child { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 74px; padding: 10px 46px 10px 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; line-height: 1.4; text-align: start; }
   &[dir="rtl"] .vault-tip > button:first-child { padding: 10px 14px 10px 46px; }
   & .vault-tip-badge { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 27%; background: #d6f54a; color: #111; }
@@ -3542,8 +3542,10 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .vault-tip-badge .icon-category-contact { width: 40px; height: 40px; }
   & .vault-tip-hide { position: absolute; inset-block-start: 11px; inset-inline-end: 11px; display: grid; place-items: center; width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 8px; color: var(--ink); }
   & .vault-tip-hide .icon { width: 16px; height: 16px; }
+  @container (max-width: 180px) {
+    & .vault-tip > button:first-child { flex-direction: column; align-items: start; gap: 10px; padding: 12px; }
+  }
 
-  & .panel-layout #vault-tips-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   /* The page of a recommendation, in the middle beside the sidebar. */
   & dialog.tip-page { display: none; background: var(--canvas); color: var(--ink); }
