@@ -118,8 +118,9 @@ def screens(page):
             page.locator('#generate').click()
             page.locator('#editor-generator-options summary').click()
             page.locator('#editor-add-field').click()
-            yield 'custom field types'
-            page.locator('[data-custom-type=text]').click()
+            if not page.evaluate('document.documentElement.hasAttribute("data-wide")'):  # A laptop asks for the type in the same box.
+                yield 'custom field types'
+                page.locator('[data-custom-type=text]').click()
             page.locator('#custom-field-form [name=label]').fill('Test field')
             yield 'custom field name'
             page.locator('#custom-field-save').click()

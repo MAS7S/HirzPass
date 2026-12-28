@@ -265,7 +265,7 @@ def icons(page):
     for one, other in [('#open-authenticator .icon', '#authenticator-settings label:has(#authenticator-switch) .icon'),
                        ('#fill-settings .icon', '#open-system-autofill .icon'),
                        ('#note-attach .icon', '#editor-attach-file .icon')]:
-        assert page.locator(one).evaluate(mask) == page.locator(other).evaluate(mask), one
+        assert page.locator(one).first.evaluate(mask) == page.locator(other).first.evaluate(mask), one
 
 
 def run(browser, url, platform):
