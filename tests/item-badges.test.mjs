@@ -12,6 +12,10 @@ test('items without a picture use the badges of Browse', async () => {
     assert.ok(workspace.includes(`['${kind}', 'browse.`) && workspace.includes(`'category-${kind}'`), kind);
     assert.ok(style.includes(`.icon-category-${kind} {`), kind);
   }
+  // A document shows the drawing of its own type.
+  for (const [kind, icon] of [['id', 'id'], ['passport', 'passport'], ['license', 'license'], ['contract', 'contract'], ['other', 'document']]) {
+    assert.ok(workspace.includes(`${kind}: 'form-${icon}'`) && style.includes(`.icon-form-${icon} {`), kind);
+  }
   assert.match(app, /function itemIcon\(info\)[^]{0,200}badgeOf\(/);
   assert.doesNotMatch(app + style, /item-icon-letter/);
 });

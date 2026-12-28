@@ -20,7 +20,7 @@ import { pressToCopy } from './press-copy.js';
 import { bindPressEffect } from './press-effect.js';
 import { androidIconPackage, providerSiteIcon, safeWebsite } from './site-icons.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { badgeOf, browseSections, renderWorkspaceCards } from './workspace.js';
+import { badgeOf, browseSections, documentIcon, renderWorkspaceCards } from './workspace.js';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { accountCount, applyLanguage, language, loadLanguage, number, setLanguage, t } from './i18n.js';
@@ -2224,7 +2224,7 @@ function folderCountLabel(count) {
 function itemIcon(info) {
   const type = info?.type || 'password';
   const badge = type === 'folder' ? { icon: 'icon-folder-filled', tone: '' }
-    : badgeOf(info?.siteKey || info?.hasSiteKey ? 'passkey' : type === 'sharedItem' ? 'shared' : type);
+    : badgeOf(info?.siteKey || info?.hasSiteKey ? 'passkey' : type === 'sharedItem' ? 'shared' : type, info?.documentKind);
   const box = node('span', '', `item-icon type-${type} ${badge.tone}`.trimEnd());
   box.setAttribute('aria-hidden', 'true');
   box.append(node('i', '', 'icon ' + badge.icon));
@@ -5706,9 +5706,8 @@ function renderEditorFields() {
   el('editor-title-caption').dataset.i18n = titleKey;
   el('editor-title-caption').textContent = t(titleKey);
   const typeIcon = itemIcon({ type: kind });
-  const documentIcon = { id: 'form-id', passport: 'form-passport', license: 'form-license', other: 'form-document', contract: 'form-contract' };
   const glyph = { password: 'empty-password', note: 'empty-note', card: 'empty-card', contact: 'new-contact', folder: 'folder-filled',
-    document: documentIcon[editor.elements.documentKind.value] ?? documentIcon.other }[kind];
+    document: documentIcon(editor.elements.documentKind.value) }[kind];
   if (glyph) typeIcon.firstElementChild.className = 'icon icon-' + glyph;
   el('editor-kind-icon').replaceChildren(typeIcon);
   for (const control of editor.querySelectorAll('[data-reveal-field]')) setCardVisibility(control, false);
