@@ -2214,6 +2214,15 @@ dialog #notice { inset-block-end: 12px; }
   width: calc(var(--browse-row) * .349);
   height: calc(var(--browse-row) * .349);
 }
+/* The title stays above the cards while they scroll, on the black of the page. */
+:root:not([data-wide]) .browse-overview #workspace-title-bar { background: var(--light-surface, #000); }
+/* The badges of Browse on a phone and in the popup: three plain colors, one for each group. A laptop and the lists use the badges of the items. */
+:root:not([data-wide]) .browse-overview #browse-panel {
+  & .collection-icon { color: #111; }
+  & .tone-turquoise { background: #12d6c5; }
+  & :is(.tone-pink, .tone-violet, .tone-orange, .tone-lime) { background: #d6f54a; }
+  & .tone-white { background: #f5f5f5; }
+}
 
 /* Shared custom fields and document reminder picker. */
 #editor :is(#editor-add-field, #editor-attach-file, #editor-set-reminder) {
