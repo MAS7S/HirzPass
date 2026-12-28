@@ -1395,17 +1395,17 @@ dialog.create-sheet {
 #password-view-fields { display: grid; gap: 12px; }
 .item-card { overflow: hidden; border-radius: 14px; background: var(--surface-elevated, var(--tint)); }
 .item-card > :is(.plain, .password-history) { margin: 10px 14px; }
-.item-card > .item-field + .item-field { border-block-start: 1px solid var(--line); }
+.item-card > .item-field + .item-field { border-block-start: 1px solid color-mix(in srgb, var(--ink) 13%, transparent); }
 /* The start of the page, also for text in the other direction, which still reads its own way. */
-.item-card :is(p, .address-line) { text-align: left; unicode-bidi: plaintext; }
-[dir="rtl"] .item-card :is(p, .address-line) { text-align: right; }
-.folder-row { width: 100%; border: 0; border-radius: 0; color: var(--ink); font: inherit; text-align: start; }
+:is(.item-card :is(p, .address-line, .folder-line > span, .file-line > span > *), .folder-list .sheet-action > span:nth-child(2)) { text-align: left; unicode-bidi: plaintext; }
+[dir="rtl"] :is(.item-card :is(p, .address-line, .folder-line > span, .file-line > span > *), .folder-list .sheet-action > span:nth-child(2)) { text-align: right; }
+.folder-row { width: 100%; border: 0 solid transparent; border-radius: 0; color: var(--ink); font: inherit; text-align: start; }
 .item-card > .folder-row { margin: 0; background: none; }
 .folder-row > .folder-line, .file-line { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .folder-line > .icon { flex: none; width: 24px; height: 22px; }
 .folder-line > span, .file-line > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .file-line strong { display: block; font-weight: 500; }
-.file-line small { color: var(--muted); }
+.file-line small { display: block; color: var(--muted); }
 .file-save { display: grid; flex: none; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink); }
 .address-line { display: block; width: fit-content; padding-block: 2px; overflow-wrap: anywhere; }
 .password-view-card { padding: 12px 16px; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
@@ -2348,7 +2348,7 @@ dialog.field-sheet {
 #editor .editor-title-field input::placeholder, #editor input[name=expiry]:not(:focus)::placeholder { color: transparent; }
 #editor .editor-title-field #editor-kind-icon { inset: auto; inset-inline-start: 7px; position: absolute; }
 #editor .editor-title-field #editor-kind-icon .item-icon { inline-size: 34px; block-size: 34px; flex-basis: 34px; border-radius: 10px; }
-#editor-kind-icon .type-folder { background: none; }
+.item-icon.type-folder { background: none; }
 #editor-kind-icon .icon-folder-filled { width: 33px; height: 33px; }
 #editor-kind-icon .type-card { background: #dac7ff; color: #412477; }
 #editor-kind-icon .type-contact { background: #ff825c; color: #6a210e; }
@@ -2392,6 +2392,15 @@ dialog.field-sheet {
 .icon-win-minimize { --icon: url("./win-minimize.svg"); }
 .icon-win-maximize { --icon: url("./win-maximize.svg"); }
 .icon-win-close { --icon: url("./win-close.svg"); }
+.icon-sidebar-add-folder { --icon: url("./sidebar-add-folder.svg"); }
+/* The list of folders: the button lies over the field of the form, which keeps its look. */
+#item-folder-field select { pointer-events: none; }
+#item-folder-open { position: absolute; inset: 0; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: inherit; background: none; }
+.folder-list .dialog-content { grid-template-rows: auto minmax(0, 1fr); max-height: min(75dvh, 620px); }
+.folder-list .sheet-group { overflow: hidden auto; overscroll-behavior: contain; }
+.folder-list .sheet-action > .icon { flex: none; width: 25px; height: 25px; }
+.folder-list .sheet-action > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.folder-list .sheet-action > .icon-check-line { width: 18px; height: 18px; }
 .icon-folder-filled {
   background: center / contain no-repeat url("./folder-filled.svg");
   mask: none;
@@ -2670,13 +2679,13 @@ dialog.tool-screen {
 .eye-button[aria-pressed=true]::after { content: ''; position: absolute; width: 25px; height: 2px; rotate: -45deg; background: currentColor; }
 
 /* On the unlock screen and in the password box, the name is inside the field and moves up for the text. */
-:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) input,
-:root[data-theme] :is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) input { min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt, #folder-box) .eye-field:not(.name-above) input,
+:root[data-theme] :is(.unlock-layout, .form-page, .code-form, #master-prompt, #folder-box) .eye-field:not(.name-above) input { min-height: 57px; padding-block: 23px 6px; padding-inline: 13px 54px; border: 2px solid var(--side-line); border-radius: 13px; background: var(--field); color: var(--ink); }
 :root[data-theme] :is(.unlock-layout, .form-page, .code-form) .eye-field:not(.name-above) input:focus { border-color: var(--main); outline: none; }
-:root[data-theme] #master-prompt .eye-field:not(.name-above) input { border-color: #969696; background: var(--box-field); outline: none; }
-:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) label > span { position: absolute; z-index: 1; inset-block-start: 15px; inset-inline-start: 13px; font-size: 1.07rem; font-weight: 400; line-height: 27px; color: var(--soft); pointer-events: none; transition: inset-block-start .12s, font-size .12s; }
+:root[data-theme] :is(#master-prompt, #folder-box) .eye-field:not(.name-above) input { border-color: #969696; background: var(--box-field); outline: none; }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt, #folder-box) .eye-field:not(.name-above) label > span { position: absolute; z-index: 1; inset-block-start: 15px; inset-inline-start: 13px; font-size: 1.07rem; font-weight: 400; line-height: 27px; color: var(--soft); pointer-events: none; transition: inset-block-start .12s, font-size .12s; }
 :is(.unlock-layout, .form-page, .code-form) .eye-field:not(.name-above) label:has(input:focus) > span,
-:is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-field:not(.name-above) label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
+:is(.unlock-layout, .form-page, .code-form, #master-prompt, #folder-box) .eye-field:not(.name-above) label:has(input:not(:placeholder-shown)) > span { inset-block-start: 3px; font-size: .84rem; }
 :is(.unlock-layout, .form-page, .code-form, #master-prompt) .eye-button { width: 50px; height: 57px; }
 #account-add-page :is(.name-above, #master-prompt) > .eye-button { height: 43px; }
 /* The eye follows the page and `padding-inline` the text, so the room for the eye is set by side. */
@@ -3158,6 +3167,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
     display: block; width: 20px; height: 20px; background: currentColor; mask: url("./icon-symbol-back.svg") center / contain no-repeat; font-size: 0;
   }
   &[dir="rtl"] .screen-heading > .action-icon:first-child > span { transform: scaleX(-1); }
+  &[dir="rtl"] .note-view-nav .browse-back > span { transform: none; } /* The picture, unlike the letter on a phone, is mirrored by its button only. */
   & :is(.accounts-page h1, .page-title h1, .form-page h2:first-of-type, .settings-title h2, .import-page h2, .screen-heading h2, .history-nav h2, #editor .editor-bar h2) {
     margin: 0 0 var(--wide-under-title, 0px); font-size: var(--wide-title); font-weight: 600; line-height: 1.25; letter-spacing: normal; text-align: start;
   }
@@ -3305,7 +3315,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .note-view-hero .item-icon { width: 68px; height: 68px; }
   & .note-view-actions button { min-height: 66px; border-color: var(--side-line); background: var(--side); font-size: var(--wide-note); font-weight: 500; }
   & .password-view-card > small { font-size: var(--wide-note); }
-  & #password-view-fields p { font-size: var(--wide-text); }
+  & #password-view-fields :is(p, .folder-line, strong) { font-size: var(--wide-text); }
   & :is(.history-account-header, .history-screen-entry) { box-sizing: border-box; min-height: var(--wide-list-row); padding: 10px 20px; border-radius: var(--wide-corner); }
   & .history-nav { margin-block-end: calc(var(--wide-head) - 14px); }
 

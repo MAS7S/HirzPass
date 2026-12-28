@@ -1820,6 +1820,8 @@ function renderCollectionSelection(shown) {
   const apply = el('selection-apply');
   apply.textContent = t(tab === 'browse' && collection === 'trash' ? 'item.restore' : 'item.moveTrash');
   apply.disabled = selectedRows.size === 0;
+  el('selection-move').hidden = tab === 'browse' && ['trash', 'shared', 'folder'].includes(collection) && !folder;
+  el('selection-move').disabled = selectedRows.size === 0;
   const all = visibleRows.length > 0 && visibleRows.every(row => selectedRows.has(row.id));
   el('selection-all').textContent = t(all ? 'collection.deselectAll' : 'collection.selectAll');
   el('collection-select').disabled = visibleRows.length === 0;
@@ -2201,8 +2203,9 @@ function folderCountLabel(count) {
 
 function itemIcon(info) {
   const type = info?.type || 'password';
-  const badge = badgeOf(info?.siteKey || info?.hasSiteKey ? 'passkey' : type === 'sharedItem' ? 'shared' : type);
-  const box = node('span', '', `item-icon type-${type} ${badge.tone}`);
+  const badge = type === 'folder' ? { icon: 'icon-folder-filled', tone: '' }
+    : badgeOf(info?.siteKey || info?.hasSiteKey ? 'passkey' : type === 'sharedItem' ? 'shared' : type);
+  const box = node('span', '', `item-icon type-${type} ${badge.tone}`.trimEnd());
   box.setAttribute('aria-hidden', 'true');
   box.append(node('i', '', 'icon ' + badge.icon));
   if (type === 'password' && preference('siteIcons') === 'true' &&
@@ -2894,16 +2897,10 @@ async function showItem(row) {
           );
         }
 
-        const move = button(t('item.move'), () => {
-          const select = node('select');
-          select.setAttribute('aria-label', t('item.move'));
-          select.append(new Option(t('item.noFolder'), ''), ...rows.filter(r => r.info?.type === 'folder' && !r.info.trashed)
-            .map(r => new Option(r.info.title, r.id)));
-          select.value = item.folderId;
-          move.replaceWith(select, go('item.move', () => void action(null, () => changeItem(row, { folderId: select.value })), '', 'move'));
-          select.focus();
-        });
-        decorate(move, 'item.move', 'move');
+        const move = go('item.move', () => chooseFolder(item.folderId, folderId => {
+          const latest = rows.find(entry => entry.id === row.id && entry.info && !entry.conflict);
+          if (latest && folderId !== latest.info.folderId) void action(null, () => changeItem(latest, { folderId }));
+        }), '', 'move');
         const showUnfile = !passkey && (['password', 'card', 'note'].includes(item.type) || (item.type !== 'contact' && item.folderId));
         group(move, showUnfile && go('item.unfile', () => {
           if (!item.folderId) return message('item.alreadyUnfiled');
@@ -3226,6 +3223,14 @@ el('selection-done').onclick = () => {
   renderRows();
   el(tab === 'home' ? 'home-options' : 'section-options').focus();
 };
+el('selection-move').onclick = () => {
+  const targets = visibleRows.filter(row => selectedRows.has(row.id));
+  if (!targets.length) return;
+  chooseFolder(undefined, folderId => void action(null, async () => {
+    await updateSelectedRows(targets, { folderId });
+    if (session) message('collection.moved');
+  }, el('selection-move')));
+};
 el('selection-apply').onclick = () => {
   if (!selectedRows.size) return;
   const targets = visibleRows.filter(row => selectedRows.has(row.id));
@@ -3498,6 +3503,79 @@ function renderEditorAttachmentsList(attachments = []) {
   list.replaceChildren(...nodes);
 }
 
+const folderRows = () => rows.filter(row => row.info?.type === 'folder' && !row.info.trashed && !row.conflict)
+  .sort((first, second) => first.info.title.localeCompare(second.info.title, language(), { numeric: true }));
+const folderKey = title => title.normalize('NFKC').trim().toLowerCase();
+
+/** Refuses a folder name that is empty or already in use. */
+function checkFolderName(title, id) {
+  if (!title.trim()) throw new VaultUiError('folder.nameMissing');
+  if (folderRows().some(row => row.id !== id && folderKey(row.info.title) === folderKey(title))) throw new VaultUiError('folder.exists');
+}
+
+/** The one list to choose a folder. `choose` gets the id of the folder, or '' for none. */
+function chooseFolder(current, choose) {
+  const option = (icon, label, run, id) => {
+    const control = button('', () => { el('folder-list').close(); run(); }, 'sheet-action');
+    control.append(node('span', '', 'icon icon-' + icon), Object.assign(node('span', label), { dir: 'auto' }));
+    if (id !== undefined && id === current) {
+      control.setAttribute('aria-current', 'true');
+      control.append(node('span', '', 'icon icon-check-line'));
+    }
+    return control;
+  };
+  el('folder-choices').replaceChildren(
+    option('unfile', t('item.noFolder'), () => choose(''), ''),
+    option('sidebar-add-folder', t('folder.create'), () => createFolder(choose)),
+    ...folderRows().map(row => option('folder-filled', row.info.title, () => choose(row.id), row.id)),
+  );
+  el('folder-list').showModal();
+  el('folder-choices').scrollTop = 0;
+}
+
+let folderCreated;
+function createFolder(done) {
+  folderCreated = done;
+  el('folder-box-form').reset();
+  el('folder-box-form').querySelector('.form-message').textContent = '';
+  el('folder-box').showModal();
+  el('folder-box-form').elements.title.focus();
+}
+el('folder-box').addEventListener('close', () => {
+  if (el('folder-box').open) return;
+  folderCreated = undefined;
+  el('folder-box-form').reset();
+});
+el('folder-box-form').onsubmit = event => {
+  event.preventDefault();
+  void action(event.currentTarget, async () => {
+    const worker = session;
+    const item = profile;
+    const done = folderCreated;
+    const title = el('folder-box-form').elements.title.value.trim();
+    if (!worker || !done) return;
+    checkFolderName(title);
+    const id = await worker.call('id');
+    const envelope = await worker.call('seal', id, 1, { type: 'folder', title, modifiedAt: Date.now() });
+    if (session !== worker) return;
+    await store.commit(item.id, id, undefined, envelope);
+    if (session !== worker) return;
+    await refresh();
+    if (session !== worker) return;
+    el('folder-box').close();
+    done(id);
+    void runSync();
+  });
+};
+
+function fillFolderField(value) {
+  const select = editor.elements.folderId;
+  select.replaceChildren(new Option(t('item.noFolder'), ''), ...folderRows().map(row => new Option(row.info.title, row.id)));
+  select.value = value;
+  if (select.selectedIndex < 0) select.value = ''; // The folder is in Trash.
+}
+el('item-folder-open').onclick = () => chooseFolder(editor.elements.folderId.value, fillFolderField);
+
 async function openEditor(row, requestedType, documentKind = 'other') {
   hideRecordCode?.();
   const worker = session;
@@ -3519,10 +3597,7 @@ async function openEditor(row, requestedType, documentKind = 'other') {
     addWebsite.disabled = false;
     for (const website of account?.websites ?? []) addWebsiteInput(website);
     editor.elements.type.value = account?.type ?? requestedType ?? (tab === 'browse' && !['trash', 'shared', 'passkey'].includes(collection) && !folder ? collection : 'password');
-    const folders = rows.filter(item => item.info?.type === 'folder' && !item.info?.trashed);
-    editor.elements.folderId.replaceChildren(new Option(t('item.noFolder'), ''),
-      ...folders.map(item => new Option(item.info.title, item.id)));
-    editor.elements.folderId.value = account?.folderId ?? folder;
+    fillFolderField(account?.folderId ?? folder);
     editor.elements.documentKind.value = account?.documentKind ?? documentKind;
     if (editor.elements.reminderDaysBefore) {
       editor.elements.reminderDaysBefore.value = String(normalizeReminderDays(account?.reminderDaysBefore));
@@ -3624,7 +3699,8 @@ editor.onsubmit = event => {
       if (passwordChanged) breachedAccounts.delete(id);
     }
     account.title = account.title.trim();
-    if (!account.title) throw new VaultUiError('error.nameRequired');
+    if (!account.title) throw new VaultUiError(type === 'folder' ? 'folder.nameMissing' : 'error.nameRequired');
+    if (type === 'folder' && account.title !== previous?.title) checkFolderName(account.title, id);
     account.categories = previous?.categories ?? [];
     let currentAccount = account;
     let currentEnvelope = await worker.call('seal', id, (original?.envelope.revision ?? 0) + 1, currentAccount);

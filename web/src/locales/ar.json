@@ -1008,5 +1008,10 @@
   "contact.address": "العنوان",
   "document.kind": "نوع المستند",
   "item.files": "الملفات المرفقة",
-  "attach.saved": "تم حفظ الملف."
+  "attach.saved": "تم حفظ الملف.",
+  "item.moveToFolder": "نقل إلى مجلد",
+  "folder.name": "اسم المجلد",
+  "folder.nameMissing": "أدخل اسم المجلد.",
+  "folder.exists": "يوجد مجلد بهذا الاسم بالفعل.",
+  "collection.moved": "تم نقل العناصر المحددة."
 }

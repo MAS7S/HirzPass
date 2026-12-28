@@ -363,6 +363,7 @@
             </section>
             <div id="selection-toolbar" class="selection-toolbar" hidden>
               <button id="selection-all" type="button" class="plain" data-i18n="collection.selectAll">Select all</button>
+              <button id="selection-move" type="button" class="plain" aria-haspopup="dialog" data-i18n="item.moveToFolder">Move to folder</button>
               <button id="selection-apply" type="button" class="plain"></button>
               <button id="selection-done" type="button" class="plain" data-i18n="action.cancel">Cancel</button>
               <span id="selection-count" role="status"></span>
@@ -712,7 +713,7 @@
           <div id="editor-android-apps"></div>
           <button id="editor-add-app" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addApp"></span></button>
         </div>
-        <label id="item-folder-field" class="editor-float editor-float-select editor-float-always"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
+        <div id="item-folder-field" class="editor-float editor-float-select editor-float-always"><span id="item-folder-caption" data-i18n="item.folder">Folder</span><select id="item-folder" name="folderId" tabindex="-1" aria-hidden="true"></select><button id="item-folder-open" type="button" aria-haspopup="dialog" aria-labelledby="item-folder-caption item-folder"></button></div>
         <div id="editor-other-note"><label id="editor-note-label" class="editor-float editor-note-field"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" placeholder=" " maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
         <details id="editor-document-details" hidden><summary data-i18n="editor.documentDetails">Document details</summary>
           <div class="editor-document-details-fields">
@@ -1147,6 +1148,25 @@
       <div id="comparison"></div>
       <p class="form-message" role="status"></p>
       <div class="form-end"><button class="main-button" value="local" data-i18n="conflict.keepLocal">Keep local version</button><button class="side-button" value="remote" data-i18n="conflict.keepCloud">Keep cloud version</button></div>
+    </form>
+  </dialog>
+
+  <!-- The one list to choose a folder: for the form of an item, for Move and for several items. -->
+  <dialog id="folder-list" class="action-sheet create-sheet folder-list" aria-labelledby="folder-list-title">
+    <div class="dialog-content">
+      <header class="dialog-title">
+        <h2 id="folder-list-title" data-i18n="item.folder">Folder</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
+      </header>
+      <div id="folder-choices" class="sheet-group"></div>
+    </div>
+  </dialog>
+  <dialog id="folder-box" class="prompt-box" aria-labelledby="folder-box-title">
+    <form id="folder-box-form">
+      <h2 id="folder-box-title" data-i18n="folder.create">Create folder</h2>
+      <div class="eye-field"><label><span data-i18n="folder.name">Folder name</span><input name="title" placeholder=" " required maxlength="200" dir="auto" autocomplete="off"></label></div>
+      <p class="form-message" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button><button type="submit" class="main-button" data-i18n="action.save">Save</button></div>
     </form>
   </dialog>
 
