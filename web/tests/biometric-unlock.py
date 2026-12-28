@@ -104,7 +104,8 @@ def run(page, platform):
     page.locator('#master-confirm').fill(MASTER)
     page.locator('#unlock-submit').click()
     unlocked(page)
-    page.locator('[data-tab=profile]:visible').click()
+    if not page.locator('#profile-settings').is_visible():  # On a laptop, the gear is on every page.
+        page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     page.locator('#biometric-switch').click()
     confirm_master(page, MASTER)

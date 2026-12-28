@@ -570,7 +570,7 @@ def password_health(page):
     # The page of one item says the same.
     tab(page, 'browse')
     page.get_by_role('button', name='Passwords', exact=True).click()
-    for name, text in (('Words', 'Weak'), ('Solid', 'Strong password'), ('Account 03', 'Weak · Reused')):
+    for name, text in (('Words', 'Weak Password'), ('Solid', 'Strong password'), ('Account 03', 'Weak Password · Reused')):
         record(page, name).click()
         expect(page.locator('#note-view').get_by_text(text, exact=True)).to_be_visible()
         page.locator('#note-back').click()
