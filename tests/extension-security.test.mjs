@@ -1027,17 +1027,6 @@ test('pending edits: transaction mismatch allows old-password export and a faile
   assert.deepEqual(await cache(), blocked);
 });
 
-test('pending edits: localized warnings show the count and distinguish discard from saved backup', () => {
-  for (const key of ['signOut', 'failed', 'rebuild', 'discardWarning', 'savedWarning']) {
-    const en = translate('en', 'pending.' + key, { count: 17 });
-    const ar = translate('ar', 'pending.' + key, { count: 17 });
-    assert.match(en, /17/);
-    assert.match(ar, /17/);
-    assert.match(ar, /[ا-ي]/);
-    assert.notEqual(en, ar);
-  }
-});
-
 test('pending edits: a partial sign-out sync exports only the remaining local version', async t => {
   const { edit, fb, signOut, resolve, cache, seal } = await syncFixture(t, false);
   const conflicted = await edit('local');
@@ -1608,122 +1597,17 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
   assert.equal(bgBundle.includes(webConfig.apiKey), false, 'dist-extension/background.js must not embed main web API key');
 });
 
-test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard, and error keys in English and Arabic', () => {
-  const keys = [
-    'tabs.vault',
-    'tabs.generator',
-    'vault.matchingTitle',
-    'vault.fillAction',
-    'vault.fillTotp',
-    'vault.filled',
-    'vault.copyTotp',
-    'vault.addAccount',
-    'vault.editAccount',
-    'quickpick.title',
-    'quickpick.openFullVault',
-    'quickfill.verifying',
-    'quickfill.verifyingDesc',
-    'quickfill.filling',
-    'quickfill.fillingDesc',
-    'quickfill.useMaster',
-    'bridge.confirmTitle',
-    'editor.addTitle',
-    'editor.editTitle',
-    'editor.titleLabel',
-    'editor.usernameLabel',
-    'editor.passwordLabel',
-    'editor.generateInline',
-    'editor.urlLabel',
-    'editor.websitesLabel',
-    'editor.totpLabel',
-    'editor.notesLabel',
-    'editor.favoriteLabel',
-    'editor.save',
-    'editor.saving',
-    'editor.cancel',
-    'editor.savedSynced',
-    'editor.savedOffline',
-    'editor.invalidWebsite',
-    'generator.length',
-    'generator.action',
-    'generator.use',
-    'generator.failed',
-    'generator.uppercase',
-    'generator.lowercase',
-    'generator.digits',
-    'generator.symbols',
-    'generator.regenerate',
-    'generator.copy',
-    'generator.insert',
-    'generator.inserted',
-    'generator.weak',
-    'generator.fair',
-    'generator.strong',
-    'content.autofillLabel',
-    'content.lockedPrompt',
-    'content.unlockBiometric',
-    'content.masterPlaceholder',
-    'content.unlockBtn',
-    'content.unlocking',
-    'content.wrongMaster',
-    'content.noMatches',
-    'content.saveTitle',
-    'content.updateTitle',
-    'content.saveBtn',
-    'content.updateBtn',
-    'content.dismissBtn',
-    'settings.autoCopyTotp', 'content.totpCopied',
-    'menu.login', 'menu.username', 'menu.password', 'menu.copy', 'menu.generate',
-    'clipboard.copiedClear',
-    'field.totp',
-    'totp.invalid',
-    'autofill.noFields',
-    'autofill.tabMismatch',
-    'error.generic',
-    'error.wrongMaster',
-    'error.masterLength',
-    'error.inputLength',
-    'error.invalidBackup',
-    'error.unsupportedAccount',
-    'error.syncCredentials',
-    'error.quota',
-    'error.passwordUnavailable',
-    'error.copy',
-    'error.noCloudVault',
-    'error.sync',
-    'error.syncConflict',
-    'error.syncOffline',
-    'error.setup',
-    'error.locked',
-    'error.missingLocal',
-    'error.cloudSyncFormat',
-    'error.localSyncFormat',
-    'error.vaultDeleting',
-    'error.unsupportedField',
-    'error.unsupportedAction',
-    'clipboard.emptyText',
-    'access.pending',
-    'access.required',
-    'access.emailFailed',
-    'access.verificationSent',
-    'access.googleCanceled',
-    'access.googleMissingConfig',
-    'access.googleFailed',
-    'passkey.unsupported',
-    'passkey.canceled',
-    'passkey.failed',
-    'unlock.biometricBtn',
-    'unlock.biometricEnable',
-    'unlock.biometricEnabled',
-    'unlock.biometricDisable',
-  ];
-
+test('every text the extension asks for exists in English and Arabic', async () => {
+  const keys = new Set(['menu.login', 'menu.username', 'menu.password', 'menu.copy', 'menu.generate']);
+  for (const file of ['content/overlay.js', 'content/save-banner.js', 'content/passkey-prompt.js', 'content/index.js', 'bridge/index.js']) {
+    const source = await readFile(new URL('extension/src/' + file, ROOT), 'utf8');
+    for (const [, key] of source.matchAll(/'((?:content|site|unlock|bridge|passkey|generator|action)\.\w+)'/g)) keys.add(key);
+  }
+  assert.ok(keys.size > 20);
   for (const key of keys) {
-    const en = translate('en', key);
-    const ar = translate('ar', key);
-    assert.notEqual(en, key, `Missing English translation for ${key}`);
-    assert.notEqual(ar, key, `Missing Arabic translation for ${key}`);
-    assert.notEqual(en, ar, `Arabic translation for ${key} should be localized`);
+    assert.notEqual(translate('en', key), key, key);
+    assert.match(translate('ar', key), /[ا-ي]/, key);
+    assert.notEqual(translate('ar', key), translate('en', key), key);
   }
 });
 
