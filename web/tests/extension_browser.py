@@ -229,7 +229,11 @@ class ExtensionBrowser:
                     return worker
                 if self.id and worker.url.startswith(self.url('')):
                     return worker
-            time.sleep(0.1)
+            # A worker that starts now shows up only while Playwright handles events, which a plain sleep never lets it do.
+            if context.pages:
+                context.pages[0].wait_for_timeout(100)
+            else:
+                time.sleep(0.1)
         raise AssertionError('The extension worker did not start')
 
     def url(self, page):
