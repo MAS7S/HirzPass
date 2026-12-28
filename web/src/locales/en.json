@@ -911,6 +911,7 @@
   "laptop.vault": "Vault",
   "laptop.account": "Account",
   "laptop.addFolder": "Add New Folder",
+  "laptop.documentOther": "Other",
   "laptop.search": "Search all items",
   "start.title": "Create your first item",
   "start.browser": "Import from browser",

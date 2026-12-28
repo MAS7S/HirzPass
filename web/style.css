@@ -3701,6 +3701,13 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) > :is(button, a) { min-height: 40px; font-weight: 500; }
   & :is(.action-sheet .sheet-group, .field-sheet-options) .icon { width: 18px; height: 18px; }
   & #item-view.action-sheet .sheet-group { background: none; }
+  /* The kinds of a document: only the list, which stands above the Documents card of the start page. */
+  & dialog#choose-document { min-width: 228px; padding: 10px; border-radius: 19px; }
+  & #choose-document .dialog-title { display: none; }
+  & #choose-document .sheet-group > button { min-height: 48px; gap: 17px; padding-inline: 22px; border-radius: 10px; }
+  & #choose-document .sheet-group .icon { width: 23px; height: 23px; }
+  & #choose-document .icon-form-document { --icon: url("./icon-form-page.svg"); }
+  &:has(#choose-document[open]) .start-card[data-create-item="document"] { border-color: color-mix(in srgb, var(--line) 94%, var(--ink)); background: color-mix(in srgb, var(--surface) 94%, var(--ink)); }
 
   /* Import: the picture stands above the choices when they have no room beside it. */
   & .import-page .dialog-content { grid-template-columns: 34px minmax(0, 286px) minmax(0, var(--wide-form)); }

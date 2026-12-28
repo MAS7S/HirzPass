@@ -18,6 +18,11 @@ test('a menu without room under its button opens above it, or moves until it is 
   assert.equal(menuPlace(button(1380, 100), { width: 280, height: 100 }, room).x, 1112);
 });
 
+test('the menu of a start card opens above it, and under it only without room', () => {
+  assert.equal(menuPlace(button(900, 500), { width: 228, height: 260 }, room, true).y, 234);
+  assert.equal(menuPlace(button(900, 200), { width: 228, height: 260 }, room, true).y, 250);
+});
+
 test('a menu without a button stands in the middle', () => {
   assert.deepEqual(menuPlace(undefined, { width: 400, height: 260 }, room), { x: 500, y: 300 });
 });

@@ -190,6 +190,12 @@ function wideChanged(wide) {
   if (wide) signOut.append(el('session-sheet-submit'));
   else signOut.prepend(el('session-sheet-submit'));
   placeLaptopParts(wide);
+  // The laptop menu has no title, so its words are written like titles. A phone keeps its own words.
+  for (const [type, title] of [['id', 'editor.documentTitle.id'], ['license', 'editor.documentTitle.license'], ['other', 'laptop.documentOther']]) {
+    const label = el('choose-document').querySelector(`[data-document-type=${type}] [data-i18n]`);
+    label.dataset.i18n = wide ? title : `document.${type}`;
+    label.textContent = t(label.dataset.i18n);
+  }
   windowFrame.apply(wide);
   renderAccounts();
   if (!session) return;

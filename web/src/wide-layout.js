@@ -7,12 +7,12 @@ const BAR_PAGES = '#security-settings, .feature-settings-dialog, #password-healt
 const MENUS = '.action-sheet, .field-sheet';
 const EDGE = 8, GAP = 6;
 
-/** Where a menu goes: under its button or above it, level with the side nearest to the edge, and always inside the window. */
-export function menuPlace(anchor, menu, room) {
+/** Where a menu goes: under its button or above it (`up` prefers that), level with the side nearest to the edge, and always inside the window. */
+export function menuPlace(anchor, menu, room, up = false) {
   const inside = (value, size, whole) => Math.max(EDGE, Math.min(value, whole - size - EDGE));
   if (!anchor) return { x: inside((room.width - menu.width) / 2, menu.width, room.width), y: inside((room.height - menu.height) / 2, menu.height, room.height) };
   const below = anchor.bottom + GAP, above = anchor.top - GAP - menu.height;
-  const y = below + menu.height > room.height - EDGE && above >= EDGE ? above : below;
+  const y = (up || below + menu.height > room.height - EDGE) && above >= EDGE ? above : below;
   return {
     x: inside(anchor.left + anchor.right < room.width ? anchor.left : anchor.right - menu.width, menu.width, room.width),
     y: inside(y, menu.height, room.height),
@@ -60,7 +60,7 @@ export function createWideLayout({ allowed, dialogs, bar, changed = () => {}, ro
   function placeMenu(dialog) {
     if (opener?.isConnected && opener.getClientRects().length) openerBox = opener.getBoundingClientRect();
     const { offsetWidth: width, offsetHeight: height } = dialog;
-    const { x, y } = menuPlace(openerBox, { width, height }, { width: root.innerWidth, height: root.innerHeight });
+    const { x, y } = menuPlace(openerBox, { width, height }, { width: root.innerWidth, height: root.innerHeight }, opener?.matches('.start-card'));
     dialog.style.setProperty('--menu-x', `${x}px`);
     dialog.style.setProperty('--menu-y', `${y}px`);
   }
