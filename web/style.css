@@ -3167,7 +3167,6 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
 
   /* Browse and Tools: four tiles in a row. */
   & .shell .accounts-view { width: 100%; max-width: none; padding-inline: var(--wide-side); }
-  & .overview-layout .accounts-view { padding-block-start: var(--wide-top); }
   & .overview-layout .page-title { margin-block-end: var(--wide-head); }
   & .shell.browse-overview { --browse-row: 139px; --browse-side: var(--wide-side); }
   & .shell.browse-overview .accounts-view { padding: 0; }
@@ -3176,14 +3175,12 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .browse-overview #browse-panel .collection-card { padding: 22px; border-radius: var(--wide-corner); font-size: var(--wide-text); font-weight: 600; }
   & .overview-layout .collection-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--wide-gap); }
   & #tools-panel { grid-auto-rows: minmax(var(--wide-tile), auto); }
-  & #tools-panel .tool-card { min-height: 0; padding: 22px; border-color: transparent; border-radius: var(--wide-corner); background: var(--surface); font-size: var(--wide-text); align-content: space-between; }
+  & #tools-panel .tool-card { border-color: transparent; border-radius: var(--wide-corner); font-size: var(--wide-text); align-content: space-between; }
 
   /* Home and the sections. */
   & .shell[data-view="unlocked"].home-layout .app-bar { min-height: 70px; padding-inline: var(--wide-side); }
-  & .shell:is(.home-layout, .collection-layout) #records .record { min-height: var(--wide-list-row); }
   & .shell.home-layout #records { border-radius: var(--wide-corner); }
   & .shell.collection-layout #records:has(> .record) { padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--wide-corner); background: var(--surface); }
-  & .shell .record-name { font-size: var(--wide-text); }
   & .shell .record-body small { font-size: var(--wide-note); }
   & .shell.collection-layout .page-title { min-height: 48px; padding: var(--wide-top) var(--wide-side) var(--wide-head); }
   & .shell.collection-layout .page-title h1 { margin: 0; font-size: var(--wide-title); font-weight: 600; }
@@ -3272,7 +3269,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .action-sheet :is(#item-content, .dialog-content) { gap: 0; }
   & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   & .action-sheet :is(.sheet-group, .profile-card) + .sheet-group:not([hidden]) { margin: 6px 0 0; padding: 6px 0 0; border: 0; border-block-start: 1px solid var(--light-line, #48484c); }
-  & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; height: auto; min-height: 46px; padding: 6px 12px; border: 0; border-radius: 8px; font-size: var(--wide-text); font-weight: 500; }
+  & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; height: auto; padding: 6px 12px; border: 0; border-radius: 8px; font-size: var(--wide-text); }
   & .action-sheet .sheet-group > select { min-height: 42px; }
   & .collection-categories { margin: 6px 0 0; padding: 6px 12px; }
 
@@ -3308,26 +3305,25 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* The generator. */
   & .generator-preview, & .generator-modes, & .generator-settings, & .generator-actions { box-sizing: border-box; width: min(100% - 2 * var(--wide-side), var(--wide-form)); margin-inline: var(--wide-side); }
   & .generator-preview { margin-block-start: 0; border-radius: var(--wide-corner); }
-  & .generator-settings { padding: 0 20px; border: 1px solid var(--line); border-radius: var(--wide-corner); background: var(--surface); }
-  & .generator-option { min-height: var(--wide-row); font-size: var(--wide-text); }
+  & .generator-option { font-size: var(--wide-text); }
   & .generator-option + :is(.generator-option, .generator-extra) { border-block-start: 1px solid var(--line); }
   & .generator-extra { padding: 0; font-size: var(--wide-text); }
-  & .generator-extra > summary { box-sizing: border-box; min-height: var(--wide-row); padding-block: 17px; }
-  & .generator-actions { display: flex; justify-content: flex-end; margin-block-start: 0; padding: 12px 0 28px; }
-  & .generator-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: var(--wide-button); padding: 8px 20px; }
+  & .generator-extra > summary { box-sizing: border-box; }
+  & .generator-actions { justify-content: flex-end; margin-block-start: 0; }
+  & .generator-actions button { display: inline-flex; align-items: center; gap: 9px; min-height: var(--wide-button); }
   & .generator-history-panel { padding-inline: var(--wide-side); border: 0; border-radius: 0; }
   & :is(.history-retention, #generator-history .history-empty) { padding-inline: 0; }
 
   /* Add and edit an item. */
   & #editor[data-kind] .editor-bar { height: auto; padding: var(--wide-top) var(--wide-side) var(--wide-head); gap: 6px; }
-  & #editor[data-kind] .editor-bar h2 { margin: 0; font-size: var(--wide-title); font-weight: 600; }
-  & #editor[data-kind] .editor-bar .browse-back { width: 48px; height: 48px; margin-inline-start: -14px; }
-  & #editor[data-kind] .editor-body { grid-template-columns: minmax(0, var(--wide-form)); padding: 0 var(--wide-side) 44px; border: 0; border-radius: 0; }
+  & #editor[data-kind] .editor-bar h2 { margin: 0; }
+  & #editor[data-kind] .editor-bar .browse-back { margin-inline-start: -14px; }
+  & #editor[data-kind] .editor-body { border: 0; border-radius: 0; }
 
   & #editor[data-kind] :is(#generate, #editor-scan-note, #editor-generate-identity) { justify-self: start; width: auto; padding-inline: 20px; }
 
   /* Import: the picture beside the choices. */
-  & .import-page .dialog-content { display: grid; grid-template-columns: 34px 380px minmax(0, var(--wide-form)); align-content: start; align-items: start; min-height: 0; padding: var(--wide-top) var(--wide-side) var(--wide-end); gap: var(--wide-head) 6px; }
+  & .import-page .dialog-content { display: grid; align-content: start; align-items: start; min-height: 0; padding: var(--wide-top) var(--wide-side) var(--wide-end); gap: var(--wide-head) 6px; }
   & .import-panel { display: contents; }
   & .import-panel > h2 { grid-area: 1 / 2 / auto / -1; align-self: center; }
   & .import-panel > .art-card { grid-area: 2 / 1 / span 4 / 3; }
@@ -3373,7 +3369,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* The app: a header and a sidebar in one color, and the page in another with a round corner between them. */
   & #sidebar, & .app-bar { display: none; }
   & .shell[data-view="unlocked"] { background: var(--canvas); }
-  & .shell[data-view="unlocked"] main { position: relative; box-sizing: border-box; min-height: 100dvh; margin-inline-start: var(--wide-nav); padding-block: var(--wide-bar) 0; }
+  & .shell[data-view="unlocked"] main { position: relative; box-sizing: border-box; margin-inline-start: var(--wide-nav); padding-block: var(--wide-bar) 0; }
   & dialog:has(> #laptop-frame:not([hidden])) { padding-block-start: var(--wide-bar); padding-inline-start: var(--wide-nav); }
   & :is(.shell[data-view="unlocked"] main, dialog:has(> #laptop-frame:not([hidden]))) {
     --wide-side: max(60px, (100vw - var(--wide-nav) - 1100px) / 2);
