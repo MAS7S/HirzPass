@@ -2350,8 +2350,8 @@ function renderRecord(row, folderCount) {
   tile.append(primary);
   if (!row.conflict && !info?.trashed && ['password', 'note'].includes(info?.type)) {
     const isNote = info.type === 'note';
-    // In a section of Browse on a phone a long press selects the item, and only the keys copy.
-    if (selectsItems() && tab !== 'home' && !folder) keysToCopy(primary, () => void copyField(row, isNote ? 'notes' : 'password'));
+    // On a phone a long press selects the item, and only the keys copy.
+    if (selectsItems()) keysToCopy(primary, () => void copyField(row, isNote ? 'notes' : 'password'));
     else bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
   }
   const more = button('', () => void showItem(row), 'more-item');
@@ -3315,8 +3315,9 @@ el('selection-done').onclick = () => {
   stopSelecting();
   el(tab === 'home' ? 'home-options' : 'section-options').focus();
 };
-holdToSelect(el('records'), 'button.record-open', control => {
-  if (!selectsItems() || tab === 'home' || folder || selecting || !visibleRows.some(row => row.id === control.dataset.recordId)) return false;
+// The popup of the extension shows the items of the open website above the list.
+holdToSelect(el('records').parentElement, 'button.record-open', control => {
+  if (!selectsItems() || selecting || !visibleRows.some(row => row.id === control.dataset.recordId)) return false;
   startSelecting(control.dataset.recordId);
   return true;
 });

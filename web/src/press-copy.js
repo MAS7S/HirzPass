@@ -13,7 +13,7 @@ export function holdToSelect(list, rows, select) {
     press = { id: event.pointerId, x: event.clientX, y: event.clientY };
     timer = setTimeout(() => {
       press = undefined;
-      held = row.isConnected && select(row);
+      held = select(row); // The list can be drawn again meanwhile, so `select` looks whether the item is still there.
     }, holdMs);
   });
   // The row is drawn again while it is held, so the end of the press is heard on the whole page.

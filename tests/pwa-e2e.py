@@ -1643,8 +1643,10 @@ def workspace_test(browser, url):
     note = page.locator("#records article").filter(has_text="Private note")
     hold(note.locator(".record-open"))
     expect(page.locator("#note-view")).to_be_hidden()
-    expect(page.locator("#notice")).to_have_text("Copied to clipboard")
-    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
+    expect(page.locator("#select-count")).to_have_text("1 Selected")
+    expect(note.locator(".record-check input")).to_be_checked()
+    assert page.evaluate("navigator.clipboard.readText()") != "the fixture note body"
+    page.locator("#select-close").click()
     note.locator(".record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("Private note")
     expect(page.locator("#password-view-fields .password-view-card p")).to_have_text("the fixture note body")
