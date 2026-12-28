@@ -4068,9 +4068,9 @@ function bindCopy(target, handler) {
 }
 
 function bindInputCopy(input) {
-  bindCopy(input, () => {
+  keysToCopy(input, () => {
     if (session && input.value) void copySecret(session, Promise.resolve(input.value), 'item.copied');
-  });
+  }, () => input.selectionStart === input.selectionEnd);
 }
 
 function bindFieldCopy(target, row, field, index) {
@@ -4100,6 +4100,7 @@ function fieldReveal(value, row, field, mask, active, updateIcon, read = worker 
     visible = !visible;
     const label = t(visible ? 'action.hide' : 'action.show');
     reveal.setAttribute('aria-label', label);
+/** Ctrl+C copies the whole field while nothing in it is marked. */
     if (updateIcon) updateIcon(visible);
     else reveal.textContent = label;
   }, 'field-reveal');

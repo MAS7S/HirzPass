@@ -44,14 +44,14 @@ export function keysToCopy(target, copy, eligible = event => event.target === ta
   });
 }
 
-// Run on pointerup so touch browsers grant clipboard user activation.
+// Run on pointerup so touch browsers grant clipboard user activation. Never on a field that can be edited: there a long press
+// belongs to the menu of the phone, with Paste.
 export function pressToCopy(target, description, copy) {
   target.dataset.pressCopy = '';
   target.setAttribute('aria-description', description);
   if (!target.matches('button, input, textarea, a[href], summary')) target.tabIndex = 0;
 
   let press, suppressClick;
-  const editable = target.matches('input:not([readonly]), textarea:not([readonly])');
   const interactive = 'button, input, textarea, select, summary';
   const eligible = element => element.closest('[data-press-copy]') === target &&
     (!element.closest(interactive) || element.closest(interactive) === target);
@@ -69,7 +69,7 @@ export function pressToCopy(target, description, copy) {
     target.addEventListener(type, () => { press = undefined; });
   }
   target.addEventListener('contextmenu', event => {
-    if (eligible(event.target) && (!editable || event.pointerType === 'touch')) event.preventDefault();
+    if (eligible(event.target)) event.preventDefault();
   });
   target.addEventListener('pointerup', event => {
     if (press?.id !== event.pointerId) return;
@@ -85,5 +85,5 @@ export function pressToCopy(target, description, copy) {
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
-  keysToCopy(target, copy, event => eligible(event.target) && !(editable && target.selectionStart !== target.selectionEnd));
+  keysToCopy(target, copy, event => eligible(event.target));
 }
