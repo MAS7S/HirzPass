@@ -2902,6 +2902,7 @@ dialog.form-page { --card-soft: color-mix(in srgb, var(--soft) 80%, var(--side-i
 #sync-replace-confirm { display: grid; gap: 14px; }
 #mfa-dialog form { flex: 1; }
 #share-key-box { display: grid; gap: 14px; }
+:is(#share-summary, #share-passkeys, #share-left-out) { overflow-wrap: anywhere; }
 
 /* The lists of these pages: one card with a line between the rows. */
 .form-page .tool-list { display: block; flex: none; max-height: none; margin: 4px 0 0; overflow: visible; }

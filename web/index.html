@@ -1366,7 +1366,7 @@
     <form id="share-form">
       <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
       <h2 id="share-dialog-title" data-i18n="shared.shareTitle">Share item securely</h2>
-      <p class="muted" data-i18n="shared.shareHelp">Encrypt a zero-knowledge copy of this item to share with someone you trust.</p>
+      <p id="share-help" class="muted" data-i18n="shared.shareHelp">Encrypt a zero-knowledge copy of this item to share with someone you trust.</p>
       <label><span data-i18n="shared.recipientEmail">Recipient email</span><input name="recipientEmail" type="email" dir="ltr" required maxlength="254" autocomplete="off"></label>
       <div class="form-pair">
         <label><span data-i18n="shared.permission">Permission</span>
@@ -1386,6 +1386,10 @@
       </div>
       <div class="eye-field name-above"><label><span data-i18n="shared.passcodeOptional">Passcode (optional)</span><input name="passcode" type="password" minlength="12" maxlength="128" autocomplete="off"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <p class="form-message" role="status"></p>
+      <p id="share-summary" class="muted" role="status" hidden></p>
+      <p id="share-passkeys" class="muted" hidden></p>
+      <p id="share-left-out" class="muted" hidden></p>
+      <div id="share-results" class="form-card" hidden></div>
       <div id="share-output" class="share-output" hidden>
         <label><span data-i18n="shared.packageLabel">Encrypted share package</span><textarea id="share-package-text" readonly rows="3" dir="ltr"></textarea></label>
         <button id="share-copy-package" type="button" class="side-button" data-i18n="shared.copyPackage">Copy package</button>
@@ -1395,7 +1399,7 @@
         </div>
       </div>
       <div class="form-end">
-        <button type="submit" class="main-button" data-i18n="shared.createPackage">Create encrypted share</button>
+        <button id="share-submit" type="submit" class="main-button" data-i18n="shared.createPackage">Create encrypted share</button>
       </div>
     </form>
   </dialog>

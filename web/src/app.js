@@ -189,7 +189,7 @@ const collectionSortKey = () => tab === 'home' ? 'home' : folder || collection;
 const collectionSort = () => collectionSorts.get(collectionSortKey()) ?? { mode: 'title', direction: 1 };
 let historyViewRow, historyRevealAll = false, historyViewRequest = 0;
 let sharedFilter = 'all', healthFilter = 'all', pendingEditorFiles = [];
-let activeShareRow, activeManageShareRow, activeAttachRow;
+let shareJob, activeManageShareRow, activeAttachRow;
 const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
@@ -903,7 +903,7 @@ function lock(reason = '') {
   sharedFilter = 'all';
   healthFilter = 'all';
   pendingEditorFiles = [];
-  activeShareRow = undefined;
+  shareJob = undefined;
   activeManageShareRow = undefined;
   activeAttachRow = undefined;
   el('fill-choices').replaceChildren();
@@ -3333,9 +3333,7 @@ el('select-all').onclick = () => {
 };
 el('select-share').onclick = () => {
   const targets = pickedRows();
-  // One share holds one item.
-  if (targets.length > 1) message('collection.shareOne');
-  else if (targets.length) void openShareDialog(targets[0]);
+  if (targets.length) void openShareDialog(targets[0], targets.slice(1));
 };
 /** What can be done with the selected items: the actions that the menu of one such item has. */
 function selectActions(targets) {
@@ -7701,9 +7699,13 @@ el('editor-generate-identity').onclick = () => {
 };
 
 // --- Zero-Knowledge Item Sharing ---
-async function openShareDialog(row) {
+/** One item, or on a phone all the selected ones. Every item gets a share of its own. */
+async function openShareDialog(row, others = []) {
   if (!session || !row) return;
-  activeShareRow = row;
+  const all = [row, ...others];
+  const canShare = item => SHAREABLE_TYPES.has(item.info?.type ?? 'password');
+  const several = all.length > 1;
+  shareJob = { rows: several ? all.filter(canShare) : all, several };
   const form = el('share-form');
   form.reset();
   form.querySelector('.form-message').textContent = '';
@@ -7711,7 +7713,144 @@ async function openShareDialog(row) {
   el('share-package-text').value = '';
   el('share-key-text').value = '';
   el('share-key-box').hidden = true;
+  el('share-results').hidden = true;
+  el('share-results').replaceChildren();
+  for (const [id, key] of [['share-dialog-title', several ? 'shared.shareManyTitle' : 'shared.shareTitle'],
+    ['share-help', several ? 'shared.shareManyHelp' : 'shared.shareHelp']]) {
+    el(id).dataset.i18n = key;
+    el(id).textContent = t(key);
+  }
+  setShareFields(true);
+  el('share-submit').hidden = !shareJob.rows.length;
+  const names = list => new Intl.ListFormat(language()).format(list.map(item => `\u2068${item.info.title}\u2069`));
+  const passkeys = shareJob.rows.filter(item => item.info?.hasSiteKey);
+  const leftOut = several ? all.filter(item => !canShare(item)) : [];
+  el('share-passkeys').hidden = layout.wide() || !passkeys.length;
+  el('share-passkeys').textContent = passkeys.length ? t('shared.passkeyNote', { names: names(passkeys) }) : '';
+  el('share-left-out').hidden = !leftOut.length;
+  el('share-left-out').textContent = leftOut.length ? t('shared.leftOut', { names: names(leftOut) }) : '';
+  showShareSummary();
   el('share-dialog').showModal();
+}
+
+function setShareFields(enabled) {
+  for (const name of ['recipientEmail', 'permission', 'expiresDays', 'passcode']) {
+    el('share-form').elements[name].disabled = !enabled;
+  }
+}
+
+/** Who gets it and how many items. The laptop keeps its form as it is. */
+function showShareSummary() {
+  const summary = el('share-summary');
+  summary.hidden = layout.wide() || !shareJob?.rows.length;
+  if (summary.hidden) return;
+  const email = el('share-form').elements.recipientEmail.value.trim();
+  const items = folderCountLabel(shareJob.rows.length);
+  summary.textContent = email ? t('shared.summary', { items, email: `\u2068${email}\u2069` }) : items;
+}
+el('share-form').elements.recipientEmail.addEventListener('input', showShareSummary);
+
+/** Makes one share of one item, with its own id and its own encryption. Gives nothing if the vault was locked meanwhile. */
+async function shareItem(worker, item, id, { recipientEmail, permission, days, passcode }) {
+  const row = rows.find(current => current.id === id);
+  if (!row) throw new VaultUiError('error.recordChanged');
+  const source = await worker.call('open', row.id, row.envelope);
+  if (session !== worker || !source || !SHAREABLE_TYPES.has(source.type)) {
+    throw new VaultUiError('error.unsupportedAccount');
+  }
+  const shareId = await worker.call('id');
+  const now = Date.now();
+  const expiresAt = days > 0 ? now + days * 24 * 60 * 60 * 1000 : 0;
+  const senderEmail = user?.email || profile?.name || '';
+  const result = await createSharePackage(source, {
+    shareId,
+    senderEmail,
+    recipientEmail,
+    permission,
+    expiresAt,
+    createdAt: now,
+    passcode,
+  });
+  if (session !== worker) return;
+
+  const nextSharedWith = [
+    ...(source.sharedWith ?? []),
+    { shareId, recipientEmail, permission, status: 'active', expiresAt, createdAt: now },
+  ];
+  const updatedEnvelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
+    ...source,
+    sharedWith: nextSharedWith,
+    modifiedAt: now,
+  });
+  if (session !== worker) return;
+  await store.commit(item.id, row.id, row.envelope, updatedEnvelope);
+
+  const shareRecordId = await worker.call('id');
+  const shareRecordEnvelope = await worker.call('seal', shareRecordId, 1, {
+    type: 'sharedItem',
+    title: source.title,
+    direction: 'outgoing',
+    sourceRecordId: row.id,
+    sourceType: source.type,
+    shareId,
+    senderEmail,
+    recipientEmail,
+    permission,
+    status: 'active',
+    expiresAt,
+    createdAt: now,
+    modifiedAt: now,
+    payload: { type: source.type, title: source.title, username: source.username || '', url: source.url || '' },
+  });
+  if (session !== worker) return;
+  await store.append(item.id, [{ id: shareRecordId, envelope: shareRecordEnvelope }]);
+  return result;
+}
+
+/** Shares the items one after another. One that fails does not stop the others. */
+async function shareSeveral(job, worker, item, targets) {
+  for (const row of targets) {
+    if (session !== worker || shareJob !== job) break;
+    try {
+      const result = await shareItem(worker, item, row.id, job.options);
+      if (!result) return;
+      job.results.set(row.id, result);
+    } catch (error) {
+      if (session !== worker) return;
+      job.results.set(row.id, { failed: errorKey(error) });
+    }
+  }
+  if (session !== worker) return;
+  if (shareJob === job) showShareResults(job, worker, item);
+  if (selectingItems() && job.rows.every(row => job.results.has(row.id) && !job.results.get(row.id).failed)) stopSelecting();
+  await refresh();
+  void runSync();
+}
+
+function showShareResults(job, worker, item) {
+  el('share-results').hidden = false;
+  el('share-results').replaceChildren(...job.rows.filter(row => job.results.has(row.id)).map(row => {
+    const { failed, packageText, shareKey } = job.results.get(row.id);
+    const line = node('div', '', 'access-row');
+    const words = node('div');
+    words.append(node('bdi', row.info.title), node('p', failed ? t('shared.itemFailed', { reason: t(failed) }) : t('shared.itemReady')));
+    const actions = node('div', '', 'access-actions');
+    const add = (key, run) => {
+      const control = button(t(key), run, 'side-button');
+      control.setAttribute('aria-label', `${t(key)}: ${row.info.title}`);
+      actions.append(control);
+      return control;
+    };
+    const copy = text => { if (session) void copySecret(session, Promise.resolve(text), 'item.copied'); };
+    if (failed) {
+      const again = add('shared.tryAgain', () => void action(el('share-form'), () => shareSeveral(job, worker, item, [row]), again));
+    } else {
+      add('shared.copyPackage', () => copy(packageText));
+      if (shareKey) add('shared.copyKey', () => copy(shareKey));
+    }
+    line.append(words, actions);
+    return line;
+  }));
 }
 
 el('share-form').onsubmit = event => {
@@ -7720,63 +7859,26 @@ el('share-form').onsubmit = event => {
   void action(form, async () => {
     const worker = session;
     const item = profile;
-    const row = activeShareRow;
-    if (!worker || !item || !row) return;
-    const source = await worker.call('open', row.id, row.envelope);
-    if (session !== worker || !source || !SHAREABLE_TYPES.has(source.type)) {
-      throw new VaultUiError('error.unsupportedAccount');
+    const job = shareJob;
+    if (!worker || !item || !job?.rows.length || job.results) return;
+    const options = {
+      recipientEmail: form.elements.recipientEmail.value.trim(),
+      permission: form.elements.permission.value === 'edit' ? 'edit' : 'view',
+      days: Number(form.elements.expiresDays.value || 0),
+      passcode: form.elements.passcode.value,
+    };
+    if (job.several) {
+      job.options = options;
+      job.results = new Map();
+      setShareFields(false);
+      await shareSeveral(job, worker, item, job.rows);
+      if (shareJob !== job) return;
+      el('share-submit').hidden = true;
+      el('share-results').scrollIntoView({ block: 'nearest' });
+      return;
     }
-    const shareId = await worker.call('id');
-    const recipientEmail = form.elements.recipientEmail.value.trim();
-    const permission = form.elements.permission.value === 'edit' ? 'edit' : 'view';
-    const days = Number(form.elements.expiresDays.value || 0);
-    const now = Date.now();
-    const expiresAt = days > 0 ? now + days * 24 * 60 * 60 * 1000 : 0;
-    const passcode = form.elements.passcode.value;
-    const senderEmail = user?.email || profile?.name || '';
-    const result = await createSharePackage(source, {
-      shareId,
-      senderEmail,
-      recipientEmail,
-      permission,
-      expiresAt,
-      createdAt: now,
-      passcode,
-    });
-    if (session !== worker) return;
-
-    const nextSharedWith = [
-      ...(source.sharedWith ?? []),
-      { shareId, recipientEmail, permission, status: 'active', expiresAt, createdAt: now },
-    ];
-    const updatedEnvelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
-      ...source,
-      sharedWith: nextSharedWith,
-      modifiedAt: now,
-    });
-    if (session !== worker) return;
-    await store.commit(item.id, row.id, row.envelope, updatedEnvelope);
-
-    const shareRecordId = await worker.call('id');
-    const shareRecordEnvelope = await worker.call('seal', shareRecordId, 1, {
-      type: 'sharedItem',
-      title: source.title,
-      direction: 'outgoing',
-      sourceRecordId: row.id,
-      sourceType: source.type,
-      shareId,
-      senderEmail,
-      recipientEmail,
-      permission,
-      status: 'active',
-      expiresAt,
-      createdAt: now,
-      modifiedAt: now,
-      payload: { type: source.type, title: source.title, username: source.username || '', url: source.url || '' },
-    });
-    if (session !== worker) return;
-    await store.append(item.id, [{ id: shareRecordId, envelope: shareRecordEnvelope }]);
-
+    const result = await shareItem(worker, item, job.rows[0].id, options);
+    if (!result) return;
     el('share-package-text').value = result.packageText;
     el('share-key-text').value = result.shareKey || '';
     el('share-key-box').hidden = !result.shareKey;
@@ -7796,11 +7898,12 @@ el('share-copy-key').onclick = () => {
   if (session && key) void copySecret(session, Promise.resolve(key), 'item.copied');
 };
 el('share-dialog').addEventListener('close', () => {
-  activeShareRow = undefined;
+  shareJob = undefined;
   el('share-form').reset();
   el('share-package-text').value = '';
   el('share-key-text').value = '';
   el('share-output').hidden = true;
+  el('share-results').replaceChildren();
 });
 
 function openShareImportDialog() {
