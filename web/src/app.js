@@ -3417,8 +3417,8 @@ function trashSelected() {
   removal = undefined;
   emptyTrashMode = false;
   bulkRemoval = targets;
-  el('remove-caption').textContent = t(targets[0].info.trashed ? 'collection.purgePrompt' : 'collection.trashPrompt', { count: number(targets.length) });
-  el('remove').showModal();
+  if (targets[0].info.trashed) askRemoval('remove.purgeTitle', 'item.purge', t('collection.purgePrompt', { count: number(targets.length) }));
+  else askRemoval('remove.trashTitle', 'item.moveTrash', folderCountLabel(targets.length));
 }
 
 async function updateSelectedRows(targets, changes) {
@@ -3892,12 +3892,22 @@ editor.onsubmit = event => {
   });
 };
 
+/** The one question before something goes to Trash or is deleted for good. */
+function askRemoval(title, confirm, caption) {
+  for (const [id, key] of [['remove-title', title], ['remove-confirm', confirm]]) {
+    el(id).dataset.i18n = key;
+    el(id).textContent = t(key);
+  }
+  el('remove-caption').textContent = caption;
+  el('remove').showModal();
+}
+
 function confirmRemove(row) {
   bulkRemoval = undefined;
   emptyTrashMode = false;
   removal = row;
-  el('remove-caption').textContent = t(row.info.trashed ? 'item.purgePrompt' : 'item.trashPrompt', { title: row.info.title });
-  el('remove').showModal();
+  if (row.info.trashed) askRemoval('remove.purgeTitle', 'item.purge', t('item.purgePrompt', { title: row.info.title }));
+  else askRemoval('remove.trashTitle', 'item.moveTrash', `${folderCountLabel(1)} · ${row.info.title}`);
 }
 
 el('trash-empty-btn').onclick = () => {
@@ -3906,8 +3916,7 @@ el('trash-empty-btn').onclick = () => {
   emptyTrashMode = true;
   bulkRemoval = undefined;
   removal = undefined;
-  el('remove-caption').textContent = t('trash.emptyPrompt');
-  el('remove').showModal();
+  askRemoval('remove.emptyTitle', 'trash.emptyAll', t('trash.emptyPrompt'));
 };
 
 /** Deletes items for good, each with its files. */

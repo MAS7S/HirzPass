@@ -408,7 +408,7 @@ def local_test(browser, url):
     expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
     page.locator("#records .more-item").click()
     page.get_by_role("button", name="Move to Trash", exact=True).click()
-    page.locator("#remove").get_by_role("button", name="Delete account").click()
+    page.locator("#remove").get_by_role("button", name="Move to Trash").click()
     expect(page.get_by_text("Start adding items")).to_be_visible()
     lock_app(page)
     page.locator("#accounts-open").click()
