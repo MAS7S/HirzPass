@@ -16,7 +16,7 @@ export const BADGE_SHAPES = {
 
 export function createItemBadge(item) {
   const svg = document.createElementNS(SVG_NS, 'svg');
-  for (const [name, value] of Object.entries({ viewBox: '0 0 49 49', width: '32', height: '32', fill: '#111',
+  for (const [name, value] of Object.entries({ viewBox: '0 0 49 49', width: '32', height: '32', fill: '#0d5d7b',
     class: 'hirz-dd-badge', 'aria-hidden': 'true' })) {
     svg.setAttribute(name, value);
   }

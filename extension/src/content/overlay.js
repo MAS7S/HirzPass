@@ -180,7 +180,7 @@ const OVERLAY_CSS = `
   .hirz-dd-badge {
     flex: none;
     border-radius: 27%;
-    background: #12d6c5;
+    background: linear-gradient(#6aeaef, #37d4dd);
   }
   .hirz-dd-meta {
     min-width: 0;

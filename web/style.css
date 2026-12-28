@@ -897,8 +897,11 @@ input[type="file"]::file-selector-button {
 :root[dir="rtl"] .browse-back { transform: scaleX(-1); }
 :root[dir="rtl"] .action-icon > .icon-symbol-back { transform: scaleX(-1); }
 /* The badge of each kind of item, on Browse and beside every item without a picture. The drawings are as large as the badge. */
-:is(.collection-icon, .item-icon):is(.tone-turquoise, .tone-lime, .tone-white) { border-radius: 27%; color: #111; }
-:is(.collection-icon, .item-icon).tone-turquoise { background: #12d6c5; }
+:is(.collection-icon, .item-icon)[class*="tone-"] { border-radius: 27%; color: #111; }
+:is(.collection-icon, .item-icon).tone-turquoise { background: linear-gradient(#6aeaef, #37d4dd); color: #0d5d7b; }
+:is(.collection-icon, .item-icon).tone-pink { background: linear-gradient(#fdd6f1, #f5c0f9); color: #5f0853; }
+:is(.collection-icon, .item-icon).tone-violet { background: linear-gradient(#bfb7ff, #9f9cff); color: #4b2aaf; }
+:is(.collection-icon, .item-icon).tone-orange { background: linear-gradient(#fc8747, #fb6428); color: #7d0000; }
 :is(.collection-icon, .item-icon).tone-lime { background: #d6f54a; }
 :is(.collection-icon, .item-icon).tone-white { background: #f5f5f5; }
 :is(.collection-icon, .item-icon) > [class*="icon-category-"] { width: 100%; height: 100%; }
@@ -1393,6 +1396,8 @@ dialog.create-sheet {
 
 /* The page of an item: one container with a card for its own fields and one for its folder, note and files. */
 #password-view-fields { display: grid; gap: 12px; }
+.note-view-brief { display: none; }
+.password-health-weak { color: var(--light-alert, var(--danger)); }
 .item-card { overflow: hidden; border-radius: 14px; background: var(--surface-elevated, var(--tint)); }
 .item-card > :is(.plain, .password-history) { margin: 10px 14px; }
 .item-card > .item-field + .item-field { border-block-start: 1px solid color-mix(in srgb, var(--ink) 13%, transparent); }
@@ -3312,7 +3317,11 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* The same page as on a phone, in a column. */
   & #note-view { box-sizing: border-box; width: 100%; max-width: calc(var(--wide-form) + 2 * var(--wide-side)); margin-inline: auto; }
   & .note-view-hero h2 { font-size: 1.35rem; }
-  & .note-view-hero .item-icon { width: 68px; height: 68px; }
+  & .note-view-hero .item-icon { width: 68px; height: 68px; border-radius: 27%; }
+  & .note-view-actions .note-more-icon { width: 21px; height: 19px; background: radial-gradient(circle, currentColor 1.4px, transparent 2px) center / 7px 100%; font-size: 0; }
+  & #note-view .note-view-hero { padding: 0; background: none; }
+  &[data-theme="dark"] #note-view { --side: #323234; --side-line: #424244; --muted: var(--nav-ink); --ink: #fff; }
+  & .note-view-actions button { border-radius: 14px; }
   & .note-view-actions button { min-height: 66px; border-color: var(--side-line); background: var(--side); font-size: var(--wide-note); font-weight: 500; }
   & .password-view-card > small { font-size: var(--wide-note); }
   & #password-view-fields :is(p, .folder-line, strong) { font-size: var(--wide-text); }
@@ -3539,7 +3548,18 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* What can still be done, above the list of all items. */
   & .vault-tips { margin-block: 15px 37px; }
   & .vault-tips h2 { margin: 0 0 13px; font-size: var(--wide-note); font-weight: 500; }
+  & .vault-tips-head { display: flex; align-items: center; gap: 12px; margin-block-end: 13px; }
+  & .vault-tips-head h2 { flex: 1; margin: 0; }
+  & .vault-tips-move:not([hidden]) { display: grid; margin-block: -4px; place-items: center; width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 8px; color: var(--ink); }
+  & .vault-tips-move:disabled { opacity: .45; }
+  & .vault-tips-move .icon { width: 13px; height: 13px; }
+  & #vault-tips-next .icon { transform: scaleX(-1); }
+  &[dir="rtl"] #vault-tips-previous .icon { transform: scaleX(-1); }
+  &[dir="rtl"] #vault-tips-next .icon { transform: none; }
   & #vault-tips-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  /* Beside an open item two cards have room. The arrows bring the next one. */
+  & .panel-layout #vault-tips-list { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100% - 10px) / 2); overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  & .panel-layout .vault-tip { scroll-snap-align: start; }
   & .vault-tip { position: relative; display: flex; container-type: inline-size; }
   & .vault-tip > button:first-child { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 74px; padding: 10px 46px 10px 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; line-height: 1.4; text-align: start; }
   &[dir="rtl"] .vault-tip > button:first-child { padding: 10px 14px 10px 46px; }
@@ -3579,14 +3599,40 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
     & .page-title { padding-inline-end: 34px; }
     & #note-view { position: fixed; z-index: 1; inset-block: var(--wide-bar) 0; inset-inline-end: 0; box-sizing: border-box; display: grid; align-content: start; gap: 16px; width: var(--wide-panel); margin: 0; padding: 12px 16px 32px; border-inline-start: 1px solid var(--nav-line); background: var(--nav); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
     & #note-view[hidden] { display: none; }
-    & #note-view .note-view-nav { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
-    & #note-view :is(#note-back, #note-edit):not([hidden]) { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; height: 38px; min-height: 38px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; text-decoration: none; }
+    & #note-view .note-view-nav { position: sticky; z-index: 1; inset-block-start: -12px; display: flex; justify-content: flex-end; gap: 8px; margin: -12px -16px 0; padding: 12px 16px; border-block-end: 1px solid transparent; background: var(--nav); }
+    & .note-view-hero { margin-block-start: -8px; }
+    & #note-view.scrolled .note-view-nav { border-color: var(--line); }
+    & #note-view.scrolled .note-view-brief { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; font-size: var(--wide-text); font-weight: 600; }
+    & .note-view-brief > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    & #note-view .note-view-brief .item-icon { flex: none; width: 28px; height: 28px; border-radius: 8px; }
+    & #note-view .note-view-brief .item-icon .icon { width: 28px; height: 28px; }
+    & #note-view .note-view-brief .item-icon img { width: 20px; height: 20px; }
+    & #note-view :is(#note-back, #note-edit):not([hidden]) { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; height: 38px; min-height: 38px; margin: 0; padding: 0 16px; border: 1px solid var(--side-line); border-radius: 11px; background: var(--side); color: var(--ink); font-size: var(--wide-text); font-weight: 500; text-decoration: none; }
     & #note-view #note-back:not([hidden]) { order: 1; width: 38px; padding: 0; }
     & #note-view #note-back > span { flex: none; width: 19px; height: 19px; mask: url("./icon-panel-close.svg") center / contain no-repeat; }
     & #note-edit::before { content: ""; width: 16px; height: 16px; background: currentColor; mask: url("./icon-edit.svg") center / contain no-repeat; }
-    & .note-view-dates { margin: 20px 4px 0; color: var(--soft); font-size: var(--wide-note); }
   }
-  & .note-view-dates { grid-column: 1 / -1; color: var(--soft); font-size: var(--wide-note); }
+  /* Its fields stand free, with a line above the date. */
+  & #note-view .note-view-body, & .item-card { padding: 0; border: 0; border-radius: 0; background: none; }
+  & #password-view-fields { gap: 0; }
+  & .item-card > .item-field + .item-field { border: 0; }
+  & #note-view .item-field > :is(p, small) { font-weight: 500; }
+  & #note-view .item-field { padding: 13px 16px; border: 1px solid transparent; border-radius: 14px; }
+  & #note-view .item-field:has(> :is(.field-reveal, .field-copy, .field-open)) { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; }
+  & .item-field:has(> :is(.field-reveal, .field-copy, .field-open)) > small { grid-column: 1; }
+  & .item-field:has(> :is(.field-reveal, .field-copy, .field-open)) > :is(p, .folder-line) { grid-area: 2 / 1; }
+  & #note-view .item-field > :is(.field-reveal, .field-copy, .field-open) { grid-row: 1 / 3; align-self: start; margin: 4px 0 0; box-sizing: border-box; display: grid; place-items: center; min-width: 36px; height: 36px; min-height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 11px; background: color-mix(in srgb, var(--surface) 90%, var(--ink)); color: var(--ink); }
+  & #note-view .item-field > .field-reveal { grid-column: 2; }
+  & #note-view .item-field > :is(.field-copy, .field-open) { grid-column: 3; }
+  & #note-view .item-field > .field-open { padding-inline: 14px; font-size: var(--wide-text); font-weight: 500; }
+  & .field-copy .icon { width: 16px; height: 16px; }
+  &:not(.touch-input) .item-field:not(:hover, :focus-within, :focus-visible) > :is(.field-reveal, .field-copy, .field-open) { opacity: 0; }
+  &:not(.touch-input) #note-view .item-field:is(:hover, :focus-within, :focus-visible) { border-color: var(--line); background: var(--surface); }
+  & .item-card > :is(.plain, .password-history) { margin-inline: 16px; }
+  & .note-view-dates { grid-column: 1 / -1; margin: 12px 16px 0; padding-block-start: 28px; border-block-start: 1px solid var(--line); color: var(--soft); font-size: var(--wide-note); }
+  & .password-health-weak { display: flex; align-items: center; gap: 10px; }
+  & .password-health-weak::before { content: ""; flex: none; width: 24px; height: 24px; margin-inline-start: -3px; background: currentColor; clip-path: path("M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3"); mask: url("./icon-tabler-x.svg") center 6px / 11px no-repeat, linear-gradient(#000 0 0); mask-composite: exclude; }
+  & #password-view-fields .hidden-value { font-size: 1.36rem; line-height: 1; letter-spacing: .2px; margin-block: -1px; }
   & .note-view-dates:empty { display: none; }
 
   /* Password History is a box over the page. */
@@ -3619,9 +3665,14 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .list-sort:disabled { opacity: .4; }
   & .with-folders .record-used { padding: 0; }
   & .record-folder { overflow: hidden; padding-inline-end: 40px; color: var(--soft); font-size: var(--wide-note); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-  & .list-head { position: relative; min-height: 40px; margin-block-end: 7px; }
+  & .list-head { position: relative; min-height: 40px; }
   & .list-head::after { content: ""; position: absolute; inset-inline: 42px 0; bottom: 0; height: 1px; background: color-mix(in srgb, var(--line) 45%, transparent); }
-  & .shell:is(.home-layout, .collection-layout) #records .record { position: relative; min-height: var(--wide-list-row); border: 0; border-radius: 0; background: none; }
+  & .shell:is(.home-layout, .collection-layout) #records .record { position: relative; min-height: 66px; border: 0; border-radius: 0; background: none; --row-line: color-mix(in srgb, var(--line) 45%, transparent); }
+  &[data-theme="dark"] .shell { --soft: var(--nav-ink); }
+  /* A thin line between two rows. It leaves for the box of the row under the pointer or of the open one. */
+  & .shell:is(.home-layout, .collection-layout) #records .record:not(:last-child, :hover, :focus-within, :has([aria-current]), :has(+ .record:is(:hover, :focus-within, :has([aria-current])))) { background: linear-gradient(var(--row-line), var(--row-line)) 100% 100% / calc(100% - 42px) 1px no-repeat; }
+  &[dir="rtl"] .shell:is(.home-layout, .collection-layout) #records .record { background-position: 0 100% !important; }
+  & .list-head:has(+ .record:is(:hover, :focus-within, :has([aria-current])))::after { opacity: 0; }
   & .shell #records .record::before { content: ""; position: absolute; inset-block: 0; inset-inline: 28px -14px; border: 1px solid transparent; border-radius: 14px; pointer-events: none; }
   & .shell #records .record:is(:hover, :focus-within, :has([aria-current]))::before { border-color: color-mix(in srgb, var(--line) 70%, transparent); background: color-mix(in srgb, var(--ink) 6%, transparent); }
   & .shell #records .record:has([aria-current])::after { content: ""; position: absolute; inset-inline-start: 28px; top: calc(50% - 13px); width: 4px; height: 26px; border-start-end-radius: 4px; border-end-end-radius: 4px; background: var(--ink); }
@@ -3638,6 +3689,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .list-sort::after { content: ""; width: 8px; height: 12px; background: linear-gradient(currentColor, currentColor); mask: conic-gradient(from 143deg at 50% 0, #000 74deg, #0000 0) top / 100% 5px no-repeat, conic-gradient(from -37deg at 50% 100%, #000 74deg, #0000 0) bottom / 100% 5px no-repeat; opacity: .75; }
   & .list-sort[data-direction="up"]::after { background: linear-gradient(currentColor 50%, var(--side-line) 50%); opacity: 1; }
   & .list-sort[data-direction="down"]::after { background: linear-gradient(var(--side-line) 50%, currentColor 50%); opacity: 1; }
+  & :is(.record-used, .record-folder) { font-weight: 500; }
   & .record-used { padding-inline-end: 40px; color: var(--soft); font-size: var(--wide-note); }
   & #records :is(.more-item, .launch-item) { position: absolute; inset-inline-end: 0; box-sizing: border-box; display: grid; place-items: center; width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; border: 1px solid var(--side-line); border-radius: 9px; background: var(--side); color: var(--ink); opacity: 0; }
   & #records .launch-item { inset-inline-end: 42px; }
@@ -3698,7 +3750,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & #tools-panel .tool-card { min-height: 0; padding: 16px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; }
   & .tool-artwork, & .tool-artwork .icon { width: 32px; height: 32px; }
   & .tool-artwork .icon-cloud { color: var(--ink); }
-  & :is(.setting-group, .generator-preview, .generator-settings, .item-card, .history-account-header, .history-screen-entry, .accounts-page .profile-card, .form-card, .tool-list) { border: 1px solid var(--line); border-radius: var(--wide-corner); background: var(--surface); box-shadow: none; }
+  & :is(.setting-group, .generator-preview, .generator-settings, .history-account-header, .history-screen-entry, .accounts-page .profile-card, .form-card, .tool-list) { border: 1px solid var(--line); border-radius: var(--wide-corner); background: var(--surface); box-shadow: none; }
   &[data-theme="light"] { --danger: #c42b3b; }
   & .setting-group > :not([hidden], p, small), & .split-setting > button { font-weight: 550; }
   & .accounts-page { --card: var(--surface); --page: var(--canvas); --line: inherit; }
@@ -3773,6 +3825,42 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) > :is(button, a) { min-height: 40px; font-weight: 500; }
   & :is(.action-sheet .sheet-group, .field-sheet-options) .icon { width: 18px; height: 18px; }
   & #item-view.action-sheet .sheet-group { background: none; }
+  /* The dashed box for files, and the box that names a new field. */
+  & .phone-only { display: none !important; }
+  & #editor[data-kind] #editor-attach-file { flex-direction: column; justify-content: center; gap: 20px; min-height: 260px; padding: 24px; border: 1px dashed #6b6b6d; border-radius: 16px; color: var(--ink); font-size: 1.02rem; font-weight: 500; line-height: 1.4; text-align: center; }
+  & #editor[data-kind] #editor-attach-file::before { display: none; }
+  & #editor[data-kind] #editor-attach-file.over { border-color: var(--main); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  & #editor[data-kind] #editor-attach-file .icon { box-sizing: content-box; width: 22px; height: 22px; margin: 0; }
+  & #editor-attach-file .attach-tile { display: grid; place-items: center; box-sizing: border-box; width: 46px; height: 46px; border: 1px solid var(--side-line); border-radius: 12px; background: var(--side); }
+  & #editor[data-kind] #editor-attach-file > span { padding: 0; }
+  & #editor[data-kind] #editor-attachments-help { display: block !important; margin-block: -8px 0; padding-inline: 16px; color: var(--soft); font-size: var(--wide-note); line-height: 1.5; }
+  & dialog#custom-field-name { width: min(482px, 100vw - 64px); padding: 34px 33px 32px; border: 1px solid var(--menu-line); border-radius: 24px; background: var(--modal); }
+  & #custom-field-form { gap: 16px; }
+  & .field-box-title { display: flex; align-items: center; justify-content: space-between; margin-block-end: 10px; }
+  & #custom-field-name h2 { font-size: 1.15rem; font-weight: 600; }
+  & .field-box-title .close { display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; margin-inline-end: 1px; padding: 0; border-radius: 9px; background: none; color: var(--ink); }
+  & .field-box-title .icon { width: 19px; height: 19px; }
+  & #custom-field-form :is(input[name=label], select) { box-sizing: border-box; width: 100%; height: 56px; min-height: 56px; padding: 22px 13px 5px; border: 1px solid color-mix(in srgb, var(--modal-field) 60%, var(--ink)); border-radius: 10px; background: var(--modal-field); color: var(--ink); font-size: var(--wide-text); font-weight: 500; }
+  & #custom-field-form :is(input[name=label], select):focus { border-color: var(--main); outline: 1px solid var(--main); outline-offset: 0; }
+  & .field-name-input span { inset-block-start: 9px; inset-inline-start: 14px; z-index: 1; color: var(--soft); font-size: .8rem; font-weight: 500; }
+  & .field-name-input:has(select)::before, & .field-name-input:has(select)::after { content: ""; position: absolute; z-index: 1; inset-block-start: 18px; inset-inline-end: 20px; width: 9px; height: 9px; background: var(--ink); mask: url("./icon-chevron-bold.svg") center / contain no-repeat; rotate: 90deg; pointer-events: none; }
+  & .field-name-input:has(select)::after { inset-block-start: 29px; rotate: -90deg; }
+  & #custom-field-hint { margin: -6px 0 0; padding-inline: 13px; color: var(--soft); font-size: var(--wide-note); font-weight: 500; line-height: 1.45; }
+  & #custom-field-form .dialog-actions { gap: 9px; margin-block-start: 14px; }
+  & #custom-field-form .dialog-actions > button { min-height: 36px; padding: 5px 17px; border: 1px solid var(--side-line); border-radius: 10px; font-size: var(--wide-text); font-weight: 500; }
+  & #custom-field-form .plain { background: var(--modal-field); color: var(--ink); }
+  & #custom-field-form .primary { border-color: var(--main); background: var(--main); color: var(--main-ink); }
+  & #custom-field-form .primary:disabled { border-color: var(--side-line); background: var(--side); color: var(--ink); }
+  @supports (appearance: base-select) {
+    & #custom-field-form select, & #custom-field-form select::picker(select) { appearance: base-select; }
+    & #custom-field-form select::picker-icon { display: none; }
+    & #custom-field-form select:open { border-color: var(--main); outline: 1px solid var(--main); outline-offset: 0; }
+    & #custom-field-form select::picker(select) { box-sizing: border-box; width: anchor-size(width); margin: 0; padding: 8px; border: 1px solid var(--menu-line); border-radius: 16px; background: var(--modal); color: var(--ink); box-shadow: 0 10px 28px #0005; }
+    & #custom-field-form option { min-height: 36px; padding: 6px 16px; border: 1px solid transparent; border-radius: 10px; }
+    & #custom-field-form option::checkmark { display: none; }
+    & #custom-field-form option:is(:checked, :hover, :focus-visible) { border-color: var(--menu-line); background: var(--modal-field); outline: none; }
+  }
+
   /* The kinds of a document: only the list, which stands above the Documents card of the start page. */
   & dialog:is(#choose-document, #create-item) { min-width: 228px; padding: 10px; border-radius: 19px; }
   & #create-item .sheet-group > button { min-height: 46px; gap: 18px; padding-inline: 18px; border: 1px solid transparent; border-radius: 12px; }

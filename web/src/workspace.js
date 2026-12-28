@@ -3,9 +3,9 @@ import { t } from './i18n.js';
 export const browseSections = [
   ['password', 'browse.passwords', 'category-password', 'turquoise'],
   ['passkey', 'browse.passkeys', 'category-passkey', 'turquoise'],
-  ['note', 'browse.notes', 'category-note', 'lime'],
-  ['card', 'browse.cards', 'category-card', 'lime'],
-  ['contact', 'browse.contacts', 'category-contact', 'lime'],
+  ['note', 'browse.notes', 'category-note', 'pink'],
+  ['card', 'browse.cards', 'category-card', 'violet'],
+  ['contact', 'browse.contacts', 'category-contact', 'orange'],
   ['document', 'browse.documents', 'category-document', 'lime'],
   ['shared', 'browse.shared', 'category-shared', 'white'],
   ['folder', 'browse.folders', 'category-folder', 'white'],

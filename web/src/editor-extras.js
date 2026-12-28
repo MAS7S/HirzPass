@@ -75,6 +75,9 @@ export function createEditorExtras({ el, node, button, t, language }) {
     add.disabled = fields.childElementCount >= MAX_CUSTOM_FIELDS;
   }
 
+  /** On a laptop a new field gets its kind and its name in one box. */
+  const wide = () => document.documentElement.hasAttribute('data-wide');
+
   function openName(type, row) {
     nextType = type;
     activeField = row;
@@ -83,11 +86,16 @@ export function createEditorExtras({ el, node, button, t, language }) {
     visibility.checked = type === 'hidden';
     name.value = row?.querySelector('.custom-field-caption').textContent ?? '';
     save.disabled = !name.value.trim();
+    const together = !row && wide();
+    el('custom-field-name-title').textContent = t(together ? 'editor.addCustomField' : 'editor.customLabel');
+    el('custom-field-type').hidden = el('custom-field-hint').hidden = !together;
+    form.elements.type.value = type;
     naming.showModal();
     name.focus();
   }
 
-  add.onclick = () => types.showModal();
+  add.onclick = () => { if (wide()) openName('text'); else types.showModal(); };
+  form.elements.type.onchange = event => { nextType = event.target.value; };
   for (const choice of types.querySelectorAll('[data-custom-type]')) {
     choice.onclick = () => {
       types.close();

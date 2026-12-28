@@ -42,7 +42,13 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 /* A saved passkey has no picture of its site here: it shows the badge of Browse. */
 .account-choice::before {
   content: ""; flex: none; width: 28px; height: 28px; border-radius: 27%;
-  background: #12d6c5 url("./assets/icon-category-passkey.svg") center / contain no-repeat;
+  background: linear-gradient(#6aeaef, #37d4dd);
+}
+.account-choice { --badge-gap: 7px; gap: var(--badge-gap); }
+.account-choice::before { order: -2; }
+.account-choice::after {
+  content: ""; flex: none; order: -1; width: 28px; height: 28px; margin-inline-start: calc(-28px - var(--badge-gap));
+  background: #0d5d7b; mask: url("./assets/icon-category-passkey.svg") center / contain no-repeat;
 }
 
 html, body { width: 100%; height: 100%; min-height: 0; background: var(--surface); }

@@ -1910,7 +1910,27 @@ function renderTips() {
     card.append(main, hide);
     return card;
   }));
+  moveTips();
 }
+
+/** The arrows show only while a card has no room, and one rests at the end of its way. */
+function moveTips() {
+  const list = el('vault-tips-list');
+  const room = list.scrollWidth - list.clientWidth;
+  const at = Math.abs(list.scrollLeft);
+  for (const id of ['vault-tips-previous', 'vault-tips-next']) el(id).hidden = room < 2;
+  el('vault-tips-previous').disabled = at < 2;
+  el('vault-tips-next').disabled = at > room - 2;
+}
+for (const [id, way] of [['vault-tips-previous', -1], ['vault-tips-next', 1]]) {
+  el(id).onclick = () => {
+    const list = el('vault-tips-list');
+    const step = (list.firstElementChild?.offsetWidth ?? 0) + 10;
+    list.scrollBy({ left: way * step * (document.documentElement.dir === 'rtl' ? -1 : 1), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+}
+el('vault-tips-list').addEventListener('scroll', moveTips, { passive: true });
+new ResizeObserver(moveTips).observe(el('vault-tips-list'));
 
 /** The first row of a list on a wide window: select everything, and the ways to sort. */
 function listHead(shown) {
@@ -2354,6 +2374,7 @@ function clearRecordView() {
   el('note-view').hidden = true;
   el('note-view-title').textContent = '';
   el('note-view').classList.remove('passkey-view');
+  el('note-view-brief').replaceChildren();
   delete el('note-view').dataset.siteTone;
 }
 
@@ -2377,6 +2398,8 @@ async function openRecordView(row, focus = true, from = undefined) {
     const passkeySite = passkeyView ? safeWebsite('https://' + item.siteKey.rp) : undefined;
     el('record-view-icon').replaceChildren(itemIcon(passkeySite
       ? { ...item, url: passkeySite.href } : item));
+    el('note-view-brief').replaceChildren(el('record-view-icon').firstElementChild.cloneNode(true),
+      Object.assign(node('span', el('note-view-title').textContent), { dir: 'auto' }));
     const site = passkeySite ?? (item.type === 'password' && [item.url, ...item.websites].map(safeWebsite).find(Boolean));
     el('note-view').dataset.siteTone = websiteTone(site);
     el('note-view-email-warning').hidden = !usesUndeliveredEmail(item);
@@ -2395,6 +2418,9 @@ async function openRecordView(row, focus = true, from = undefined) {
   });
 }
 el('note-back').onclick = navigation.back;
+// Once the name of an item has left the panel, its top bar shows it.
+el('note-view').addEventListener('scroll', () => el('note-view').classList.toggle('scrolled',
+  el('note-view-title').getBoundingClientRect().bottom < el('note-back').getBoundingClientRect().bottom), { passive: true });
 el('note-attach').onclick = () => { if (recordViewRow) void openAttachmentsDialog(recordViewRow); };
 el('note-share').onclick = () => { if (recordViewRow) void openShareDialog(recordViewRow); };
 el('note-edit').onclick = () => { if (recordViewRow) void openEditor(recordViewRow); };
@@ -2569,6 +2595,14 @@ function renderItemFields(item, row, worker, ticket) {
       if (event.target.closest('a, button, summary') || event.target.closest('[data-press-copy]') !== target || !getSelection().isCollapsed) return;
       copy();
     });
+    // A laptop shows this button while the pointer is on the field.
+    if (!target.classList.contains('item-field')) return;
+    const control = button('', copy, 'field-copy wide-only');
+    const name = target.querySelector('small').textContent;
+    control.setAttribute('aria-label', `${t('history.copy')}: ${name}`);
+    control.title = t('history.copy');
+    control.append(node('i', '', 'icon icon-copy'));
+    target.append(control);
   };
   const bindValue = (target, field, index) => bindTap(target, shared || field === 'customFields'
     ? () => void copySecret(worker, read(field, index), 'item.copied', () => shows(target))
@@ -2576,7 +2610,12 @@ function renderItemFields(item, row, worker, ticket) {
   function hide(card, value, field, mask = MASK, index = undefined) {
     const eye = el('eye-line').content.firstElementChild.cloneNode(true);
     const slash = eye.querySelector('.editor-eye-slash');
-    const reveal = fieldReveal(value, row, field, mask, () => shows(value), visible => slash.toggleAttribute('hidden', !visible), () => read(field, index));
+    const dots = hidden => value.classList.toggle('hidden-value', hidden && /^•+$/.test(mask));
+    dots(true);
+    const reveal = fieldReveal(value, row, field, mask, () => shows(value), visible => {
+      slash.toggleAttribute('hidden', !visible);
+      dots(!visible);
+    }, () => read(field, index));
     slash.hidden = true;
     reveal.append(eye);
     card.append(reveal);
@@ -2593,7 +2632,7 @@ function renderItemFields(item, row, worker, ticket) {
       const open = button('', () => openCollection('folder', item.folderId), 'item-field password-view-card folder-row');
       const line = node('span', '', 'folder-line');
       line.append(node('i', '', 'icon icon-folder-filled'), Object.assign(node('span', inFolder), { dir: 'auto' }));
-      open.append(node('small', t('item.folder')), line);
+      open.append(node('small', t('item.folder')), line, node('span', t('item.openFolder'), 'field-open wide-only'));
       extra.append(open);
     }
     recordFolderName = inFolder;
@@ -2646,8 +2685,9 @@ function renderItemFields(item, row, worker, ticket) {
   for (const [name, label] of Object.entries(contactFields)) if (!ADDRESS.includes(name)) field(name, label);
   const address = ADDRESS.filter(name => source[name]);
   if (address.length) {
-    const { value } = section('contact.address', '');
+    const { card, value } = section('contact.address', '');
     value.removeAttribute('dir');
+    bindTap(card, () => void copySecret(worker, Promise.resolve(address.map(name => source[name]).join('\n')), 'item.copied', () => shows(card)));
     value.append(...address.map(name => {
       const line = node('span', source[name], 'address-line');
       line.dir = 'auto';
@@ -2660,7 +2700,7 @@ function renderItemFields(item, row, worker, ticket) {
   if (item.type === 'document') section('document.kind', t('document.' + item.documentKind));
   for (const [name, label] of Object.entries(documentFields)) field(name, label, name === 'documentNumber');
   field('username', 'editor.username');
-  field('password', 'field.password', true);
+  field('password', 'field.password', true, layout.wide() ? MASK + MASK + '•' : MASK);
   if (item.password) {
     const breachCount = breachedAccounts.get(row.id) ?? 0;
     if (breachCount > 0) {
@@ -2672,9 +2712,10 @@ function renderItemFields(item, row, worker, ticket) {
       .map(({ id, envelope }) => ({ id, envelope })), Date.now(), row.id).then(findings => {
       if (session !== worker || recordViewRequest !== ticket) return;
       const result = findings.find(finding => finding.id === row.id);
-      const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result?.[key]).map(key => t('health.' + key));
+      const badges = ['weak', 'reused', 'old', 'unknownAge'].filter(key => result?.[key]).map(key => t('health.' + (key === 'weak' ? 'weakPassword' : key)));
       health.textContent = badges.length ? badges.join(' · ') : t('health.strong');
       health.classList.toggle('password-health-strong', !badges.length);
+      health.classList.toggle('password-health-weak', Boolean(result?.weak));
     }).catch(() => {
       if (session === worker && recordViewRequest === ticket) health.textContent = t('error.generic');
     });
@@ -5650,6 +5691,7 @@ function renderEditorFields() {
   const isDocument = kind === 'document';
   el(isDocument ? 'editor-document-attachments' : 'editor-default-attachments').append(el('editor-attachments-section'));
   el('editor-attachments-help').hidden = !isDocument;
+  el('editor-drop-text').replaceChildren(...marked(t('attach.drop', { size: number(MAX_ATTACHMENT_BYTES / 1024 / 1024) })));
   el('editor-document-details').hidden = !isDocument;
   for (const input of el('editor-document-details').querySelectorAll('input, select')) input.disabled = !isDocument;
   el('editor-extra').hidden = kind === 'folder';
@@ -7403,17 +7445,36 @@ el('editor-attach-file').onclick = () => {
   picker.type = 'file';
   picker.onchange = () => {
     const file = picker.files?.[0];
-    if (!file) return;
-    if (file.size > MAX_ATTACHMENT_BYTES) { message('attach.tooLarge'); return; }
-    if (pendingEditorFiles.length >= MAX_ATTACHMENTS_PER_ITEM) { message('attach.tooMany'); return; }
-    const total = pendingEditorFiles.reduce((sum, f) => sum + f.size, 0) + file.size;
-    if (total > MAX_ITEM_ATTACHMENTS_BYTES) { message('attach.totalTooLarge'); return; }
-    pendingEditorFiles.push(file);
-    renderEditorAttachmentsList(draftItem?.attachments ?? []);
+    if (file) addEditorFile(file);
   };
   markFilePickerPending();
   picker.click();
 };
+
+/** Keep a chosen or dropped file with the open form. A saved item takes it at once, as its files page does. */
+function addEditorFile(file) {
+  if (file.size > MAX_ATTACHMENT_BYTES) { message('attach.tooLarge'); return; }
+  if (pendingEditorFiles.length >= MAX_ATTACHMENTS_PER_ITEM) { message('attach.tooMany'); return; }
+  const total = pendingEditorFiles.reduce((sum, f) => sum + f.size, 0) + file.size;
+  if (total > MAX_ITEM_ATTACHMENTS_BYTES) { message('attach.totalTooLarge'); return; }
+  pendingEditorFiles.push(file);
+  renderEditorAttachmentsList(draftItem?.attachments ?? []);
+}
+// Only the marked place takes a file. Beside it nothing happens, and the browser does not open the file.
+for (const kind of ['dragover', 'drop']) {
+  el('editor').addEventListener(kind, event => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    const inside = layout.wide() && Boolean(event.target.closest('#editor-attach-file'));
+    el('editor-attach-file').classList.toggle('over', kind === 'dragover' && inside);
+    if (kind === 'dragover') event.dataTransfer.dropEffect = inside ? 'copy' : 'none';
+    else if (inside && session && event.dataTransfer.files[0]) {
+      if (draft) void attachToSavedItem(draft, event.dataTransfer.files[0]);
+      else addEditorFile(event.dataTransfer.files[0]);
+    }
+  });
+}
+el('editor').addEventListener('dragleave', () => el('editor-attach-file').classList.remove('over'));
 
 el('editor-scan-note').onclick = () => {
   markFilePickerPending();
@@ -7898,12 +7959,15 @@ async function openAttachmentsDialog(row) {
   if (!el('attachments-dialog').open) el('attachments-dialog').showModal();
 }
 
-el('attachment-file-input').onchange = async event => {
+el('attachment-file-input').onchange = event => {
   const file = event.target.files?.[0];
   event.target.value = '';
+  void attachToSavedItem(activeAttachRow, file);
+};
+
+async function attachToSavedItem(row, file) {
   const worker = session;
   const item = profile;
-  const row = activeAttachRow;
   if (!file || !worker || !item || !row) return;
   const statusEl = el('attachments-status');
   statusEl.textContent = '';
@@ -7924,9 +7988,11 @@ el('attachment-file-input').onchange = async event => {
       if (el('attachments-dialog').open) await openAttachmentsDialog(updatedRow);
     }
   } catch (error) {
-    statusEl.textContent = t(errorKey(error, 'attach.failed'));
+    const problem = errorKey(error, 'attach.failed');
+    if (el('attachments-dialog').open) statusEl.textContent = t(problem);
+    else message(problem);
   }
-};
+}
 
 // --- Saved Undelivered Addresses ---
 const savedEmailAliases = () => rows.filter(row => row.info?.type === 'emailMask' && !row.info.trashed);

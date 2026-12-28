@@ -72,7 +72,7 @@
   "contact.add": "Add contact info",
   "contact.emptyTitle": "Fill online forms in one go",
   "contact.emptyDescription": "Save your address and personal details to quickly complete signup forms and checkout pages",
-  "contact.name": "Full name",
+  "contact.name": "Full Name",
   "contact.phone": "Phone",
   "contact.street": "Street Address, P.O. Box, etc.",
   "contact.unit": "Apartment, Suite, Building, Floor, etc.",
@@ -453,6 +453,7 @@
   "health.local": "Passwords are checked on this device.",
   "health.checking": "Checking passwords…",
   "health.weak": "Weak",
+  "health.weakPassword": "Weak Password",
   "health.reused": "Reused",
   "health.old": "Over 180 days old",
   "health.unknownAge": "Age unknown",
@@ -1013,5 +1014,15 @@
   "folder.name": "Folder name",
   "folder.nameMissing": "Enter a folder name.",
   "folder.exists": "A folder with this name already exists.",
-  "collection.moved": "Selected items moved."
+  "collection.moved": "Selected items moved.",
+  "tips.previous": "Previous",
+  "tips.next": "Next",
+  "editor.customFields": "Custom Fields",
+  "editor.addCustomField": "Add Custom Field",
+  "editor.attachedFiles": "Attached Files",
+  "editor.customType": "Field type",
+  "editor.typeText": "Text",
+  "editor.typeHidden": "Hidden Text",
+  "editor.customHint": "For a better autofill experience, try to use a field name that best reflects the name of the corresponding website field",
+  "attach.drop": "Drag and drop file or *upload from device* (max. file size: {size} MB)"
 }

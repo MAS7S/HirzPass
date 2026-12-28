@@ -209,6 +209,7 @@
         <section id="note-view" aria-labelledby="note-view-title" hidden>
           <div class="note-view-nav">
             <button id="note-back" class="browse-back" type="button" data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+            <div id="note-view-brief" class="note-view-brief" aria-hidden="true"></div>
             <div class="note-view-nav-end">
               <button id="note-edit" class="link" type="button" data-i18n="account.edit">Edit</button>
             </div>
@@ -274,7 +275,7 @@
             </div>
             <div id="documents-reminders" class="document-reminders-banner" role="status" hidden></div>
             <section id="vault-tips" class="vault-tips wide-only" aria-labelledby="vault-tips-title" hidden>
-              <h2 id="vault-tips-title"></h2>
+              <div class="vault-tips-head"><h2 id="vault-tips-title"></h2><button id="vault-tips-previous" type="button" class="vault-tips-move" data-i18n-label="tips.previous" hidden><span class="icon icon-chevron" aria-hidden="true"></span></button><button id="vault-tips-next" type="button" class="vault-tips-move" data-i18n-label="tips.next" hidden><span class="icon icon-chevron" aria-hidden="true"></span></button></div>
               <div id="vault-tips-list"></div>
             </section>
             <div class="list-meta">
@@ -685,16 +686,16 @@
         </section>
         <div id="editor-extra">
           <section class="editor-custom-section" aria-labelledby="editor-custom-heading">
-          <h3 id="editor-custom-heading" data-i18n="editor.custom"></h3>
+          <h3 id="editor-custom-heading"><span class="phone-only" data-i18n="editor.custom"></span><span class="wide-only" data-i18n="editor.customFields"></span></h3>
           <div id="editor-custom-fields" class="editor-custom-fields"></div>
-          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add Field</span></button>
+          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span class="phone-only" data-i18n="editor.addField">Add Field</span><span class="wide-only" data-i18n="editor.addCustomField">Add Custom Field</span></button>
           </section>
           <div id="editor-default-attachments"></div>
         </div>
         <section id="editor-attachments-section" aria-labelledby="editor-attachments-heading">
-          <h3 id="editor-attachments-heading" data-i18n="editor.attachments"></h3>
+          <h3 id="editor-attachments-heading"><span class="phone-only" data-i18n="editor.attachments"></span><span class="wide-only" data-i18n="editor.attachedFiles"></span></h3>
           <div id="editor-attachments-list" class="editor-attachments-list"></div>
-          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-clip-line" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
+          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-clip-line phone-only" aria-hidden="true"></span><span class="phone-only" data-i18n="item.attach">Attach File</span><span class="attach-tile wide-only" aria-hidden="true"><span class="icon icon-clip-line"></span></span><span id="editor-drop-text" class="wide-only"></span></button>
           <p id="editor-attachments-help" class="field-hint editor-section-help" data-i18n="editor.documentAttachmentsHelp" hidden></p>
         </section>
         <h3 data-i18n="editor.other"></h3>
@@ -743,8 +744,10 @@
   </dialog>
   <dialog id="custom-field-name" class="field-name-dialog" aria-labelledby="custom-field-name-title">
     <form id="custom-field-form">
-      <h2 id="custom-field-name-title" data-i18n="editor.customLabel">Field name</h2>
+      <div class="field-box-title"><h2 id="custom-field-name-title"></h2><button type="button" data-close class="close wide-only" data-i18n-label="action.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button></div>
+      <label id="custom-field-type" class="field-name-input wide-only"><span data-i18n="editor.customType">Field type</span><select name="type"><option value="text" data-i18n="editor.typeText">Text</option><option value="hidden" data-i18n="editor.typeHidden">Hidden Text</option><option value="date" data-i18n="editor.customDate">Date</option></select></label>
       <label class="field-name-input"><span data-i18n="editor.customLabel">Field name</span><input name="label" dir="auto" maxlength="80" required autofocus autocomplete="off"></label>
+      <p id="custom-field-hint" class="wide-only" data-i18n="editor.customHint"></p>
       <label id="custom-field-hidden-option" class="check-setting" hidden><input type="checkbox" name="secret"><span data-i18n="editor.customSecret">Hide value</span></label>
       <div class="dialog-actions"><button type="button" data-close class="plain" data-i18n="action.cancel">Cancel</button><button class="primary" id="custom-field-save" type="submit" data-i18n="action.save" disabled>Save</button></div>
     </form>

@@ -453,6 +453,7 @@
   "health.local": "تُفحص كلمات المرور على هذا الجهاز.",
   "health.checking": "جارٍ فحص كلمات المرور…",
   "health.weak": "ضعيفة",
+  "health.weakPassword": "كلمة مرور ضعيفة",
   "health.reused": "مكرّرة",
   "health.old": "أقدم من ١٨٠ يومًا",
   "health.unknownAge": "العمر غير معروف",
@@ -1013,5 +1014,15 @@
   "folder.name": "اسم المجلد",
   "folder.nameMissing": "أدخل اسم المجلد.",
   "folder.exists": "يوجد مجلد بهذا الاسم بالفعل.",
-  "collection.moved": "تم نقل العناصر المحددة."
+  "collection.moved": "تم نقل العناصر المحددة.",
+  "tips.previous": "السابق",
+  "tips.next": "التالي",
+  "editor.customFields": "حقول مخصصة",
+  "editor.addCustomField": "إضافة حقل مخصص",
+  "editor.attachedFiles": "الملفات المرفقة",
+  "editor.customType": "نوع الحقل",
+  "editor.typeText": "نص",
+  "editor.typeHidden": "نص مخفي",
+  "editor.customHint": "لتعبئة تلقائية أفضل، استخدم اسمًا للحقل يطابق اسم الحقل المقابل في الموقع",
+  "attach.drop": "اسحب ملفًا وأفلته أو *ارفعه من جهازك* (الحد الأقصى لحجم الملف: {size} ميغابايت)"
 }
