@@ -12,6 +12,7 @@ import android.widget.Toast
 import android.content.Intent
 import android.util.Base64
 import androidx.annotation.RequiresApi
+import androidx.biometric.BiometricPrompt as JetpackPrompt
 import androidx.credentials.*
 import androidx.credentials.provider.*
 import com.google.common.net.InternetDomainName
@@ -155,6 +156,16 @@ internal fun Context.passwordMatches(caller: CallingAppInfo, row: JSONObject): B
     } == true
 }
 
+internal enum class SingleTap { CONFIRMED, CANCELLED, NONE }
+
+/** Only a fingerprint or face counts. Without a clear answer the app asks by itself, once, also with the PIN. */
+internal fun singleTap(result: BiometricPromptResult?): SingleTap = when {
+    result?.authenticationResult?.authenticationType == JetpackPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC -> SingleTap.CONFIRMED
+    result?.authenticationError?.errorCode in setOf(JetpackPrompt.ERROR_USER_CANCELED, JetpackPrompt.ERROR_CANCELED,
+        JetpackPrompt.ERROR_NEGATIVE_BUTTON) -> SingleTap.CANCELLED
+    else -> SingleTap.NONE
+}
+
 @RequiresApi(34)
 class SiteCredentialAuth : Activity() {
     private val cancel = CancellationSignal()
@@ -165,6 +176,10 @@ class SiteCredentialAuth : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Only the windows of Android are seen: no empty box and no dark layer of this one.
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setWindowAnimations(0)
         // Back/outside dismissal must still complete the framework request.
         setResult(RESULT_OK, failureResult(PasskeyFailure.BIOMETRIC_CANCELLED))
     }
@@ -173,6 +188,27 @@ class SiteCredentialAuth : Activity() {
         super.onPostResume()
         if (started) return
         started = true
+        when (singleTap(promptResult())) {
+            SingleTap.CANCELLED -> fail(PasskeyFailure.BIOMETRIC_CANCELLED)
+            // The word of the window alone is not enough. The protected key must open too, and it does so only after a real check.
+            SingleTap.CONFIRMED -> if (NativeVault(this).ownerConfirmed()) confirmed() else ask()
+            SingleTap.NONE -> ask()
+        }
+    }
+
+    /** What the window of Android 15 found out when the entry was chosen there. */
+    private fun promptResult(): BiometricPromptResult? = runCatching {
+        if (create) PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)?.biometricPromptResult
+        else PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)?.biometricPromptResult
+    }.getOrNull()
+
+    private fun confirmed() {
+        passkeyTrace("AUTH", "VERIFIED")
+        FillMemory.authorize(this)
+        openPicker()
+    }
+
+    private fun ask() {
         passkeyTrace("AUTH", "START")
         try {
             BiometricPrompt.Builder(this)
@@ -181,9 +217,7 @@ class SiteCredentialAuth : Activity() {
                 .build().authenticate(cancel, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         if (completed || isFinishing || isDestroyed) return
-                        passkeyTrace("AUTH", "VERIFIED")
-                        FillMemory.authorize(this@SiteCredentialAuth)
-                        openPicker()
+                        confirmed()
                     }
                     override fun onAuthenticationError(code: Int, message: CharSequence) {
                         fail(if (code in setOf(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
@@ -304,7 +338,8 @@ class SiteCredentialAuth : Activity() {
                         .put("username", user.getString("name")).put("password", "").put("url", "https://$rp")
                         .put("modifiedAt", System.currentTimeMillis()).put("siteKey", key)
                     stage = "SAVE"
-                    try { vault.savePasskey(profile, account) } catch (_: Exception) { throw PasskeyFailure.SAVE_FAILED.error() }
+                    // Sealed on this phone and read back, before the website or app hears anything. It works for signing in from now on.
+                    try { vault.keepPasskey(profile, account) } catch (_: Exception) { throw PasskeyFailure.SAVE_FAILED.error() }
                 } else {
                     val key = vault.passkey(requireNotNull(intent.getStringExtra("record")), profile)
                     id = key.getString("id")
@@ -317,7 +352,7 @@ class SiteCredentialAuth : Activity() {
                 val result = Intent()
                 if (create) PendingIntentHandler.setCreateCredentialResponse(result, CreatePublicKeyCredentialResponse(json))
                 else PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PublicKeyCredential(json)))
-                runOnUiThread { passkeyTrace("RESULT", "SUCCESS"); complete(result) }
+                runOnUiThread { passkeyTrace("RESULT", "SUCCESS"); complete(result); if (create) HirzDevicePlugin.passkeySaved() }
             } catch (e: Exception) {
                 passkeyTrace("ERROR_AT", stage)
                 val reason = when (e) {

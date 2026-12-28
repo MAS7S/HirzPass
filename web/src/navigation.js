@@ -43,10 +43,11 @@ export function bindBackControls(back, root = window) {
 
 /**
  * `current()` describes the page on screen and `show(page)` opens one again, or returns false when it no
- * longer exists. `scrolled()` tells how far it is scrolled. Dialogs need no calls: opening or closing one is noticed here.
+ * longer exists. `scrolled()` tells how far it is scrolled. `mode` is a state of the page that Back ends first:
+ * `mode.on()` tells whether it is there and `mode.end()` ends it. Dialogs need no calls: opening or closing one is noticed here.
  */
 export function createNavigation({ dialogs, current, show, dialogsChanged = () => {}, root = window,
-  scrolled = () => root.scrollY }) {
+  scrolled = () => root.scrollY, mode }) {
   const { history } = root;
   let pages = [];
   const order = [];
@@ -56,7 +57,7 @@ export function createNavigation({ dialogs, current, show, dialogsChanged = () =
   let queued = false, suspended = false, leaving, awaited, timer;
   const opened = () => dialogs.filter(dialog => dialog.open);
   // A page that was itself a dialog over another page takes two steps.
-  const depth = () => pages.reduce((sum, page) => sum + (page.reopen ? 2 : 1), 0) + opened().length;
+  const depth = () => pages.reduce((sum, page) => sum + (page.reopen ? 2 : 1), 0) + opened().length + (mode?.on() ? 1 : 0);
   const topDialog = () => order.findLast(dialog => dialog.open) ?? opened().at(-1);
 
   function settled() {
@@ -117,6 +118,11 @@ export function createNavigation({ dialogs, current, show, dialogsChanged = () =
 
   function back() {
     const dialog = topDialog();
+    if (!dialog && mode?.on()) {
+      mode.end();
+      changed();
+      return true;
+    }
     if (!dialog) return previous();
     closeDialog(dialog);
     changed();
@@ -163,6 +169,8 @@ export function createNavigation({ dialogs, current, show, dialogsChanged = () =
     back,
     previous,
     topDialog,
+    /** Call after `mode` began or ended. */
+    modeChanged: changed,
     /** Call before another page opens. `reopen` shows the dialog that this page was opened from. */
     visit(next, reopen) {
       const page = current();

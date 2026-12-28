@@ -133,15 +133,15 @@ def ask(page, start, still_there):
 
 # Every section without items: its page has its own words, picture and buttons.
 SECTIONS = {
-    'password': ('Passwords', 'empty-password', 'Never forget another password', ['Import passwords', 'Add password']),
-    'passkey': ('Passkeys', 'empty-passkey', 'Enjoy an easier way to log in', ['Learn More']),
-    'note': ('Secure Notes', 'empty-note', 'Store sensitive notes', ['Add Secure Note']),
-    'card': ('Credit Cards', 'empty-card', 'Make super-fast online payments', ['Add Credit Card']),
-    'contact': ('Contact Info', None, 'Fill online forms in one go', ['Add contact info']),
-    'document': ('Documents', None, 'All your documents, on demand', ['Add document']),
-    'shared': ('Shared Items', None, 'Securely share items', []),
-    'folder': ('Folders', 'empty-folder', 'Organize items in Folders', ['Create folder']),
-    'trash': ('Trash', None, 'Trash is empty', []),
+    'password': ('Passwords', 'category-password', 'Never forget another password', ['Import passwords', 'Add password']),
+    'passkey': ('Passkeys', 'category-passkey', 'Enjoy an easier way to log in', ['Learn More']),
+    'note': ('Secure Notes', 'category-note', 'Store sensitive notes', ['Add Secure Note']),
+    'card': ('Credit Cards', 'category-card', 'Make super-fast online payments', ['Add Credit Card']),
+    'contact': ('Contact Info', 'category-contact', 'Fill online forms in one go', ['Add contact info']),
+    'document': ('Documents', 'category-document', 'All your documents, on demand', ['Add document']),
+    'shared': ('Shared Items', 'category-shared', 'Securely share items', []),
+    'folder': ('Folders', 'category-folder', 'Organize items in Folders', ['Create folder']),
+    'trash': ('Trash', 'category-trash', 'Trash is empty', []),
 }
 
 
@@ -181,8 +181,7 @@ def empty_sections(page, platform):
         # The header has only Back and the name of the section.
         expect(page.locator('#workspace-title-bar button:visible')).to_have_count(1)
         expect(page.locator('#records .empty')).to_have_count(0)
-        if icon:
-            assert f'icon-{icon}.svg' in empty.locator('.collection-empty-icon .icon').evaluate('item => getComputedStyle(item).maskImage')
+        assert f'icon-{icon}.svg' in empty.locator('.collection-empty-icon .icon').evaluate('item => getComputedStyle(item).maskImage')
         if buttons:
             main_buttons(page, f'#{empty.locator(".main-button").get_attribute("id")}', '#password-empty-add' if kind == 'password' else None)
         for width, height in ((360, 640), (880, 800), (390, 844)):

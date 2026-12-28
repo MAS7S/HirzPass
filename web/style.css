@@ -883,7 +883,6 @@ input[type="file"]::file-selector-button {
 .icon-empty-card { --icon: url("./icon-empty-card.svg"); }
 .icon-empty-note { --icon: url("./icon-empty-note.svg"); }
 .icon-empty-folder { --icon: url("./icon-empty-folder.svg"); }
-.icon-empty-passkey { --icon: url("./icon-empty-passkey.svg"); }
 .icon-nav-profile { --icon: url("./icon-nav-profile.svg"); }
 .icon-search-line { --icon: url("./icon-search-line.svg"); }
 .icon-nav-tools { --icon: url("./icon-nav-tools.svg"); }
@@ -1646,8 +1645,6 @@ dialog #notice { inset-block-end: 12px; }
 .icon-category-shared { --icon: url("./icon-category-shared.svg"); }
 .icon-category-folder { --icon: url("./icon-category-folder.svg"); }
 .icon-category-trash { --icon: url("./icon-category-trash.svg"); }
-.icon-browse-contact-book { --icon: url("./icon-browse-contact-book.svg"); }
-.icon-browse-id-card { --icon: url("./icon-browse-id-card.svg"); }
 
 .icon-tool-email-mask { --icon: url("./icon-tool-email-mask.svg"); }
 .icon-tool-old-email { --icon: url("./icon-tool-old-email.svg"); }
@@ -2051,8 +2048,9 @@ dialog #notice { inset-block-end: 12px; }
 .collection-empty[hidden] { display: none; }
 .collection-layout :is(.collection-empty-icon, .empty-icon) { display: grid; flex: none; place-items: center; width: 65px; height: 65px; margin: 0; border-radius: 0; background: #dbee67; color: #121212; mask: url("./empty-tile.svg") center / contain no-repeat; }
 .collection-layout :is(.collection-empty-icon, .empty-icon) .icon { width: 36px; height: 36px; }
-:root:not([data-wide]) .collection-layout #shared-empty .collection-empty-icon { width: 60px; height: 60px; background: #d5ef4b; }
-:root:not([data-wide]) .collection-layout #shared-empty .collection-empty-icon .icon { width: 100%; height: 100%; }
+/* The nine sections show the drawing of their card on Browse, which is as large as the badge. */
+.collection-layout .collection-empty-icon { background: #d6f54a; color: #111; }
+.collection-layout .collection-empty-icon .icon { width: 100%; height: 100%; }
 :root:not([data-wide]) .collection-layout #shared-empty p { margin-inline: -10px; }
 .collection-layout :is(.collection-empty, .empty) h3 { margin: 24px 0 0; color: var(--ink); font-size: 1.33rem; font-weight: 700; line-height: 27px; letter-spacing: normal; }
 .collection-layout :is(.collection-empty, .empty) p { max-width: 340px; margin: 2px 0 0; color: var(--empty-ink); font-size: .925rem; font-weight: 500; line-height: 20.55px; }
@@ -2402,6 +2400,8 @@ dialog.field-sheet {
 .icon-clock { --icon: url("./icon-clock.svg"); }
 .icon-clock-history { --icon: url("./icon-clock-history.svg"); }
 .icon-select { --icon: url("./icon-select.svg"); }
+.icon-select-all { --icon: url("./icon-select-all.svg"); }
+.icon-close-bold { --icon: url("./icon-close-bold.svg"); }
 .icon-regenerate { --icon: url("./icon-regenerate.svg"); }
 .icon-window-lock { --icon: url("./icon-window-lock.svg"); }
 .icon-sidebar-chevron { --icon: url("./sidebar-chevron.svg"); }
@@ -2494,6 +2494,22 @@ dialog.vault-menu, #item-view.folder-menu {
 .selection-toolbar [role="status"] { color: var(--muted); padding-inline: 4px; }
 .record-select { cursor: pointer; }
 .record-select input { margin-inline-start: auto; margin-inline-end: 10px; width: 20px; height: 20px; accent-color: var(--main); }
+
+/* Selecting items in a list on a phone: the bar in place of the header, and a box before each item. */
+.selecting-layout.collection-layout .records-content { padding-block-end: calc(18px + env(safe-area-inset-bottom)); }
+.selecting-layout :is(#workspace-title-bar, .app-bar) > :not(#select-bar) { display: none; }
+.select-bar { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; margin-inline: -6px; }
+.app-bar > .select-bar { margin-inline: -2px; }
+.select-bar h2 { flex: 1; min-width: 0; margin: 0; margin-inline-start: -1px; overflow: hidden; font-size: 1.03rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.select-bar .action-icon:disabled { opacity: .4; }
+.select-bar .icon { width: 23px; height: 23px; }
+.select-bar .icon-close-bold { width: 15px; height: 15px; }
+#records .record-check { gap: 16px; min-height: 58.6px; padding: 0; cursor: pointer; }
+#records .record-check input { appearance: none; display: grid; flex: none; place-items: center; box-sizing: border-box; width: 20px; height: 20px; min-height: 0; margin: 0; margin-inline: 14px 6px; padding: 0; border: 1px solid color-mix(in srgb, var(--ink) 42%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--ink) 12%, transparent); cursor: pointer; }
+#records .record-check input:checked { border-color: var(--main); background: var(--main); }
+#records .record-check input:checked::before { content: ""; width: 9px; height: 9px; background: var(--main-ink); mask: url("./icon-check-line.svg") center / contain no-repeat; }
+#records .record-check:has(:disabled) { opacity: .5; cursor: default; }
+#select-menu .sheet-action { min-height: 49px; padding-block: 10px; }
 
 /* Notifications and generator screens */
 .notifications-layout.home-layout :is(.app-bar, #backup-reminder) { display: none; }
@@ -2884,6 +2900,7 @@ dialog.form-page { --card-soft: color-mix(in srgb, var(--soft) 80%, var(--side-i
 #sync-replace-confirm { display: grid; gap: 14px; }
 #mfa-dialog form { flex: 1; }
 #share-key-box { display: grid; gap: 14px; }
+:is(#share-summary, #share-passkeys, #share-left-out) { overflow-wrap: anywhere; }
 
 /* The lists of these pages: one card with a line between the rows. */
 .form-page .tool-list { display: block; flex: none; max-height: none; margin: 4px 0 0; overflow: visible; }
@@ -3772,11 +3789,10 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .shell.section-empty-layout .records-content { padding: 0 var(--wide-side) var(--wide-bar); }
   & .collection-layout :is(.collection-empty, .empty) h3 { margin-block-start: 22px; font-size: 1.33rem; font-weight: 650; }
   & .collection-layout :is(.collection-empty, .empty) p { max-width: 330px; margin-block-start: 6px; color: var(--soft); font-size: var(--wide-text); font-weight: 500; line-height: 1.5; text-wrap: pretty; }
-  & .collection-layout :is(.collection-empty-icon, .empty-icon) { background: var(--lime); }
-  & #shared-empty > :is(.collection-empty-icon, h3:not(.wide-only), p:not(.wide-only)) { display: none; }
+  & .collection-layout .empty-icon { background: var(--lime); }
+  & #shared-empty > :is(h3:not(.wide-only), p:not(.wide-only)) { display: none; }
   /* Receive stands at the top, as a small button. The middle of the page is only the message. */
   & .collection-empty #shared-empty-receive { position: absolute; inset-block-start: calc(var(--wide-bar) + var(--wide-top)); inset-inline-end: var(--wide-side); width: auto; min-height: 36px; margin: 0; padding: 5px 16px; border: 1px solid var(--side-line); background: var(--side); color: var(--ink); font-weight: 500; }
-  & #shared-empty > img { width: 64px; height: 64px; }
   & #shared-empty-import { display: none; } /* The same button stands beside the filters. */
   & .collection-empty > :is(.main-button, .side-button) { min-height: var(--wide-button); border-radius: 10px; font-size: var(--wide-text); letter-spacing: normal; }
   & .collection-empty > :is(.main-button, .side-button) .icon { width: 18px; height: 18px; }

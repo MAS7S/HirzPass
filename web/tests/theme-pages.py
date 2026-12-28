@@ -168,6 +168,15 @@ def screens(page):
     page.locator('#home-options').click()
     yield 'options home'
     close(page)
+    if not page.evaluate('document.documentElement.hasAttribute("data-wide")'):  # A long press selects on a phone only.
+        page.locator('#records .record-open').first.click(delay=700)
+        expect(page.locator('#select-count')).to_have_text('1 Selected')
+        yield 'selecting'
+        page.locator('#select-more').click()
+        expect(page.locator('#select-menu .sheet-action').first).to_be_visible()
+        yield 'menu selecting'
+        close(page)
+        page.locator('#select-close').click()
     for kind in ITEMS:
         page.locator('#records .record-open').filter(has_text=f'Test {kind}').click()
         yield f'details {kind}'
@@ -226,7 +235,8 @@ def screens(page):
     # The dialogs that need a special state are opened directly.
     page.locator('[data-tab=home]:visible').click()
     for name in page.locator('dialog[id]').evaluate_all('items => items.map(item => item.id)'):
-        if name in ('item-view', 'editor', 'account-menu', 'history-box'):  # The last two are filled on a laptop only.
+        # Empty until they are used: the two in the middle on a laptop, the last one while a phone selects items (see above).
+        if name in ('item-view', 'editor', 'account-menu', 'history-box', 'select-menu'):
             continue
         if name == 'import-guide':
             page.locator('[data-import-from=chrome]').dispatch_event('click')

@@ -363,20 +363,28 @@ def local_test(browser, url):
     expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
     account = page.locator("#records article").filter(has_text="Offline fixture").locator(".record-open")
     expect(page.get_by_role("button", name="Copy password", exact=True)).to_have_count(0)
+    page.evaluate("navigator.clipboard.writeText('before')")
     hold(account)
     expect(page.locator("#note-view")).to_be_hidden()
-    expect(page.locator("#notice")).to_contain_text("Password copied")
+    expect(page.locator("#select-count")).to_have_text("1 Selected")
+    assert page.evaluate("navigator.clipboard.readText()") == "before"
+    page.locator("#select-close").click()
+
+    def copy_with_keys():
+        account.focus()
+        page.keyboard.press("Control+c")
+        expect(page.locator("#notice")).to_contain_text("Password copied")
+
+    copy_with_keys()
     assert len(page.evaluate("navigator.clipboard.readText()")) == 20
     open_settings(page)
     page.locator("#clear-clipboard-btn").click()
     assert page.evaluate("navigator.clipboard.readText()") == ""
     close_settings(page)
-    hold(account)
-    expect(page.locator("#notice")).to_contain_text("Password copied")
+    copy_with_keys()
     page.clock.fast_forward(15_100)
     wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
-    hold(account)
-    expect(page.locator("#notice")).to_contain_text("Password copied")
+    copy_with_keys()
     lock_app(page)
     wait_until(page, "async () => (await navigator.clipboard.readText()) === ''")
     open_vault(page)
@@ -408,7 +416,7 @@ def local_test(browser, url):
     expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
     page.locator("#records .more-item").click()
     page.get_by_role("button", name="Move to Trash", exact=True).click()
-    page.locator("#remove").get_by_role("button", name="Delete account").click()
+    page.locator("#remove").get_by_role("button", name="Move to Trash").click()
     expect(page.get_by_text("Start adding items")).to_be_visible()
     lock_app(page)
     page.locator("#accounts-open").click()
@@ -1643,8 +1651,10 @@ def workspace_test(browser, url):
     note = page.locator("#records article").filter(has_text="Private note")
     hold(note.locator(".record-open"))
     expect(page.locator("#note-view")).to_be_hidden()
-    expect(page.locator("#notice")).to_have_text("Copied to clipboard")
-    wait_until(page, "async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
+    expect(page.locator("#select-count")).to_have_text("1 Selected")
+    expect(note.locator(".record-check input")).to_be_checked()
+    assert page.evaluate("navigator.clipboard.readText()") != "the fixture note body"
+    page.locator("#select-close").click()
     note.locator(".record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("Private note")
     expect(page.locator("#password-view-fields .password-view-card p")).to_have_text("the fixture note body")
@@ -1719,10 +1729,11 @@ def workspace_test(browser, url):
     expect(page.locator(".letter-divider")).to_have_text("W")
     page.locator("#section-options").click()
     page.locator("#collection-select").click()
-    page.locator("#selection-all").click()
-    expect(page.locator("#records .record-select input")).to_be_checked()
-    expect(page.locator("#selection-count")).to_have_text("1 selected")
-    page.locator("#selection-done").click()
+    page.locator("#select-all").click()
+    expect(page.locator("#records .record-check input")).to_be_checked()
+    expect(page.locator("#select-count")).to_have_text("1 Selected")
+    expect(page.locator("#select-share")).to_be_hidden()
+    page.locator("#select-close").click()
     page.locator("#records .record-open").filter(has_text="Wander folder").click()
     expect(page.locator("#records")).to_contain_text("Private note")
     expect(page.locator("#records")).not_to_contain_text("Travel card")
@@ -3102,6 +3113,7 @@ CHECKS = {
     "latest pages windows": ["latest-pages.py", "windows"],
     # Unlock, create, empty vault and import, and the box that asks for the master password.
     "unlock and import": ["unlock-import.py"],
+    "passkey items": ["passkey-items.py"],
     # After a sign-in: the page for choosing a vault, or the only vault at once. A vault opens before the server answers.
     "choose vault web": ["choose-vault.py", "web"],
     "choose vault android": ["choose-vault.py", "android"],
@@ -3128,7 +3140,7 @@ PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
     ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
-    ["passkey", "navigation", "navigation windows"],
+    ["passkey", "passkey items", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
     ["extension unlock", "switch account update", "theme windows",

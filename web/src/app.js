@@ -16,7 +16,7 @@ import { createEditorExtras } from './editor-extras.js';
 import { contactFields, documentFields } from './item-types.js';
 import { avatarId, coverId, smallPhoto, thumbnail, loadPreview, removePreview, savePreview } from './avatar.js';
 import { parseTotp, verificationCode, verificationPeriod } from './totp.js';
-import { pressToCopy } from './press-copy.js';
+import { holdToSelect, keysToCopy, pressToCopy } from './press-copy.js';
 import { bindPressEffect } from './press-effect.js';
 import { androidIconPackage, providerSiteIcon, safeWebsite } from './site-icons.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
@@ -178,7 +178,7 @@ function duration(key, choices, fallback) {
 const idleMs = () => duration('autolock', autolockChoices, 5) * 60_000;
 const copyMs = () => duration('clipboardDelay', clipboardChoices, 15) * 1_000;
 let tab = 'home', collection = 'password', folder = '', draftItem;
-let selecting = false, visibleRows = [];
+let selecting = false, visibleRows = [], sectionRows = [];
 const selectedRows = new Set();
 let bulkRemoval;
 let lastUsed = {};
@@ -189,7 +189,7 @@ const collectionSortKey = () => tab === 'home' ? 'home' : folder || collection;
 const collectionSort = () => collectionSorts.get(collectionSortKey()) ?? { mode: 'title', direction: 1 };
 let historyViewRow, historyRevealAll = false, historyViewRequest = 0;
 let sharedFilter = 'all', healthFilter = 'all', pendingEditorFiles = [];
-let activeShareRow, activeManageShareRow, activeAttachRow;
+let shareJob, activeManageShareRow, activeAttachRow;
 const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
@@ -203,6 +203,7 @@ const navigation = createNavigation({
   current: currentPage,
   show: showPage,
   scrolled: () => pageScroller().scrollTop,
+  mode: { on: () => selectingItems(), end: () => stopSelecting() },
   dialogsChanged: top => {
     if (top !== el('editor')) cardReader?.stop();
     holdPage(Boolean(top));
@@ -887,6 +888,7 @@ function lock(reason = '') {
   rows = [];
   searches.clear();
   visibleRows = [];
+  sectionRows = [];
   selecting = false;
   selectedRows.clear();
   bulkRemoval = undefined;
@@ -901,7 +903,7 @@ function lock(reason = '') {
   sharedFilter = 'all';
   healthFilter = 'all';
   pendingEditorFiles = [];
-  activeShareRow = undefined;
+  shareJob = undefined;
   activeManageShareRow = undefined;
   activeAttachRow = undefined;
   el('fill-choices').replaceChildren();
@@ -1072,6 +1074,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden || desktop || !lockOnLeaving()) {
     checkIdle();
     if (!document.hidden) {
+      void takeSavedOutside().catch(() => message('error.generic'));
       clearNonKeyboardButtonFocus();
       if (filePickerPending) clearFilePickerPendingSoon(1000);
       if (navigator.onLine && authUser) {
@@ -1224,12 +1227,13 @@ const masterForm = el('master-prompt-form');
 let answerMaster;
 /**
  * Asks for the master password of the open vault. Gives its checked bytes, which the caller must clear,
- * or nothing when the user cancels or the vault locks.
+ * or nothing when the user cancels or the vault locks. `reason` says why the device could not answer instead.
  */
-function askMaster() {
+function askMaster(reason) {
   if (!session || masterDialog.open) return Promise.resolve();
   masterForm.reset();
   hidePasswords(masterForm);
+  masterForm.querySelector('.form-message').textContent = reason ? t(reason) : '';
   masterDialog.showModal();
   masterForm.elements.password.focus();
   return new Promise(resolve => { answerMaster = resolve; });
@@ -1260,6 +1264,45 @@ masterDialog.addEventListener('close', () => {
   answerMaster?.();
   answerMaster = undefined;
 });
+
+/**
+ * Asks who is there before one action of the open vault: with the device when quick unlock is on, otherwise with
+ * the master password. The device has to give the key that opens this vault, so a plain yes is not enough.
+ * Gives true only for a pass, which nothing keeps. An action that needs the password itself uses `askMaster`.
+ */
+async function confirmOwner() {
+  const worker = session;
+  if (!worker || passkeyRequest || masterDialog.open) return false;
+  let reason;
+  // Through its Windows app the extension opens the vault without giving the key, so there the password stays.
+  if (canQuickUnlock(profile) && profile.passkey.provider !== 'native') {
+    const controller = new AbortController();
+    passkeyRequest = controller;
+    let secret;
+    try {
+      const item = (await store.profiles()).find(value => value.id === profile?.id);
+      if (session !== worker || controller.signal.aborted) return false;
+      if (!sameUnlockState(profile, item)) throw new VaultUiError('passkey.failed');
+      secret = await readVaultPasskey(item.passkey, controller.signal, item.id, t('unlock.useMaster'));
+      if (session !== worker || controller.signal.aborted) return false;
+      await worker.call('verifyPasskey', secret, item.header, item.passkey.envelope);
+      return session === worker && !controller.signal.aborted;
+    } catch (error) {
+      if (session !== worker || controller.signal.aborted) return false;
+      if (error?.code !== 'password') {
+        reason = quickUnlockError(error, { desktop, android });
+        // Closed by the person: nothing happens. Windows Hello has no button for the other way, so there the box follows.
+        if (!reason && !desktop) return false;
+      }
+    } finally {
+      if (secret?.byteLength) secret.fill(0);
+      if (passkeyRequest === controller) passkeyRequest = undefined;
+    }
+  }
+  const password = await askMaster(reason);
+  password?.fill(0);
+  return Boolean(password) && session === worker;
+}
 
 const securityDialog = el('security-settings');
 const twoStep = createTwoStep({
@@ -1811,18 +1854,57 @@ function noteItemUse(id) {
   }
 }
 
+/** Every list of items on a phone, on Home and in Browse: a bar at the top, and a box before each item. */
+const selectsItems = () => Boolean(session) && !layout.wide() && (tab === 'home' || (tab === 'browse' && Boolean(collection)));
+const selectingItems = () => selecting && selectsItems();
+/** The selected items. A search hides some of them, but does not clear them. */
+const pickedRows = () => (selectingItems() ? sectionRows : visibleRows).filter(row => selectedRows.has(row.id));
+
+function renderSelectBar() {
+  const on = selectingItems();
+  if (session && on !== el('shell').classList.contains('selecting-layout')) el('sidebar').hidden = on;
+  el('shell').classList.toggle('selecting-layout', on);
+  el('select-bar').hidden = !on;
+  // The bar stands in the header of the page, and Home has its own.
+  const header = on && tab === 'home' ? document.querySelector('.app-bar') : el('workspace-title-bar');
+  if (el('select-bar').parentElement !== header) header.append(el('select-bar'));
+  navigation.modeChanged();
+  if (!on) return;
+  el('select-count').textContent = t('collection.selectedTitle', { count: number(selectedRows.size) });
+  el('select-share').hidden = !folder && !VAULT_KINDS.includes(collection);
+  el('select-share').disabled = el('select-more').disabled = !selectedRows.size;
+  el('select-all').disabled = !visibleRows.length && !selectedRows.size;
+  el('select-all').setAttribute('aria-label', t(allSelected() ? 'collection.deselectAll' : 'collection.selectAll'));
+}
+const allSelected = () => visibleRows.length > 0 && visibleRows.every(row => selectedRows.has(row.id));
+
+function startSelecting(id) {
+  selecting = true;
+  selectedRows.clear();
+  if (id) selectedRows.add(id);
+  renderRows();
+}
+
+function stopSelecting() {
+  selecting = false;
+  selectedRows.clear();
+  renderRows();
+}
+
 function renderCollectionSelection(shown) {
   visibleRows = shown.filter(row => !row.conflict);
-  const candidates = new Set(visibleRows.map(row => row.id));
+  const candidates = new Set((selectingItems() ? sectionRows : visibleRows).map(row => row.id));
   for (const id of selectedRows) if (!candidates.has(id)) selectedRows.delete(id);
-  el('selection-toolbar').hidden = !(selecting || (layout.wide() && selectedRows.size)) || !visibleRows.length;
+  if (selectingItems() && !sectionRows.length) selecting = false;
+  renderSelectBar();
+  el('selection-toolbar').hidden = !layout.wide() || !selectedRows.size || !visibleRows.length;
   el('selection-count').textContent = t('collection.selectedCount', { count: number(selectedRows.size) });
   const apply = el('selection-apply');
   apply.textContent = t(tab === 'browse' && collection === 'trash' ? 'item.restore' : 'item.moveTrash');
   apply.disabled = selectedRows.size === 0;
   el('selection-move').hidden = tab === 'browse' && ['trash', 'shared', 'folder'].includes(collection) && !folder;
   el('selection-move').disabled = selectedRows.size === 0;
-  const all = visibleRows.length > 0 && visibleRows.every(row => selectedRows.has(row.id));
+  const all = allSelected();
   el('selection-all').textContent = t(all ? 'collection.deselectAll' : 'collection.selectAll');
   el('collection-select').disabled = visibleRows.length === 0;
   for (const box of el('records').querySelectorAll('[data-select]')) {
@@ -1973,7 +2055,7 @@ function renderRows() {
     if (collection === 'shared') return info.type === 'sharedItem' && !info.trashed;
     if (info.trashed) return false;
     if (folder) return info.folderId === folder;
-    return (info.type ?? 'password') === collection;
+    return (info.type ?? 'password') === collection && !(collection === 'password' && info.passkeyOnly);
   });
   const categories = [...new Set(view.flatMap(row => row.info?.categories ?? []))].sort((a, b) => a.localeCompare(b, language()));
   if (filter && !categories.includes(filter)) filter = '';
@@ -2003,6 +2085,7 @@ function renderRows() {
     return !found || found.has(id);
   });
   el('home-quick-label').hidden = tab !== 'home' || Boolean(terms.length || filter);
+  sectionRows = view.filter(row => !row.conflict);
   renderCollectionSelection(shown);
   el('trash-empty-group').hidden = !(tab === 'browse' && collection === 'trash');
   el('trash-empty-btn').disabled = !view.some(row => !row.conflict);
@@ -2292,13 +2375,15 @@ function renderRecord(row, folderCount) {
     }
     body.append(metaLine);
   } else if (identifier) body.append(node('small', identifier));
-  if (selecting && !row.conflict) {
-    const label = node('label', '', 'record-open record-select');
+  if (selectingItems()) {
+    const label = node('label', '', 'record-open record-check');
     const checkbox = node('input');
     checkbox.type = 'checkbox';
+    checkbox.disabled = Boolean(row.conflict); // Its two versions come first.
+    checkbox.value = row.id;
     checkbox.checked = selectedRows.has(row.id);
     checkbox.onchange = () => toggleRowSelection(row.id, checkbox.checked);
-    label.append(itemIcon(info), body, checkbox);
+    label.append(checkbox, itemIcon(info), body);
     tile.append(label);
     return tile;
   }
@@ -2306,7 +2391,9 @@ function renderRecord(row, folderCount) {
   tile.append(primary);
   if (!row.conflict && !info?.trashed && ['password', 'note'].includes(info?.type)) {
     const isNote = info.type === 'note';
-    bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
+    // On a phone a long press selects the item, and only the keys copy.
+    if (selectsItems()) keysToCopy(primary, () => void copyField(row, isNote ? 'notes' : 'password'));
+    else bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
   }
   const more = button('', () => void showItem(row), 'more-item');
   const moreIcon = node('span', '', 'icon icon-more');
@@ -3064,10 +3151,36 @@ for (const id of ['avatar-upload', 'avatar-camera']) {
   };
 }
 
+const outsideKey = 'hirz.saved-outside';
+const outsideMark = () => { try { return localStorage.getItem(outsideKey); } catch { return null; } };
+let seenOutside = outsideMark();
+let waitingAskedBy;
+/** Android opens what waits only after the fingerprint or the screen lock. The Master Password is neither, so ask once. */
+async function authorizeWaiting(worker, item) {
+  if (document.hidden || waitingAskedBy === worker) return;
+  waitingAskedBy = worker;
+  const allowed = await devicePlugin.autofillAuthorize({ profile: item.id }).then(() => true, () => false);
+  if (allowed && session === worker) await refresh();
+}
+/** Another window of the app may have saved a passkey, or one waits, while this vault stayed open. */
+async function takeSavedOutside() {
+  const worker = session, item = profile;
+  if (!android || !worker || !item) return;
+  const { waiting } = await devicePlugin.autofillWaiting({ profile: item.id }).catch(() => ({}));
+  if (session !== worker || (!waiting && outsideMark() === seenOutside)) return;
+  seenOutside = outsideMark();
+  waitingAskedBy = undefined;
+  await refresh();
+  void runSync();
+}
+
 /** Saves the logins that Android kept while this vault was locked. Tells whether the vault changed. */
 async function takeAutofillChanges(worker, item, ticket) {
   let changed = false;
-  const pending = await devicePlugin.autofillPending({ profile: item.id }).catch(() => ({}));
+  const pending = await devicePlugin.autofillPending({ profile: item.id }).catch(error => {
+    if (error?.code === 'AUTH_REQUIRED') void authorizeWaiting(worker, item).catch(() => message('error.generic'));
+    return {};
+  });
   for (const change of pending.changes ?? []) {
     if (worker !== session || ticket !== renderVersion) return changed;
     const id = change.recordId ?? change.token.slice(8).replaceAll('-', '');
@@ -3143,13 +3256,19 @@ async function refresh(takeChanges = true) {
     await new Promise(resolve => setTimeout(resolve)); // The list shows first.
     const changed = takeChanges && await takeAutofillChanges(worker, item, ticket);
     if (worker !== session || ticket !== renderVersion) return;
-    if (changed) return refresh(false);
+    if (changed) {
+      seenOutside = String(Date.now());
+      try { localStorage.setItem(outsideKey, seenOutside); } catch { /* The other window shows it after its next unlock. */ }
+      await refresh(false);
+      void runSync();
+      return;
+    }
     const logins = await worker.call('autofill', rows.filter(row => row.info?.type === 'password' && !row.info.trashed && !row.conflict)
       .map(({ id, envelope }) => ({ id, envelope })));
     if (worker !== session || ticket !== renderVersion) return;
     const index = logins.map(record => ({ id: record.id, title: record.title,
       ...(record.username ? { login: record.username } : {}),
-      ...(record.siteKey ? { siteKey: { rp: record.siteKey.rp, id: record.siteKey.id } } : {}),
+      ...(record.siteKey ? { siteKey: { rp: record.siteKey.rp, id: record.siteKey.id, createdAt: record.siteKey.createdAt } } : {}),
       pkg: record.androidPackage, signature: record.androidSigner, apps: linkedApps(record).map(({ pkg, signature }) => ({ pkg, signature })),
       hosts: [record.url, ...(record.websites ?? [])].map(safeWebsite)
         .filter(url => url?.protocol === 'https:' && !url.port).map(url => url.hostname) }));
@@ -3257,49 +3376,121 @@ el('collection-sync').onclick = () => {
 };
 el('collection-select').onclick = () => {
   collectionOptions.close();
-  selecting = true;
-  renderRows();
-  if (!el('selection-toolbar').hidden) el('selection-all').focus();
+  startSelecting();
+  el('select-close').focus();
 };
 el('selection-all').onclick = () => {
   if (visibleRows.every(row => selectedRows.has(row.id))) selectedRows.clear();
   else for (const row of visibleRows) selectedRows.add(row.id);
-  for (const [index, control] of [...el('records').querySelectorAll('.record-select input')].entries()) {
-    control.checked = selectedRows.has(visibleRows[index].id);
-  }
   renderCollectionSelection(visibleRows);
 };
 el('selection-done').onclick = () => {
-  selecting = false;
-  selectedRows.clear();
-  renderRows();
+  stopSelecting();
   el(tab === 'home' ? 'home-options' : 'section-options').focus();
 };
-el('selection-move').onclick = () => {
-  const targets = visibleRows.filter(row => selectedRows.has(row.id));
+// The popup of the extension shows the items of the open website above the list.
+holdToSelect(el('records').parentElement, 'button.record-open', control => {
+  if (!selectsItems() || selecting || !visibleRows.some(row => row.id === control.dataset.recordId)) return false;
+  startSelecting(control.dataset.recordId);
+  return true;
+});
+el('select-close').onclick = () => {
+  stopSelecting();
+  el(tab === 'home' ? 'home-options' : 'section-options').focus();
+};
+el('select-all').onclick = () => {
+  if (allSelected()) selectedRows.clear();
+  else for (const row of visibleRows) selectedRows.add(row.id);
+  for (const box of el('records').querySelectorAll('.record-check input')) box.checked = selectedRows.has(box.value);
+  renderSelectBar();
+};
+el('select-share').onclick = () => {
+  const targets = pickedRows();
+  if (targets.length) void openShareDialog(targets[0], targets.slice(1));
+};
+/** What can be done with the selected items: the actions that the menu of one such item has. */
+function selectActions(targets) {
+  const run = (change, done) => () => void action(null, async () => {
+    await change();
+    if (session && done) message(done);
+  });
+  const each = act => run(async () => {
+    const worker = session;
+    stopSelecting();
+    for (const { id } of targets) {
+      const row = session === worker && rows.find(entry => entry.id === id && entry.info && !entry.conflict);
+      if (row) await act(row);
+    }
+  });
+  if (collection === 'trash') return [
+    [['restore', 'item.restore', 'trash-off', run(() => updateSelectedRows(targets, { trashed: false, trashedAt: 0 }), 'collection.restored')]],
+    [['purge', 'item.purge', 'trash-solid', trashSelected]],
+  ];
+  if (collection === 'folder' && !folder) return [[['trash', 'folder.delete', 'trash', trashSelected]]];
+  if (collection === 'shared') {
+    // Each needs items that all allow it, as in the menu of one item.
+    const every = direction => targets.every(({ info }) => info.direction === direction && info.status === 'active');
+    return [
+      [every('incoming') && ['save', 'shared.saveToVault', 'download', each(saveIncomingShareToVault)],
+        every('outgoing') && ['revoke', 'shared.revoke', 'shield', each(revokeSharedItemRow)]],
+      [['trash', 'item.moveTrash', 'trash', trashSelected]],
+    ];
+  }
+  const filed = targets.filter(row => row.info.folderId);
+  return [
+    [['move', 'item.move', 'move', moveSelected],
+      filed.length > 0 && ['unfile', 'item.unfile', 'unfile', run(() => updateSelectedRows(filed, { folderId: '' }), 'collection.moved')]],
+    [['trash', 'item.moveTrash', 'trash-solid', trashSelected]],
+  ];
+}
+el('select-more').onclick = () => {
+  const groups = selectActions(pickedRows()).map(actions => actions.filter(Boolean)).filter(actions => actions.length);
+  el('select-menu').replaceChildren(...groups.map(actions => {
+    const group = node('div', '', 'sheet-group');
+    group.append(...actions.map(([name, label, icon, act]) => {
+      const control = button('', () => { el('select-menu').close(); act(); }, 'sheet-action');
+      control.id = 'select-' + name;
+      const glyph = node('span', '', 'icon icon-' + icon);
+      glyph.setAttribute('aria-hidden', 'true');
+      control.append(glyph, node('span', t(label)));
+      return control;
+    }));
+    return group;
+  }));
+  el('select-menu').showModal();
+};
+el('selection-move').onclick = moveSelected;
+function moveSelected() {
+  const targets = pickedRows();
   if (!targets.length) return;
   chooseFolder(undefined, folderId => void action(null, async () => {
     await updateSelectedRows(targets, { folderId });
     if (session) message('collection.moved');
   }, el('selection-move')));
-};
+}
 el('selection-apply').onclick = () => {
   if (!selectedRows.size) return;
-  const targets = visibleRows.filter(row => selectedRows.has(row.id));
   const restoring = tab === 'browse' && collection === 'trash';
   if (restoring) {
+    const targets = pickedRows();
     void action(null, async () => {
       await updateSelectedRows(targets, { trashed: false, trashedAt: 0 });
       if (session) message('collection.restored');
     }, el('selection-apply'));
     return;
   }
+  trashSelected();
+};
+/** Asks first. What is already in Trash is deleted for good. */
+function trashSelected() {
+  const targets = pickedRows();
+  if (!targets.length) return;
   removal = undefined;
   emptyTrashMode = false;
   bulkRemoval = targets;
-  el('remove-caption').textContent = t('collection.trashPrompt', { count: number(targets.length) });
-  el('remove').showModal();
-};
+  if (targets[0].info.trashed) askRemoval('remove.purgeTitle', 'item.purge', t('collection.purgePrompt', { count: number(targets.length) }));
+  else askRemoval('remove.trashTitle', 'item.moveTrash', folderCountLabel(targets.length));
+}
 
 async function updateSelectedRows(targets, changes) {
   const worker = session;
@@ -3312,6 +3503,7 @@ async function updateSelectedRows(targets, changes) {
       await commitItemChange(row, changes);
       selectedRows.delete(row.id);
     }
+    if (selectingItems()) selectedRows.clear();
     selecting = false;
   } finally {
     if (session === worker) {
@@ -3771,12 +3963,22 @@ editor.onsubmit = event => {
   });
 };
 
+/** The one question before something goes to Trash or is deleted for good. */
+function askRemoval(title, confirm, caption) {
+  for (const [id, key] of [['remove-title', title], ['remove-confirm', confirm]]) {
+    el(id).dataset.i18n = key;
+    el(id).textContent = t(key);
+  }
+  el('remove-caption').textContent = caption;
+  el('remove').showModal();
+}
+
 function confirmRemove(row) {
   bulkRemoval = undefined;
   emptyTrashMode = false;
   removal = row;
-  el('remove-caption').textContent = t(row.info.trashed ? 'item.purgePrompt' : 'item.trashPrompt', { title: row.info.title });
-  el('remove').showModal();
+  if (row.info.trashed) askRemoval('remove.purgeTitle', 'item.purge', t('item.purgePrompt', { title: row.info.title }));
+  else askRemoval('remove.trashTitle', 'item.moveTrash', `${folderCountLabel(1)} · ${row.info.title}`);
 }
 
 el('trash-empty-btn').onclick = () => {
@@ -3785,37 +3987,47 @@ el('trash-empty-btn').onclick = () => {
   emptyTrashMode = true;
   bulkRemoval = undefined;
   removal = undefined;
-  el('remove-caption').textContent = t('trash.emptyPrompt');
-  el('remove').showModal();
+  askRemoval('remove.emptyTitle', 'trash.emptyAll', t('trash.emptyPrompt'));
 };
+
+/** Deletes items for good, each with its files. */
+async function purgeRows(targets) {
+  const worker = session;
+  const item = profile;
+  for (const row of targets) {
+    for (const part of [...rows.filter(entry => entry.info?.type === 'attachmentChunk' && entry.info.parentId === row.id), row]) {
+      if (session !== worker) return;
+      const envelope = await worker.call('remove', part.id, part.envelope.revision + 1);
+      if (session !== worker) return;
+      await store.commit(item.id, part.id, part.envelope, envelope);
+    }
+  }
+}
 
 el('remove-form').onsubmit = event => {
   event.preventDefault();
   void action(event.currentTarget, async () => {
     const worker = session;
-    const item = profile;
     if (bulkRemoval) {
       const targets = bulkRemoval;
-      await updateSelectedRows(targets, { trashed: true, trashedAt: Date.now() });
+      const purging = Boolean(targets[0].info.trashed);
+      if (purging) {
+        const ids = new Set(targets.map(row => row.id));
+        await purgeRows(rows.filter(row => ids.has(row.id) && row.info?.trashed && !row.conflict));
+        if (session !== worker) return;
+        stopSelecting();
+        await refresh();
+        void runSync();
+      } else await updateSelectedRows(targets, { trashed: true, trashedAt: Date.now() });
       if (session !== worker) return;
       bulkRemoval = undefined;
       el('remove').close();
-      message('collection.trashed');
+      message(purging ? 'collection.purged' : 'collection.trashed');
       return;
     }
     if (emptyTrashMode) {
-      const targets = rows.filter(row => row.info?.trashed && !row.conflict);
-      for (const row of targets) {
-        if (session !== worker) return;
-        for (const chunkRow of rows.filter(c => c.info?.type === 'attachmentChunk' && c.info.parentId === row.id)) {
-          const chunkDel = await worker.call('remove', chunkRow.id, chunkRow.envelope.revision + 1);
-          if (session !== worker) return;
-          await store.commit(item.id, chunkRow.id, chunkRow.envelope, chunkDel);
-        }
-        const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
-        if (session !== worker) return;
-        await store.commit(item.id, row.id, row.envelope, envelope);
-      }
+      await purgeRows(rows.filter(row => row.info?.trashed && !row.conflict));
+      if (session !== worker) return;
       emptyTrashMode = false;
       el('remove').close();
       message('trash.emptied');
@@ -3829,21 +4041,14 @@ el('remove-form').onsubmit = event => {
       await changeItem(row, { trashed: true, trashedAt: Date.now() });
       if (session === worker) {
         el('remove').close();
-        message('account.deleted');
+        message('item.trashed');
       }
       return;
     }
-    for (const chunkRow of rows.filter(c => c.info?.type === 'attachmentChunk' && c.info.parentId === row.id)) {
-      const chunkDel = await worker.call('remove', chunkRow.id, chunkRow.envelope.revision + 1);
-      if (session !== worker) return;
-      await store.commit(item.id, chunkRow.id, chunkRow.envelope, chunkDel);
-    }
-    const envelope = await worker.call('remove', row.id, row.envelope.revision + 1);
-    if (session !== worker) return;
-    await store.commit(item.id, row.id, row.envelope, envelope);
+    await purgeRows([row]);
     if (session !== worker) return;
     el('remove').close();
-    message('account.deleted');
+    message('item.purged');
     await refresh();
     void runSync();
   });
@@ -3895,10 +4100,11 @@ function bindCopy(target, handler) {
   pressToCopy(target, t('clipboard.hold'), handler);
 }
 
+/** Ctrl+C copies the whole field while nothing in it is marked. */
 function bindInputCopy(input) {
-  bindCopy(input, () => {
+  keysToCopy(input, () => {
     if (session && input.value) void copySecret(session, Promise.resolve(input.value), 'item.copied');
-  });
+  }, () => input.selectionStart === input.selectionEnd);
 }
 
 function bindFieldCopy(target, row, field, index) {
@@ -5626,6 +5832,7 @@ function renderWorkspace() {
   el('shell').classList.toggle('tool-record-layout', tab === 'tools' && !tools);
   el('shell').classList.toggle('browse-overview', browsing && !section);
   el('shell').classList.toggle('profile-layout', tab === 'profile');
+  renderSelectBar();
   const wide = layout.wide();
   const beside = Boolean(recordViewRow) && items && !notificationsOpen && besideList();
   el('shell').classList.toggle('panel-layout', beside);
@@ -6110,6 +6317,8 @@ if (android) {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refreshFillSettings().catch(() => {});
   });
+  // Also behind the browser, while this vault is open.
+  void devicePlugin.addListener('passkeySaved', () => void takeSavedOutside().catch(() => {})).catch(() => {});
   void devicePlugin.addListener('serviceSettingsChanged', () => {
     void cardReader?.refresh();
     void refreshFillSettings().catch(() => {});
@@ -6463,11 +6672,8 @@ el('allow-screenshots').onchange = async event => {
   const input = event.target;
   const allowed = input.checked;
   if (allowed) {
-    const worker = session;
     input.checked = false;
-    const password = await askMaster();
-    password?.fill(0);
-    if (!password || session !== worker) return;
+    if (!await confirmOwner()) return;
     input.checked = true;
   }
   const id = profile?.id;
@@ -7566,9 +7772,13 @@ el('editor-generate-identity').onclick = () => {
 };
 
 // --- Zero-Knowledge Item Sharing ---
-async function openShareDialog(row) {
+/** One item, or on a phone all the selected ones. Every item gets a share of its own. */
+async function openShareDialog(row, others = []) {
   if (!session || !row) return;
-  activeShareRow = row;
+  const all = [row, ...others];
+  const canShare = item => SHAREABLE_TYPES.has(item.info?.type ?? 'password');
+  const several = all.length > 1;
+  shareJob = { rows: several ? all.filter(canShare) : all, several };
   const form = el('share-form');
   form.reset();
   form.querySelector('.form-message').textContent = '';
@@ -7576,7 +7786,144 @@ async function openShareDialog(row) {
   el('share-package-text').value = '';
   el('share-key-text').value = '';
   el('share-key-box').hidden = true;
+  el('share-results').hidden = true;
+  el('share-results').replaceChildren();
+  for (const [id, key] of [['share-dialog-title', several ? 'shared.shareManyTitle' : 'shared.shareTitle'],
+    ['share-help', several ? 'shared.shareManyHelp' : 'shared.shareHelp']]) {
+    el(id).dataset.i18n = key;
+    el(id).textContent = t(key);
+  }
+  setShareFields(true);
+  el('share-submit').hidden = !shareJob.rows.length;
+  const names = list => new Intl.ListFormat(language()).format(list.map(item => `\u2068${item.info.title}\u2069`));
+  const passkeys = shareJob.rows.filter(item => item.info?.hasSiteKey);
+  const leftOut = several ? all.filter(item => !canShare(item)) : [];
+  el('share-passkeys').hidden = layout.wide() || !passkeys.length;
+  el('share-passkeys').textContent = passkeys.length ? t('shared.passkeyNote', { names: names(passkeys) }) : '';
+  el('share-left-out').hidden = !leftOut.length;
+  el('share-left-out').textContent = leftOut.length ? t('shared.leftOut', { names: names(leftOut) }) : '';
+  showShareSummary();
   el('share-dialog').showModal();
+}
+
+function setShareFields(enabled) {
+  for (const name of ['recipientEmail', 'permission', 'expiresDays', 'passcode']) {
+    el('share-form').elements[name].disabled = !enabled;
+  }
+}
+
+/** Who gets it and how many items. The laptop keeps its form as it is. */
+function showShareSummary() {
+  const summary = el('share-summary');
+  summary.hidden = layout.wide() || !shareJob?.rows.length;
+  if (summary.hidden) return;
+  const email = el('share-form').elements.recipientEmail.value.trim();
+  const items = folderCountLabel(shareJob.rows.length);
+  summary.textContent = email ? t('shared.summary', { items, email: `\u2068${email}\u2069` }) : items;
+}
+el('share-form').elements.recipientEmail.addEventListener('input', showShareSummary);
+
+/** Makes one share of one item, with its own id and its own encryption. Gives nothing if the vault was locked meanwhile. */
+async function shareItem(worker, item, id, { recipientEmail, permission, days, passcode }) {
+  const row = rows.find(current => current.id === id);
+  if (!row) throw new VaultUiError('error.recordChanged');
+  const source = await worker.call('open', row.id, row.envelope);
+  if (session !== worker || !source || !SHAREABLE_TYPES.has(source.type)) {
+    throw new VaultUiError('error.unsupportedAccount');
+  }
+  const shareId = await worker.call('id');
+  const now = Date.now();
+  const expiresAt = days > 0 ? now + days * 24 * 60 * 60 * 1000 : 0;
+  const senderEmail = user?.email || profile?.name || '';
+  const result = await createSharePackage(source, {
+    shareId,
+    senderEmail,
+    recipientEmail,
+    permission,
+    expiresAt,
+    createdAt: now,
+    passcode,
+  });
+  if (session !== worker) return;
+
+  const nextSharedWith = [
+    ...(source.sharedWith ?? []),
+    { shareId, recipientEmail, permission, status: 'active', expiresAt, createdAt: now },
+  ];
+  const updatedEnvelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
+    ...source,
+    sharedWith: nextSharedWith,
+    modifiedAt: now,
+  });
+  if (session !== worker) return;
+  await store.commit(item.id, row.id, row.envelope, updatedEnvelope);
+
+  const shareRecordId = await worker.call('id');
+  const shareRecordEnvelope = await worker.call('seal', shareRecordId, 1, {
+    type: 'sharedItem',
+    title: source.title,
+    direction: 'outgoing',
+    sourceRecordId: row.id,
+    sourceType: source.type,
+    shareId,
+    senderEmail,
+    recipientEmail,
+    permission,
+    status: 'active',
+    expiresAt,
+    createdAt: now,
+    modifiedAt: now,
+    payload: { type: source.type, title: source.title, username: source.username || '', url: source.url || '' },
+  });
+  if (session !== worker) return;
+  await store.append(item.id, [{ id: shareRecordId, envelope: shareRecordEnvelope }]);
+  return result;
+}
+
+/** Shares the items one after another. One that fails does not stop the others. */
+async function shareSeveral(job, worker, item, targets) {
+  for (const row of targets) {
+    if (session !== worker || shareJob !== job) break;
+    try {
+      const result = await shareItem(worker, item, row.id, job.options);
+      if (!result) return;
+      job.results.set(row.id, result);
+    } catch (error) {
+      if (session !== worker) return;
+      job.results.set(row.id, { failed: errorKey(error) });
+    }
+  }
+  if (session !== worker) return;
+  if (shareJob === job) showShareResults(job, worker, item);
+  if (selectingItems() && job.rows.every(row => job.results.has(row.id) && !job.results.get(row.id).failed)) stopSelecting();
+  await refresh();
+  void runSync();
+}
+
+function showShareResults(job, worker, item) {
+  el('share-results').hidden = false;
+  el('share-results').replaceChildren(...job.rows.filter(row => job.results.has(row.id)).map(row => {
+    const { failed, packageText, shareKey } = job.results.get(row.id);
+    const line = node('div', '', 'access-row');
+    const words = node('div');
+    words.append(node('bdi', row.info.title), node('p', failed ? t('shared.itemFailed', { reason: t(failed) }) : t('shared.itemReady')));
+    const actions = node('div', '', 'access-actions');
+    const add = (key, run) => {
+      const control = button(t(key), run, 'side-button');
+      control.setAttribute('aria-label', `${t(key)}: ${row.info.title}`);
+      actions.append(control);
+      return control;
+    };
+    const copy = text => { if (session) void copySecret(session, Promise.resolve(text), 'item.copied'); };
+    if (failed) {
+      const again = add('shared.tryAgain', () => void action(el('share-form'), () => shareSeveral(job, worker, item, [row]), again));
+    } else {
+      add('shared.copyPackage', () => copy(packageText));
+      if (shareKey) add('shared.copyKey', () => copy(shareKey));
+    }
+    line.append(words, actions);
+    return line;
+  }));
 }
 
 el('share-form').onsubmit = event => {
@@ -7585,67 +7932,31 @@ el('share-form').onsubmit = event => {
   void action(form, async () => {
     const worker = session;
     const item = profile;
-    const row = activeShareRow;
-    if (!worker || !item || !row) return;
-    const source = await worker.call('open', row.id, row.envelope);
-    if (session !== worker || !source || !SHAREABLE_TYPES.has(source.type)) {
-      throw new VaultUiError('error.unsupportedAccount');
+    const job = shareJob;
+    if (!worker || !item || !job?.rows.length || job.results) return;
+    const options = {
+      recipientEmail: form.elements.recipientEmail.value.trim(),
+      permission: form.elements.permission.value === 'edit' ? 'edit' : 'view',
+      days: Number(form.elements.expiresDays.value || 0),
+      passcode: form.elements.passcode.value,
+    };
+    if (job.several) {
+      job.options = options;
+      job.results = new Map();
+      setShareFields(false);
+      await shareSeveral(job, worker, item, job.rows);
+      if (shareJob !== job) return;
+      el('share-submit').hidden = true;
+      el('share-results').scrollIntoView({ block: 'nearest' });
+      return;
     }
-    const shareId = await worker.call('id');
-    const recipientEmail = form.elements.recipientEmail.value.trim();
-    const permission = form.elements.permission.value === 'edit' ? 'edit' : 'view';
-    const days = Number(form.elements.expiresDays.value || 0);
-    const now = Date.now();
-    const expiresAt = days > 0 ? now + days * 24 * 60 * 60 * 1000 : 0;
-    const passcode = form.elements.passcode.value;
-    const senderEmail = user?.email || profile?.name || '';
-    const result = await createSharePackage(source, {
-      shareId,
-      senderEmail,
-      recipientEmail,
-      permission,
-      expiresAt,
-      createdAt: now,
-      passcode,
-    });
-    if (session !== worker) return;
-
-    const nextSharedWith = [
-      ...(source.sharedWith ?? []),
-      { shareId, recipientEmail, permission, status: 'active', expiresAt, createdAt: now },
-    ];
-    const updatedEnvelope = await worker.call('seal', row.id, row.envelope.revision + 1, {
-      ...source,
-      sharedWith: nextSharedWith,
-      modifiedAt: now,
-    });
-    if (session !== worker) return;
-    await store.commit(item.id, row.id, row.envelope, updatedEnvelope);
-
-    const shareRecordId = await worker.call('id');
-    const shareRecordEnvelope = await worker.call('seal', shareRecordId, 1, {
-      type: 'sharedItem',
-      title: source.title,
-      direction: 'outgoing',
-      sourceRecordId: row.id,
-      sourceType: source.type,
-      shareId,
-      senderEmail,
-      recipientEmail,
-      permission,
-      status: 'active',
-      expiresAt,
-      createdAt: now,
-      modifiedAt: now,
-      payload: { type: source.type, title: source.title, username: source.username || '', url: source.url || '' },
-    });
-    if (session !== worker) return;
-    await store.append(item.id, [{ id: shareRecordId, envelope: shareRecordEnvelope }]);
-
+    const result = await shareItem(worker, item, job.rows[0].id, options);
+    if (!result) return;
     el('share-package-text').value = result.packageText;
     el('share-key-text').value = result.shareKey || '';
     el('share-key-box').hidden = !result.shareKey;
     el('share-output').hidden = false;
+    if (selectingItems()) stopSelecting();
     await refresh();
     void runSync();
   }, form.querySelector('button[type=submit]'));
@@ -7660,11 +7971,12 @@ el('share-copy-key').onclick = () => {
   if (session && key) void copySecret(session, Promise.resolve(key), 'item.copied');
 };
 el('share-dialog').addEventListener('close', () => {
-  activeShareRow = undefined;
+  shareJob = undefined;
   el('share-form').reset();
   el('share-package-text').value = '';
   el('share-key-text').value = '';
   el('share-output').hidden = true;
+  el('share-results').replaceChildren();
 });
 
 function openShareImportDialog() {

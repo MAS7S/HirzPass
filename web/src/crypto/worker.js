@@ -186,6 +186,7 @@ function summarize(account) {
   } = account;
   return {
     hasSiteKey: Boolean(account.siteKey?.id && account.siteKey?.rp),
+    passkeyOnly: Boolean(account.siteKey?.id && account.siteKey?.rp) && !account.password,
     androidApps: account.androidApps, androidPackage: account.androidPackage, androidSigner: account.androidSigner,
     type, title, username, url, websites, categories, favorite, trashed, trashedAt, folderId, modifiedAt, notes,
     ...(type === 'contact' ? { email: account.email } : {}),
@@ -234,6 +235,12 @@ const operations = {
     JSON.parse(VaultSession.changeMasterPassword(current, next, JSON.stringify(header))),
   verifyPassword: (password, header) => {
     const verification = VaultSession.unlock(password, JSON.stringify(header));
+    verification.lock();
+    verification.free();
+  },
+  /** Whether the key of the device opens this vault. The open vault stays as it is. */
+  verifyPasskey: (secret, header, envelope) => {
+    const verification = VaultSession.unlockWithPasskey(secret, JSON.stringify(header), JSON.stringify(envelope));
     verification.lock();
     verification.free();
   },

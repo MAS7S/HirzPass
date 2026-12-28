@@ -4,7 +4,7 @@ import { sendBackgroundMessage } from '../popup/rpc.js';
 import { pack, unpack } from './bytes.js';
 
 // These need no open vault. They run in a worker of the page, so the background worker stays free for autofill.
-const DETACHED = new Set(['changeMasterPassword', 'verifyPassword', 'prepareRecoveryReset', 'recoverHeader', 'verifyBackup']);
+const DETACHED = new Set(['changeMasterPassword', 'verifyPassword', 'verifyPasskey', 'prepareRecoveryReset', 'recoverHeader', 'verifyBackup']);
 
 let leaving = false;
 // This runs before the app hears about it: closing the popup or a tab must not lock the vault for the others.

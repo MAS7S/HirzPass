@@ -125,11 +125,9 @@ internal class NativeVault(private val context: Context) {
     @Throws(UserNotAuthenticatedException::class)
     fun pending(expectedProfile: String): JSONArray = synchronized(queueLock) {
         val changes = JSONArray()
-        if (expectedProfile.isEmpty() || profile != expectedProfile) return@synchronized changes
+        // The snapshot may be gone or belong to another vault. What waits names its own vault, so it does not depend on that.
+        if (!isWaiting(context, expectedProfile)) return@synchronized changes
         val snapshot = prefs.all
-        val hasPending = snapshot.keys.any { it.startsWith("pending.") }
-        val hasPasskeys = snapshot.keys.any { it.startsWith("passkey.") }
-        if (!hasPending && !hasPasskeys) return@synchronized changes
         FillMemory.requireAuthorization(expectedProfile)
         val privateKey = store.getKey(WRAP_ALIAS, null)
             ?: throw UserNotAuthenticatedException()
@@ -163,7 +161,7 @@ internal class NativeVault(private val context: Context) {
                 changes.put(data.getJSONObject(1).put("token", key))
             }
         }
-        for (row in nativePasskeys().objects()) changes.put(row)
+        for (row in nativePasskeys(expectedProfile).objects()) changes.put(row)
         changes
     }
 
@@ -187,6 +185,7 @@ internal class NativeVault(private val context: Context) {
                 JSONObject()
                     .put("rp", account.getJSONObject("siteKey").getString("rp"))
                     .put("id", account.getJSONObject("siteKey").getString("id"))
+                    .put("createdAt", account.getJSONObject("siteKey").optLong("createdAt"))
             )
         check(
             prefs.edit()
@@ -203,29 +202,48 @@ internal class NativeVault(private val context: Context) {
         id
     }
 
+    /** The secure hardware opens this key only within a minute after a strong fingerprint or the screen lock. */
+    fun ownerConfirmed(): Boolean = runCatching {
+        Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding").init(Cipher.DECRYPT_MODE, store.getKey(WRAP_ALIAS, null), oaep)
+    }.isSuccess
+
+    /** Saves a new passkey and proves that it can be read again. If not, nothing stays behind. */
+    fun keepPasskey(expectedProfile: String, account: JSONObject): String = synchronized(queueLock) {
+        val id = savePasskey(expectedProfile, account)
+        try {
+            check(passkey(id, expectedProfile).getString("id") == account.getJSONObject("siteKey").getString("id"))
+        } catch (error: Exception) {
+            prefs.edit().remove("passkey.$id").remove("passkey-index.$id").commit()
+            throw error
+        }
+        id
+    }
+
     @Throws(UserNotAuthenticatedException::class)
-    fun nativePasskeys(): JSONArray = synchronized(queueLock) {
-        val active = profile ?: return@synchronized JSONArray()
+    fun nativePasskeys(expectedProfile: String): JSONArray = synchronized(queueLock) {
         val snapshot = prefs.all
-        if (snapshot.keys.none { it.startsWith("passkey.") }) return@synchronized JSONArray()
-        FillMemory.requireAuthorization(active)
+        if (snapshot.none { (name, value) -> name.startsWith("passkey.") && owner(value) == expectedProfile }) return@synchronized JSONArray()
+        FillMemory.requireAuthorization(expectedProfile)
         val result = JSONArray()
         val privateKey = store.getKey(WRAP_ALIAS, null) ?: throw UserNotAuthenticatedException()
         for ((name, value) in snapshot) {
             if (!name.startsWith("passkey.")) continue
-            val data = JSONObject(value as String)
-            if (data.getString("profile") != active) continue
-            val rows = unwrapAndOpenWithPrivateKey(
-                privateKey,
-                data.getString("wrapped"),
-                data.getString("data"),
-            )
-            result.put(
-                JSONObject()
-                    .put("token", name)
-                    .put("recordId", data.getString("id"))
-                    .put("account", rows.getJSONObject(0))
-            )
+            if (owner(value) != expectedProfile) continue
+            // One that cannot be read stays where it is and does not keep the others from the vault.
+            val row = try {
+                val data = JSONObject(value as String)
+                val rows = unwrapAndOpenWithPrivateKey(privateKey, data.getString("wrapped"), data.getString("data"))
+                JSONObject().put("token", name).put("recordId", data.getString("id")).put("account", rows.getJSONObject(0))
+            } catch (error: UserNotAuthenticatedException) {
+                throw error
+            } catch (_: JSONException) {
+                continue
+            } catch (_: IllegalArgumentException) {
+                continue
+            } catch (_: GeneralSecurityException) {
+                continue
+            }
+            result.put(row)
         }
         result
     }
@@ -234,7 +252,7 @@ internal class NativeVault(private val context: Context) {
     fun passkey(id: String, expectedProfile: String): JSONObject = synchronized(queueLock) {
         require(profile == expectedProfile)
         FillMemory.requireAuthorization(expectedProfile)
-        nativePasskeys().objects().firstOrNull { it.getString("recordId") == id }?.let {
+        nativePasskeys(expectedProfile).objects().firstOrNull { it.getString("recordId") == id }?.let {
             return@synchronized it.getJSONObject("account").getJSONObject("siteKey")
         }
         records().objects().single { it.getString("id") == id }.getJSONObject("siteKey")

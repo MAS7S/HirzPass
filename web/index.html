@@ -185,6 +185,13 @@
             <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span><span class="wide-only" data-i18n="laptop.createItem">Create Item</span></button>
             <button id="laptop-empty-trash" class="side-button wide-only" type="button" data-i18n="trash.emptyAll">Empty Trash</button>
           </div>
+          <div id="select-bar" class="select-bar" hidden>
+            <button id="select-close" class="action-icon" type="button" data-i18n-label="action.close" aria-label="Close"><span class="icon icon-close-bold" aria-hidden="true"></span></button>
+            <h2 id="select-count" role="status"></h2>
+            <button id="select-share" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="item.share" aria-label="Share"><span class="icon icon-share-person" aria-hidden="true"></span></button>
+            <button id="select-all" class="action-icon" type="button"><span class="icon icon-select-all" aria-hidden="true"></span></button>
+            <button id="select-more" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="item.more" aria-label="More"><span class="icon icon-options" aria-hidden="true"></span></button>
+          </div>
         </header>
 
         <div id="browse-panel" class="collection-grid" hidden></div>
@@ -306,59 +313,58 @@
               <button id="empty-add" type="button" class="side-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="item.add">Add item</span></button>
             </section>
             <section id="passwords-empty" class="collection-empty" data-empty="password" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-password"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-password"></i></span>
               <h3 data-i18n="password.emptyTitle">Never forget another password</h3>
               <p data-i18n="password.emptyDescription">Securely store and automatically fill your passwords in apps and websites</p>
               <button id="password-empty-import" type="button" class="main-button"><span class="icon icon-import" aria-hidden="true"></span><span data-i18n="password.import">Import passwords</span></button>
               <button id="password-empty-add" type="button" class="side-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="password.add">Add password</span></button>
             </section>
             <section id="passkeys-empty" class="collection-empty" data-empty="passkey" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-passkey"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-passkey"></i></span>
               <h3 data-i18n="passkey.emptyTitle">Enjoy an easier way to log in</h3>
               <p data-i18n="passkey.emptyDescription">When you create a passkey with HirzPass on a website or app, it will appear here</p>
               <a id="passkey-empty-more" class="main-button" href="https://fidoalliance.org/passkeys/" target="_blank" rel="noopener noreferrer"><span data-i18n="passkey.more">Learn More</span></a>
             </section>
             <section id="notes-empty" class="collection-empty" data-empty="note" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-note"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-note"></i></span>
               <h3 data-i18n="note.emptyTitle">Store sensitive notes</h3>
               <p data-i18n="note.emptyDescription">Create a note to keep important info for your eyes only. For example, try adding Wi-Fi password</p>
               <button id="note-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="note.add">Add Secure Note</span></button>
             </section>
             <section id="cards-empty" class="collection-empty" data-empty="card" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-card"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-card"></i></span>
               <h3 data-i18n="card.emptyTitle">Make super-fast online payments</h3>
               <p data-i18n="card.emptyDescription">Save your credit cards here to safely store and automatically fill their details at checkouts</p>
               <button id="card-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="card.add">Add Credit Card</span></button>
             </section>
             <section id="folders-empty" class="collection-empty" data-empty="folder" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-empty-folder"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-folder"></i></span>
               <h3 data-i18n="folder.emptyTitle">Organize items in Folders</h3>
               <p data-i18n="folder.emptyDescription">Keep passwords and other items in groups. For example, create Social Media folder to sort your accounts</p>
               <button id="folder-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="folder.create">Create folder</span></button>
             </section>
             <section id="shared-empty" class="collection-empty" data-empty="shared" hidden>
-              <img class="wide-only" src="./__ASSETS__/empty-shared-items.svg" width="64" height="64" alt="">
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-shared"></i></span>
               <h3 class="wide-only" data-i18n="shared.noneTitle">No shared items</h3>
               <p class="muted wide-only" data-i18n="shared.noneDescription">Items shared between you and someone else will appear here</p>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-shared"></i></span>
               <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
               <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
               <button id="shared-empty-receive" type="button" class="main-button wide-only"><span data-i18n="shared.receive">Receive shared item</span></button>
             </section>
             <section id="documents-empty" class="collection-empty" data-empty="document" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-id-card"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-document"></i></span>
               <h3 data-i18n="document.emptyTitle">All your documents, on demand</h3>
               <p class="muted" data-i18n="document.emptyDescription">Securely store IDs, contracts and more in one place, and get timely reminders for key dates</p>
               <button id="documents-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="document.add">Add document</span></button>
             </section>
             <section id="contact-empty" class="collection-empty" data-empty="contact" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-contact-book"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-contact"></i></span>
               <h3 data-i18n="contact.emptyTitle">Fill online forms in one go</h3>
               <p class="muted" data-i18n="contact.emptyDescription">Save your address and personal details to quickly complete signup forms and checkout pages</p>
               <button id="contact-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="contact.add">Add contact info</span></button>
             </section>
             <section id="trash-empty" class="collection-empty" data-empty="trash" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-trash-solid"></i></span>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-trash"></i></span>
               <h3 data-i18n="item.trashEmpty">Trash is empty</h3>
               <p class="muted" data-i18n="item.trashHelp">Items moved to Trash stay here for 30 days, then they are permanently deleted</p>
             </section>
@@ -403,6 +409,8 @@
       </nav>
     </details>
   </dialog>
+
+  <dialog id="select-menu" class="action-sheet vault-menu" aria-label="More" data-i18n-label="item.more"></dialog>
 
   <dialog id="create-item" class="action-sheet create-sheet" aria-labelledby="create-item-title">
     <div class="dialog-content">
@@ -1157,10 +1165,10 @@
 
   <dialog id="remove" class="prompt-box" aria-labelledby="remove-title">
     <form id="remove-form">
-      <h2 id="remove-title" data-i18n="account.removeTitle">Delete account</h2>
+      <h2 id="remove-title" data-i18n="remove.trashTitle">Move to Trash?</h2>
       <p id="remove-caption"></p>
       <p class="form-message" role="status"></p>
-      <div class="dialog-actions"><button class="side-button" data-close type="button" data-i18n="action.cancel">Cancel</button><button class="danger" data-i18n="account.removeTitle">Delete account</button></div>
+      <div class="dialog-actions"><button class="side-button" data-close type="button" data-i18n="action.cancel">Cancel</button><button id="remove-confirm" class="danger" data-i18n="item.moveTrash">Move to Trash</button></div>
     </form>
   </dialog>
 
@@ -1357,7 +1365,7 @@
     <form id="share-form">
       <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
       <h2 id="share-dialog-title" data-i18n="shared.shareTitle">Share item securely</h2>
-      <p class="muted" data-i18n="shared.shareHelp">Encrypt a zero-knowledge copy of this item to share with someone you trust.</p>
+      <p id="share-help" class="muted" data-i18n="shared.shareHelp">Encrypt a zero-knowledge copy of this item to share with someone you trust.</p>
       <label><span data-i18n="shared.recipientEmail">Recipient email</span><input name="recipientEmail" type="email" dir="ltr" required maxlength="254" autocomplete="off"></label>
       <div class="form-pair">
         <label><span data-i18n="shared.permission">Permission</span>
@@ -1377,6 +1385,10 @@
       </div>
       <div class="eye-field name-above"><label><span data-i18n="shared.passcodeOptional">Passcode (optional)</span><input name="passcode" type="password" minlength="12" maxlength="128" autocomplete="off"></label><button type="button" class="eye-button" aria-pressed="false"><span class="icon icon-eye-filled" aria-hidden="true"></span></button></div>
       <p class="form-message" role="status"></p>
+      <p id="share-summary" class="muted" role="status" hidden></p>
+      <p id="share-passkeys" class="muted" hidden></p>
+      <p id="share-left-out" class="muted" hidden></p>
+      <div id="share-results" class="form-card" hidden></div>
       <div id="share-output" class="share-output" hidden>
         <label><span data-i18n="shared.packageLabel">Encrypted share package</span><textarea id="share-package-text" readonly rows="3" dir="ltr"></textarea></label>
         <button id="share-copy-package" type="button" class="side-button" data-i18n="shared.copyPackage">Copy package</button>
@@ -1386,7 +1398,7 @@
         </div>
       </div>
       <div class="form-end">
-        <button type="submit" class="main-button" data-i18n="shared.createPackage">Create encrypted share</button>
+        <button id="share-submit" type="submit" class="main-button" data-i18n="shared.createPackage">Create encrypted share</button>
       </div>
     </form>
   </dialog>

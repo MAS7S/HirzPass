@@ -43,7 +43,7 @@ function clientData(create, challenge, origin) {
 // One operation per top-level runtime port. The page never supplies a hash,
 // verification result, vault row ID, or a prompt decision.
 export async function beginPasskey(request, sender, services) {
-  const { preferences, storage, sessions, available, verify, serialize, sync, active } = services;
+  const { preferences, storage, sessions, available, verify, serialize, sync, lock, active } = services;
   const prefs = await preferences();
   if (prefs.passkeysEnabled === false) return native;
   const { method, options } = request;
@@ -115,6 +115,8 @@ export async function beginPasskey(request, sender, services) {
       const envelope = sealPasswordRecord(verifiedSession, id, 1, account);
       await storage.saveVaultCache({ ...current, records: [...current.records, { id, envelope }],
         outbox: [...(current.outbox ?? []), { id, revision: 1, envelope, parent: null }] });
+      // The vault was opened only for this passkey.
+      if (locked) await lock();
       sync();
       return { credential: siteResponse(true, options, credentialId, { clientDataJSON: client,
         authenticatorData, attestationObject, publicKey, publicKeyAlgorithm, transports: ['internal'] }) };
@@ -142,6 +144,7 @@ export async function beginPasskey(request, sender, services) {
 
   return {
     prompt: view,
+    create,
     async decide({ action, id, password }) {
       const unlockOnly = action === 'unlock';
       if (unlockOnly && (!locked || verifiedSession)) fail();
@@ -157,6 +160,9 @@ export async function beginPasskey(request, sender, services) {
           return { passwordRequired: true, wrongPassword: Boolean(password) };
         }
         verifiedSession = sessions.getSession();
+      } else if (create && verifiedSession !== sessions.getSession()) {
+        verifiedSession = undefined; // Locked since. The next try asks again.
+        fail();
       }
       await sessions.touchActivity();
       await check();

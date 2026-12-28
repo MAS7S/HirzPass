@@ -72,7 +72,12 @@ export function passkeyPorts(services, runtime) {
                 if (!live) return;
                 if (result.prompt || result.passwordRequired) frame.postMessage(result);
                 else finish(result);
-              } catch (error) { reject(error); }
+              } catch (error) {
+                // Nothing was stored. The window says so and can try again, and the website still waits.
+                if (live && operation.create && !['SecurityError', 'InvalidStateError'].includes(error?.name)) {
+                  frame.postMessage({ failed: true });
+                } else reject(error);
+              }
               finally { busy = false; }
             });
             frame.postMessage({ prompt: operation.prompt });

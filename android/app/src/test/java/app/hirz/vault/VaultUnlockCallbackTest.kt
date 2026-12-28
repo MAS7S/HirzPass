@@ -27,6 +27,13 @@ class VaultUnlockCallbackTest {
         assertEquals(listOf("unlocked"), events)
     }
 
+    @Test fun onlyTheOtherWayAsksForThePassword() {
+        val asking = VaultUnlockCallback({ events += "unlocked" }, { events += it ?: "failed" }, otherWay = true)
+        asking.onAuthenticationError(BiometricPrompt.ERROR_NEGATIVE_BUTTON, "")
+        asking.onAuthenticationError(BiometricPrompt.ERROR_USER_CANCELED, "")
+        assertEquals(listOf("password", "closed"), events)
+    }
+
     @Test fun eachEndOfThePromptHasItsReason() {
         val reasons = mapOf(
             BiometricPrompt.ERROR_TIMEOUT to "closed",
