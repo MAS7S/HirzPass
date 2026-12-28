@@ -111,7 +111,7 @@ def at_the_bottom(page, selector):
 
 
 def save_password(page, title, password, website=''):
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     page.locator('#add:visible, #empty-add:visible').click()
     page.locator('.sheet-action[data-create-item=password]').click()
     page.locator('#editor [name=title]').fill(title)
@@ -123,7 +123,7 @@ def save_password(page, title, password, website=''):
 
 
 def open_settings(page):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
 
 
@@ -136,7 +136,7 @@ def leave(page, dialog, platform):
 
 
 def tools(page, platform):
-    page.locator('[data-tab=tools]').click()
+    page.locator('[data-tab=tools]:visible').click()
     page.get_by_role('button', name='Password Health', exact=True).click()
     chips = page.locator('#health-filters button')
     expect(chips).to_have_text(['All issues (2)', 'Weak (2)', 'Reused (2)', 'Over 180 days old (0)'])
@@ -292,7 +292,7 @@ def run(browser, url, platform):
         leave(page, 'change-master-dialog', platform)
         page.locator('#password-recovery [data-close]').click()
         page.locator('#security-settings [data-close]').first.click()
-        page.locator('[data-tab=home]').click()
+        page.locator('[data-tab=home]:visible').click()
         page.locator('#cloud').click()
         look(page, 'sync')
         button_is(page, '#sync-actions button:first-child', 'main')

@@ -3718,3 +3718,33 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
     & .overview-layout .collection-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 }
+
+/* A phone, the popup of the extension and every other narrow window: the page fits the screen and never moves or zooms.
+   Only the content between the bars scrolls (phone-scroll.js). */
+:root:not([data-wide]) {
+  height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; scrollbar-width: none;
+  & * { scrollbar-width: none; }
+  & *::-webkit-scrollbar { display: none; }
+  & body { height: 100%; overflow: hidden; }
+  & .shell { height: 100%; min-height: 0; }
+  & main { position: relative; box-sizing: border-box; height: 100%; min-height: 0; overflow: hidden auto; overscroll-behavior: none; scroll-padding-block-start: calc(var(--bars, 0px) + 60px); }
+  & dialog { overflow-x: hidden; overscroll-behavior: none; }
+  & .shell[data-view="unlocked"] main { min-height: 0; }
+  & .home-layout .app-bar, & .shell[data-view="unlocked"]:not(.profile-layout) #workspace-title-bar { position: sticky; inset-block-start: 0; z-index: 3; }
+  & .shell[data-view="unlocked"].home-layout .app-bar { background: var(--canvas); }
+  & #workspace-title-bar { background: var(--surface); }
+  & #workspace-toolbar { position: sticky; inset-block-start: var(--bars, 0px); z-index: 2; background: var(--canvas); }
+  & .home-layout #workspace-records:not([hidden]) { margin-block-start: -12px; }
+  & .home-layout #workspace-toolbar { padding-block-start: 12px; }
+  & .collection-layout #workspace-toolbar { background: var(--surface); }
+  & .overview-layout .accounts-view { padding-block-start: 0; }
+  & .overview-layout .page-title { padding-block-start: max(16px, env(safe-area-inset-top)); }
+  & .form-page > * > .accounts-back { position: sticky; inset-block-start: 0; z-index: 2; }
+  & .form-page > * > .accounts-back::before { content: ''; position: absolute; z-index: -1; inset-block: -20px 0; inset-inline: -50vw -100vw; background: var(--panel); }
+}
+#scroll-mark {
+  position: fixed; inset: 0 auto auto 0; box-sizing: border-box; width: 5px; height: 30px; margin: 0; padding: 0; border: 0; border-radius: 3px;
+  background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s;
+}
+:root[data-theme="light"] #scroll-mark { background: #1b2a37; }
+#scroll-mark.moving { opacity: .85; }

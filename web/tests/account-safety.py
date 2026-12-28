@@ -124,7 +124,7 @@ class Case(Device):
         expect(self.page.locator('#accounts-title')).to_have_text('Switch account')
 
     def lock(self):
-        self.page.locator('[data-tab=profile]').click()
+        self.page.locator('[data-tab=profile]:visible').click()
         self.page.locator('#profile-lock').click()
         expect(self.page.locator('#locked')).to_be_visible()
 
@@ -392,7 +392,7 @@ def current_log_out_waits(device):
     """2. The Log out button on the Profile page follows the same rule, and locks the vault at once."""
     page = device.page
     device.create_vault(MASTER)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     device.set('slow', 'broken')
     page.locator('#profile-logout').click()
     expect(page.locator('#notice')).to_contain_text('could not confirm', timeout=20000)
@@ -401,7 +401,7 @@ def current_log_out_waits(device):
     device.set('slow', None)
     device.add_on_sign_in_page(device.first)
     device.unlock(MASTER)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     device.set('slow', '7000')
     page.locator('#profile-logout').click()
     expect(page.locator('#shell')).to_have_attribute('data-view', 'locked')
@@ -537,7 +537,7 @@ def photo_waits_for_the_owner(device):
     page = device.page
     photo = page.locator('#lock-avatar img')
     device.create_vault(MASTER)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-edit-photo').click()
     with page.expect_file_chooser() as chooser:
         page.locator('#profile-gallery').click()
@@ -589,7 +589,7 @@ def large_picture_fits(device):
     """A large picture of the account fits the circle on every screen that shows it."""
     page = device.page
     device.create_vault(MASTER)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-edit-photo').click()
     with page.expect_file_chooser() as chooser:
         page.locator('#profile-gallery').click()
@@ -613,7 +613,7 @@ def large_picture_fits(device):
 
 def open_delete_account(device, delete_vault=False):
     page = device.page
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     page.locator('#settings-delete').click()
     page.locator('#session-sheet').locator('[value=account]').check()
@@ -918,7 +918,7 @@ def first_start_and_log_out(device):
     approved()
     device.create_vault(MASTER)
     vault = device.vaults()
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-logout').click()
     sign_in_page()
     expect(back).to_be_hidden()

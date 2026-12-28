@@ -104,7 +104,7 @@ def style_rules(page):
 
 
 def autofill_rows(page):
-    page.locator('[data-tab=profile]').tap()
+    page.locator('[data-tab=profile]:visible').tap()
     page.locator('#profile-settings').tap()
     page.locator('#fill-settings').tap()
     expect(page.locator('#site-credentials')).to_be_visible()
@@ -117,7 +117,7 @@ def coming_back(page, android):
         autofill_rows(page)
         rows = ['#keyboard-automation', '#site-credentials', '#open-system-autofill', '#open-autofill-help']
     else:
-        page.locator('[data-tab=profile]').tap()
+        page.locator('[data-tab=profile]:visible').tap()
         page.locator('#profile-settings').tap()
         rows = ['#open-authenticator', '#open-password-recovery', '#settings-import']
     for selector in rows:
@@ -190,7 +190,7 @@ def every_control(page):
 def ripple(page, reduced):
     """It starts under the finger, spreads inside the row and ends within 400 ms."""
     page.emulate_media(reduced_motion='reduce' if reduced else 'no-preference')
-    result = page.locator('[data-tab=tools]').evaluate('''row => {
+    result = page.locator('[data-tab=tools]:visible').evaluate('''row => {
         const box = row.getBoundingClientRect();
         row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, clientX: box.left + 12, clientY: box.top + 9 }));
         const circle = row.querySelector('.press-effect > span');
@@ -213,7 +213,7 @@ def ripple(page, reduced):
 
 def mouse_and_keyboard(page):
     """A computer keeps a faint neutral hover and a visible keyboard focus."""
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     row = page.locator('#open-authenticator')
     page.mouse.move(2, 2)

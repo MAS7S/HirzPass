@@ -53,6 +53,7 @@ import { host } from './host.js';
 import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
 import { createNavigation } from './navigation.js';
+import { pageScroller, startPhoneScroll } from './phone-scroll.js';
 import { appendPasswordHistory } from './crypto/password-history.js';
 import { createSharePackage, openSharePackage, SHAREABLE_TYPES } from './crypto/sharing.js';
 import {
@@ -195,10 +196,12 @@ const manageForm = el('manage-form');
 const windowFrame = createWindowFrame(desktop);
 const placeSettings = createWideSettings(el('wide-settings'));
 const layout = createWideLayout({ allowed: !android, dialogs, bar: el('laptop-frame'), changed: wideChanged });
+startPhoneScroll();
 const navigation = createNavigation({
   dialogs,
   current: currentPage,
   show: showPage,
+  scrolled: () => pageScroller().scrollTop,
   dialogsChanged: top => {
     if (top !== el('editor')) cardReader?.stop();
     holdPage(Boolean(top));
@@ -4524,7 +4527,7 @@ function showAccountsPage(page, from = '') {
   if (session && layout.wide()) renderLaptopFrame();
   if (!page) return;
   renderAccounts();
-  window.scrollTo(0, 0);
+  pageScroller().scrollTo(0, 0);
   const target = { manage: el('accounts-manage'), add: from === 'password' ? el('account-email').elements.email : el('accounts-add') }[from];
   (target ?? el('accounts-title')).focus({ preventScroll: true });
 }
@@ -5329,7 +5332,7 @@ function setTab(next, kind = '', folderId = '') {
   el('search').value = '';
   renderWorkspace();
   renderRows();
-  window.scrollTo(0, 0);
+  pageScroller().scrollTo(0, 0);
 }
 
 function currentPage() {
@@ -5391,7 +5394,7 @@ function showPage(page) {
     passwords && openPasswordHistoryScreen(passwords, false),
   ].filter(Boolean);
   focusLeftPage(left, page);
-  const scroll = () => window.scrollTo(0, page.scroll ?? 0);
+  const scroll = () => pageScroller().scrollTo(0, page.scroll ?? 0);
   scroll();
   const ticket = [recordViewRequest, historyViewRequest];
   if (pending.length) void Promise.all(pending).then(() => {
@@ -5451,7 +5454,7 @@ el('notifications-open').onclick = () => {
   notificationsOpen = true;
   renderNotifications();
   renderWorkspace();
-  window.scrollTo(0, 0);
+  pageScroller().scrollTo(0, 0);
   el('notifications-back').focus();
 };
 el('notifications-back').onclick = navigation.back;

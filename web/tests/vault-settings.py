@@ -45,7 +45,7 @@ def entries(device):
 
 
 def open_settings(page):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     # These two show on a page of their own, which only Android has.
     page.evaluate("document.querySelector('#fill-settings').onclick()")
@@ -85,7 +85,7 @@ def change(device, wanted, master=None):
 
 
 def lock(page):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     expect(page.locator('#shell')).not_to_have_attribute('data-view', 'unlocked')
 
@@ -112,7 +112,7 @@ def open_vault(device, name, master=None):
 
 
 def delete_vault(page, master):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     page.locator('#settings-delete').click()
     page.locator('#session-sheet-submit').click()
@@ -143,7 +143,7 @@ def leave(page):
 
 def leaves_the_page_alone(page):
     """With the switch off, coming back changes nothing, also when the server fails to answer just then."""
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     page.locator('#add:visible, #empty-add:visible').first.click()
     page.locator('.sheet-action[data-create-item=password]').click()
     title = page.locator('#editor [name=title]')

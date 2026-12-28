@@ -165,7 +165,7 @@ def import_pages(page, platform):
 
 
 def empty_sections(page, platform):
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     for kind, (section, icon, title, buttons) in SECTIONS.items():
         page.locator('#browse-panel').get_by_role('button', name=section, exact=True).click()
         empty = page.locator(f'[data-empty={kind}]')
@@ -205,7 +205,7 @@ def empty_sections(page, platform):
             page.locator('#editor [data-close]').first.click()
             expect(page.locator('#editor')).to_be_hidden()
         page.locator('#browse-back').click()
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
 
 
 # Every page for adding an item: its title, its picture with the color of the tile, and the fields in order.
@@ -350,7 +350,7 @@ def run(device):
     picture(page, platform, 'home')
 
     # Every setting that needs the master password asks in the same box.
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     expect(page.locator('#switch-account')).to_be_visible()
     page.locator('#profile-settings').click()
     screenshots = page.locator('#allow-screenshots')

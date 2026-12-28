@@ -9,6 +9,7 @@ import { applyLanguage, loadLanguage, t } from './i18n.js';
 import { bindBackControls } from './navigation.js';
 import { bindPressEffect } from './press-effect.js';
 import { bindSignIn, keepSignIn } from './sign-in.js';
+import { startPhoneScroll } from './phone-scroll.js';
 import { followWide, placeSubmit } from './wide-layout.js';
 import { createWindowFrame } from './window-frame.js';
 
@@ -37,6 +38,7 @@ bindEyes();
 hidePasswords(document);
 const emailForm = document.getElementById('email-sign-in');
 const windowFrame = createWindowFrame(desktop);
+startPhoneScroll();
 followWide(Capacitor.getPlatform() !== 'android', wide => {
   windowFrame.apply(wide);
   placeSubmit(emailForm.querySelector('.lock-submit'), emailForm.elements.password.closest('.eye-field'), emailForm.querySelector('.auth-end'), wide);

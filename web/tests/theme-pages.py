@@ -87,12 +87,12 @@ def close(page):
 def screens(page):
     """Opens each screen the way a person does, and gives its name while it is open."""
     yield 'home empty'
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     for section in SECTIONS:
         page.locator('#browse-panel').get_by_role('button', name=section, exact=True).click()
         yield f'empty {section}'
         page.locator('#browse-back').click()
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     for kind in ITEMS:
         page.locator('#add:visible, #empty-add:visible').click()
         still(page)
@@ -136,7 +136,7 @@ def screens(page):
         page.locator('#editor-save').click()
         expect(page.locator('#editor')).to_be_hidden()
         expect(page.locator('#vault-empty')).to_be_hidden()  # The list has the new item.
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     yield 'browse'
     page.locator('#browse-panel').get_by_role('button', name='Folders', exact=True).click()
     page.locator('#folder-empty-add').click()
@@ -157,7 +157,7 @@ def screens(page):
             yield f'menu {section}'
             close(page)
         page.locator('#browse-back').click()
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     yield 'home'
     page.locator('#home-options').click()
     yield 'options home'
@@ -185,7 +185,7 @@ def screens(page):
         document.querySelector('#notifications-empty').hidden = false; }""")
     yield 'notifications empty'
     page.locator('#notifications-back').click()
-    page.locator('[data-tab=tools]').click()
+    page.locator('[data-tab=tools]:visible').click()
     yield 'tools'
     for tool in ('Password Generator', 'Password Health', 'Data Breach Scanner', 'Emergency Access'):
         page.locator('#tools-panel').get_by_role('button', name=tool).click()
@@ -202,7 +202,7 @@ def screens(page):
             close(page)
             close(page)
         close(page)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     yield 'profile'
     page.locator('#switch-account').click()
     expect(page.locator('#accounts-list li')).to_have_count(1)
@@ -218,7 +218,7 @@ def screens(page):
     yield 'settings'
     close(page)
     # The dialogs that need a special state are opened directly.
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     for name in page.locator('dialog[id]').evaluate_all('items => items.map(item => item.id)'):
         if name in ('item-view', 'editor'):
             continue
@@ -233,7 +233,7 @@ def screens(page):
         if name == 'manage-access':
             page.evaluate("delete document.getElementById('manage-access').close")
         close(page)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     expect(page.locator('#locked')).to_be_visible()
     yield 'locked'
@@ -244,7 +244,7 @@ def screens(page):
     page.locator('#master-confirm').fill(MASTER)
     page.locator('#unlock-submit').click()
     expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     expect(page.locator('#profile-picker')).to_have_text('Second')
     yield 'locked with two vaults'

@@ -149,9 +149,9 @@ def layouts(page, platform, email):
     page.locator('#security-settings [data-close]').first.click()
     show(page, (390, 844), 'dark', 'en')
     # The bar is gone on this page only.
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     expect(page.locator('.compact-brand')).to_be_visible()
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     expect(page.locator('.compact-brand')).to_be_hidden()
 
 
@@ -177,7 +177,7 @@ def buttons(page, url, email):
         page.locator('#master').fill(MASTER)
         page.locator('#unlock-submit').click()
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
 
     page.locator('#cloud').click()
     expect(page.locator('#sync')).to_be_visible()
@@ -233,7 +233,7 @@ def run(browser, url, platform):
         page.locator('#master-confirm').fill(MASTER)
         page.locator('#unlock-submit').click()
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         expect(page.locator('#active-account')).to_have_text(email)
         layouts(page, platform, email)
         keyboard_and_screen_reader(page)

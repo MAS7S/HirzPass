@@ -18,14 +18,14 @@ def settings(page):
     if page.locator('#security-settings').evaluate('(d) => d.open'):
         return
     if not page.locator('#profile-settings').is_visible():
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     expect(page.locator('#security-settings')).to_be_visible()
 
 
 def close_settings(page):
     page.locator('#security-settings [data-close]').click()
-    expect(page.locator('[data-tab=profile]')).to_have_attribute('aria-current', 'page')
+    expect(page.locator('[data-tab=profile]:visible')).to_have_attribute('aria-current', 'page')
 
 
 # Every window dims the page behind it with the same black, without blur.
@@ -194,7 +194,7 @@ def bar_follows_theme(page, android):
         if android:  # The call to Android leaves the page a moment later.
             page.wait_for_function('color => window.systemBars.at(-1) === color', arg=SYSTEM_BARS[theme])
 
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     for theme in ('dark', 'light', 'dark', 'light'):
         # Read in the same step as the switch: no reload and no waiting.
         check(page.evaluate(f'''theme => {{ const select = document.querySelector('#theme-picker');
@@ -223,7 +223,7 @@ def menu_and_bar(page):
             for width, height in ((360, 640), (390, 844), (1280, 800)):
                 page.set_viewport_size({'width': width, 'height': height})
                 for name in ('home', 'profile'):
-                    page.locator(f'[data-tab={name}]').click()
+                    page.locator(f'[data-tab={name}]:visible').click()
                     bar = page.locator('.workspace-nav button').evaluate_all("""tabs => tabs.map(tab => {
                         const [icon, label] = tab.children;
                         const image = icon.getBoundingClientRect(), text = label.getBoundingClientRect();
@@ -242,7 +242,7 @@ def menu_and_bar(page):
                     assert all(item['color'] == (selected if item['open'] else ink) for item in bar), bar
                     assert bar[3]['ring'][1] == '0px', bar  # No ring.
                     assert (bar[0]['left'] > bar[3]['left']) == rtl
-                page.locator('[data-tab=home]').click()
+                page.locator('[data-tab=home]:visible').click()
                 page.locator('#add:visible, #empty-add:visible').click()
                 still(page)
                 sheet = page.locator('#create-item').evaluate("""(sheet) => {
@@ -362,7 +362,7 @@ def browse_cards(page):
                     whole: card.scrollWidth <= card.clientWidth + 1 && card.scrollHeight <= card.clientHeight + 1 }; }) }; }"""
     before = page.evaluate("[document.documentElement.dataset.theme, document.documentElement.lang]")
     size = page.viewport_size
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     teal, lime, white = 'rgb(18, 214, 197)', 'rgb(214, 245, 74)', 'rgb(245, 245, 245)'
     for theme, sheet, card in [('dark', 'rgb(27, 27, 29)', 'rgb(45, 45, 47)'), ('light', 'rgb(243, 246, 249)', 'rgb(255, 255, 255)')]:
         page.locator('#theme-picker').evaluate(SELECT, theme)
@@ -411,7 +411,7 @@ def run(browser, url, android=False):
     for size in [(390, 844), (360, 640), (412, 915), (1280, 800)]:
         page.set_viewport_size({'width': size[0], 'height': size[1]})
         for tab, count in [('browse', 9), ('tools', 5)]:
-            page.locator(f'[data-tab={tab}]').click()
+            page.locator(f'[data-tab={tab}]:visible').click()
             expect(page.locator('.app-bar')).to_be_hidden()
             expect(page.locator('#vault-header-bar')).to_be_hidden()
             expect(page.locator('#shared-empty-import')).to_be_hidden()
@@ -441,10 +441,10 @@ def run(browser, url, android=False):
     browse_cards(page)
     bar_follows_theme(page, android)
     menu_and_bar(page)
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     sheet_motion(page)
     page.set_viewport_size({'width': 390, 'height': 844})
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
     expect(page.locator('#profile-avatar')).to_be_visible()
     expect(page.locator('#active-account')).to_be_visible()
@@ -507,9 +507,9 @@ def run(browser, url, android=False):
     if android:
         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
         expect(page.locator('#security-settings')).to_be_hidden()
-        expect(page.locator('[data-tab=profile]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('[data-tab=profile]:visible')).to_have_attribute('aria-current', 'page')
         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
-        expect(page.locator('[data-tab=home]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('[data-tab=home]:visible')).to_have_attribute('aria-current', 'page')
         assert not errors, errors
         context.close()
         return
@@ -539,7 +539,7 @@ def run(browser, url, android=False):
     page.locator('#import-confirm-btn').click()
     expect(page.locator('#import-passwords-dialog')).to_be_hidden(timeout=20000)
     close_settings(page)
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     expect(page.locator('#records')).to_contain_text('Chrome fixture')
     expect(page.locator('#records')).to_contain_text('Bitwarden fixture')
     settings(page)
@@ -591,7 +591,7 @@ def account_actions(browser, url):
         page.locator('#master-confirm').fill(MASTER)
         page.locator('#unlock-submit').click()
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         expect(page.locator('#active-account')).to_have_text(email)
         assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
         expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
@@ -607,13 +607,13 @@ def account_actions(browser, url):
         expect(page.locator('#settings-language')).to_have_count(1)
         session_sheet(page, account=True)
         close_settings(page)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#profile-lock').click()
         expect(page.locator('#locked')).to_be_visible()
         page.locator('#master').fill(MASTER)
         page.locator('#unlock-submit').click()
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#switch-account').click()
         expect(page.locator('#accounts-list')).to_have_text(email[0].upper() + email)
         page.locator('#accounts-back').click()

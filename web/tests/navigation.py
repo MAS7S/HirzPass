@@ -96,7 +96,8 @@ def back(page, control, leaves=False):
 
 
 def scroll(page, selector, top):
-    target = 'document.scrollingElement' if selector is None else f"document.querySelector('{selector}')"
+    # On a phone the page stays still and `main` scrolls.
+    target = f"document.querySelector('{selector or 'main'}')"
     at = f'Math.abs({target}.scrollTop - top) < 2'
     # A list may still be on its way, and a page can only scroll as far as its content.
     page.wait_for_function(f'top => {{ {target}.scrollTop = top; return {at}; }}', arg=top)
@@ -104,7 +105,7 @@ def scroll(page, selector, top):
 
 
 def tab(page, name):
-    page.locator(f'[data-tab={name}]').click()
+    page.locator(f'[data-tab={name}]:visible').click()
 
 
 def unlock(page, create=False):
@@ -447,7 +448,7 @@ def other_cases(page):
 def page_stays_still(page):
     """Dragging or scrolling over an open menu moves nothing behind it."""
     devtools = page.context.new_cdp_session(page)
-    top = lambda: page.evaluate('scrollY')
+    top = lambda: page.evaluate('document.querySelector("main").scrollTop')
     size = page.viewport_size
     x = size['width'] // 2
 
@@ -486,7 +487,55 @@ def page_stays_still(page):
     assert top() == 500 and page.evaluate('document.body.clientWidth') == width
     # The page itself scrolls again.
     swipe(size['height'] // 2, -200)
-    page.wait_for_function('scrollY > 600')
+    page.wait_for_function('document.querySelector("main").scrollTop > 600')
+    devtools.detach()
+
+
+def two_fingers_do_not_zoom(browser, url):
+    context = browser.new_context(viewport={'width': 360, 'height': 800}, is_mobile=True, has_touch=True)
+    page = context.new_page()
+    page.goto(url + 'auth.html')
+    expect(page.locator('#google-sign-in')).to_be_visible()
+    devtools = context.new_cdp_session(page)
+    touch = lambda kind, *places: devtools.send('Input.dispatchTouchEvent', {
+        'type': kind, 'touchPoints': [{'x': x, 'y': 400, 'id': at} for at, x in enumerate(places)]})
+    touch('touchStart', 150)
+    touch('touchStart', 150, 210)
+    for part in range(1, 13):
+        touch('touchMove', 150 - part * 8, 210 + part * 8)
+        page.wait_for_timeout(16)
+    touch('touchEnd')
+    page.wait_for_timeout(300)
+    assert page.evaluate('[visualViewport.scale, visualViewport.width]') == [1, 360]
+    context.close()
+
+
+def only_the_list_moves(page):
+    """The page fits the phone: nothing moves sideways, and the bars and the search field stay while the list moves."""
+    devtools = page.context.new_cdp_session(page)
+    size = page.viewport_size
+    places = """() => [visualViewport.scale, scrollX, scrollY, document.documentElement.scrollWidth - innerWidth,
+        document.documentElement.scrollHeight - innerHeight, ...['.app-bar', '#search', '.bottom-bar'].map(name =>
+            Math.round(document.querySelector(name).getBoundingClientRect().top))]"""
+    tab(page, 'home')
+    scroll(page, None, 0)()
+    before = page.evaluate(places)
+    assert before[:5] == [1, 0, 0, 0, 0], before
+    for across, down in ((-120, 0), (0, -250)):
+        touch = lambda kind, *points: devtools.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': list(points)})
+        x, y = size['width'] / 2 - across / 2, 450
+        touch('touchStart', {'x': x, 'y': y})
+        for part in range(1, 11):
+            touch('touchMove', {'x': x + across * part / 10, 'y': y + down * part / 10})
+        touch('touchEnd')
+    page.wait_for_function('document.querySelector("main").scrollTop > 100')
+    mark = page.locator('#scroll-mark')
+    box = mark.bounding_box()
+    assert [box['width'], box['height']] == [5, 30] and box['x'] > size['width'] - 9, box
+    assert mark.evaluate('mark => getComputedStyle(mark).pointerEvents') == 'none'
+    assert page.evaluate(places) == before, (page.evaluate(places), before)
+    expect(mark).to_be_hidden(timeout=4000)
+    scroll(page, None, 0)()
     devtools.detach()
 
 
@@ -546,6 +595,7 @@ def run(page, platform):
     other_cases(page)
     late_close(page)
     page_stays_still(page)
+    only_the_list_moves(page)
     print(f'Page behind a menu on {platform}: passed', flush=True)
     password_health(page)
     print(f'Password Health on {platform}: passed', flush=True)
@@ -613,6 +663,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=direc
             if windows:
                 run(open_windows(chromium, address), 'windows')
             else:
+                two_fingers_do_not_zoom(chromium, address)
                 for name in [arg for arg in sys.argv[1:] if arg in CONTROLS] or ['web', 'android']:
                     tab_page = chromium.new_context(viewport={'width': 390, 'height': 844}).new_page()
                     if name == 'android':
