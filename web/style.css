@@ -3087,6 +3087,27 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
 /* The eye of the card number comes with the number. */
 #editor[data-kind] #editor-card-number:placeholder-shown + #reveal-card { display: none; }
 
+/* Import on a laptop. A window that gets narrow while one of these pages is open still shows all of it. */
+.import-apps img, .import-grid img { flex: none; width: 32px; height: 32px; }
+.import-wide .dialog-content { box-sizing: border-box; display: flex; font-size: 1.05rem; flex-direction: column; gap: 22px; min-height: 100%; padding: 28px 24px 0; }
+.import-wide h2 { margin: 0 0 10px; font-size: 1.6rem; font-weight: 700; text-align: center; }
+.import-wide h3 { margin: 0 0 12px; font-size: .87rem; font-weight: 700; }
+:root[lang="en"] .import-wide h3 { text-transform: uppercase; }
+.import-wide .dialog-content > :is(section, ol, #import-drop) { box-sizing: border-box; width: 100%; max-width: 700px; margin-inline: auto; }
+.import-wide .import-cancel { align-self: flex-end; min-height: 36px; padding: 4px 12px; border-radius: 10px; font-weight: 500; }
+.import-wide section:last-of-type { padding-block-end: 40px; }
+.import-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px; }
+.import-grid button { font-size: 1.05rem; display: flex; align-items: center; gap: 22px; min-height: 64px; padding: 10px 18px 10px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); font-weight: 500; text-align: start; }
+.import-grid button::after { content: ""; flex: none; width: 14px; height: 14px; margin-inline-start: auto; background: currentColor; mask: url("./icon-chevron.svg") center / contain no-repeat; transform: scaleX(-1); }
+[dir="rtl"] .import-grid button::after { transform: none; }
+#import-file-steps { margin-block: 0; padding: 0; list-style-position: inside; line-height: 1.6; }
+#import-file-steps li + li { margin-block-start: 8px; }
+#import-file-steps .link { display: inline; min-height: 0; padding: 0; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: 4px; }
+#import-drop { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 18px; min-height: 220px; max-height: 380px; border: 1px dashed var(--muted); border-radius: 16px; background: none; color: var(--ink); font-weight: 500; }
+#import-drop.over { border-color: #12d6c5; background: color-mix(in srgb, var(--surface) 90%, #12d6c5); }
+#import-file-page .form-message { margin: 0; text-align: center; }
+#import-file-page footer { margin: auto -24px 0; padding: 20px; border-block-start: 1px solid var(--line); text-align: center; }
+
 /* The layout of a laptop: the Windows app and a wide window of the web app, from 900px. `data-wide` comes from
    wide-layout.js, and Android never gets it. Every page has the same side, and Back and the title in the same place.
    `:not(#narrow)` matches always. It lifts these rules over the rules of single pages above. */
@@ -3573,6 +3594,8 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .vault-start > p { margin: 32px 0 16px; color: var(--ink); font-size: var(--wide-text); font-weight: 500; }
   & .start-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
   & .start-imports { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  & dialog.import-apps { min-width: 244px; padding: 10px; border-radius: 22px; }
+  & .import-apps .sheet-group > button { min-height: 50px; gap: 16px; padding-inline: 20px 26px; border-radius: 12px; }
   & .start-card img { width: 24px; height: 24px; margin-inline-start: 1px; }
   & .start-import img { width: 40px; height: 40px; margin: 0; }
   & .start-card { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 10px; min-height: clamp(104px, 19vh, 184px); padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; text-align: start; }

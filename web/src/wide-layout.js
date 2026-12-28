@@ -60,7 +60,7 @@ export function createWideLayout({ allowed, dialogs, bar, changed = () => {}, ro
   function placeMenu(dialog) {
     if (opener?.isConnected && opener.getClientRects().length) openerBox = opener.getBoundingClientRect();
     const { offsetWidth: width, offsetHeight: height } = dialog;
-    const { x, y } = menuPlace(openerBox, { width, height }, { width: root.innerWidth, height: root.innerHeight }, opener?.matches('.start-card'));
+    const { x, y } = menuPlace(openerBox, { width, height }, { width: root.innerWidth, height: root.innerHeight }, opener?.matches('.start-card:not(.start-import)'));
     dialog.style.setProperty('--menu-x', `${x}px`);
     dialog.style.setProperty('--menu-y', `${y}px`);
   }

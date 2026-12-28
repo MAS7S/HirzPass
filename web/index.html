@@ -1200,6 +1200,31 @@
     </div>
   </dialog>
 
+  <!-- Import on a laptop: a menu of apps under a card, all places on one page, and the page that takes the file. -->
+  <dialog id="import-browsers" class="action-sheet import-apps" data-i18n-label="start.browser" aria-label="Import from browser"><div class="dialog-content"><div class="sheet-group"></div></div></dialog>
+  <dialog id="import-managers" class="action-sheet import-apps" data-i18n-label="start.manager" aria-label="Import from password manager"><div class="dialog-content"><div class="sheet-group"></div></div></dialog>
+
+  <dialog id="import-places" class="feature-settings-dialog import-wide" aria-labelledby="import-places-title">
+    <div class="dialog-content">
+      <button class="import-cancel" type="button" data-close data-i18n="action.cancel">Cancel</button>
+      <h2 id="import-places-title" data-i18n="import.where">Where do you keep your passwords?</h2>
+      <section><h3 data-i18n="import.groupBrowser">Browser</h3><div class="import-grid" data-import-group="browsers"></div></section>
+      <section><h3 data-i18n="import.groupManager">Password manager</h3><div class="import-grid" data-import-group="managers"></div></section>
+      <section><h3 data-i18n="import.groupOther">Somewhere else</h3><div class="import-grid" data-import-group="others"></div></section>
+    </div>
+  </dialog>
+
+  <dialog id="import-file-page" class="feature-settings-dialog import-wide" aria-labelledby="import-file-title">
+    <div class="dialog-content">
+      <button class="import-cancel" type="button" data-close data-i18n="action.cancel">Cancel</button>
+      <h2 id="import-file-title"></h2>
+      <ol id="import-file-steps"></ol>
+      <button id="import-drop" type="button"><img src="./__ASSETS__/app-spreadsheet.svg" width="40" height="40" alt=""><span id="import-drop-text"></span></button>
+      <p class="form-message" role="alert"></p>
+      <footer><span id="import-step-count"></span></footer>
+    </div>
+  </dialog>
+
   <dialog id="import-passwords-dialog" class="form-page" aria-labelledby="import-passwords-title">
     <form id="import-passwords-form">
       <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
@@ -1212,6 +1237,7 @@
           <option value="auto" data-i18n="import.formatAuto">Auto-detect</option>
           <option value="chrome-csv" data-i18n="import.formatChromeCsv">Chrome CSV</option>
           <option value="bitwarden-csv" data-i18n="import.formatBitwardenCsv">Bitwarden CSV</option>
+          <option value="keeper-csv" data-i18n="import.formatKeeperCsv">Keeper CSV</option>
           <option value="bitwarden-json" data-i18n="import.formatBitwardenJson">Bitwarden JSON (unencrypted)</option>
         </select>
       </label>

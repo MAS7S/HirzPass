@@ -186,3 +186,40 @@ test('clearParsedImports wipes temporary parsed strings and truncates arrays', (
   assert.equal(itemRef.title, '');
   assert.equal(itemRef.url, '');
 });
+
+test('the files of other password managers keep their code, folder, star and notes', async () => {
+  const read = (text, options) => parseImportFile(text, options).items;
+  const [login, note] = read('url,username,password,totp,extra,name,grouping,fav\nhttps://shop.example,me,pw,JBSWY3DP,hello,Shop,Home,1\nhttp://sn,,,,secret text,Wi-Fi,Home,0\n');
+  assert.deepEqual([login.title, login.username, login.password, login.totp, login.notes, login.folderName, login.favorite],
+    ['Shop', 'me', 'pw', 'JBSWY3DP', 'hello', 'Home', true]);
+  assert.deepEqual([note.type, note.title, note.notes, note.url, note.folderName], ['note', 'Wi-Fi', 'secret text', '', 'Home']);
+
+  const [onePassword] = read('Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nA,https://a.example,u,p,otpauth://totp/a?secret=JBSWY3DP,true,false,,n\n');
+  assert.deepEqual([onePassword.title, onePassword.totp, onePassword.favorite], ['A', 'otpauth://totp/a?secret=JBSWY3DP', true]);
+
+  const xc = read('"Group","Title","Username","Password","URL","Notes","TOTP"\n"Root","One","u","p","","",""\n"Root/Mail","Two","u","p","","",""\n');
+  assert.deepEqual(xc.map(item => item.folderName), ['', 'Mail']);
+
+  const [keePass] = read('"Account","Login Name","Password","Web Site","Comments"\n"Bank","me","pw","https://bank.example","c"\n');
+  assert.deepEqual([keePass.title, keePass.username, keePass.url, keePass.notes], ['Bank', 'me', 'https://bank.example', 'c']);
+
+  const [robo] = read('Url,Name,MatchUrl,Login,Pwd,Note,Folder\nhttps://r.example,R,https://r.example,me,pw,n,/Work\n');
+  assert.deepEqual([robo.title, robo.username, robo.password, robo.folderName], ['R', 'me', 'pw', 'Work']);
+
+  const proton = parseImportFile('type,name,url,email,username,password,note,totp,createTime,modifyTime,vault\nlogin,P,https://p.example,a@p.example,,pw,,,1,1,Personal\nnote,N,,,,,text,,1,1,Personal\nalias,X,,x@p.example,,,,,1,1,Personal\n');
+  assert.deepEqual(proton.items.map(item => [item.type, item.title, item.username, item.folderName]), [['password', 'P', 'a@p.example', 'Personal'], ['note', 'N', '', 'Personal']]);
+  assert.equal(proton.skippedUnsupported, 1);
+});
+
+test('a Keeper file has no names above its columns', () => {
+  const { items } = parseImportFile('Work,Mail,me,pw,https://m.example,n,,TFC:Keeper,otpauth://totp/x?secret=JBSWY3DP\n,Plan,,,,only text,\n', { format: 'keeper-csv' });
+  assert.deepEqual(items.map(item => [item.type, item.title, item.username, item.folderName, item.totp]),
+    [['password', 'Mail', 'me', 'Work', 'otpauth://totp/x?secret=JBSWY3DP'], ['note', 'Plan', '', '', '']]);
+  assert.equal(parseImportFile('title,password\nA,b\n', { format: 'keeper-csv' }).items[0].title, 'A');
+});
+
+test('the template to fill in is a file that the app can read', async () => {
+  const { CSV_TEMPLATE } = await import('../web/src/import/sources.js');
+  const [item] = parseImportFile(CSV_TEMPLATE).items;
+  assert.deepEqual([item.title, item.url, item.username, item.folderName], ['Example', 'https://example.com', 'name@example.com', 'Personal']);
+});

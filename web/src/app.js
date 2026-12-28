@@ -50,6 +50,7 @@ import { synchronize } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
 import { host } from './host.js';
+import { CSV_TEMPLATE, IMPORT_BROWSERS, IMPORT_MANAGERS } from './import/sources.js';
 import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPORT_FILE_BYTES, parseImportFile } from './import/importers.js';
 import { fetchHibpRange } from './crypto/hibp.js';
 import { createNavigation } from './navigation.js';
@@ -6194,7 +6195,10 @@ el('laptop-generator').onclick = () => { if (layout.closePages()) passwordGenera
 el('laptop-empty-trash').onclick = () => el('trash-empty-btn').click();
 for (const control of document.querySelectorAll('[data-start-import]')) {
   const { startImport: from } = control.dataset;
-  control.onclick = () => openImportGuide(from === 'browser' ? 'chrome' : 'other', control.querySelector('[data-i18n]').dataset.i18n);
+  control.onclick = () => {
+    if (from === 'spreadsheet') openImportApp('spreadsheet');
+    else if (session) el(from === 'browser' ? 'import-browsers' : 'import-managers').showModal();
+  };
 }
 // By the place of the key, so both also work with an Arabic keyboard.
 document.addEventListener('keydown', event => {
@@ -6774,8 +6778,96 @@ function resetEncryptedImport() {
 }
 
 function openImportPage() {
-  if (session) el('import-data').showModal();
+  if (session) el(layout.wide() ? 'import-places' : 'import-data').showModal();
 }
+
+const importApps = new Map([...IMPORT_BROWSERS, ...IMPORT_MANAGERS]);
+let importApp = '';
+function appChoice(id, name) {
+  const control = button('', () => {
+    for (const menu of ['import-browsers', 'import-managers']) el(menu).close();
+    openImportApp(id);
+  });
+  const picture = node('img');
+  picture.src = new URL(`./app-${id}.svg`, import.meta.url).href;
+  picture.alt = '';
+  const label = node('span', name ?? t(`import.${id}`));
+  if (!name) label.dataset.i18n = `import.${id}`;
+  control.append(picture, label);
+  return control;
+}
+for (const [menu, group, apps] of [['import-browsers', 'browsers', IMPORT_BROWSERS], ['import-managers', 'managers', IMPORT_MANAGERS]]) {
+  const choices = () => apps.map(([id, name]) => appChoice(id, name));
+  el(menu).querySelector('.sheet-group').append(...choices());
+  el('import-places').querySelector(`[data-import-group=${group}]`).append(...choices());
+}
+el('import-places').querySelector('[data-import-group=others]').append(appChoice('spreadsheet'), appChoice('backup'));
+
+/** Text with stars around the names to look for: every second part is bold. */
+const marked = text => text.split('*').map((part, at) => node(at % 2 ? 'b' : 'span', part));
+
+/** How to get the file of one app, and the place to drop it. */
+function openImportApp(id) {
+  if (!session) return;
+  importApp = id;
+  renderImportApp();
+  el('import-file-page').querySelector('.form-message').textContent = '';
+  el('import-file-page').showModal();
+}
+function renderImportApp() {
+  if (!importApp) return;
+  const name = importApps.get(importApp);
+  el('import-file-title').textContent = name ? t('import.moveFrom', { app: name }) : t(`import.move.${importApp}`);
+  const steps = importApp === 'backup' ? ['import.from.backup', 'import.dropBackup']
+    : [...(importApp === 'spreadsheet' ? ['import.template', 'import.fillTemplate'] : [`import.from.${importApp}`]), 'import.dropFile', 'import.deleteFile'];
+  el('import-file-steps').replaceChildren(...steps.map(key => {
+    const item = node('li');
+    if (key === 'import.template') {
+      const [before, link, after] = t(key).split('*');
+      item.append(before, button(link, saveTemplate, 'link'), after);
+    } else item.append(...marked(t(key)));
+    return item;
+  }));
+  el('import-drop-text').replaceChildren(...marked(t('import.dropHere')));
+  el('import-step-count').textContent = t('import.stepCount', { step: number(1), count: number(2) });
+}
+function saveTemplate() {
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + CSV_TEMPLATE], { type: 'text/csv' }));
+  const link = node('a');
+  link.href = url;
+  link.download = 'hirzpass-template.csv';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+el('import-drop').onclick = () => takeImportFile();
+/** Opens the page that reads the file: with the dropped file, or after a file is chosen. */
+function takeImportFile(files) {
+  el('import-passwords-format').value = importApp === 'keeper' ? 'keeper-csv' : 'auto';
+  const input = el('import-passwords-file');
+  if (!files) {
+    input.value = '';
+    return void input.click();
+  }
+  if (files.length !== 1) {
+    el('import-file-page').querySelector('.form-message').textContent = t('import.oneFile');
+    return;
+  }
+  input.files = files;
+  input.dispatchEvent(new Event('change'));
+}
+// A file that misses the marked place must not open in the window instead of the app.
+for (const kind of ['dragover', 'drop']) {
+  el('import-file-page').addEventListener(kind, event => {
+    event.preventDefault();
+    const inside = Boolean(event.target.closest('#import-drop'));
+    el('import-drop').classList.toggle('over', kind === 'dragover' && inside);
+    if (kind === 'dragover') event.dataTransfer.dropEffect = inside ? 'copy' : 'none';
+    else if (inside && event.dataTransfer.files.length) takeImportFile(event.dataTransfer.files);
+  });
+}
+el('import-file-page').addEventListener('dragleave', () => el('import-drop').classList.remove('over'));
 el('empty-import').onclick = openImportPage;
 
 const IMPORT_STEPS = {
@@ -6810,10 +6902,10 @@ el('import-open-chrome').onclick = async () => {
     : (await devicePlugin.openAutofillBrowser({ browser: 'chrome' }).catch(() => ({}))).opened;
   if (!opened) el('import-guide').querySelector('.form-message').textContent = t('autofill.browserUnavailable');
 };
-el('import-upload').onclick = () => el('import-passwords-file').click();
+el('import-upload').onclick = () => { importApp = ''; takeImportFile(); };
 
 function closeImport() {
-  for (const id of ['import-passwords-dialog', 'import-guide', 'import-data']) el(id).close();
+  for (const id of ['import-passwords-dialog', 'import-guide', 'import-data', 'import-file-page', 'import-places']) el(id).close();
 }
 
 /** Opens the page that reads the file and shows what is in it. */
