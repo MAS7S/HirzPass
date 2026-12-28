@@ -11,7 +11,9 @@ import { applyWords } from './words.js';
 // The parts of the extension around the app's own pages. The popup shows the phone design and the full page the laptop
 // design, because the popup is narrow. Everything on them is the app itself.
 const PREFS = 'hirz:prefs';
-export const popup = location.pathname.endsWith('/popup.html') || sessionStorage.getItem('hirz.home') === './popup.html';
+// The sign-in page belongs to the page that opened it. The other two know what they are, whatever was open in this tab before.
+export const popup = location.pathname.endsWith('/popup.html')
+  || !location.pathname.endsWith('/vault.html') && sessionStorage.getItem('hirz.home') === './popup.html';
 try { sessionStorage.setItem('hirz.home', popup ? './popup.html' : './vault.html'); } catch { /* It then opens the full page. */ }
 document.documentElement.classList.toggle('extension-popup', popup);
 const back = document.getElementById('sign-in-back');
