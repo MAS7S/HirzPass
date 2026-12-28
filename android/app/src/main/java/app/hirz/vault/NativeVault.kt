@@ -202,6 +202,11 @@ internal class NativeVault(private val context: Context) {
         id
     }
 
+    /** The secure hardware opens this key only within a minute after a strong fingerprint or the screen lock. */
+    fun ownerConfirmed(): Boolean = runCatching {
+        Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding").init(Cipher.DECRYPT_MODE, store.getKey(WRAP_ALIAS, null), oaep)
+    }.isSuccess
+
     /** Saves a new passkey and proves that it can be read again. If not, nothing stays behind. */
     fun keepPasskey(expectedProfile: String, account: JSONObject): String = synchronized(queueLock) {
         val id = savePasskey(expectedProfile, account)

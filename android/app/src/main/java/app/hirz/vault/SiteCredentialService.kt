@@ -1,11 +1,15 @@
 package app.hirz.vault
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
 import androidx.annotation.RequiresApi
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.credentials.exceptions.*
 import androidx.credentials.provider.*
 import java.time.Instant
@@ -20,6 +24,14 @@ internal fun JSONObject.permits(list: String, id: String): Boolean {
         it.optString("type") == "public-key" && it.optString("id").trimEnd('=') == id
     }
 }
+
+/**
+ * Android 15 can ask for the fingerprint in its own window, right where HirzPass is chosen. The library would also accept a
+ * weak check, so this names the strong one. Older phones, and phones with only a PIN, get nothing here and are asked once later.
+ */
+internal fun Context.singleTapPrompt(): BiometricPromptData? =
+    if (Build.VERSION.SDK_INT >= 35 && BiometricManager.from(this).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS)
+        BiometricPromptData(allowedAuthenticators = BIOMETRIC_STRONG) else null
 
 @RequiresApi(34)
 class SiteCredentialService : CredentialProviderService() {
@@ -36,6 +48,7 @@ class SiteCredentialService : CredentialProviderService() {
             val vault = NativeVault(this)
             val profile = vault.profile
             val entries = mutableListOf<CredentialEntry>()
+            val prompt = singleTapPrompt()
             if (profile != null) for (option in request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()) {
                 val (options, rp) = runCatching {
                     val options = JSONObject(option.requestJson)
@@ -50,7 +63,7 @@ class SiteCredentialService : CredentialProviderService() {
                         entries.add(PublicKeyCredentialEntry(this, row.optString("title").ifBlank { rp },
                             launch(profile, rp, row.getString("id")), option,
                             lastUsedTime = key.optLong("createdAt").takeIf { it > 0 }?.let(Instant::ofEpochMilli),
-                            icon = Icon.createWithResource(this, R.drawable.badge_passkey)))
+                            icon = Icon.createWithResource(this, R.drawable.badge_passkey), biometricPromptData = prompt))
                     }
                 }
             }
@@ -79,7 +92,7 @@ class SiteCredentialService : CredentialProviderService() {
                 val options = JSONObject(request.requestJson)
                 if (NativePasskeys.algorithm(options) != null) {
                     val rp = requestRpId(options, true) { request.callingAppInfo?.let { browserOrigin(it) } }
-                    listOf(CreateEntry(getString(R.string.app_name), launch(profile, rp)))
+                    listOf(CreateEntry(getString(R.string.app_name), launch(profile, rp), biometricPromptData = singleTapPrompt()))
                 } else emptyList()
             } else emptyList()
             callback.onResult(BeginCreateCredentialResponse(entries))

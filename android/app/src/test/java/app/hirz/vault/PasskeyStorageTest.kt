@@ -3,6 +3,9 @@ package app.hirz.vault
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.UserNotAuthenticatedException
+import androidx.credentials.provider.AuthenticationError
+import androidx.credentials.provider.AuthenticationResult
+import androidx.credentials.provider.BiometricPromptResult
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.Key
@@ -58,6 +61,7 @@ class PasskeyStorageTest {
     @Before
     fun emptyPhone() {
         FakeKeys.entries.clear()
+        FakeKeys.locked = false
         Security.addProvider(FakeKeys())
         prefs.edit().clear().commit()
         FillMemory.clear()
@@ -125,6 +129,41 @@ class PasskeyStorageTest {
     }
 
     @Test
+    fun theFingerprintInAndroidsWindowCountsOnlyWhenItIsClear() {
+        val biometric = androidx.biometric.BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC
+        val pin = androidx.biometric.BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL
+        assertEquals(SingleTap.CONFIRMED, singleTap(BiometricPromptResult(AuthenticationResult(biometric))))
+        assertEquals(SingleTap.NONE, singleTap(BiometricPromptResult(AuthenticationResult(pin))))
+        assertEquals(SingleTap.NONE, singleTap(null))
+        for (code in listOf(androidx.biometric.BiometricPrompt.ERROR_USER_CANCELED, androidx.biometric.BiometricPrompt.ERROR_NEGATIVE_BUTTON))
+            assertEquals(SingleTap.CANCELLED, singleTap(BiometricPromptResult(AuthenticationError(code))))
+        for (code in listOf(androidx.biometric.BiometricPrompt.ERROR_LOCKOUT, androidx.biometric.BiometricPrompt.ERROR_TIMEOUT))
+            assertEquals(SingleTap.NONE, singleTap(BiometricPromptResult(AuthenticationError(code))))
+    }
+
+    @Test
+    fun theProtectedKeyMustConfirmIt() {
+        assertTrue(vault.ownerConfirmed())
+        FakeKeys.locked = true // As the secure hardware does without a check in the last minute.
+        assertFalse(vault.ownerConfirmed())
+    }
+
+    @Test
+    fun olderAndroidGetsNoSingleTap() = assertEquals(null, context.singleTapPrompt())
+
+    @Test
+    @Config(sdk = [35])
+    fun onlyAStrongFingerprintIsOffered() {
+        val manager = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
+            context.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
+        manager.setCanAuthenticate(false)
+        assertEquals(null, context.singleTapPrompt())
+        manager.setCanAuthenticate(true)
+        manager.setAuthenticatorType(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        assertEquals(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG, context.singleTapPrompt()?.allowedAuthenticators)
+    }
+
+    @Test
     fun theWindowBehindTheFingerprintShowsNothing() {
         val window = Robolectric.buildActivity(SiteCredentialAuth::class.java).create().get().window
         assertEquals(0, (window.decorView.background as android.graphics.drawable.ColorDrawable).color)
@@ -140,7 +179,10 @@ class FakeKeys : Provider("AndroidKeyStore", 1.0, "") {
         put("KeyPairGenerator.RSA", Rsa::class.java.name)
     }
 
-    companion object { val entries = mutableMapOf<String, Any>() }
+    companion object {
+        val entries = mutableMapOf<String, Any>()
+        var locked = false
+    }
 
     class Aes : KeyGeneratorSpi() {
         private lateinit var name: String
@@ -170,7 +212,7 @@ class FakeKeys : Provider("AndroidKeyStore", 1.0, "") {
 
     class Store : KeyStoreSpi() {
         override fun engineGetKey(alias: String, password: CharArray?): Key? = when (val entry = entries[alias]) {
-            is KeyPair -> entry.private
+            is KeyPair -> if (locked) throw java.security.UnrecoverableKeyException() else entry.private
             else -> entry as? Key
         }
         override fun engineGetCertificate(alias: String): Certificate? = (entries[alias] as? KeyPair)?.let { Public(it.public) }
