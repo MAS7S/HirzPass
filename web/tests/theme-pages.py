@@ -87,18 +87,18 @@ def close(page):
 def screens(page):
     """Opens each screen the way a person does, and gives its name while it is open."""
     yield 'home empty'
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     for section in SECTIONS:
         page.locator('#browse-panel').get_by_role('button', name=section, exact=True).click()
         yield f'empty {section}'
         page.locator('#browse-back').click()
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     for kind in ITEMS:
         page.locator('#add:visible, #empty-add:visible').click()
         still(page)
         if kind == 'password':
             yield 'create new'
-        page.locator(f'[data-create-item={kind}]').click()
+        page.locator(f'.sheet-action[data-create-item={kind}]').click()
         still(page)
         if kind == 'document':
             yield 'choose document'
@@ -116,10 +116,16 @@ def screens(page):
             page.locator(f'#editor [name={name}]').first.fill(value)
         if kind == 'password':
             page.locator('#generate').click()
-            page.locator('#editor-generator-options summary').click()
+            expect(page.locator('#generator-result')).not_to_be_empty()
+            yield 'generator of the form'
+            page.locator('[data-generator-mode=words]').click()
+            yield 'generator of the form, words'
+            page.locator('[data-generator-mode=characters]').click()
+            page.locator('#generator-use-btn').click()
             page.locator('#editor-add-field').click()
-            yield 'custom field types'
-            page.locator('[data-custom-type=text]').click()
+            if not page.evaluate('document.documentElement.hasAttribute("data-wide")'):  # A laptop asks for the type in the same box.
+                yield 'custom field types'
+                page.locator('[data-custom-type=text]').click()
             page.locator('#custom-field-form [name=label]').fill('Test field')
             yield 'custom field name'
             page.locator('#custom-field-save').click()
@@ -136,7 +142,7 @@ def screens(page):
         page.locator('#editor-save').click()
         expect(page.locator('#editor')).to_be_hidden()
         expect(page.locator('#vault-empty')).to_be_hidden()  # The list has the new item.
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     yield 'browse'
     page.locator('#browse-panel').get_by_role('button', name='Folders', exact=True).click()
     page.locator('#folder-empty-add').click()
@@ -157,7 +163,7 @@ def screens(page):
             yield f'menu {section}'
             close(page)
         page.locator('#browse-back').click()
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     yield 'home'
     page.locator('#home-options').click()
     yield 'options home'
@@ -185,7 +191,7 @@ def screens(page):
         document.querySelector('#notifications-empty').hidden = false; }""")
     yield 'notifications empty'
     page.locator('#notifications-back').click()
-    page.locator('[data-tab=tools]').click()
+    page.locator('[data-tab=tools]:visible').click()
     yield 'tools'
     for tool in ('Password Generator', 'Password Health', 'Data Breach Scanner', 'Emergency Access'):
         page.locator('#tools-panel').get_by_role('button', name=tool).click()
@@ -202,7 +208,7 @@ def screens(page):
             close(page)
             close(page)
         close(page)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     yield 'profile'
     page.locator('#switch-account').click()
     expect(page.locator('#accounts-list li')).to_have_count(1)
@@ -218,9 +224,9 @@ def screens(page):
     yield 'settings'
     close(page)
     # The dialogs that need a special state are opened directly.
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     for name in page.locator('dialog[id]').evaluate_all('items => items.map(item => item.id)'):
-        if name in ('item-view', 'editor'):
+        if name in ('item-view', 'editor', 'account-menu', 'history-box'):  # The last two are filled on a laptop only.
             continue
         if name == 'import-guide':
             page.locator('[data-import-from=chrome]').dispatch_event('click')
@@ -233,7 +239,7 @@ def screens(page):
         if name == 'manage-access':
             page.evaluate("delete document.getElementById('manage-access').close")
         close(page)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     expect(page.locator('#locked')).to_be_visible()
     yield 'locked'
@@ -244,7 +250,7 @@ def screens(page):
     page.locator('#master-confirm').fill(MASTER)
     page.locator('#unlock-submit').click()
     expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     expect(page.locator('#profile-picker')).to_have_text('Second')
     yield 'locked with two vaults'
@@ -289,7 +295,7 @@ def check(page, platform, name, found):
 
 
 def every_screen(browser, url, platform):
-    size = {'web': (1000, 720), 'android': (412, 860), 'windows': (1000, 720)}[platform]
+    size = {'web': (880, 720), 'android': (412, 860), 'windows': (880, 720)}[platform]
     context = browser.new_context(viewport={'width': size[0], 'height': size[1]},
                                   device_scale_factor=2 if os.getenv('HIRZ_UI_SCREENSHOTS') else 1)
     context.add_init_script(PLATFORMS[platform])

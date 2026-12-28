@@ -77,7 +77,7 @@ def run(browser, url, platform):
     device.sync('Link current vault')
 
     # The two small buttons under the fingerprint: 23 pixels high, with 44 pixels to tap.
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     expect(title).to_have_text('Unlock your vault')
     for name in ('unlock-new', 'download-vault'):
@@ -99,12 +99,12 @@ def run(browser, url, platform):
     expect(page.locator('#records')).to_contain_text('First login')
 
     # With two vaults nothing opens before the choice.
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     page.locator('#unlock-new').click()
     page.locator('#vault-name').fill('Work')
     device.create_vault(SECOND_MASTER)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     page.locator('#lock-logout').click()
     sign_in()

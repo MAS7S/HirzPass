@@ -18,14 +18,14 @@ def settings(page):
     if page.locator('#security-settings').evaluate('(d) => d.open'):
         return
     if not page.locator('#profile-settings').is_visible():
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     expect(page.locator('#security-settings')).to_be_visible()
 
 
 def close_settings(page):
     page.locator('#security-settings [data-close]').click()
-    expect(page.locator('[data-tab=profile]')).to_have_attribute('aria-current', 'page')
+    expect(page.locator('[data-tab=profile]:visible')).to_have_attribute('aria-current', 'page')
 
 
 # Every window dims the page behind it with the same black, without blur.
@@ -95,11 +95,11 @@ def settings_layout(page, android):
     icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
         'items => items.map(item => getComputedStyle(item).maskImage)')
     # No icon stands for two options. Authenticator has the same icon in Settings and on its own page.
-    assert len(icons) == len(set(icons)) + 1 == 25, icons
+    assert len(icons) == len(set(icons)) + 1 == 26, icons
     # Every full page starts with the same back button. The import pages have a drawing in place of the title bar.
     assert page.locator('.import-page').evaluate_all('''pages => pages.length === 2 && pages.every(page =>
         page.querySelector('.dialog-content').firstElementChild.matches('.import-back[data-close][data-i18n-label="action.back"]'))''')
-    assert page.locator('.feature-settings-dialog:not(.import-page)').evaluate_all('''pages => pages.length > 5 && pages.every(page => {
+    assert page.locator('.feature-settings-dialog:not(.import-page, .import-wide)').evaluate_all('''pages => pages.length > 5 && pages.every(page => {
         const first = page.querySelector('.settings-title').firstElementChild;
         return first.matches('.close[data-close][data-i18n-label="action.back"]') && first.textContent === '‹';
     })''')
@@ -110,7 +110,7 @@ def settings_layout(page, android):
         for language in ('ar', 'en'):
             page.locator('#settings-language').select_option(language)
             expect(page.locator('html')).to_have_attribute('dir', 'rtl' if language == 'ar' else 'ltr')
-            for width, height in ((360, 640), (390, 844), (1280, 800)):
+            for width, height in ((360, 640), (390, 844), (880, 800)):
                 page.set_viewport_size({'width': width, 'height': height})
                 check_cards(page, 'security-settings', cards)
                 assert page.locator('#security-settings').evaluate('d => d.scrollWidth <= d.clientWidth')
@@ -119,7 +119,7 @@ def settings_layout(page, android):
                     place = page.evaluate(top)
                     page.locator(f'#{row}').click()
                     expect(page.locator(f'#{dialog}')).to_be_visible()
-                    expect(page.locator(f'#{dialog} h2')).to_have_text(page.locator(f'#{row} > span').nth(1).text_content())
+                    expect(page.locator(f'#{dialog} h2')).to_have_text(page.locator(f'#{row} [data-i18n]').first.text_content())
                     check_cards(page, dialog, [PAGE_ROWS[dialog]])
                     if android:
                         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
@@ -145,7 +145,7 @@ def sheet_motion(page):
     page.locator('#add:visible, #empty-add:visible').click()
     still(page)
     state = page.evaluate("""() => {
-        document.querySelector('[data-create-item=document]').click();
+        document.querySelector('.sheet-action[data-create-item=document]').click();
         const [menu, types] = ['#create-item', '#choose-document'].map(name => document.querySelector(name));
         const seen = () => [menu, types].map(item => { const style = getComputedStyle(item);
             return [style.display, Number(style.opacity), parseFloat(style.translate.split(' ')[1] ?? 0), getComputedStyle(item, '::backdrop').opacity]; });
@@ -194,7 +194,7 @@ def bar_follows_theme(page, android):
         if android:  # The call to Android leaves the page a moment later.
             page.wait_for_function('color => window.systemBars.at(-1) === color', arg=SYSTEM_BARS[theme])
 
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     for theme in ('dark', 'light', 'dark', 'light'):
         # Read in the same step as the switch: no reload and no waiting.
         check(page.evaluate(f'''theme => {{ const select = document.querySelector('#theme-picker');
@@ -220,10 +220,10 @@ def menu_and_bar(page):
             page.locator('#settings-language').evaluate(SELECT, language)
             rtl = language == 'ar'
             expect(page.locator('html')).to_have_attribute('dir', 'rtl' if rtl else 'ltr')
-            for width, height in ((360, 640), (390, 844), (1280, 800)):
+            for width, height in ((360, 640), (390, 844), (880, 800)):
                 page.set_viewport_size({'width': width, 'height': height})
                 for name in ('home', 'profile'):
-                    page.locator(f'[data-tab={name}]').click()
+                    page.locator(f'[data-tab={name}]:visible').click()
                     bar = page.locator('.workspace-nav button').evaluate_all("""tabs => tabs.map(tab => {
                         const [icon, label] = tab.children;
                         const image = icon.getBoundingClientRect(), text = label.getBoundingClientRect();
@@ -242,7 +242,7 @@ def menu_and_bar(page):
                     assert all(item['color'] == (selected if item['open'] else ink) for item in bar), bar
                     assert bar[3]['ring'][1] == '0px', bar  # No ring.
                     assert (bar[0]['left'] > bar[3]['left']) == rtl
-                page.locator('[data-tab=home]').click()
+                page.locator('[data-tab=home]:visible').click()
                 page.locator('#add:visible, #empty-add:visible').click()
                 still(page)
                 sheet = page.locator('#create-item').evaluate("""(sheet) => {
@@ -251,7 +251,7 @@ def menu_and_bar(page):
                     const style = getComputedStyle(sheet), close = sheet.querySelector('.close');
                     return { sheet: box(sheet), page: [innerWidth, innerHeight], corners: [style.borderTopLeftRadius, style.borderBottomLeftRadius],
                         close: box(close), round: getComputedStyle(close).borderRadius, title: box(sheet.querySelector('h2')),
-                        rows: [...sheet.querySelectorAll('.sheet-action')].map(row => {
+                        rows: [...sheet.querySelectorAll('[data-create-item]')].map(row => {
                             const line = getComputedStyle(row), item = row.querySelector('.icon');
                             return { kind: row.dataset.createItem, box: box(row), tile: box(row.firstElementChild), name: box(row.children[1]),
                                 more: Boolean(row.querySelector('.sheet-more')), icon: MASK, line: line.borderTopWidth };
@@ -288,7 +288,7 @@ def session_sheet(page, *, account):
         ('settings-delete', 'Delete', ('Delete vault', 'Delete account')),
     ]:
         row = page.locator(f'#{trigger}')
-        expect(row).to_have_text(title)
+        expect(row).to_have_text(title, use_inner_text=True)
         row.click()
         expect(sheet.locator('h2')).to_have_text(title)
         expect(sheet.locator('p')).to_have_count(0)
@@ -362,13 +362,13 @@ def browse_cards(page):
                     whole: card.scrollWidth <= card.clientWidth + 1 && card.scrollHeight <= card.clientHeight + 1 }; }) }; }"""
     before = page.evaluate("[document.documentElement.dataset.theme, document.documentElement.lang]")
     size = page.viewport_size
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     teal, lime, white = 'rgb(18, 214, 197)', 'rgb(214, 245, 74)', 'rgb(245, 245, 245)'
     for theme, sheet, card in [('dark', 'rgb(27, 27, 29)', 'rgb(45, 45, 47)'), ('light', 'rgb(243, 246, 249)', 'rgb(255, 255, 255)')]:
         page.locator('#theme-picker').evaluate(SELECT, theme)
         for language in ('ar', 'en'):
             page.locator('#settings-language').evaluate(SELECT, language)
-            for width, height in [(360, 627), (390, 844), (1100, 780)]:
+            for width, height in [(360, 627), (390, 844), (880, 780)]:
                 page.set_viewport_size({'width': width, 'height': height})
                 expect(page.locator('#browse-panel')).to_have_css('background-color', sheet)
                 seen = page.evaluate(look)
@@ -408,10 +408,10 @@ def run(browser, url, android=False):
     page.locator('#unlock-submit').click()
     expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
 
-    for size in [(390, 844), (360, 640), (412, 915), (1280, 800)]:
+    for size in [(390, 844), (360, 640), (412, 915), (880, 800)]:
         page.set_viewport_size({'width': size[0], 'height': size[1]})
         for tab, count in [('browse', 9), ('tools', 5)]:
-            page.locator(f'[data-tab={tab}]').click()
+            page.locator(f'[data-tab={tab}]:visible').click()
             expect(page.locator('.app-bar')).to_be_hidden()
             expect(page.locator('#vault-header-bar')).to_be_hidden()
             expect(page.locator('#shared-empty-import')).to_be_hidden()
@@ -441,11 +441,11 @@ def run(browser, url, android=False):
     browse_cards(page)
     bar_follows_theme(page, android)
     menu_and_bar(page)
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     sheet_motion(page)
     page.set_viewport_size({'width': 390, 'height': 844})
-    page.locator('[data-tab=profile]').click()
-    assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
+    page.locator('[data-tab=profile]:visible').click()
+    assert page.locator('.profile-menu button').all_inner_texts() == ['Switch account', 'Settings', 'Lock app', 'Log out']
     expect(page.locator('#profile-avatar')).to_be_visible()
     expect(page.locator('#active-account')).to_be_visible()
     expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
@@ -464,7 +464,7 @@ def run(browser, url, android=False):
     expect(page.locator('#settings-language')).to_have_count(1)
     settings_layout(page, android)
     group = page.locator('#settings-import').locator('..')
-    assert group.locator('button').all_text_contents() == ['Import', 'Export', 'Automatic device backup']
+    assert group.locator('button').all_inner_texts() == ['Import', 'Export', 'Automatic device backup']
     # Without an account there is no sign-in to protect.
     expect(page.locator('#mfa-switch')).to_be_disabled()
     expect(page.locator('#mfa-switch')).not_to_be_checked()
@@ -507,9 +507,9 @@ def run(browser, url, android=False):
     if android:
         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
         expect(page.locator('#security-settings')).to_be_hidden()
-        expect(page.locator('[data-tab=profile]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('[data-tab=profile]:visible')).to_have_attribute('aria-current', 'page')
         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
-        expect(page.locator('[data-tab=home]')).to_have_attribute('aria-current', 'page')
+        expect(page.locator('[data-tab=home]:visible')).to_have_attribute('aria-current', 'page')
         assert not errors, errors
         context.close()
         return
@@ -539,7 +539,7 @@ def run(browser, url, android=False):
     page.locator('#import-confirm-btn').click()
     expect(page.locator('#import-passwords-dialog')).to_be_hidden(timeout=20000)
     close_settings(page)
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     expect(page.locator('#records')).to_contain_text('Chrome fixture')
     expect(page.locator('#records')).to_contain_text('Bitwarden fixture')
     settings(page)
@@ -591,9 +591,9 @@ def account_actions(browser, url):
         page.locator('#master-confirm').fill(MASTER)
         page.locator('#unlock-submit').click()
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         expect(page.locator('#active-account')).to_have_text(email)
-        assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
+        assert page.locator('.profile-menu button').all_inner_texts() == ['Switch account', 'Settings', 'Lock app', 'Log out']
         expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
         screenshots = os.getenv('HIRZ_UI_SCREENSHOTS')
         if screenshots:
@@ -607,13 +607,13 @@ def account_actions(browser, url):
         expect(page.locator('#settings-language')).to_have_count(1)
         session_sheet(page, account=True)
         close_settings(page)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#profile-lock').click()
         expect(page.locator('#locked')).to_be_visible()
         page.locator('#master').fill(MASTER)
         page.locator('#unlock-submit').click()
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#switch-account').click()
         expect(page.locator('#accounts-list')).to_have_text(email[0].upper() + email)
         page.locator('#accounts-back').click()

@@ -3,7 +3,7 @@ export const MAX_ATTACHMENTS_PER_ITEM = 5;
 export const MAX_ITEM_ATTACHMENTS_BYTES = 5 * 1024 * 1024;
 export const ATTACHMENT_CHUNK_BYTES = 15 * 1024;
 
-function toBase64(bytes) {
+export function toBase64(bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

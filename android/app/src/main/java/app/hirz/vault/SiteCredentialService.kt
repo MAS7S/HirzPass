@@ -2,6 +2,7 @@ package app.hirz.vault
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
 import androidx.annotation.RequiresApi
@@ -44,7 +45,8 @@ class SiteCredentialService : CredentialProviderService() {
                     val key = row.optJSONObject("siteKey") ?: continue
                     if (key.getString("rp") == rp && options.permits("allowCredentials", key.getString("id"))) {
                         entries.add(PublicKeyCredentialEntry(this, row.getString("title"),
-                            launch(profile, rp, row.getString("id")), option))
+                            launch(profile, rp, row.getString("id")), option,
+                            icon = Icon.createWithResource(this, R.drawable.badge_passkey)))
                     }
                 }
             }
@@ -57,7 +59,8 @@ class SiteCredentialService : CredentialProviderService() {
                     // An unavailable password origin must not discard public-key entries
                     // already collected for the same combined Credential Manager request.
                     if (!runCatching { passwordMatches(caller, row) }.getOrDefault(false)) continue
-                    entries.add(PasswordCredentialEntry(this, name, launch(profile, caller.packageName, row.getString("id"), true), option))
+                    entries.add(PasswordCredentialEntry(this, name, launch(profile, caller.packageName, row.getString("id"), true), option,
+                        icon = Icon.createWithResource(this, row.badge())))
                 }
             }
             callback.onResult(BeginGetCredentialResponse(entries))

@@ -19,6 +19,7 @@ import android.os.PersistableBundle;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.util.Base64;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSArray;
@@ -689,6 +690,42 @@ public final class HirzDevicePlugin extends Plugin {
                 stream.write(call.getString("encrypted").getBytes(StandardCharsets.UTF_8));
             } catch (IOException | SecurityException error) {
                 call.reject("The encrypted backup could not be saved");
+                return;
+            }
+            call.resolve(new JSObject().put("saved", true));
+        });
+    }
+
+    /** Saves a decrypted attachment or a template where the user chooses. The WebView itself has no downloads. */
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        String name = call.getString("name");
+        if (name == null || name.isEmpty() || name.length() > 255 || name.contains("/") || call.getString("data") == null) {
+            call.reject("Invalid file");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(call.getString("type", "application/octet-stream"));
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, intent, "writeFile");
+    }
+
+    @ActivityCallback
+    private void writeFile(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null ||
+            result.getData().getData() == null) {
+            call.resolve(new JSObject().put("saved", false));
+            return;
+        }
+        execute(() -> {
+            try (OutputStream stream = getContext().getContentResolver()
+                .openOutputStream(result.getData().getData())) {
+                if (stream == null) throw new IOException("Missing destination");
+                stream.write(Base64.decode(call.getString("data"), Base64.DEFAULT));
+            } catch (IOException | SecurityException | IllegalArgumentException error) {
+                call.reject("The file could not be saved");
                 return;
             }
             call.resolve(new JSObject().put("saved", true));

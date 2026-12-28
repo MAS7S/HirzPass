@@ -111,9 +111,9 @@ def at_the_bottom(page, selector):
 
 
 def save_password(page, title, password, website=''):
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     page.locator('#add:visible, #empty-add:visible').click()
-    page.locator('[data-create-item=password]').click()
+    page.locator('.sheet-action[data-create-item=password]').click()
     page.locator('#editor [name=title]').fill(title)
     page.locator('#editor [name=password]').fill(password)
     if website:
@@ -123,7 +123,7 @@ def save_password(page, title, password, website=''):
 
 
 def open_settings(page):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
 
 
@@ -136,7 +136,7 @@ def leave(page, dialog, platform):
 
 
 def tools(page, platform):
-    page.locator('[data-tab=tools]').click()
+    page.locator('[data-tab=tools]:visible').click()
     page.get_by_role('button', name='Password Health', exact=True).click()
     chips = page.locator('#health-filters button')
     expect(chips).to_have_text(['All issues (2)', 'Weak (2)', 'Reused (2)', 'Over 180 days old (0)'])
@@ -155,7 +155,7 @@ def tools(page, platform):
     expect(rows.first.locator('small')).to_have_text('Weak · Reused')
     # Without an icon of the website, the row shows the first letter.
     for title in ('Garden forum', 'Quiet shop'):
-        expect(rows.filter(has_text=title).locator('.item-icon-letter')).to_have_text(title[0])
+        expect(rows.filter(has_text=title).locator('.item-icon.tone-turquoise > .icon-category-password')).to_have_count(1)
     rows.first.locator('button').click()
     expect(page.locator('#note-view')).to_be_visible()
     page.locator('#note-back').click()
@@ -265,7 +265,7 @@ def icons(page):
     for one, other in [('#open-authenticator .icon', '#authenticator-settings label:has(#authenticator-switch) .icon'),
                        ('#fill-settings .icon', '#open-system-autofill .icon'),
                        ('#note-attach .icon', '#editor-attach-file .icon')]:
-        assert page.locator(one).evaluate(mask) == page.locator(other).evaluate(mask), one
+        assert page.locator(one).first.evaluate(mask) == page.locator(other).first.evaluate(mask), one
 
 
 def run(browser, url, platform):
@@ -283,7 +283,7 @@ def run(browser, url, platform):
     device.create_vault(MASTER)
     save_password(page, 'Garden forum', 'password')
     save_password(page, 'Quiet shop', 'password', 'https://shop.example')
-    for width in (390, 1280):
+    for width in (390, 880):
         page.set_viewport_size({'width': width, 'height': 844})
         open_settings(page)
         page.locator('#open-password-recovery').click()
@@ -292,7 +292,7 @@ def run(browser, url, platform):
         leave(page, 'change-master-dialog', platform)
         page.locator('#password-recovery [data-close]').click()
         page.locator('#security-settings [data-close]').first.click()
-        page.locator('[data-tab=home]').click()
+        page.locator('[data-tab=home]:visible').click()
         page.locator('#cloud').click()
         look(page, 'sync')
         button_is(page, '#sync-actions button:first-child', 'main')

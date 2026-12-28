@@ -108,18 +108,18 @@ internal fun Context.signer(pkg: String): String? {
     return MessageDigest.getInstance("SHA-256").digest(certBytes).joinToString("") { "%02X".format(it) }
 }
 
-internal fun Context.autofillBrandBitmap(): android.graphics.Bitmap {
+internal fun Context.autofillBrandBitmap(image: Int = R.mipmap.ic_launcher): android.graphics.Bitmap {
     val size = (40 * resources.displayMetrics.density).toInt().coerceAtLeast(40)
     val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-    val icon = requireNotNull(getDrawable(R.mipmap.ic_launcher)).mutate()
+    val icon = requireNotNull(getDrawable(image)).mutate()
     icon.clearColorFilter()
     icon.setBounds(0, 0, size, size)
     icon.draw(android.graphics.Canvas(bitmap))
     return bitmap
 }
 
-internal fun Context.presentation() = RemoteViews(packageName, R.layout.autofill_suggestion).apply {
-    setImageViewBitmap(R.id.autofill_brand_icon, autofillBrandBitmap())
+internal fun Context.presentation(image: Int = R.mipmap.ic_launcher) = RemoteViews(packageName, R.layout.autofill_suggestion).apply {
+    setImageViewBitmap(R.id.autofill_brand_icon, autofillBrandBitmap(image))
     setTextViewText(android.R.id.text1, getString(R.string.app_name))
 }
 
@@ -264,7 +264,7 @@ class HirzAutofillService : AutofillService() {
             val candidate = packageDomain(pkg, packageDomains)
             val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain) else candidate
             val response = FillResponse.Builder()
-            fun addOption(label: String, recordId: String?, index: Int) {
+            fun addOption(label: String, recordId: String?, index: Int, image: Int = R.mipmap.ic_launcher) {
                 val intent = Intent(this, AutofillAuthActivity::class.java).apply {
                     action = UUID.randomUUID().toString()
                     putExtra("nativeApp", !browser)
@@ -277,9 +277,9 @@ class HirzAutofillService : AutofillService() {
                 }
                 val auth = PendingIntent.getActivity(this, actionCode.incrementAndGet(), intent, PendingIntent.FLAG_UPDATE_CURRENT or
                     (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
-                val menu = presentation().apply { setTextViewText(android.R.id.text1, label) }
+                val menu = presentation(image).apply { setTextViewText(android.R.id.text1, label) }
                 val inline = if (Build.VERSION.SDK_INT >= 30 && inlineRequest != null && index < inlineRequest.maxSuggestionCount)
-                    runCatching { inlinePresentation(inlineRequest, label, index, recordId == null) }.getOrNull() else null
+                    runCatching { inlinePresentation(inlineRequest, label, index, recordId == null, image) }.getOrNull() else null
                 if (locked) {
                     val ids = listOfNotNull(user, password, otp).ifEmpty { listOf(focus.id) }.toTypedArray()
                     if (Build.VERSION.SDK_INT >= 30 && inline != null)
@@ -320,7 +320,7 @@ class HirzAutofillService : AutofillService() {
             }
             var position = 1
             for ((_, row) in matched.sortedByDescending { it.first }.take(19)) {
-                addOption(row.optString("title"), row.optString("id"), position++)
+                addOption(row.optString("title"), row.optString("id"), position++, row.badge())
             }
             val profile = NativeVault(this).profile
             if (profile != null && (password != null || user != null) && pkg != packageName) {
@@ -347,7 +347,7 @@ class HirzAutofillService : AutofillService() {
     }
 
     @androidx.annotation.RequiresApi(30)
-    private fun inlinePresentation(request: InlineSuggestionsRequest, label: String, index: Int, pinned: Boolean): InlinePresentation? {
+    private fun inlinePresentation(request: InlineSuggestionsRequest, label: String, index: Int, pinned: Boolean, image: Int): InlinePresentation? {
         val spec = request.inlinePresentationSpecs.let { it.getOrNull(index) ?: it.lastOrNull() } ?: return null
         val settings = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val content = androidx.autofill.inline.v1.InlineSuggestionUi.newContentBuilder(settings)
@@ -355,7 +355,7 @@ class HirzAutofillService : AutofillService() {
             content.setStartIcon(android.graphics.drawable.Icon.createWithBitmap(autofillBrandBitmap()))
                 .setContentDescription(label)
         } else {
-            content.setStartIcon(android.graphics.drawable.Icon.createWithBitmap(autofillBrandBitmap())).setTitle(label)
+            content.setStartIcon(android.graphics.drawable.Icon.createWithBitmap(autofillBrandBitmap(image))).setTitle(label)
         }
         return InlinePresentation(content.build().slice, spec, pinned)
     }

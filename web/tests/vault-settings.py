@@ -14,14 +14,14 @@ from playwright.sync_api import expect, sync_playwright
 from accounts import PLATFORMS, SECOND_MASTER, WITHOUT_SETTINGS, Device
 from extension_browser import MASTER, choose_new, confirm_master, create_user, serve
 
-# A new vault: every optional switch is off, and every built-in protection is on.
+# A new vault: every optional switch is off except the authenticator, and every built-in protection is on.
 DEFAULTS = {
     'autolock-minutes': '5', 'lock-on-hide': False, 'clipboard-seconds': '15', 'allow-screenshots': False,
-    'hide-identifiers': False, 'site-icons': False, 'authenticator-switch': False, 'totp-verification': True,
+    'hide-identifiers': False, 'site-icons': False, 'authenticator-switch': True, 'totp-verification': True,
     'biometric-switch': False, 'chrome-autofill': False, 'brave-autofill': False,
 }
 # What a vault from before used when nobody had changed a thing except the lock timer.
-EARLIER = {**DEFAULTS, 'autolock-minutes': '15', 'lock-on-hide': True, 'site-icons': True, 'authenticator-switch': True}
+EARLIER = {**DEFAULTS, 'autolock-minutes': '15', 'lock-on-hide': True, 'site-icons': True}
 READ = '''ids => Object.fromEntries(ids.map(id => {
     const control = document.getElementById(id);
     return [id, control.type === 'checkbox' ? control.checked : control.value];
@@ -45,7 +45,7 @@ def entries(device):
 
 
 def open_settings(page):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     # These two show on a page of their own, which only Android has.
     page.evaluate("document.querySelector('#fill-settings').onclick()")
@@ -85,7 +85,7 @@ def change(device, wanted, master=None):
 
 
 def lock(page):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
     expect(page.locator('#shell')).not_to_have_attribute('data-view', 'unlocked')
 
@@ -112,7 +112,7 @@ def open_vault(device, name, master=None):
 
 
 def delete_vault(page, master):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     page.locator('#settings-delete').click()
     page.locator('#session-sheet-submit').click()
@@ -143,9 +143,9 @@ def leave(page):
 
 def leaves_the_page_alone(page):
     """With the switch off, coming back changes nothing, also when the server fails to answer just then."""
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
     page.locator('#add:visible, #empty-add:visible').first.click()
-    page.locator('[data-create-item=password]').click()
+    page.locator('.sheet-action[data-create-item=password]').click()
     title = page.locator('#editor [name=title]')
     title.fill('Half written')
     failing = '**/securetoken.googleapis.com/**'

@@ -43,9 +43,10 @@ export function bindBackControls(back, root = window) {
 
 /**
  * `current()` describes the page on screen and `show(page)` opens one again, or returns false when it no
- * longer exists. Dialogs need no calls: opening or closing one is noticed here.
+ * longer exists. `scrolled()` tells how far it is scrolled. Dialogs need no calls: opening or closing one is noticed here.
  */
-export function createNavigation({ dialogs, current, show, dialogsChanged = () => {}, root = window }) {
+export function createNavigation({ dialogs, current, show, dialogsChanged = () => {}, root = window,
+  scrolled = () => root.scrollY }) {
   const { history } = root;
   let pages = [];
   const order = [];
@@ -166,7 +167,7 @@ export function createNavigation({ dialogs, current, show, dialogsChanged = () =
     visit(next, reopen) {
       const page = current();
       if (!reopen && samePage(page, next)) return;
-      pages.push({ ...page, scroll: root.scrollY, ...(reopen && { reopen }) });
+      pages.push({ ...page, scroll: scrolled(), ...(reopen && { reopen }) });
       if (pages.length > MAX_PAGES) pages.splice(1, 1);
       changed();
     },

@@ -24,7 +24,7 @@ from playwright.sync_api import expect, sync_playwright
 from extension_browser import choose_new
 
 ROOT = Path(__file__).resolve().parents[2]
-EN = json.loads((ROOT / 'web/src/locales/en.json').read_text())
+EN = json.loads((ROOT / 'web/src/locales/en.json').read_text('utf-8'))
 MASTER = 'This is the local vault passphrase'
 PASSWORD = 'Account fixture password for Hirz'
 AUTH = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/'
@@ -166,7 +166,7 @@ def unlock(page, create=False):
 
 
 def settings(page):
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     expect(page.locator('#mfa-switch')).to_be_enabled(timeout=20000)
 
@@ -235,7 +235,7 @@ def add_protected_account(browser, url, server, email):
         form.locator('[value=login]').click()
         expect(page).to_have_url(url, timeout=20000)
         unlock(page, create=True)
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#switch-account').click()
 
         def first_step():
@@ -272,7 +272,7 @@ def add_protected_account(browser, url, server, email):
         step.locator('[type=submit]').click()
         expect(page.locator('#accounts-open')).to_be_visible(timeout=20000)
         unlock(page, create=True)  # The account is saved with its first vault.
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#switch-account').click()
         rows = page.locator('#accounts-list li')
         expect(rows).to_have_count(2)
@@ -370,7 +370,7 @@ def password_account(browser, url):
     close(page)
 
     # The password alone no longer opens the account.
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-logout').click()
     expect(page).to_have_url(url + 'auth.html', timeout=20000)
     first_step()
@@ -455,7 +455,7 @@ def password_account(browser, url):
     expect(switch).to_be_checked()
     close(page)
     context.set_offline(True)
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
     expect(switch).to_be_disabled()
     expect(switch).to_be_checked()
@@ -489,7 +489,7 @@ def google_account(browser, url, installed):
     invite(email)
     token = json.dumps({'sub': name, 'email': email, 'email_verified': True})
     other = json.dumps({'sub': name + '-other', 'email': 'other-' + email, 'email_verified': True})
-    context = browser.new_context(viewport={'width': 980, 'height': 800}, service_workers='block')
+    context = browser.new_context(viewport={'width': 880, 'height': 800}, service_workers='block')
     context.add_init_script(SYSTEM_GOOGLE % ('true' if installed else "location.pathname.endsWith('auth.html')"))
     page = context.new_page()
     page.set_default_timeout(10000)

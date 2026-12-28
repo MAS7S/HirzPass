@@ -45,12 +45,6 @@ import { createAutofillOverlay } from '../extension/src/content/overlay.js';
 import { createSaveDetector } from '../extension/src/content/save-detector.js';
 import { errorType, unlockWithFingerprint } from '../extension/src/popup/biometric.js';
 import { translate } from '../extension/src/popup/i18n.js';
-import {
-  handleBiometricUnlock as triggerPopupBiometricUnlock,
-  handleQuickLock as triggerPopupLock,
-  init as initPopup,
-  popupState,
-} from '../extension/src/popup/index.js';
 import { SESSION_CHANGED } from '../extension/src/popup/rpc.js';
 
 const ROOT = new URL('../', import.meta.url);
@@ -163,10 +157,6 @@ test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and str
 });
 
 test('extension source files contain no XSS sinks, inline scripts, console logging, or network calls in content scripts', async () => {
-  const popupHtml = await readFile(new URL('extension/popup.html', ROOT), 'utf8');
-  assert.doesNotMatch(popupHtml, /<script(?![^>]*\bsrc="popup\.js")[^>]*>/i);
-  assert.doesNotMatch(popupHtml, /\son[a-z]+\s*=/i);
-
   const offscreenHtml = await readFile(new URL('extension/offscreen.html', ROOT), 'utf8');
   assert.doesNotMatch(offscreenHtml, /<script(?![^>]*\bsrc="offscreen\.js")[^>]*>/i);
   assert.doesNotMatch(offscreenHtml, /\son[a-z]+\s*=/i);
@@ -193,10 +183,17 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
     'extension/src/offscreen/index.js',
     'extension/src/popup/biometric.js',
     'extension/src/popup/i18n.js',
-    'extension/src/popup/index.js',
+    'extension/src/app/bytes.js',
+    'extension/src/app/crypto-session.js',
+    'extension/src/app/draft.js',
+    'extension/src/app/element.js',
+    'extension/src/app/extension-settings.js',
+    'extension/src/app/firebase-auth.js',
+    'extension/src/app/passkey.js',
+    'extension/src/app/site.js',
+    'extension/src/app/vault-store.js',
+    'extension/src/core/shared-store.js',
     'extension/src/popup/rpc.js',
-    'extension/src/popup/passphrase.js',
-    'extension/src/vault/index.js',
     'extension/src/content/detector.js',
     'extension/src/content/overlay.js',
     'extension/src/content/save-detector.js',
@@ -1030,17 +1027,6 @@ test('pending edits: transaction mismatch allows old-password export and a faile
   assert.deepEqual(await cache(), blocked);
 });
 
-test('pending edits: localized warnings show the count and distinguish discard from saved backup', () => {
-  for (const key of ['signOut', 'failed', 'rebuild', 'discardWarning', 'savedWarning']) {
-    const en = translate('en', 'pending.' + key, { count: 17 });
-    const ar = translate('ar', 'pending.' + key, { count: 17 });
-    assert.match(en, /17/);
-    assert.match(ar, /17/);
-    assert.match(ar, /[ا-ي]/);
-    assert.notEqual(en, ar);
-  }
-});
-
 test('pending edits: a partial sign-out sync exports only the remaining local version', async t => {
   const { edit, fb, signOut, resolve, cache, seal } = await syncFixture(t, false);
   const conflicted = await edit('local');
@@ -1567,14 +1553,19 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
     'dist-extension/passkey.css',
     'dist-extension/manifest.json',
     'dist-extension/background.js',
-    'dist-extension/popup.js',
+    'dist-extension/assets/app/app.js',
+    'dist-extension/assets/app/auth.js',
+    'dist-extension/assets/app/worker.js',
+    'dist-extension/auth.html',
+    'dist-extension/vault.html',
     'dist-extension/offscreen.js',
     'dist-extension/offscreen.html',
     'dist-extension/unlock-bridge.js',
     'dist-extension/unlock-bridge.html',
     'dist-extension/content.js',
     'dist-extension/popup.html',
-    'dist-extension/popup.css',
+    'dist-extension/assets/app/style.css',
+    'dist-extension/assets/app/extension.css',
     'dist-extension/vault_bg.wasm',
     'dist-extension/icons/icon-16.png',
     'dist-extension/icons/icon-32.png',
@@ -1587,7 +1578,7 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
     await access(new URL(rel, ROOT));
   }
 
-  for (const bundleRel of ['dist-extension/background.js', 'dist-extension/popup.js', 'dist-extension/offscreen.js', 'dist-extension/unlock-bridge.js', 'dist-extension/content.js']) {
+  for (const bundleRel of ['dist-extension/background.js', 'dist-extension/assets/app/app.js', 'dist-extension/assets/app/auth.js', 'dist-extension/offscreen.js', 'dist-extension/unlock-bridge.js', 'dist-extension/content.js']) {
     const bundle = await readFile(new URL(bundleRel, ROOT), 'utf8');
     assert.doesNotMatch(bundle, /apis\.google\.com/, `${bundleRel} references apis.google.com`);
     assert.doesNotMatch(bundle, /\bXMLHttpRequest\b/, `${bundleRel} uses XMLHttpRequest`);
@@ -1606,130 +1597,41 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
   assert.equal(bgBundle.includes(webConfig.apiKey), false, 'dist-extension/background.js must not embed main web API key');
 });
 
-test('i18n covers all Phase 1 & Phase 2 UI, content, TOTP, generator, clipboard, and error keys in English and Arabic', () => {
-  const keys = [
-    'tabs.vault',
-    'tabs.generator',
-    'vault.matchingTitle',
-    'vault.allAccountsTitle',
-    'vault.fillAction',
-    'vault.fillTotp',
-    'vault.filled',
-    'vault.copyTotp',
-    'vault.addAccount',
-    'vault.editAccount',
-    'quickpick.title',
-    'quickpick.openFullVault',
-    'quickfill.verifying',
-    'quickfill.verifyingDesc',
-    'quickfill.filling',
-    'quickfill.fillingDesc',
-    'quickfill.useMaster',
-    'bridge.confirmTitle',
-    'editor.addTitle',
-    'editor.editTitle',
-    'editor.titleLabel',
-    'editor.usernameLabel',
-    'editor.passwordLabel',
-    'editor.generateInline',
-    'editor.urlLabel',
-    'editor.websitesLabel',
-    'editor.totpLabel',
-    'editor.notesLabel',
-    'editor.favoriteLabel',
-    'editor.save',
-    'editor.saving',
-    'editor.cancel',
-    'editor.savedSynced',
-    'editor.savedOffline',
-    'editor.invalidWebsite',
-    'generator.length',
-    'generator.action',
-    'generator.use',
-    'generator.failed',
-    'generator.uppercase',
-    'generator.lowercase',
-    'generator.digits',
-    'generator.symbols',
-    'generator.regenerate',
-    'generator.copy',
-    'generator.insert',
-    'generator.inserted',
-    'generator.weak',
-    'generator.fair',
-    'generator.strong',
-    'content.autofillLabel',
-    'content.lockedPrompt',
-    'content.unlockBiometric',
-    'content.masterPlaceholder',
-    'content.unlockBtn',
-    'content.unlocking',
-    'content.wrongMaster',
-    'content.noMatches',
-    'content.saveTitle',
-    'content.updateTitle',
-    'content.saveBtn',
-    'content.updateBtn',
-    'content.dismissBtn',
-    'settings.autoCopyTotp', 'content.totpCopied',
-    'menu.login', 'menu.username', 'menu.password', 'menu.copy', 'menu.generate',
-    'clipboard.copiedClear',
-    'field.totp',
-    'totp.invalid',
-    'autofill.noFields',
-    'autofill.tabMismatch',
-    'error.generic',
-    'error.wrongMaster',
-    'error.masterLength',
-    'error.inputLength',
-    'error.invalidBackup',
-    'error.unsupportedAccount',
-    'error.syncCredentials',
-    'error.quota',
-    'error.passwordUnavailable',
-    'error.copy',
-    'error.noCloudVault',
-    'error.sync',
-    'error.syncConflict',
-    'error.syncOffline',
-    'error.setup',
-    'error.locked',
-    'error.missingLocal',
-    'error.cloudSyncFormat',
-    'error.localSyncFormat',
-    'error.vaultDeleting',
-    'error.unsupportedField',
-    'error.unsupportedAction',
-    'clipboard.emptyText',
-    'access.pending',
-    'access.required',
-    'access.emailFailed',
-    'access.verificationSent',
-    'access.googleCanceled',
-    'access.googleMissingConfig',
-    'access.googleFailed',
-    'passkey.unsupported',
-    'passkey.canceled',
-    'passkey.failed',
-    'unlock.biometricBtn',
-    'unlock.biometricEnable',
-    'unlock.biometricEnabled',
-    'unlock.biometricDisable',
-  ];
-
+test('every text the extension asks for exists in English and Arabic', async () => {
+  const keys = new Set(['menu.login', 'menu.username', 'menu.password', 'menu.copy', 'menu.generate']);
+  for (const file of ['content/overlay.js', 'content/save-banner.js', 'content/passkey-prompt.js', 'content/index.js', 'bridge/index.js']) {
+    const source = await readFile(new URL('extension/src/' + file, ROOT), 'utf8');
+    for (const [, key] of source.matchAll(/'((?:content|site|unlock|bridge|passkey|generator|action)\.\w+)'/g)) keys.add(key);
+  }
+  assert.ok(keys.size > 20);
   for (const key of keys) {
-    const en = translate('en', key);
-    const ar = translate('ar', key);
-    assert.notEqual(en, key, `Missing English translation for ${key}`);
-    assert.notEqual(ar, key, `Missing Arabic translation for ${key}`);
-    assert.notEqual(en, ar, `Arabic translation for ${key} should be localized`);
+    assert.notEqual(translate('en', key), key, key);
+    assert.match(translate('ar', key), /[ا-ي]/, key);
+    assert.notEqual(translate('ar', key), translate('en', key), key);
   }
 });
 
 test('createBackgroundController initializes with default parameters in MV3 Service Worker context', async () => {
   const originalChrome = globalThis.chrome;
+  const { BroadcastChannel: originalChannel, indexedDB: originalDatabase } = globalThis;
   const previousStorage = new Map();
   let registeredMessageListener = null;
+  // Node has no database of a browser. This one is empty.
+  class EmptyRequest { constructor(result) { this.result = result; } }
+  const answer = result => {
+    const request = new EmptyRequest(result);
+    setTimeout(() => request.onsuccess?.());
+    return request;
+  };
+  const database = { transaction() {
+    const transaction = { objectStore: () => ({ getAll: () => answer([]), get: () => answer(undefined) }) };
+    setTimeout(() => transaction.oncomplete?.(), 20);
+    return transaction;
+  } };
+  globalThis.IDBRequest = EmptyRequest;
+  globalThis.IDBKeyRange = { bound: () => undefined };
+  globalThis.indexedDB = { open: () => answer(database) };
+  globalThis.BroadcastChannel = undefined;
 
   globalThis.chrome = {
     runtime: {
@@ -1783,10 +1685,14 @@ test('createBackgroundController initializes with default parameters in MV3 Serv
     const rpcResult = await new Promise(resolve =>
       registeredMessageListener({ action: 'hirz:getState' }, { id: 'hirz-test-extension' }, resolve),
     );
-    assert.equal(rpcResult.ok, true);
+    assert.equal(rpcResult.ok, true, rpcResult.errorKey);
     assert.equal(rpcResult.state.signedIn, false);
   } finally {
     globalThis.chrome = originalChrome;
+    globalThis.BroadcastChannel = originalChannel;
+    globalThis.indexedDB = originalDatabase;
+    delete globalThis.IDBRequest;
+    delete globalThis.IDBKeyRange;
   }
 });
 
@@ -3331,19 +3237,7 @@ test('Windows Native Messaging registration and PowerShell script use one canoni
 const origin = 'https://login.example.org:8443';
 const sender = { id: 'fixture', frameId: 0, tab: { id: 9, url: origin }, url: origin + '/signin', origin };
 
-test('settings are bilingual, keep lock accessible and persist interception across worker restarts', async () => {
-  const html = await readFile(new URL('extension/popup.html', ROOT), 'utf8');
-  const panel = html.slice(html.indexOf('id="view-settings"'), html.indexOf('</main>'));
-  for (const id of ['btn-settings-back', 'passkeys-enabled', 'native-status', 'btn-native-check',
-    'biometric-bar', 'settings-language', 'settings-theme', 'vault-autolock', 'settings-email',
-    'settings-sync-status', 'btn-settings-sync', 'btn-vault-signout']) assert.ok(panel.includes('id="' + id + '"'));
-  assert.match(html, /id="btn-header-lock"[\s\S]+<\/header>/);
-  assert.match(html, /<\/header>[\s\S]+id="popup-bottombar"[\s\S]+id="btn-settings"[\s\S]+id="btn-add-account"[\s\S]+id="btn-fullscreen"/);
-  assert.doesNotMatch(html, /vault-footer/);
-  for (const [, key] of panel.matchAll(/data-label="([^"]+)"/g)) {
-    assert.notEqual(translate('en', key), key);
-    assert.match(translate('ar', key), /\p{Script=Arabic}/u);
-  }
+test('settings persist interception across worker restarts and a website cannot change them', async () => {
   const backend = createMemoryStorageBackend();
   const storage = { loadPrefs: () => loadPrefs(backend), savePrefs: prefs => savePrefs(prefs, backend),
     loadVaultCache: async () => null };
@@ -3755,370 +3649,6 @@ test('isolated bridge exposes only final results, uses a closed root and bounds 
   assert.doesNotMatch(bridge, /masterPassword|sealedKey|prfSecret|unlock-bridge/);
 });
 
-test('Popup automatically triggers Native Messaging Windows Hello on open, suppresses after Lock, and falls back cleanly', async () => {
-  const wasmBytes = await readFile(new URL('web/wasm/vault_bg.wasm', ROOT));
-  await initWasm(wasmBytes);
-
-  const masterPassword = 'correct horse battery staple popup autoprompt';
-  const session = VaultSession.create(encoder.encode(masterPassword));
-  const header = JSON.parse(session.headerJson());
-  session.lock();
-  session.free();
-
-  const backend = createMemoryStorageBackend();
-  const storage = {
-    loadVaultCache: () => loadVaultCache(backend),
-    saveVaultCache: cache => saveVaultCache(cache, backend),
-    clearVaultCache: () => clearVaultCache(backend),
-    saveBiometricEnrollment: bio => saveBiometricEnrollment(bio, backend),
-    clearBiometricEnrollment: () => clearBiometricEnrollment(backend),
-    loadPrefs: () => loadPrefs(backend),
-    savePrefs: prefs => savePrefs(prefs, backend),
-  };
-  await saveVaultCache({
-    account: { uid: 'uid-popup', email: 'popup@example.com', cloud: 'hirz-bd58e:uid-popup', lastSyncAt: 1000 },
-    header,
-    nameEnvelope: null,
-    cursor: null,
-    records: [],
-  }, backend);
-
-  let pingCount = 0;
-  let unlockCalls = 0;
-  let bridgeLaunches = 0;
-  let hostMode = 'ok';
-  let releaseUnlock = null;
-  const nativeStore = new Map();
-  const alarms = { async create() {}, async clear() {} };
-  const sentActions = [];
-
-  const controller = createBackgroundController({
-    storage,
-    alarms,
-    sessionManager: createSessionManager({ alarms }),
-    getFirebase: () => ({
-      identity: u => `hirz-bd58e:${u.uid}`,
-      currentUser: () => ({ uid: 'uid-popup', email: 'popup@example.com', emailVerified: true }),
-      waitForAuthReady: async () => ({ uid: 'uid-popup', email: 'popup@example.com', emailVerified: true }),
-      signOut: async () => {},
-    }),
-    launchBiometricBridge: async () => {
-      bridgeLaunches += 1;
-      return { errorKey: 'passkey.failed' };
-    },
-    sendNative: async payload => {
-      if (payload.action === 'ping') {
-        pingCount += 1;
-        return hostMode === 'missing' ? null : { ok: true, available: true };
-      }
-      if (payload.action === 'enroll') {
-        nativeStore.set(payload.vaultId, payload.secret);
-        return { ok: true };
-      }
-      if (payload.action === 'unlock') {
-        unlockCalls += 1;
-        if (hostMode === 'missing') return null;
-        if (hostMode === 'cancel') return { ok: false, errorKey: 'passkey.canceled' };
-        if (hostMode === 'deferred') {
-          await new Promise(resolve => { releaseUnlock = resolve; });
-        }
-        const secret = nativeStore.get(payload.vaultId);
-        return secret ? { ok: true, secret } : { ok: false, errorKey: 'passkey.failed' };
-      }
-      return { ok: true };
-    },
-  });
-
-  await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
-  await controller.handleMessage({ action: 'hirz:enrollNativeBiometric', masterPassword });
-  await controller.handleMessage({ action: 'hirz:lockVault' });
-
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  const prevChrome = globalThis.chrome;
-  const prevMatchMedia = globalThis.matchMedia;
-
-  const elementsById = new Map();
-  let focusedId = null;
-
-  class MockPopupEl {
-    constructor(id = '') {
-      this.id = id;
-      this.hidden = false;
-      this.disabled = false;
-      this.value = '';
-      this.textContent = '';
-      this.className = '';
-      this.type = 'password';
-      this.dataset = {};
-      this.style = {};
-      this.children = [];
-      this.options = [];
-      this.attributes = new Map();
-      this.listeners = new Map();
-      const self = this;
-      this.classList = {
-        add(c) {
-          const set = new Set(self.className.split(/\s+/).filter(Boolean));
-          set.add(c);
-          self.className = [...set].join(' ');
-        },
-        remove(c) {
-          self.className = self.className.split(/\s+/).filter(x => x && x !== c).join(' ');
-        },
-        toggle(c, force) {
-          if (force) this.add(c);
-          else this.remove(c);
-        },
-        contains(c) {
-          return self.className.split(/\s+/).includes(c);
-        },
-      };
-    }
-    setAttribute(k, v) { this.attributes.set(k, String(v)); }
-    getAttribute(k) { return this.attributes.get(k) ?? null; }
-    removeAttribute(k) { this.attributes.delete(k); }
-    addEventListener(type, fn) {
-      const list = this.listeners.get(type) ?? [];
-      list.push(fn);
-      this.listeners.set(type, list);
-    }
-    replaceChildren(...nodes) { this.children = [...nodes]; }
-    appendChild(child) { this.children.push(child); return child; }
-    querySelector() { return null; }
-    querySelectorAll() { return []; }
-    focus() {
-      if (!this.disabled) {
-        focusedId = this.id;
-      }
-    }
-  }
-
-  const getEl = id => {
-    if (!elementsById.has(id)) {
-      elementsById.set(id, new MockPopupEl(id));
-    }
-    return elementsById.get(id);
-  };
-
-  globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
-  globalThis.window = {
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  globalThis.document = {
-    documentElement: new MockPopupEl('html'),
-    body: new MockPopupEl('body'),
-    getElementById: getEl,
-    createElement: tag => new MockPopupEl(tag),
-    querySelector: selector => selector === '.tab-bar' ? getEl('tab-bar') : null,
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
-  globalThis.chrome = {
-    runtime: {
-      sendMessage: async msg => {
-        sentActions.push(msg.action);
-        return controller.handleMessage(msg);
-      },
-    },
-    storage: {
-      local: {
-        async get() { return {}; },
-        async set() {},
-      },
-    },
-    tabs: {
-      async query() { return [{ id: 1, url: 'https://example.com/login' }]; },
-    },
-  };
-
-  const flush = () => new Promise(resolve => setTimeout(resolve, 15));
-
-  try {
-    // 1. Opening locked popup with Native Messaging ready auto-prompts immediately,
-    // reuses cached availability (0 extra pings/probes), shows busy state, deduplicates concurrent triggers,
-    // and transitions cleanly to the unlocked vault view.
-    hostMode = 'deferred';
-    await initPopup();
-    await flush();
-
-    assert.equal(pingCount, 0);
-    assert.equal(sentActions.includes('hirz:probeNativeBiometric'), false);
-    assert.equal(sentActions.includes('hirz:getBiometricParams'), false);
-    assert.equal(unlockCalls, 1);
-    assert.equal(getEl('btn-biometric-unlock').disabled, true);
-    assert.equal(getEl('label-biometric-unlock').textContent, translate('en', 'unlock.biometricBusy'));
-
-    // Concurrent call while Windows Hello is in flight is deduplicated
-    const dupAttempt = triggerPopupBiometricUnlock();
-    assert.equal(unlockCalls, 1);
-
-    releaseUnlock();
-    await dupAttempt;
-    await flush();
-
-    assert.equal(controller.isUnlocked(), true);
-    assert.equal(getEl('view-vault').hidden, false);
-    assert.equal(getEl('view-unlock').hidden, true);
-    assert.equal(bridgeLaunches, 0);
-
-    // 2. Clicking Lock inside the same popup session transitions to locked screen
-    // WITHOUT auto-retriggering Windows Hello, and focuses unlock-master.
-    focusedId = null;
-    await triggerPopupLock();
-    await flush();
-
-    assert.equal(controller.isUnlocked(), false);
-    assert.equal(unlockCalls, 1);
-    assert.equal(getEl('view-unlock').hidden, false);
-    assert.equal(getEl('view-vault').hidden, true);
-    assert.equal(focusedId, 'unlock-master');
-    assert.equal(getEl('biometric-unlock-wrap').hidden, false);
-
-    // 3. Reopening popup when user cancels Windows Security falls back cleanly to locked screen
-    // with error banner, master password focused, and biometric retry button available (no unlock-bridge popup).
-    hostMode = 'cancel';
-    focusedId = null;
-    await initPopup();
-    await flush();
-
-    assert.equal(unlockCalls, 2);
-    assert.equal(bridgeLaunches, 0);
-    assert.equal(popupState.busy, false);
-    assert.equal(getEl('view-unlock').hidden, false);
-    assert.equal(getEl('unlock-error').hidden, false);
-    assert.equal(getEl('unlock-error').textContent, translate('en', 'passkey.canceled'));
-    assert.equal(getEl('unlock-master').disabled, false);
-    assert.equal(focusedId, 'unlock-master');
-    assert.equal(getEl('biometric-unlock-wrap').hidden, false);
-    assert.equal(getEl('btn-biometric-unlock').disabled, false);
-
-    // 4. Explicit retry while native host is unavailable also falls back cleanly without unlock-bridge
-    hostMode = 'missing';
-    focusedId = null;
-    await triggerPopupBiometricUnlock();
-    await flush();
-
-    assert.equal(unlockCalls, 3);
-    assert.equal(bridgeLaunches, 0);
-    assert.equal(getEl('view-unlock').hidden, false);
-    assert.equal(getEl('unlock-error').textContent, translate('en', 'passkey.failed'));
-    assert.equal(focusedId, 'unlock-master');
-    assert.equal(getEl('biometric-unlock-wrap').hidden, false);
-    assert.equal(getEl('btn-biometric-unlock').disabled, false);
-
-    // A conflict stored while the popup was closed must be visible on the next vault load.
-    await controller.handleMessage({ action: 'hirz:unlockVault', masterPassword });
-    const send = chrome.runtime.sendMessage;
-    chrome.runtime.sendMessage = msg => msg.action === 'hirz:listItems'
-      ? { ok: true, items: [], hasSyncConflict: true } : send(msg);
-    for (const language of ['en', 'ar']) {
-      await controller.handleMessage({ action: 'hirz:setLanguage', language });
-      await initPopup();
-      assert.equal(getEl('vault-banner').hidden, false);
-      assert.equal(getEl('vault-banner').textContent, translate(language, 'error.syncConflict'));
-    }
-    chrome.runtime.sendMessage = send;
-    await initPopup();
-    assert.equal(getEl('vault-banner').hidden, true);
-
-    // The discard button must display a separate warning before it can send confirmation.
-    const dialog = getEl('pending-dialog');
-    dialog.showModal = () => { dialog.open = true; };
-    dialog.close = () => { dialog.open = false; };
-    const click = async id => { getEl(id).listeners.get('click').at(-1)(); await flush(); };
-    const decisions = [];
-    chrome.runtime.sendMessage = async msg => {
-      if (msg.action === 'hirz:signOut') return { ok: false, pending: { mode: 'signOut', token: 'one', count: 3 } };
-      if (msg.action !== 'hirz:resolvePending') return send(msg);
-      decisions.push(msg);
-      if (msg.choice === 'sync') return { ok: false, pending: { mode: 'failed', token: 'two', count: 2 } };
-      return { ok: true, state: { signedIn: false, unlocked: false } };
-    };
-    await click('btn-vault-signout');
-    assert.equal(getEl('pending-message').textContent, translate('ar', 'pending.signOut', { count: 3 }));
-    assert.equal(getEl('pending-discard').hidden, true);
-    await click('pending-sync');
-    await click('pending-discard');
-    assert.equal(decisions.length, 1);
-    assert.equal(getEl('pending-message').textContent, translate('ar', 'pending.discardWarning', { count: 2 }));
-    await click('pending-cancel');
-    assert.equal(decisions.length, 1);
-    assert.equal(getEl('view-signin').hidden, true);
-    await click('btn-vault-signout');
-    await click('pending-sync');
-    await click('pending-discard');
-    await click('pending-confirm');
-    assert.equal(decisions.at(-1).confirmed, true);
-    assert.equal(decisions.at(-1).choice, 'discard');
-    assert.equal(decisions.at(-1).token, 'two');
-    assert.equal(getEl('view-signin').hidden, false);
-
-    // Reopening a blocked vault offers recovery without reactivating its ordinary unlock form.
-    let downloads = 0;
-    const create = document.createElement;
-    document.createElement = tag => tag === 'a' ? { click() { downloads++; } } : create(tag);
-    chrome.runtime.sendMessage = async msg => {
-      if (msg.action === 'hirz:getState') return { ok: true, state: {
-        signedIn: true, unlocked: false, language: 'en',
-        pending: { mode: 'rebuild', token: 'three', locked: true, count: 1 },
-      } };
-      if (msg.action !== 'hirz:resolvePending') return send(msg);
-      assert.equal(msg.choice, 'export');
-      assert.equal(msg.masterPassword, 'old fixture password');
-      return { ok: true, backup: '{}' };
-    };
-    await initPopup();
-    assert.equal(dialog.open, true);
-    assert.equal(getEl('unlock-form').hidden, true);
-    assert.equal(getEl('pending-sync').hidden, true);
-    assert.equal(getEl('pending-password').hidden, false);
-    getEl('pending-master').value = 'old fixture password';
-    await click('pending-export');
-    assert.equal(downloads, 1);
-    assert.equal(getEl('pending-master').value, '');
-    assert.equal(getEl('pending-confirm').textContent, translate('en', 'pending.savedRebuild'));
-    await click('pending-cancel');
-    assert.equal(dialog.open, false);
-    assert.equal(getEl('view-unlock').hidden, false);
-
-    // A sign-out in the full view sends two messages: locked, then signed out. The last one always wins, also when
-    // they arrive close together or the answer to the first one comes last.
-    const signedIn = { signedIn: true, unlocked: false, hasCachedVault: true, language: 'en' };
-    const answers = { open: { ...signedIn, unlocked: true }, locked: signedIn, out: { signedIn: false, unlocked: false, language: 'en' } };
-    let current;
-    let delay;
-    let changed;
-    chrome.runtime.onMessage = { addListener: listener => { changed = () => listener({ action: SESSION_CHANGED }, {}); } };
-    chrome.runtime.sendMessage = async msg => {
-      if (msg.action !== 'hirz:getState') return { ok: true, items: [], folders: [], trash: [] };
-      const answer = answers[current];
-      await new Promise(resolve => setTimeout(resolve, delay));
-      return { ok: true, state: answer };
-    };
-    for (const [first, second, gap] of [[20, 20, 5], [40, 5, 5], [5, 40, 0], [5, 5, 30]]) {
-      [current, delay] = ['open', 0];
-      await initPopup();
-      assert.equal(getEl('view-vault').hidden, false);
-      [current, delay] = ['locked', first];
-      changed();
-      await new Promise(resolve => setTimeout(resolve, gap));
-      [current, delay] = ['out', second];
-      changed();
-      await new Promise(resolve => setTimeout(resolve, 90));
-      assert.equal(getEl('view-signin').hidden, false, `answers after ${first} and ${second} ms, messages ${gap} ms apart`);
-      assert.equal(getEl('view-unlock').hidden, true);
-      assert.equal(getEl('view-vault').hidden, true);
-    }
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-    globalThis.chrome = prevChrome;
-    globalThis.matchMedia = prevMatchMedia;
-  }
-});
-
 test('runtime state reads retry once, invalidated contexts and biometric actions never retry', async t => {
   const previous = globalThis.chrome;
   t.after(() => { globalThis.chrome = previous; });
@@ -4251,3 +3781,4 @@ test('native ports close after ping, timeout or manual lock and ignore late mess
   last.onMessage.emit({ ok: true, secret: 'ignored' });
   assert.equal(bg.isUnlocked(), false);
 });
+

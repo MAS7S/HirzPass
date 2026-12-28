@@ -1,0 +1,14 @@
+/* The pages of the extension use the style of the app. Here is only what the extension adds to them. */
+html.extension-popup { width: 380px; height: 600px; }
+html.extension-popup body { width: 380px; min-height: 600px; }
+
+.icon-full-screen { --icon: url("./icon-external-link.svg"); }
+.extension-popup .generator-actions:has(#generator-insert) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.site-heading { display: flex; align-items: baseline; gap: 8px; padding: 13px 17px 10px; }
+.site-heading h2 { flex: none; font-size: .92rem; }
+.site-heading bdi { overflow: hidden; color: var(--muted); font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+.site-list { padding: 6px 10px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); }
+.site-list .record { min-height: 61px; border: 0; }
+.site-fill { flex: none; min-height: 36px; padding: 6px 13px; border-radius: 18px; background: var(--main); color: var(--main-ink); font-size: .82rem; font-weight: 650; }
+.site-fill:disabled { opacity: .5; }

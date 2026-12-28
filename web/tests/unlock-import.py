@@ -4,6 +4,7 @@ Run with the Firebase emulators, after `npm run build:emulator`: python3 web/tes
 HIRZ_UI_SCREENSHOTS names a folder for pictures of every screen, in both themes, as a phone and as a desktop.
 """
 import os
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -17,7 +18,7 @@ CSV = b'name,url,username,password\nTest login,https://example.test,user@example
 CHROME_STEPS = ['Open your Google Chrome settings', 'Select Google Password Manager', 'Select Settings, then Export passwords',
                 'Save the CSV file', 'Return to HirzPass and upload the file', 'Delete the CSV file after importing']
 OTHER_STEPS = ['Export your passwords as CSV', *CHROME_STEPS[-2:]]
-SIZES = {'phone': (412, 860), 'desktop': (1280, 800)}
+SIZES = {'phone': (412, 860), 'desktop': (880, 800)}
 
 
 def theme(page, name):
@@ -42,10 +43,10 @@ def picture(page, platform, name):
 
 
 def create_menu(page):
-    """Create new: the title, the close button and five rows, mirrored in Arabic. Each row opens its own page."""
+    """Create new: the title, the close button and six rows, mirrored in Arabic. Each row opens its own page."""
     menu = page.locator('#create-item')
     expect(menu.locator('h2')).to_have_text('Create new')
-    expect(menu.locator('.sheet-action')).to_have_text(['Password', 'Secure Note', 'Credit Card', 'Contact Info', 'Document'])
+    expect(menu.locator('.sheet-action')).to_have_text(['Password', 'Secure Note', 'Credit Card', 'Contact Info', 'Document', 'Receive shared item'])
     for color, circle in (('light', 'rgb(17, 17, 17)'), ('dark', 'rgb(247, 247, 247)')):
         theme(page, color)
         expect(menu.locator('.close')).to_have_css('background-color', circle)
@@ -53,21 +54,26 @@ def create_menu(page):
         page.evaluate('value => { document.documentElement.dir = value; }', direction)
         lines = [[menu.locator('h2'), menu.locator('.close')]] + [
             [row.locator('.sheet-tile'), row.locator('[data-i18n]'), *row.locator('.sheet-more').all()] for row in menu.locator('.sheet-action').all()]
-        assert [len(line) for line in lines] == [2, 2, 2, 2, 2, 3]  # Only Document leads to one more list.
+        assert [len(line) for line in lines] == [2, 2, 2, 2, 2, 3, 2]  # Only Document leads to one more list.
         for line in lines:
             places = [item.bounding_box()['x'] for item in line]
             assert places == sorted(places, reverse=direction == 'rtl'), (direction, places)
         expect(menu.locator('.sheet-more').first).to_have_css('transform', 'none' if direction == 'rtl' else 'matrix(-1, 0, 0, 1, 0, 0)')
     for kind in ('password', 'note', 'card', 'contact'):
-        menu.locator(f'[data-create-item={kind}]').click()
+        menu.locator(f'.sheet-action[data-create-item={kind}]').click()
         expect(page.locator('#editor [name=type]')).to_have_value(kind)
         page.locator('#editor [data-close]').first.click()
         expect(page.locator('#editor')).to_be_hidden()
         page.locator('#empty-add').click()
-    menu.locator('[data-create-item=document]').click()
+    menu.locator('.sheet-action[data-create-item=document]').click()
     expect(page.locator('#choose-document')).to_be_visible()
     page.locator('#choose-document [data-close]').click()
     expect(page.locator('#choose-document')).to_be_hidden()
+    # A phone receives a shared item from here: its empty Shared Items page has no button.
+    page.locator('#empty-add').click()
+    menu.locator('#create-receive').click()
+    expect(page.locator('#share-import-dialog')).to_be_visible()
+    page.locator('#share-import-dialog').evaluate('dialog => dialog.close()')
 
 
 def main_buttons(page, main, side, dark_gray='rgb(40, 40, 40)'):
@@ -133,7 +139,7 @@ SECTIONS = {
     'card': ('Credit Cards', 'empty-card', 'Make super-fast online payments', ['Add Credit Card']),
     'contact': ('Contact Info', None, 'Fill online forms in one go', ['Add contact info']),
     'document': ('Documents', None, 'All your documents, on demand', ['Add document']),
-    'shared': ('Shared Items', None, 'Securely share items', ['Receive shared item']),
+    'shared': ('Shared Items', None, 'Securely share items', []),
     'folder': ('Folders', 'empty-folder', 'Organize items in Folders', ['Create folder']),
     'trash': ('Trash', None, 'Trash is empty', []),
 }
@@ -165,13 +171,13 @@ def import_pages(page, platform):
 
 
 def empty_sections(page, platform):
-    page.locator('[data-tab=browse]').click()
+    page.locator('[data-tab=browse]:visible').click()
     for kind, (section, icon, title, buttons) in SECTIONS.items():
         page.locator('#browse-panel').get_by_role('button', name=section, exact=True).click()
         empty = page.locator(f'[data-empty={kind}]')
         expect(page.locator('[data-empty]:visible')).to_have_count(1)
         expect(empty.get_by_role('heading')).to_have_text(title)
-        expect(empty.locator('button, a')).to_have_text(buttons)
+        expect(empty.locator('button:visible, a:visible')).to_have_text(buttons)
         # The header has only Back and the name of the section.
         expect(page.locator('#workspace-title-bar button:visible')).to_have_count(1)
         expect(page.locator('#records .empty')).to_have_count(0)
@@ -179,11 +185,11 @@ def empty_sections(page, platform):
             assert f'icon-{icon}.svg' in empty.locator('.collection-empty-icon .icon').evaluate('item => getComputedStyle(item).maskImage')
         if buttons:
             main_buttons(page, f'#{empty.locator(".main-button").get_attribute("id")}', '#password-empty-add' if kind == 'password' else None)
-        for width, height in ((360, 640), (1280, 800), (390, 844)):
+        for width, height in ((360, 640), (880, 800), (390, 844)):
             page.set_viewport_size({'width': width, 'height': height})
             panel, bar = page.locator('.records-content').bounding_box(), page.locator('#sidebar').bounding_box()
             assert panel['x'] == 0 and panel['width'] == width and abs(panel['y'] + panel['height'] - bar['y']) <= 1, (kind, panel, bar)
-            boxes = [item.bounding_box() for item in empty.locator(':scope > *').all()]
+            boxes = [item.bounding_box() for item in empty.locator(':scope > *:visible').all()]
             assert all(abs(box['x'] + box['width'] / 2 - width / 2) < 1 for box in boxes), (kind, boxes)
             assert all(one['y'] + one['height'] <= two['y'] for one, two in zip(boxes, boxes[1:])), (kind, boxes)
             above, below = boxes[0]['y'] - panel['y'], panel['y'] + panel['height'] - boxes[-1]['y'] - boxes[-1]['height']
@@ -205,7 +211,7 @@ def empty_sections(page, platform):
             page.locator('#editor [data-close]').first.click()
             expect(page.locator('#editor')).to_be_hidden()
         page.locator('#browse-back').click()
-    page.locator('[data-tab=home]').click()
+    page.locator('[data-tab=home]:visible').click()
 
 
 # Every page for adding an item: its title, its picture with the color of the tile, and the fields in order.
@@ -227,9 +233,9 @@ def add_pages(page, platform):
     for kind, (title, icon, color, fields) in ADD_PAGES.items():
         page.locator('#add:visible, #empty-add:visible').click()
         if kind in ('password', 'note', 'card', 'contact'):
-            page.locator(f'[data-create-item={kind}]').click()
+            page.locator(f'.sheet-action[data-create-item={kind}]').click()
         else:
-            page.locator('[data-create-item=document]').click()
+            page.locator('.sheet-action[data-create-item=document]').click()
             page.locator(f'[data-document-type={kind}]').click()
         expect(page.locator('#editor-title')).to_have_text(title)
         glyph = editor.locator('#editor-kind-icon .icon')
@@ -252,11 +258,21 @@ def add_pages(page, platform):
             expect(field).to_have_attribute('type', 'password')
             field.fill('')
         if kind == 'password':
-            # The options come with the first generated password.
-            expect(page.locator('#editor-generator-options')).to_be_hidden()
+            # The generator opens over the form. Closing it changes nothing, and its main button fills the password.
             page.locator('#generate').click()
-            expect(page.locator('#editor-generator-options')).to_be_visible()
-            expect(page.locator('#editor-password')).not_to_have_value('')
+            made = page.locator('#generator-result')
+            expect(made).not_to_be_empty()
+            expect(page.locator('#generator-save-btn')).to_be_hidden()
+            page.locator('#tool-generator [data-close]').click()
+            expect(page.locator('#editor-password')).to_have_value('')
+            page.locator('#generate').click()
+            page.locator('[data-generator-mode=words]').click()
+            page.locator('#tool-generator [name=separator]').select_option('_')
+            expect(made).to_have_text(re.compile(r'^\w+$'))
+            words = made.text_content()
+            page.locator('#generator-use-btn').click()
+            expect(page.locator('#tool-generator')).to_be_hidden()
+            expect(page.locator('#editor-password')).to_have_value(words)
             page.locator('#editor-password').fill('')
             apps = page.locator('#editor-add-app')
             if platform == 'android':
@@ -315,7 +331,7 @@ def run(device):
     for line in ('Start adding items', 'Store passwords and other items in HirzPass'):
         expect(page.locator('#vault-empty')).to_contain_text(line)
     main_buttons(page, '#empty-import', '#empty-add')
-    for width, height in ((390, 844), (1280, 800)):  # The panel reaches both edges and the bottom bar, and nothing scrolls.
+    for width, height in ((390, 844), (880, 800)):  # The panel reaches both edges and the bottom bar, and nothing scrolls.
         page.set_viewport_size({'width': width, 'height': height})
         panel, bar = page.locator('.records-content').bounding_box(), page.locator('#sidebar').bounding_box()
         assert panel['x'] == 0 and panel['width'] == width and abs(panel['y'] + panel['height'] - bar['y']) <= 1, (panel, bar)
@@ -350,7 +366,7 @@ def run(device):
     picture(page, platform, 'home')
 
     # Every setting that needs the master password asks in the same box.
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     expect(page.locator('#switch-account')).to_be_visible()
     page.locator('#profile-settings').click()
     screenshots = page.locator('#allow-screenshots')
@@ -412,7 +428,7 @@ def run(device):
     main_buttons(page, '#unlock-submit', '#passkey-unlock')
     page.locator('#master').fill('')
     picture(page, platform, 'unlock')
-    for width, height in ((390, 844), (1280, 800)):
+    for width, height in ((390, 844), (880, 800)):
         page.set_viewport_size({'width': width, 'height': height})
         boxes = [page.locator(item).bounding_box() for item in ('.auth-logo', '#lock-title', '#passkey-unlock', '#lock-account', '#unlock-submit')]
         for box in boxes:

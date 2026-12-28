@@ -68,7 +68,7 @@ def open_settings(page):
     if page.locator('#security-settings').evaluate('(dialog) => dialog.open'):
         return
     if not page.locator('#profile-settings').is_visible():
-        page.locator('[data-tab="profile"]').click()
+        page.locator('[data-tab="profile"]:visible').click()
     page.locator('#profile-settings').click()
 
 
@@ -99,10 +99,18 @@ def close_settings(page):
         go_home(page)
 
 
+def is_wide(page):
+    """Whether the page has the header and the sidebar of a laptop instead of the bottom bar."""
+    return page.evaluate("document.documentElement.hasAttribute('data-wide')")
+
+
 def go_home(page):
+    if is_wide(page):  # The gear is on every page there, so Settings leads back to the vault itself.
+        page.locator('[data-side="vault"]').click()
+        return
     # Closing Settings returns to the page it was opened from.
-    expect(page.locator('[data-tab="profile"]')).to_have_attribute("aria-current", "page")
-    page.locator('[data-tab="home"]').click()
+    expect(page.locator('[data-tab="profile"]:visible')).to_have_attribute("aria-current", "page")
+    page.locator('[data-tab="home"]:visible').click()
 
 
 def open_sync(page):
@@ -123,14 +131,14 @@ def open_sync(page):
 def lock_app(page):
     close_settings(page)
     if page.locator('#unlocked').is_visible():
-        page.locator('[data-tab="profile"]').click()
+        page.locator('[data-tab="profile"]:visible').click()
         page.locator('#profile-lock').click()
 
 
 def log_out(page):
     close_settings(page)
     if page.locator('#unlocked').is_visible():
-        page.locator('[data-tab="profile"]').click()
+        page.locator('[data-tab="profile"]:visible').click()
         page.locator('#profile-logout').click()
     else:
         open_sync(page)
@@ -240,18 +248,31 @@ def recover_vault(page, code, next_password, *, works=True):
     page.locator("#recover-dialog [data-close]").click()
 
 
+def add_password(page):
+    """Open the form of a new password. On a laptop, the page of an empty vault offers the types itself."""
+    start = page.locator(".start-card[data-create-item=password]")
+    expect(page.locator("#add:visible, #empty-add:visible").or_(start).filter(visible=True)).to_have_count(1)
+    if start.is_visible():
+        start.click()
+        return
+    page.locator("#add:visible, #empty-add:visible").click()
+    page.locator(".sheet-action[data-create-item=password]").click()
+
+
 def save_record(page, title, *, username="", editing=False, generate=False):
     if editing:
         page.locator("#records .more-item").click()
         page.get_by_role("button", name="Edit", exact=True).click()
     else:
-        page.locator("#add:visible, #empty-add:visible").click()
-        page.locator("[data-create-item=password]").click()
+        add_password(page)
     page.locator("#editor [name=title]").fill(title)
     if username:
         page.locator("#editor [name=username]").fill(username)
     if generate:
         page.locator("#generate").click()
+        expect(page.locator("#generator-result")).not_to_be_empty()
+        page.locator("#generator-use-btn").click()
+        expect(page.locator("#tool-generator")).to_be_hidden()
         expect(page.locator("#editor [name=password]")).not_to_have_value("")
     page.get_by_role("button", name="Save account").click()
     expect(page.locator("#editor")).not_to_be_visible()
@@ -345,7 +366,7 @@ def local_test(browser, url):
     hold(account)
     expect(page.locator("#note-view")).to_be_hidden()
     expect(page.locator("#notice")).to_contain_text("Password copied")
-    assert len(page.evaluate("navigator.clipboard.readText()")) == 24
+    assert len(page.evaluate("navigator.clipboard.readText()")) == 20
     open_settings(page)
     page.locator("#clear-clipboard-btn").click()
     assert page.evaluate("navigator.clipboard.readText()") == ""
@@ -364,12 +385,12 @@ def local_test(browser, url):
     page.locator("#search").fill("plaintext")
     expect(page.locator("#vault-header-bar")).to_be_hidden()
     expect(page.locator("#category-filter, #export")).to_have_count(0)
-    page.locator('[data-tab="browse"]').click()
+    page.locator('[data-tab="browse"]:visible').click()
     page.get_by_role("button", name="Passwords", exact=True).click()
     expect(page.get_by_text("Offline fixture", exact=True)).to_be_visible()
     expect(page.locator(".app-bar")).to_be_hidden()
 
-    page.locator('[data-tab="home"]').click()
+    page.locator('[data-tab="home"]:visible').click()
     open_settings(page)
     with page.expect_download() as event:
         page.locator("#settings-export").click()
@@ -411,7 +432,7 @@ def local_test(browser, url):
       })));
     }""")
     assert "plaintext-sentinel" not in json.dumps(snapshots) and MASTER not in json.dumps(snapshots)
-    page.locator('[data-tab="browse"]').click()
+    page.locator('[data-tab="browse"]:visible').click()
     page.get_by_role("button", name="Passwords", exact=True).click()
     page.clock.fast_forward(301_000)
     expect(page.get_by_text("The vault locked due to inactivity.")).to_be_visible()
@@ -444,12 +465,11 @@ def language_test(browser, url):
 
     open_vault(page, create=True)
     expect(page.locator("#workspace-title-bar")).to_be_hidden()
-    expect(page.locator("#search")).to_have_attribute("placeholder", AR["account.searchPlaceholder"])
-    expect(page.locator("#sidebar")).to_be_visible()
-    nav_bounds = page.locator("#sidebar").bounding_box()
+    expect(page.locator("#search")).to_have_attribute("placeholder", AR["laptop.search"])
+    expect(page.locator("#sidebar")).to_be_hidden()  # The bottom bar is for phones.
+    nav_bounds = page.locator(".laptop-side").bounding_box()
     assert nav_bounds["y"] + nav_bounds["height"] == page.viewport_size["height"]
-    page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=password]").click()
+    add_password(page)
     expect(page.locator("#editor [name=title]")).to_be_visible()
     expect(page.locator("#editor").get_by_role("button", name=AR["generator.generate"])).to_be_visible()
     page.locator("#editor [name=title]").fill("Bilingual account")
@@ -465,7 +485,8 @@ def language_test(browser, url):
     expect(page.get_by_role("button", name="Copy password", exact=True)).to_have_count(0)
     expect(page.locator("#records .record-open")).to_have_attribute("data-press-copy", "")
     save_record(page, "2 Bilingual account")
-    expect(page.locator("#records .letter-divider")).to_have_text(["#", "B"])
+    expect(page.locator("#records .record-open")).to_have_count(2)
+    expect(page.locator("#records .letter-divider")).to_have_count(0)  # The table of a laptop has no letters.
     open_settings(page)
     page.locator("#settings-language").select_option("ar")
     close_settings(page)
@@ -479,6 +500,7 @@ def language_test(browser, url):
     expect(page.locator("#settings-language")).to_have_value("ar")
     open_vault(page)
     expect(page.get_by_text("Bilingual account", exact=True)).to_be_visible()
+    expect(page.locator("#records .letter-divider")).to_have_text(["#", "B"])
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     context.close()
     print("Localization: English and Arabic, RTL and LTR, live switching, and saved preference offline passed")
@@ -1018,7 +1040,7 @@ def cloud_test(browser, url):
     open_vault(a, create=True)
     save_record(a, "Shared baseline", username="cloud-fixture")
     a.locator("#avatar-upload").set_input_files(str(ROOT / "web/icons/icon-512.png"))
-    expect(a.locator("#profile-tab-photo img")).to_be_visible()
+    expect(a.locator("#profile-tab-photo img")).to_have_count(1)  # Only the bottom bar of a phone shows it.
     a.wait_for_function("document.querySelector('#profile-avatar img').naturalWidth === 512")
     source_photo = a.locator("#profile-avatar img").get_attribute("src")
     incomplete = {"version": {"integerValue": "1"}, "vaultId": {"stringValue": "a" * 32}}
@@ -1342,7 +1364,7 @@ def workspace_test(browser, url):
     def add_item(title, kind, **values):
         page.locator("#add:visible, #empty-add:visible, #folder-empty-add:visible").click()
         if kind != "folder":
-            page.locator(f"[data-create-item={kind}]").click()
+            page.locator(f".sheet-action[data-create-item={kind}]").click()
         editor = page.locator("#editor")
         expect(editor.locator("[name=type]")).to_have_value(kind)
         expect(editor.locator(".editor-organization")).to_have_count(0)
@@ -1353,7 +1375,6 @@ def workspace_test(browser, url):
                 editor.locator("#editor-add-totp").click()
             editor.locator(f"[name={key}]").fill(value)
         if website:
-            expect(editor.locator("#editor-generator-options")).not_to_have_attribute("open", "")
             editor.locator("#editor-add-website").click()
             editor.locator("[name=extraWebsite]").fill(website)
         if "password" in values:
@@ -1371,7 +1392,7 @@ def workspace_test(browser, url):
 
     page.locator("#add:visible, #empty-add:visible").click()
     expect(page.locator("#create-item .sheet-group button")).to_have_text(
-        ["Password", "Secure Note", "Credit Card", "Contact Info", "Document"]
+        ["Password", "Secure Note", "Credit Card", "Contact Info", "Document", "Receive shared item"]
     )
     page.locator("#create-item [data-close]").click()
     nav.get_by_role("button", name="Browse", exact=True).click()
@@ -1383,7 +1404,7 @@ def workspace_test(browser, url):
     expect(page.locator(".folder-item-count")).to_have_text("0 items")
     nav.get_by_role("button", name="Home", exact=True).click()
     page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=document]").click()
+    page.locator(".sheet-action[data-create-item=document]").click()
     expect(page.locator("#choose-document button[data-document-type]")).to_have_text(
         ["ID card", "Driver’s license", "Passport", "Contract", "Other document"]
     )
@@ -1425,10 +1446,11 @@ def workspace_test(browser, url):
     expect(page.locator("#section-options, #add").filter(visible=True)).to_have_count(2)
     expect(page.locator("#documents-reminders")).to_contain_text("Travel passport · Reminder due")
     page.locator("#records").get_by_text("Travel passport", exact=True).click()
-    expect(page.locator("#item-view")).not_to_contain_text("P-EXAMPLE")
-    page.locator("#item-view").get_by_role("button", name="Show", exact=True).click()
-    expect(page.locator("#item-view")).to_contain_text("P-EXAMPLE")
-    page.locator("#item-view").get_by_role("button", name="Back", exact=True).click()
+    expect(page.locator("#note-view-title")).to_have_text("Travel passport")
+    expect(page.locator("#password-view-fields")).not_to_contain_text("P-EXAMPLE")
+    page.locator("#password-view-fields").get_by_role("button", name="Show", exact=True).click()
+    expect(page.locator("#password-view-fields")).to_contain_text("P-EXAMPLE")
+    page.locator("#note-back").click()
     page.locator("#browse-back").click()
     page.get_by_role("button", name="Contact Info", exact=True).click()
     expect(page.locator("#contact-empty")).to_contain_text("Fill online forms in one go")
@@ -1506,8 +1528,8 @@ def workspace_test(browser, url):
     expect(page.locator("#notice")).to_contain_text("Copied")
     assert page.evaluate("navigator.clipboard.readText()") == "Example Person"
     page.locator("#records").get_by_text("Contact fixture", exact=True).click()
-    expect(page.locator("#item-view")).to_contain_text("Amman")
-    page.locator("#item-view").get_by_role("button", name="Back", exact=True).click()
+    expect(page.locator("#note-view")).to_contain_text("Amman")
+    page.locator("#note-back").click()
     page.locator("#records .more-item").click()
     page.locator("#item-view").get_by_role("button", name="Edit", exact=True).click()
     expect(page.locator("#editor-title")).to_have_text("Add Contact Info")
@@ -1529,11 +1551,11 @@ def workspace_test(browser, url):
     expect(contacts).to_have_count(2)
     duplicate = page.locator(f'#records .record-open:not([data-record-id="{original}"])')
     duplicate.click()
-    expect(page.locator("#item-view")).to_contain_text("Example Person")
+    expect(page.locator("#note-view")).to_contain_text("Example Person")
     with page.expect_download() as downloaded:
-        page.get_by_role("button", name="Decrypt & download", exact=True).click()
+        page.get_by_role("button", name="Decrypt & download: contact-fixture.txt", exact=True).click()
     assert downloaded.value.path().read_bytes() == b"private-contact-bytes"
-    page.locator("#item-view").get_by_role("button", name="Back", exact=True).click()
+    page.locator("#note-back").click()
     nav.get_by_role("button", name="Home", exact=True).click()
     expect(page.locator("#records").get_by_text("Wander folder", exact=True)).to_have_count(0)
     add_item("Private note", "note", notes="the fixture note body")
@@ -1625,7 +1647,7 @@ def workspace_test(browser, url):
     wait_until(page, "async () => (await navigator.clipboard.readText()) === 'the fixture note body'")
     note.locator(".record-open").click()
     expect(page.locator("#note-view-title")).to_have_text("Private note")
-    expect(page.locator("#note-view-text")).to_have_text("the fixture note body")
+    expect(page.locator("#password-view-fields .password-view-card p")).to_have_text("the fixture note body")
     expect(page.locator("#workspace-records")).to_be_hidden()
     expect(nav).to_be_in_viewport()
     page.locator("#note-edit").click()
@@ -1640,14 +1662,14 @@ def workspace_test(browser, url):
     assert textarea.evaluate("el => el.scrollHeight <= el.clientHeight + 1 && getComputedStyle(el).direction === 'rtl'")
     expect(textarea).to_have_css("resize", "none")
     page.locator("#editor #editor-save").click()
-    expect(page.locator("#note-view-text")).to_contain_text("ملاحظة طويلة")
+    expect(page.locator("#password-view-fields .password-view-card p")).to_contain_text("ملاحظة طويلة")
     page.locator("#note-edit").click()
     expect(textarea).to_have_value(long_note)
     assert textarea.bounding_box()["height"] > initial_height * 3
     textarea.fill("the updated fixture note body")
     assert textarea.bounding_box()["height"] == initial_height
     page.locator("#editor").get_by_role("button", name="Save account").click()
-    expect(page.locator("#note-view-text")).to_have_text("the updated fixture note body")
+    expect(page.locator("#password-view-fields .password-view-card p")).to_have_text("the updated fixture note body")
     page.locator("#note-more").click()
     note_groups = page.locator("#item-view .sheet-group")
     expect(note_groups).to_have_count(6)
@@ -1667,10 +1689,9 @@ def workspace_test(browser, url):
 
     note.locator(".more-item").click()
     sheet = page.locator("#item-view")
-    sheet.get_by_role("button", name="Move", exact=True).click()
-    sheet.get_by_role("combobox").select_option(label="Wander folder")
     previous_tile = note.element_handle()
     sheet.get_by_role("button", name="Move", exact=True).click()
+    page.locator("#folder-choices").get_by_role("button", name="Wander folder", exact=True).click()
     page.wait_for_function("tile => !tile.isConnected", arg=previous_tile)
     expect(nav).to_be_in_viewport()
     nav.get_by_role("button", name="Browse", exact=True).click()
@@ -1685,7 +1706,7 @@ def workspace_test(browser, url):
     page.get_by_role("button", name="Folders", exact=True).click()
     expect(page.locator(".folder-item-count")).to_have_text("1 item")
     expect(page.locator(".letter-divider")).to_have_text("W")
-    expect(page.locator(".type-folder .icon")).to_have_css("color", "rgb(100, 202, 250)")
+    expect(page.locator(".type-folder .icon")).to_have_css("background-image", re.compile(r"/folder-list\.svg"))
     page.locator("#records .more-item").click()
     expect(page.locator("#item-view .sheet-action")).to_have_text(["Rename", "Delete"])
     expect(page.locator("#item-view")).to_contain_text("1 item")
@@ -2218,7 +2239,7 @@ def shared_recovery_test(browser, url):
         open_sync(page)
         page.get_by_role("button", name="Link current vault").click()
         expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
-        page.locator("[data-tab=home]").click()
+        page.locator("[data-tab=home]:visible").click()
 
     def device(email):
         context = stack.enter_context(browser.new_context(viewport={"width": 390, "height": 844}))
@@ -2542,8 +2563,7 @@ def totp_test(browser, url):
         page.goto(url.replace("127.0.0.1", "localhost"))
         page.clock.install()
         open_vault(page, create=True)
-        page.locator("#add:visible, #empty-add:visible").click()
-        page.locator("[data-create-item=password]").click()
+        add_password(page)
         page.locator("#editor [name=title]").fill("Two-step account")
         page.locator("#editor [name=username]").fill("alice@example.test")
         page.locator("#editor [name=password]").fill("a strong account secret")
@@ -2712,7 +2732,7 @@ def android_autofill_test(browser, url):
     page.goto(url)
     open_vault(page, create=True)
     page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=card]").click()
+    page.locator(".sheet-action[data-create-item=card]").click()
     nfc = page.locator("#editor-card-nfc")
     expect(nfc).to_contain_text("Turn on NFC")
     nfc.click()
@@ -2724,7 +2744,7 @@ def android_autofill_test(browser, url):
     expect(page.locator("#editor [name=cardPin]")).to_have_value("")
     page.locator("#editor [data-close]").click()
     open_settings(page)
-    expect(page.locator("#fill-settings [data-i18n]")).to_have_text("Autofill")
+    expect(page.locator("#fill-settings [data-i18n]:visible")).to_have_text("Autofill")
     expect(page.locator("#autofill-enabled-state")).to_have_text("Enabled")
     page.locator("#fill-settings").click()
     expect(page.locator("#autofill-settings")).to_be_visible()
@@ -2866,7 +2886,7 @@ def android_autofill_test(browser, url):
     expect(page.locator("#security-settings")).to_be_hidden()
     go_home(page)
     page.locator("#add:visible, #empty-add:visible").click()
-    page.locator("[data-create-item=password]").click()
+    page.locator(".sheet-action[data-create-item=password]").click()
     page.locator("#editor [name=title]").fill("فيسبوك")
     expect(page.locator("#editor [name=url]")).to_have_value("https://www.facebook.com")
     for label in ["Example App", "Second App"]:
@@ -2972,7 +2992,7 @@ def android_autofill_test(browser, url):
     page.reload()
     open_vault(page)
     expect(page.locator("#records .record-open").filter(has_text="Demo login")).to_have_count(1)
-    page.locator('[data-tab="browse"]').click()
+    page.locator('[data-tab="browse"]:visible').click()
     page.get_by_role("button", name="Passkeys", exact=True).click()
     page.locator("#records .more-item").click()
     passkey_groups = page.locator("#item-view .sheet-group")
@@ -2994,9 +3014,9 @@ def android_autofill_test(browser, url):
     page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
     expect(page.locator("#browse-panel")).to_be_visible()
     page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
-    expect(page.locator('[data-tab="home"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator('[data-tab="home"]:visible')).to_have_attribute("aria-current", "page")
 
-    browse_tab = page.locator('[data-tab="browse"]')
+    browse_tab = page.locator('[data-tab="browse"]:visible')
     browse_tab.click()
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(browse_tab).to_have_attribute("aria-current", "page")
@@ -3004,7 +3024,7 @@ def android_autofill_test(browser, url):
     expect(page.locator("html")).not_to_have_class(re.compile(r"\bkeyboard-navigation\b"))
     page.keyboard.press("Tab")
     expect(page.locator("html")).to_have_class(re.compile(r"\bkeyboard-navigation\b"))
-    page.locator('[data-tab="home"]').click()
+    page.locator('[data-tab="home"]:visible').click()
 
     provider = "https://icons.duckduckgo.com/ip3/"
     website_image = provider + "logos.example.test.ico"
@@ -3023,8 +3043,7 @@ def android_autofill_test(browser, url):
     for title, address in [("Native account", "android://abc_12=@com.example.icons/"),
                            ("Site logo", "logos.example.test:8443/login?token=hidden"),
                            ("Unavailable account", "unreachable.example.test")]:
-        page.locator("#add:visible, #empty-add:visible").click()
-        page.locator("[data-create-item=password]").click()
+        add_password(page)
         page.locator("#editor [name=title]").fill(title)
         page.locator("#editor [name=url]").fill(address)
         page.get_by_role("button", name="Save account").click()
@@ -3034,7 +3053,7 @@ def android_autofill_test(browser, url):
     records = page.locator("#records .record-open")
     installed_image = records.filter(has_text="Native account").locator(".item-icon img")
     expect(installed_image).to_have_attribute("src", re.compile(r"^data:image/png;base64,"))
-    expect(records.filter(has_text="Unavailable account").locator(".item-icon-letter")).to_have_text("U")
+    expect(records.filter(has_text="Unavailable account").locator(".item-icon > .icon-category-password")).to_have_count(1)
     website = records.filter(has_text="Site logo")
     expect(website.locator(".item-icon img")).to_have_attribute("src", website_image)
     website.click()

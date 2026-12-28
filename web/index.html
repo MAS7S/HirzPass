@@ -2,7 +2,7 @@
 <html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
   <meta name="theme-color" content="#000000">
   <meta name="description" data-i18n-content="app.description" content="An encrypted password vault that works offline.">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,6 +18,28 @@
   <div id="unlock-splash" aria-label="HirzPass"><img src="./icons/logo.svg" width="72" height="72" alt="HirzPass"></div>
   <a class="skip-link" href="#main" data-i18n="navigation.skip">Skip to content</a>
   <div class="shell" id="shell" data-view="locked">
+    <div class="laptop-frame" id="laptop-frame" hidden>
+      <header class="laptop-head" data-tauri-drag-region>
+        <div id="laptop-start" class="laptop-group"></div>
+        <div id="laptop-search" class="laptop-search"></div>
+        <div class="laptop-group">
+          <button type="button" id="laptop-account" class="laptop-account" data-tab="profile" aria-haspopup="dialog" data-i18n-label="laptop.account" aria-label="Account"><span id="laptop-photo" class="account-photo" aria-hidden="true"></span></button>
+        </div>
+      </header>
+      <aside class="laptop-side">
+        <nav data-i18n-label="workspace.navigation" aria-label="Vault navigation">
+          <button type="button" class="laptop-link" data-tab="home" data-side="vault"><img src="./__ASSETS__/sidebar-vault.svg" width="20" height="20" alt=""><span data-i18n="laptop.vault">Vault</span></button>
+          <button type="button" class="laptop-link" data-side="shared"><img src="./__ASSETS__/sidebar-shared.svg" width="20" height="20" alt=""><span data-i18n="browse.shared">Shared Items</span></button>
+          <button type="button" class="laptop-link" data-side="trash"><img src="./__ASSETS__/sidebar-trash.svg" width="20" height="20" alt=""><span data-i18n="browse.trash">Trash</span></button>
+        </nav>
+        <div class="laptop-folders"><details id="laptop-folders" open>
+          <summary><span class="icon icon-sidebar-chevron" aria-hidden="true"></span><span data-i18n="browse.folders">Folders</span></summary>
+          <ul id="laptop-folder-list"></ul>
+        </details>
+        <button type="button" id="laptop-add-folder" data-i18n-label="laptop.addFolder" data-i18n-title="laptop.addFolder" aria-label="Add New Folder" title="Add New Folder"><img src="./__ASSETS__/sidebar-add-folder.svg" width="24" height="24" alt=""></button></div>
+        <button type="button" class="laptop-link" id="laptop-generator" data-side="generator"><img src="./__ASSETS__/sidebar-password-generator.svg" width="22" height="22" alt=""><span data-i18n="tool.generator">Password Generator</span></button>
+      </aside>
+    </div>
     <aside class="bottom-bar" id="sidebar" hidden>
       <nav class="workspace-nav" data-i18n-label="workspace.navigation" aria-label="Vault navigation">
         <button type="button" data-tab="home"><span class="icon icon-nav-home" aria-hidden="true"></span><span data-i18n="tab.home">Home</span></button>
@@ -160,7 +182,8 @@
           </div>
           <div id="collection-actions" class="collection-actions">
             <button id="section-options" class="action-icon" type="button" aria-haspopup="dialog" data-i18n-label="browse.options" aria-label="Section options"><span class="icon icon-options" aria-hidden="true"></span></button>
-            <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span></button>
+            <button id="add" class="action-icon add-item-icon" type="button" data-i18n-label="item.add" aria-label="Add item"><span class="icon icon-add-card" aria-hidden="true"></span><span class="wide-only" data-i18n="laptop.createItem">Create Item</span></button>
+            <button id="laptop-empty-trash" class="side-button wide-only" type="button" data-i18n="trash.emptyAll">Empty Trash</button>
           </div>
         </header>
 
@@ -178,7 +201,7 @@
             <button id="switch-account" type="button" class="profile-card"><span class="icon icon-symbol-switch-account" aria-hidden="true"></span><span data-i18n="profile.switch">Switch account</span></button>
             <button id="profile-settings" type="button" class="profile-card"><span class="icon icon-symbol-settings" aria-hidden="true"></span><span data-i18n="profile.settings">Settings</span></button>
             <div class="profile-card">
-              <button id="profile-lock" type="button"><span class="icon icon-symbol-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span></button>
+              <button id="profile-lock" type="button"><span class="icon icon-symbol-lock" aria-hidden="true"></span><span data-i18n="profile.lock">Lock app</span><kbd class="wide-only" dir="ltr">ctrl + ⇧ + L</kbd></button>
               <button id="profile-logout" type="button"><span class="icon icon-symbol-logout" aria-hidden="true"></span><span data-i18n="profile.logout">Log out</span></button>
             </div>
           </div>
@@ -186,6 +209,7 @@
         <section id="note-view" aria-labelledby="note-view-title" hidden>
           <div class="note-view-nav">
             <button id="note-back" class="browse-back" type="button" data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+            <div id="note-view-brief" class="note-view-brief" aria-hidden="true"></div>
             <div class="note-view-nav-end">
               <button id="note-edit" class="link" type="button" data-i18n="account.edit">Edit</button>
             </div>
@@ -201,12 +225,9 @@
           </div>
           <div class="note-view-body">
             <p id="note-view-email-warning" class="undelivered-email" data-i18n="oldEmail.warning" hidden></p>
-            <div class="note-view-card" id="note-view-card">
-              <h3 data-i18n="item.note">Secure note</h3>
-              <p id="note-view-text" dir="auto"></p>
-            </div>
-            <div id="password-view-fields" hidden></div>
+            <div id="password-view-fields"></div>
           </div>
+          <p id="note-view-dates" class="note-view-dates wide-only"></p>
         </section>
         <section id="password-history-view" class="history-view" aria-labelledby="history-screen-title" hidden>
           <div class="history-nav">
@@ -240,7 +261,8 @@
         </section>
         <div id="workspace-records" class="records-panel">
           <div id="workspace-toolbar" class="toolbar">
-            <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search" aria-label="Search items" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"></label>
+            <label class="search"><span class="icon icon-search" aria-hidden="true"></span><input id="search" type="search" placeholder="Search" aria-label="Search items" data-i18n-label="account.search" data-i18n-placeholder="account.searchPlaceholder" autocomplete="off"><kbd class="wide-only" dir="ltr">ctrl + F</kbd></label>
+            <nav id="vault-kinds" class="vault-kinds wide-only" data-i18n-label="browse.options" aria-label="Section options"></nav>
           </div>
           <div class="records-content">
             <div id="shared-filters" class="shared-filters" hidden>
@@ -252,11 +274,31 @@
               <button id="shared-import-btn" type="button" class="primary" data-i18n="shared.receive">Receive shared item</button>
             </div>
             <div id="documents-reminders" class="document-reminders-banner" role="status" hidden></div>
+            <section id="vault-tips" class="vault-tips wide-only" aria-labelledby="vault-tips-title" hidden>
+              <div class="vault-tips-head"><h2 id="vault-tips-title"></h2><button id="vault-tips-previous" type="button" class="vault-tips-move" data-i18n-label="tips.previous" hidden><span class="icon icon-chevron" aria-hidden="true"></span></button><button id="vault-tips-next" type="button" class="vault-tips-move" data-i18n-label="tips.next" hidden><span class="icon icon-chevron" aria-hidden="true"></span></button></div>
+              <div id="vault-tips-list"></div>
+            </section>
             <div class="list-meta">
               <h2 id="home-quick-label" data-i18n="item.all">All items</h2>
               <div id="list-heading" class="list-heading"></div>
             </div>
             <section id="vault-empty" class="vault-empty" hidden>
+              <div id="vault-start" class="vault-start wide-only">
+                <h1 data-i18n="start.title">Create your first item</h1>
+                <div class="start-grid start-imports">
+                  <button type="button" class="start-card start-import" data-start-import="browser"><img src="./__ASSETS__/import-browser.svg" width="40" height="40" alt=""><span data-i18n="start.browser">Import from browser</span></button>
+                  <button type="button" class="start-card start-import" data-start-import="password-manager"><img src="./__ASSETS__/import-password-manager.svg" width="40" height="40" alt=""><span data-i18n="start.manager">Import from password manager</span></button>
+                  <button type="button" class="start-card start-import" data-start-import="spreadsheet"><img src="./__ASSETS__/import-spreadsheet.svg" width="40" height="40" alt=""><span data-i18n="start.spreadsheet">Import from spreadsheet</span></button>
+                </div>
+                <p data-i18n="start.scratch">Prefer a hands-on approach? You can also create an item from scratch.</p>
+                <div class="start-grid">
+                  <button type="button" class="start-card" data-create-item="password"><img src="./__ASSETS__/create-password.svg" width="20" height="20" alt=""><span data-i18n="item.password">Password</span></button>
+                  <button type="button" class="start-card" data-create-item="note"><img src="./__ASSETS__/create-secure-note.svg" width="20" height="20" alt=""><span data-i18n="create.note">Secure Note</span></button>
+                  <button type="button" class="start-card" data-create-item="card"><img src="./__ASSETS__/create-credit-card.svg" width="20" height="20" alt=""><span data-i18n="create.card">Credit Card</span></button>
+                  <button type="button" class="start-card" data-create-item="contact"><img src="./__ASSETS__/create-contact-info.svg" width="20" height="20" alt=""><span data-i18n="browse.contacts">Contact Info</span></button>
+                  <button type="button" class="start-card" data-create-item="document"><img src="./__ASSETS__/create-documents.svg" width="20" height="20" alt=""><span data-i18n="browse.documents">Documents</span></button>
+                </div>
+              </div>
               <span id="empty-vault-art" class="empty-art" aria-hidden="true"><span class="icon icon-layers"></span></span>
               <h2 data-i18n="empty.title">Start adding items</h2>
               <p data-i18n="empty.description">Store passwords and other items in HirzPass</p>
@@ -295,10 +337,13 @@
               <button id="folder-empty-add" type="button" class="main-button"><span class="icon icon-add-item" aria-hidden="true"></span><span data-i18n="folder.create">Create folder</span></button>
             </section>
             <section id="shared-empty" class="collection-empty" data-empty="shared" hidden>
-              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-people"></i></span>
+              <img class="wide-only" src="./__ASSETS__/empty-shared-items.svg" width="64" height="64" alt="">
+              <h3 class="wide-only" data-i18n="shared.noneTitle">No shared items</h3>
+              <p class="muted wide-only" data-i18n="shared.noneDescription">Items shared between you and someone else will appear here</p>
+              <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-category-shared"></i></span>
               <h3 data-i18n="shared.emptyTitle">Securely share items</h3>
               <p class="muted" data-i18n="shared.emptyDescription">Any shared or received passwords, notes or credit cards will appear here</p>
-              <button id="shared-empty-receive" type="button" class="main-button"><span data-i18n="shared.receive">Receive shared item</span></button>
+              <button id="shared-empty-receive" type="button" class="main-button wide-only"><span data-i18n="shared.receive">Receive shared item</span></button>
             </section>
             <section id="documents-empty" class="collection-empty" data-empty="document" hidden>
               <span class="collection-empty-icon" aria-hidden="true"><i class="icon icon-browse-id-card"></i></span>
@@ -319,6 +364,7 @@
             </section>
             <div id="selection-toolbar" class="selection-toolbar" hidden>
               <button id="selection-all" type="button" class="plain" data-i18n="collection.selectAll">Select all</button>
+              <button id="selection-move" type="button" class="plain" aria-haspopup="dialog" data-i18n="item.moveToFolder">Move to folder</button>
               <button id="selection-apply" type="button" class="plain"></button>
               <button id="selection-done" type="button" class="plain" data-i18n="action.cancel">Cancel</button>
               <span id="selection-count" role="status"></span>
@@ -331,6 +377,7 @@
     </main>
   </div>
 
+  <dialog id="account-menu" class="action-sheet account-menu" aria-label="Account" data-i18n-label="laptop.account"></dialog>
   <dialog id="vault-picker" class="action-sheet vault-menu" aria-label="Vault" data-i18n-label="vault.field">
     <div id="profile-options" class="sheet-group"></div>
   </dialog>
@@ -369,9 +416,20 @@
         <button class="sheet-action" type="button" data-create-item="card"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-empty-card"></span></span><span data-i18n="create.card">Credit Card</span></button>
         <button class="sheet-action" type="button" data-create-item="contact"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-contact"></span></span><span data-i18n="browse.contacts">Contact info</span></button>
         <button class="sheet-action" type="button" data-create-item="document"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-new-document"></span></span><span data-i18n="item.document">Document</span><span class="icon icon-chevron sheet-more" aria-hidden="true"></span></button>
+        <button id="create-receive" class="sheet-action phone-only" type="button"><span class="sheet-tile" aria-hidden="true"><span class="icon icon-people"></span></span><span data-i18n="shared.receive">Receive shared item</span></button>
       </div>
     </div>
   </dialog>
+  <dialog id="vault-tip-page" class="tool-screen tip-page" aria-labelledby="vault-tip-title" aria-describedby="vault-tip-text">
+    <button type="button" class="action-icon tip-close" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
+    <div class="tip-body">
+      <span class="vault-tip-badge" aria-hidden="true"><span id="vault-tip-icon" class="icon"></span></span>
+      <h2 id="vault-tip-title"></h2>
+      <p id="vault-tip-text"></p>
+      <button type="button" id="vault-tip-open" class="main-button" data-i18n="tips.settings">Go to Settings</button>
+    </div>
+  </dialog>
+  <dialog id="history-box" class="history-box" aria-labelledby="history-screen-title"></dialog>
   <dialog id="choose-document" class="action-sheet create-sheet" aria-labelledby="choose-document-title">
     <div class="dialog-content">
       <header class="dialog-title">
@@ -405,13 +463,14 @@
       <header class="screen-heading">
         <button type="button" class="action-icon" data-close data-i18n-label="action.close" aria-label="Close"><span class="screen-cross" aria-hidden="true">×</span></button>
         <h2 id="tool-generator-heading" data-i18n="tool.generator">Password Generator</h2>
-        <button id="generator-history-open" type="button" class="action-icon" data-i18n-label="generator.history" aria-label="History"><span class="icon icon-clock-history" aria-hidden="true"></span></button>
+        <button id="generator-history-open" type="button" class="action-icon" data-i18n-label="generator.history" aria-label="History"><span class="icon icon-clock-history" aria-hidden="true"></span><span class="wide-only" data-i18n="generator.viewHistory">View History</span></button>
       </header>
       <div class="generator-preview">
         <output id="generator-result" dir="ltr" aria-label="Password" data-i18n-label="field.password"></output>
         <p id="generator-strength" class="generator-strength" role="status"></p>
       </div>
       <div class="generator-modes" role="group" aria-label="Password type" data-i18n-label="generator.mode">
+        <span class="wide-only" data-i18n="generator.type">Type</span>
         <button type="button" data-generator-mode="characters" data-i18n="generator.characters" aria-pressed="true">Characters</button>
         <button type="button" data-generator-mode="words" data-i18n="generator.words" aria-pressed="false">Words</button>
       </div>
@@ -427,8 +486,8 @@
           </details>
         </div>
         <div id="generator-word-options" hidden>
-          <label class="generator-option"><span><span data-i18n="generator.words">Words</span> <output for="generator-words"></output></span><input id="generator-words" name="words" type="range" value="4" min="3" max="12"></label>
-          <label class="generator-option"><span data-i18n="generator.separator">Separate words with</span><select name="separator"><option value="-" data-i18n="generator.hyphen">Hyphen</option><option value=" " data-i18n="generator.space">Space</option><option value="," data-i18n="generator.comma">Comma</option><option value="." data-i18n="generator.period">Period</option><option value="_" data-i18n="generator.underscore">Underscore</option><option value="" data-i18n="generator.noSeparator">None</option></select></label>
+          <label class="generator-option"><span><span class="phone-only" data-i18n="generator.words">Words</span><span class="wide-only" data-i18n="generator.wordCount">Number of words</span> <output for="generator-words"></output></span><input id="generator-words" name="words" type="range" value="4" min="3" max="12"></label>
+          <label class="generator-option"><span data-i18n="generator.separator">Separate words with</span><select name="separator"><option value="_" data-i18n="generator.underscore">Underscore</option><option value="-" selected data-i18n="generator.hyphen">Hyphen</option><option value=" " data-i18n="generator.space">Space</option><option value="," data-i18n="generator.comma">Comma</option><option value="." data-i18n="generator.period">Period</option><option value="" data-i18n="generator.noSeparator">None</option></select></label>
           <label class="generator-option"><span data-i18n="generator.useUpper">Use capital letters (A–Z)</span><input type="checkbox" role="switch" name="wordUpper" checked></label>
           <label class="generator-option"><span data-i18n="generator.wordDigits">Use digits (e.g. replace A with 4)</span><input type="checkbox" role="switch" name="wordDigits"></label>
         </div>
@@ -438,6 +497,7 @@
         <button id="generator-copy-btn" type="button"><span class="icon icon-copy" aria-hidden="true"></span><span data-i18n="generator.copyShort">Copy</span></button>
         <button id="generator-regenerate" type="submit"><span class="icon icon-regenerate" aria-hidden="true"></span><span data-i18n="generator.generateShort">Generate</span></button>
         <button id="generator-save-btn" type="button"><span class="icon icon-add-card" aria-hidden="true"></span><span data-i18n="action.save">Save</span></button>
+        <button id="generator-use-btn" type="button" hidden><span class="icon icon-symbol-check-circle" aria-hidden="true"></span><span class="phone-only" data-i18n="generator.use">Use</span><span class="wide-only" data-i18n="generator.fill">Fill Password</span></button>
       </footer>
     </form>
   </dialog>
@@ -542,10 +602,10 @@
       <header class="editor-bar">
         <button class="browse-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
         <h2 id="editor-title"></h2>
-        <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span class="icon icon-check-line" aria-hidden="true"></span></button>
+        <button id="editor-save" type="submit" data-i18n-label="account.save" aria-label="Save account"><span class="icon icon-check-line" aria-hidden="true"></span><span class="wide-only" data-i18n="action.save">Save</span></button>
       </header>
       <div class="editor-body">
-        <label class="editor-title-field editor-float"><span id="editor-kind-icon" aria-hidden="true"></span><span class="editor-floating-label" data-i18n="editor.titleRequired">Title*</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
+        <label class="editor-title-field editor-float"><span id="editor-kind-icon" aria-hidden="true"></span><span id="editor-title-caption" class="editor-floating-label" data-i18n="editor.titleRequired">Title*</span><input name="title" required maxlength="200" dir="auto" aria-describedby="title-required" data-i18n-placeholder="editor.titleRequired" placeholder="Title*"></label>
         <p id="title-required" class="field-hint"><span class="icon icon-info" aria-hidden="true"></span><span data-i18n="editor.required">* Required</span></p>
         <div id="editor-note-slot"></div>
         <section data-editor-kind="password">
@@ -561,15 +621,6 @@
           </div>
           <div class="generator editor-generator">
             <button id="generate" class="plain" type="button" data-i18n="generator.generate">Generate password</button>
-            <details id="editor-generator-options" hidden>
-              <summary data-i18n="editor.generatorOptions">Generator options</summary>
-              <label><span data-i18n="generator.length">Length</span> <input id="length" type="number" value="24" min="8" max="256"></label>
-            <div class="choices"><label><input type="checkbox" name="upper" checked><span data-i18n="generator.uppercase">Uppercase</span></label>
-              <label><input type="checkbox" name="lower" checked><span data-i18n="generator.lowercase">Lowercase</span></label>
-              <label><input type="checkbox" name="digits" checked><span data-i18n="generator.numbers">Numbers</span></label>
-              <label><input type="checkbox" name="symbols" checked><span data-i18n="generator.symbols">Symbols</span></label>
-            </div>
-            </details>
           </div>
           <button id="editor-add-totp" class="editor-option" type="button"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addTotp"></span></button>
           <div id="editor-totp-section" hidden>
@@ -628,16 +679,16 @@
         </section>
         <div id="editor-extra">
           <section class="editor-custom-section" aria-labelledby="editor-custom-heading">
-          <h3 id="editor-custom-heading" data-i18n="editor.custom"></h3>
+          <h3 id="editor-custom-heading"><span class="phone-only" data-i18n="editor.custom"></span><span class="wide-only" data-i18n="editor.customFields"></span></h3>
           <div id="editor-custom-fields" class="editor-custom-fields"></div>
-          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addField">Add Field</span></button>
+          <button id="editor-add-field" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span class="phone-only" data-i18n="editor.addField">Add Field</span><span class="wide-only" data-i18n="editor.addCustomField">Add Custom Field</span></button>
           </section>
           <div id="editor-default-attachments"></div>
         </div>
         <section id="editor-attachments-section" aria-labelledby="editor-attachments-heading">
-          <h3 id="editor-attachments-heading" data-i18n="editor.attachments"></h3>
+          <h3 id="editor-attachments-heading"><span class="phone-only" data-i18n="editor.attachments"></span><span class="wide-only" data-i18n="editor.attachedFiles"></span></h3>
           <div id="editor-attachments-list" class="editor-attachments-list"></div>
-          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-clip-line" aria-hidden="true"></span><span data-i18n="item.attach">Attach File</span></button>
+          <button id="editor-attach-file" type="button" class="editor-option"><span class="icon icon-clip-line phone-only" aria-hidden="true"></span><span class="phone-only" data-i18n="item.attach">Attach File</span><span class="attach-tile wide-only" aria-hidden="true"><span class="icon icon-clip-line"></span></span><span id="editor-drop-text" class="wide-only"></span></button>
           <p id="editor-attachments-help" class="field-hint editor-section-help" data-i18n="editor.documentAttachmentsHelp" hidden></p>
         </section>
         <h3 data-i18n="editor.other"></h3>
@@ -645,7 +696,7 @@
           <div id="editor-android-apps"></div>
           <button id="editor-add-app" type="button" class="editor-option"><span class="icon icon-plus" aria-hidden="true"></span><span data-i18n="editor.addApp"></span></button>
         </div>
-        <label id="item-folder-field" class="editor-float editor-float-select editor-float-always"><span data-i18n="item.folder">Folder</span><select name="folderId"></select></label>
+        <div id="item-folder-field" class="editor-float editor-float-select editor-float-always"><span id="item-folder-caption" data-i18n="item.folder">Folder</span><select id="item-folder" name="folderId" tabindex="-1" aria-hidden="true"></select><button id="item-folder-open" type="button" aria-haspopup="dialog" aria-labelledby="item-folder-caption item-folder"></button></div>
         <div id="editor-other-note"><label id="editor-note-label" class="editor-float editor-note-field"><span id="editor-note-caption" data-i18n="field.notes">Notes</span><span class="editor-note-input"><textarea name="notes" placeholder=" " maxlength="4096" rows="3" dir="auto"></textarea><span id="editor-note-measure" dir="auto" aria-hidden="true"></span></span></label></div>
         <details id="editor-document-details" hidden><summary data-i18n="editor.documentDetails">Document details</summary>
           <div class="editor-document-details-fields">
@@ -686,8 +737,10 @@
   </dialog>
   <dialog id="custom-field-name" class="field-name-dialog" aria-labelledby="custom-field-name-title">
     <form id="custom-field-form">
-      <h2 id="custom-field-name-title" data-i18n="editor.customLabel">Field name</h2>
+      <div class="field-box-title"><h2 id="custom-field-name-title"></h2><button type="button" data-close class="close wide-only" data-i18n-label="action.close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button></div>
+      <label id="custom-field-type" class="field-name-input wide-only"><span data-i18n="editor.customType">Field type</span><select name="type"><option value="text" data-i18n="editor.typeText">Text</option><option value="hidden" data-i18n="editor.typeHidden">Hidden Text</option><option value="date" data-i18n="editor.customDate">Date</option></select></label>
       <label class="field-name-input"><span data-i18n="editor.customLabel">Field name</span><input name="label" dir="auto" maxlength="80" required autofocus autocomplete="off"></label>
+      <p id="custom-field-hint" class="wide-only" data-i18n="editor.customHint"></p>
       <label id="custom-field-hidden-option" class="check-setting" hidden><input type="checkbox" name="secret"><span data-i18n="editor.customSecret">Hide value</span></label>
       <div class="dialog-actions"><button type="button" data-close class="plain" data-i18n="action.cancel">Cancel</button><button class="primary" id="custom-field-save" type="submit" data-i18n="action.save" disabled>Save</button></div>
     </form>
@@ -740,66 +793,81 @@
   <dialog id="security-settings" aria-labelledby="security-title">
     <div class="dialog-content settings-content">
       <div class="dialog-title settings-title">
-        <button class="close" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+        <button class="close" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span aria-hidden="true">‹</span><span class="icon icon-tabler-x wide-only" aria-hidden="true"></span></button>
         <h2 id="security-title" data-i18n="profile.settings">Settings</h2>
       </div>
-      <section class="setting-group fill-settings-group">
-        <button id="fill-settings" type="button" hidden><span class="icon icon-tabler-forms" aria-hidden="true"></span><span data-i18n="settings.autofill"></span><small id="autofill-enabled-state"></small></button>
-      </section>
-      <section class="setting-group">
-        <label><span class="icon icon-tabler-language" aria-hidden="true"></span><span data-i18n="language.label">Language</span><select id="settings-language"><option value="en" data-i18n="language.en">English</option><option value="ar" data-i18n="language.ar">Arabic</option></select></label>
-        <label><span class="icon icon-tabler-device-desktop" aria-hidden="true"></span>
-          <span data-i18n="settings.theme">Theme</span>
-          <select id="theme-picker">
-            <option value="system" data-i18n="settings.system">System</option>
-            <option value="light" data-i18n="settings.light">Light</option>
-            <option value="dark" data-i18n="settings.dark">Dark</option>
-          </select>
-        </label>
-      </section>
-      <section class="setting-group">
-        <button id="open-authenticator" type="button"><span class="icon icon-tabler-square-key" aria-hidden="true"></span><span data-i18n="authenticator.title">Authenticator</span><small id="authenticator-state"></small></button>
-      </section>
-      <section class="setting-group">
-        <button id="open-password-recovery" type="button"><span class="icon icon-symbol-password" aria-hidden="true"></span><span data-i18n="settings.passwordRecovery">Password &amp; recovery</span></button>
-        <label class="check-setting">
-          <span class="icon icon-tabler-shield-lock" aria-hidden="true"></span>
-          <span class="setting-copy"><span id="mfa-label" data-i18n="settings.mfa">Multi-factor authentication</span><small id="mfa-help" data-i18n="settings.mfaHelp">Add an extra layer of security when logging in to your HirzPass account</small></span>
-          <input id="mfa-switch" type="checkbox" role="switch" aria-labelledby="mfa-label" aria-describedby="mfa-help" disabled>
-        </label>
-        <label class="check-setting"><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span id="biometric-switch-label" data-i18n="passkey.enable"></span><input id="biometric-switch" type="checkbox" role="switch"></label>
-        <button type="button" id="passkey-remove" hidden><span class="icon icon-tabler-fingerprint-off" aria-hidden="true"></span><span data-i18n="passkey.remove">Remove passkey unlock</span></button>
-      </section>
-      <section class="setting-group">
-        <label><span class="icon icon-tabler-clock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.autolock">Autolock</span><small data-i18n="settings.autolockHelp"></small></span><select id="autolock-minutes"></select></label>
-        <label class="check-setting"><span class="icon icon-tabler-lock" aria-hidden="true"></span><span data-i18n="preference.background">Lock when leaving the app</span><input type="checkbox" id="lock-on-hide"></label>
-      </section>
-      <section class="setting-group">
-        <label class="check-setting"><span class="icon icon-tabler-screenshot" aria-hidden="true"></span><span data-i18n="preference.screenshots">Allow in-app screenshots</span><input type="checkbox" id="allow-screenshots"></label>
-        <p class="muted" id="screenshots-help" data-i18n="preference.screenshotsWeb" hidden>Screenshot controls are available in the installed Android and Windows apps.</p>
-        <label class="check-setting"><span class="icon icon-tabler-users" aria-hidden="true"></span><span data-i18n="preference.identifiers">Hide usernames and websites in lists</span><input type="checkbox" id="hide-identifiers"></label>
-      </section>
-      <section class="setting-group">
-        <label class="check-setting"><span class="icon icon-tabler-photo" aria-hidden="true"></span><span data-i18n="item.favicons"></span><input type="checkbox" id="site-icons"></label>
-      </section>
-      <section class="setting-group">
-        <label><span class="icon icon-tabler-clipboard" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.clipboard">Clipboard clear delay</span><small data-i18n="settings.clipboardHelp"></small></span><select id="clipboard-seconds"></select></label>
-        <button id="clear-clipboard-btn" type="button"><span class="icon icon-tabler-clipboard-x" aria-hidden="true"></span><span data-i18n="clipboard.clear">Clear clipboard</span></button>
-      </section>
-      <section class="setting-group">
-        <button id="settings-import" type="button"><span class="icon icon-tabler-download" aria-hidden="true"></span><span data-i18n="settings.import">Import</span></button>
-        <button id="settings-export" type="button"><span class="icon icon-tabler-upload" aria-hidden="true"></span><span data-i18n="settings.export">Export</span></button>
-        <div class="check-setting split-setting">
-          <button id="device-backup-choose" type="button" aria-describedby="device-backup-help"><span class="icon icon-tabler-folder" aria-hidden="true"></span><span id="device-backup-label" class="setting-copy" data-i18n="backup.deviceTitle">Automatic device backup</span></button>
-          <label><input id="device-backup-switch" type="checkbox" role="switch" aria-labelledby="device-backup-label"></label>
-          <span id="device-backup-help" hidden data-i18n="backup.deviceChoose">Choose folder</span>
-        </div>
-      </section>
-      <section class="setting-group">
-        <button type="button" id="rename-vault"><span class="icon icon-tabler-edit" aria-hidden="true"></span><span data-i18n="vault.rename">Rename vault</span></button>
-        <button id="settings-sign-out" type="button" aria-haspopup="dialog"><span class="icon icon-tabler-logout" aria-hidden="true"></span><span data-i18n="sync.signOut">Sign out</span></button>
-        <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><span class="icon icon-tabler-trash" aria-hidden="true"></span><span data-i18n="account.delete">Delete</span></button>
-      </section>
+      <!-- A laptop shows the same rows under headings. wide-settings.js moves them here and back. -->
+      <div id="wide-settings" class="wide-only">
+        <section><h3 data-i18n="language.label">Language</h3><div class="setting-group" data-rows="settings-language"></div></section>
+        <section><h3 data-i18n="settings.appearanceTitle">Appearance</h3><div class="setting-group" data-rows="theme-picker site-icons"></div></section>
+        <section><h3 data-i18n="settings.importExport">Import and Export</h3><div class="setting-group" data-rows="settings-import settings-export device-backup-choose"></div></section>
+        <section><h3 data-i18n="settings.security">Security</h3><div class="setting-group" data-rows="autolock-minutes lock-on-hide biometric-switch passkey-remove mfa-switch open-password-recovery"></div></section>
+        <section><h3 data-i18n="settings.autofill">Autofill</h3><div class="setting-group" data-rows="fill-settings open-authenticator"></div></section>
+        <section><h3 data-i18n="settings.privacy">Privacy</h3><div class="setting-group" data-rows="hide-identifiers allow-screenshots screenshots-help clipboard-seconds clear-clipboard-btn"></div></section>
+        <section><h3 data-i18n="tab.tools">Tools</h3><div class="setting-group"><button type="button" data-tab="tools"><span class="icon icon-nav-tools" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="tab.tools">Tools</span><small data-i18n="settingHelp.tools">Password health, breach scanner, email masking and more.</small></span></button></div></section>
+        <section><h3 data-i18n="settings.account">Account and vault</h3><div class="setting-group" data-rows="rename-vault settings-sign-out settings-delete"></div></section>
+      </div>
+      <div class="settings-column">
+        <section class="setting-group fill-settings-group">
+          <button id="fill-settings" type="button" hidden><span class="icon icon-tabler-forms" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="settings.autofill"></span><small class="wide-only" data-i18n="settingHelp.autofill">Fill in your passwords in apps and websites.</small></span><small id="autofill-enabled-state"></small></button>
+        </section>
+        <section class="setting-group">
+          <label><span class="icon icon-tabler-language" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="language.label">Language</span><small class="wide-only" data-i18n="settingHelp.language">Choose the language of the app.</small></span><select id="settings-language"><option value="en" data-i18n="language.en">English</option><option value="ar" data-i18n="language.ar">Arabic</option></select></label>
+          <label><span class="icon icon-tabler-device-desktop" aria-hidden="true"></span>
+            <span class="setting-copy"><span data-i18n="settings.theme">Theme</span><small class="wide-only" data-i18n="settingHelp.theme">Follow the system, or always use light or dark.</small></span>
+            <select id="theme-picker">
+              <option value="system" data-i18n="settings.system">System</option>
+              <option value="light" data-i18n="settings.light">Light</option>
+              <option value="dark" data-i18n="settings.dark">Dark</option>
+            </select>
+          </label>
+        </section>
+        <section class="setting-group">
+          <button id="open-authenticator" type="button"><span class="icon icon-tabler-square-key" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="authenticator.title">Authenticator</span><small class="wide-only" data-i18n="settingHelp.authenticator">Choose how HirzPass shows your verification codes.</small></span><small id="authenticator-state"></small></button>
+        </section>
+        <section class="setting-group">
+          <button id="open-password-recovery" type="button"><span class="icon icon-symbol-password" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="settings.passwordRecovery">Password &amp; recovery</span><small class="wide-only" data-i18n="settingHelp.recovery">Change your master password or how you get back in.</small></span></button>
+          <label class="check-setting">
+            <span class="icon icon-tabler-shield-lock" aria-hidden="true"></span>
+            <span class="setting-copy"><span id="mfa-label" data-i18n="settings.mfa">Multi-factor authentication</span><small id="mfa-help" data-i18n="settings.mfaHelp">Add an extra layer of security when logging in to your HirzPass account</small></span>
+            <input id="mfa-switch" type="checkbox" role="switch" aria-labelledby="mfa-label" aria-describedby="mfa-help" disabled>
+          </label>
+          <label class="check-setting"><span class="icon icon-tabler-fingerprint" aria-hidden="true"></span><span class="setting-copy"><span id="biometric-switch-label" data-i18n="passkey.enable"></span><small class="wide-only" data-i18n="settingHelp.biometric">Open this vault with your fingerprint, face or device PIN.</small></span><input id="biometric-switch" type="checkbox" role="switch"></label>
+          <button type="button" id="passkey-remove" hidden><span class="icon icon-tabler-fingerprint-off" aria-hidden="true"></span><span data-i18n="passkey.remove">Remove passkey unlock</span></button>
+        </section>
+        <section class="setting-group">
+          <label><span class="icon icon-tabler-clock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.autolock">Autolock</span><small data-i18n="settings.autolockHelp"></small></span><select id="autolock-minutes"></select></label>
+          <label class="check-setting"><span class="icon icon-tabler-lock" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.background">Lock when leaving the app</span><small class="wide-only" data-i18n="settingHelp.background">Ask to unlock again when you come back.</small></span><input type="checkbox" id="lock-on-hide"></label>
+        </section>
+      </div>
+      <div class="settings-column">
+        <section class="setting-group">
+          <label class="check-setting"><span class="icon icon-tabler-screenshot" aria-hidden="true"></span><span data-i18n="preference.screenshots">Allow in-app screenshots</span><input type="checkbox" id="allow-screenshots"></label>
+          <p class="muted" id="screenshots-help" data-i18n="preference.screenshotsWeb" hidden>Screenshot controls are available in the installed Android and Windows apps.</p>
+          <label class="check-setting"><span class="icon icon-tabler-users" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.identifiers">Hide usernames and websites in lists</span><small class="wide-only" data-i18n="settingHelp.identifiers">Show only titles, so nobody beside you can read more.</small></span><input type="checkbox" id="hide-identifiers"></label>
+        </section>
+        <section class="setting-group">
+          <label class="check-setting"><span class="icon icon-tabler-photo" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="item.favicons"></span><small class="wide-only" data-i18n="settingHelp.favicons">Show the icon of the website beside each item.</small></span><input type="checkbox" id="site-icons"></label>
+        </section>
+        <section class="setting-group">
+          <label><span class="icon icon-tabler-clipboard" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="preference.clipboard">Clipboard clear delay</span><small data-i18n="settings.clipboardHelp"></small></span><select id="clipboard-seconds"></select></label>
+          <button id="clear-clipboard-btn" type="button"><span class="icon icon-tabler-clipboard-x" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="clipboard.clear">Clear clipboard</span><small class="wide-only" data-i18n="settingHelp.clearClipboard">Remove what you copied right now.</small></span></button>
+        </section>
+        <section class="setting-group">
+          <button id="settings-import" type="button"><span class="icon icon-tabler-download" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="settings.import">Import</span><small class="wide-only" data-i18n="settingHelp.import">Bring items from a browser, another app or a file.</small></span></button>
+          <button id="settings-export" type="button"><span class="icon icon-tabler-upload" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="settings.export">Export</span><small class="wide-only" data-i18n="settingHelp.export">Save a copy of your items outside HirzPass.</small></span></button>
+          <div class="check-setting split-setting">
+            <button id="device-backup-choose" type="button" aria-describedby="device-backup-help"><span class="icon icon-tabler-folder" aria-hidden="true"></span><span class="setting-copy"><span id="device-backup-label" data-i18n="backup.deviceTitle">Automatic device backup</span><small class="wide-only" data-i18n="settingHelp.deviceBackup">Save encrypted copies in a folder you choose.</small></span></button>
+            <label><input id="device-backup-switch" type="checkbox" role="switch" aria-labelledby="device-backup-label"></label>
+            <span id="device-backup-help" hidden data-i18n="backup.deviceChoose">Choose folder</span>
+          </div>
+        </section>
+        <section class="setting-group">
+          <button type="button" id="rename-vault"><span class="icon icon-tabler-edit" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="vault.rename">Rename vault</span><small class="wide-only" data-i18n="settingHelp.rename">Change the name shown for this vault.</small></span></button>
+          <button id="settings-sign-out" type="button" aria-haspopup="dialog"><span class="icon icon-tabler-logout" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="sync.signOut">Sign out</span><small class="wide-only" data-i18n="settingHelp.signOut">Leave your account on this device.</small></span></button>
+          <button id="settings-delete" type="button" class="danger" aria-haspopup="dialog"><span class="icon icon-tabler-trash" aria-hidden="true"></span><span class="setting-copy"><span data-i18n="account.delete">Delete</span><small class="wide-only" data-i18n="settingHelp.delete">Delete this vault or your account.</small></span></button>
+        </section>
+      </div>
     </div>
   </dialog>
 
@@ -1068,6 +1136,25 @@
     </form>
   </dialog>
 
+  <!-- The one list to choose a folder: for the form of an item, for Move and for several items. -->
+  <dialog id="folder-list" class="action-sheet create-sheet folder-list" aria-labelledby="folder-list-title">
+    <div class="dialog-content">
+      <header class="dialog-title">
+        <h2 id="folder-list-title" data-i18n="item.folder">Folder</h2>
+        <button class="close" type="button" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
+      </header>
+      <div id="folder-choices" class="sheet-group"></div>
+    </div>
+  </dialog>
+  <dialog id="folder-box" class="prompt-box" aria-labelledby="folder-box-title">
+    <form id="folder-box-form">
+      <h2 id="folder-box-title" data-i18n="folder.create">Create folder</h2>
+      <div class="eye-field"><label><span data-i18n="folder.name">Folder name</span><input name="title" placeholder=" " required maxlength="200" dir="auto" autocomplete="off"></label></div>
+      <p class="form-message" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button><button type="submit" class="main-button" data-i18n="action.save">Save</button></div>
+    </form>
+  </dialog>
+
   <dialog id="remove" class="prompt-box" aria-labelledby="remove-title">
     <form id="remove-form">
       <h2 id="remove-title" data-i18n="account.removeTitle">Delete account</h2>
@@ -1128,6 +1215,31 @@
     </div>
   </dialog>
 
+  <!-- Import on a laptop: a menu of apps under a card, all places on one page, and the page that takes the file. -->
+  <dialog id="import-browsers" class="action-sheet import-apps" data-i18n-label="start.browser" aria-label="Import from browser"><div class="dialog-content"><div class="sheet-group"></div></div></dialog>
+  <dialog id="import-managers" class="action-sheet import-apps" data-i18n-label="start.manager" aria-label="Import from password manager"><div class="dialog-content"><div class="sheet-group"></div></div></dialog>
+
+  <dialog id="import-places" class="feature-settings-dialog import-wide" aria-labelledby="import-places-title">
+    <div class="dialog-content">
+      <button class="import-cancel" type="button" data-close data-i18n="action.cancel">Cancel</button>
+      <h2 id="import-places-title" data-i18n="import.where">Where do you keep your passwords?</h2>
+      <section><h3 data-i18n="import.groupBrowser">Browser</h3><div class="import-grid" data-import-group="browsers"></div></section>
+      <section><h3 data-i18n="import.groupManager">Password manager</h3><div class="import-grid" data-import-group="managers"></div></section>
+      <section><h3 data-i18n="import.groupOther">Somewhere else</h3><div class="import-grid" data-import-group="others"></div></section>
+    </div>
+  </dialog>
+
+  <dialog id="import-file-page" class="feature-settings-dialog import-wide" aria-labelledby="import-file-title">
+    <div class="dialog-content">
+      <button class="import-cancel" type="button" data-close data-i18n="action.cancel">Cancel</button>
+      <h2 id="import-file-title"></h2>
+      <ol id="import-file-steps"></ol>
+      <button id="import-drop" type="button"><img src="./__ASSETS__/app-spreadsheet.svg" width="40" height="40" alt=""><span id="import-drop-text"></span></button>
+      <p class="form-message" role="alert"></p>
+      <footer><span id="import-step-count"></span></footer>
+    </div>
+  </dialog>
+
   <dialog id="import-passwords-dialog" class="form-page" aria-labelledby="import-passwords-title">
     <form id="import-passwords-form">
       <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
@@ -1140,6 +1252,7 @@
           <option value="auto" data-i18n="import.formatAuto">Auto-detect</option>
           <option value="chrome-csv" data-i18n="import.formatChromeCsv">Chrome CSV</option>
           <option value="bitwarden-csv" data-i18n="import.formatBitwardenCsv">Bitwarden CSV</option>
+          <option value="keeper-csv" data-i18n="import.formatKeeperCsv">Keeper CSV</option>
           <option value="bitwarden-json" data-i18n="import.formatBitwardenJson">Bitwarden JSON (unencrypted)</option>
         </select>
       </label>

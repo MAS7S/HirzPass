@@ -219,9 +219,9 @@ class Device:
 
     def save(self, title):
         page = self.page
-        page.locator('[data-tab=home]').click()
+        page.locator('[data-tab=home]:visible').click()
         page.locator('#add:visible, #empty-add:visible').click()
-        page.locator('[data-create-item=password]').click()
+        page.locator('.sheet-action[data-create-item=password]').click()
         page.locator('#editor [name=title]').fill(title)
         page.locator('#editor [name=username]').fill('person@example.test')
         page.get_by_role('button', name='Save account').click()
@@ -229,7 +229,7 @@ class Device:
 
     def sync(self, button='Sync now'):
         page = self.page
-        page.locator('[data-tab=home]').click()
+        page.locator('[data-tab=home]:visible').click()
         page.locator('#cloud').click()
         page.get_by_role('button', name=button, exact=True).click()
         page.wait_for_function('''() => !document.querySelector('#sync').open
@@ -242,7 +242,7 @@ class Device:
 
     def settings(self, theme, autolock, quick_unlock):
         page = self.page
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#profile-settings').click()
         page.locator('#theme-picker').select_option(theme)
         page.locator('#autolock-minutes').select_option(autolock)
@@ -254,7 +254,7 @@ class Device:
 
     def current_settings(self):
         page = self.page
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#profile-settings').click()
         seen = [page.locator('#theme-picker').input_value(), page.locator('#autolock-minutes').input_value(),
                 page.locator('#biometric-switch').is_checked()]
@@ -264,7 +264,7 @@ class Device:
     def switch_page(self):
         page = self.page
         if not page.locator('#switch-account').is_visible():
-            page.locator('[data-tab=profile]').click()
+            page.locator('[data-tab=profile]:visible').click()
         page.locator('#switch-account').click()
         expect(page.locator('#accounts-title')).to_have_text('Switch account')
 
@@ -288,7 +288,7 @@ class Device:
         self.page.wait_for_function('() => !window.sameDocument && document.readyState === "complete"', timeout=20000)
 
     def titles(self):
-        self.page.locator('[data-tab=home]').click()
+        self.page.locator('[data-tab=home]:visible').click()
         return self.page.locator('#records').inner_text()
 
     def close(self):
@@ -523,7 +523,7 @@ def log_out_and_remove(device, first, second, ids):
     assert set(device.sessions()) == {first, second}
 
     # Log out on the Profile page: this account only. The sign-in page opens, and its Back leads to the other account.
-    page.locator('[data-tab=profile]').click()
+    page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-logout').click()
     expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
     page.locator('#sign-in-back').click()
@@ -785,7 +785,7 @@ def layouts(device, first):
 
     device.switch_page()
     folder = os.getenv('HIRZ_UI_SCREENSHOTS')
-    sizes = {'phone': (390, 844), 'small': (320, 568), 'low': (844, 390), 'desktop': (1440, 900)}
+    sizes = {'phone': (390, 844), 'small': (320, 568), 'low': (844, 390), 'desktop': (880, 900)}
     for name, size in sizes.items():
         for theme in ('dark', 'light'):
             for language in ('en', 'ar'):
@@ -953,7 +953,7 @@ def upgrade_on(browser, platform):
         device.save('After the update')
         device.sync()
         assert cloud(uid) >= 2
-        page.locator('[data-tab=profile]').click()
+        page.locator('[data-tab=profile]:visible').click()
         page.locator('#profile-lock').click()
         expect(page.locator('#passkey-unlock')).to_be_visible()
         device.unlock(MASTER)

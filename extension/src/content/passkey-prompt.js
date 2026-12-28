@@ -64,10 +64,11 @@ function password(wrong = false) {
   el('master').focus();
 }
 
-function choice(label, select, primary = true) {
+function choice(label, select, primary = true, account = false) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = primary ? 'btn btn-primary' : 'btn btn-secondary';
+  if (account) button.classList.add('account-choice');
   button.textContent = label;
   button.addEventListener('click', event => { if (event.isTrusted && !busy) select(); });
   el('choices').append(button);
@@ -101,7 +102,7 @@ function show(view) {
     choice(t('site.password'), () => password(), false);
   } else {
     for (const { name, title, id } of accounts) {
-      choice(name === title ? name : name + ' · ' + title, () => submit({ id }));
+      choice(name === title ? name : name + ' · ' + title, () => submit({ id }), true, true);
     }
   }
   el('choices').firstElementChild?.focus();

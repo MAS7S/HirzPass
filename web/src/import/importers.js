@@ -19,11 +19,14 @@ const LIMITS = {
   cardPostal: 20,
 };
 
-const TITLE_ALIASES = ['name', 'title', 'account', 'service', 'site', 'website_name'];
-const URL_ALIASES = ['url', 'website', 'uri', 'origin', 'login_uri', 'hostname', 'domain', 'web_address'];
-const USERNAME_ALIASES = ['username', 'user', 'email', 'login', 'login_username', 'account_name', 'user_name', 'user name'];
+const TITLE_ALIASES = ['title', 'name', 'account', 'service', 'site', 'website_name'];
+const URL_ALIASES = ['url', 'website', 'uri', 'origin', 'login_uri', 'hostname', 'domain', 'web_address', 'web site', 'website address'];
+const USERNAME_ALIASES = ['username', 'user', 'email', 'login', 'login_username', 'account_name', 'user_name', 'user name', 'login name'];
 const PASSWORD_ALIASES = ['password', 'pass', 'pwd', 'login_password', 'secret'];
 const NOTES_ALIASES = ['note', 'notes', 'comment', 'comments', 'extra', 'description'];
+const TOTP_ALIASES = ['totp', 'otpauth', 'otpurl', 'otpsecret'];
+const FOLDER_ALIASES = ['folder', 'grouping', 'group', 'category', 'vault'];
+const FAVORITE_ALIASES = ['favorite', 'favourite', 'fav'];
 
 function clamp(value, max) {
   if (typeof value !== 'string') return '';
@@ -339,19 +342,54 @@ export function parseChromeCsv(text) {
     throw new VaultUiError('import.unsupportedFormat');
   }
   const items = [];
+  let skippedUnsupported = 0;
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
     if (row.every(cell => !String(cell || '').trim())) continue;
     const name = getAnyCell(headers, row, TITLE_ALIASES);
+    // KeePassXC puts every folder under Root, and RoboForm starts it with a slash.
+    const folderName = getAnyCell(headers, row, FOLDER_ALIASES).replace(/^(?:root(?=\/|$))?\/?/i, '');
+    const favorite = ['1', 'true', 'yes'].includes(getAnyCell(headers, row, FAVORITE_ALIASES).trim().toLowerCase());
+    const type = getAnyCell(headers, row, ['type']).trim().toLowerCase();
+    // LastPass writes a note as an account with this address, and Proton Pass names the type.
+    if (type === 'note' || getAnyCell(headers, row, ['url']).trim() === 'http://sn') {
+      items.push(normalizeNoteItem({ title: name, notes: getAnyCell(headers, row, NOTES_ALIASES), folderName, favorite }));
+      if (items.length > MAX_IMPORT_ITEMS) throw new VaultUiError('import.tooManyItems');
+      continue;
+    }
+    if (['alias', 'creditcard', 'credit_card', 'identity'].includes(type)) {
+      skippedUnsupported++;
+      continue;
+    }
     const { url, websites } = splitUris(getAnyCell(headers, row, URL_ALIASES));
     const username = getAnyCell(headers, row, USERNAME_ALIASES);
     const password = getAnyCell(headers, row, PASSWORD_ALIASES);
     const notes = getAnyCell(headers, row, NOTES_ALIASES);
     if (!name && !url && !username && !password) continue;
-    items.push(normalizePasswordItem({ title: name, url, websites, username, password, notes }));
+    const totp = getAnyCell(headers, row, TOTP_ALIASES);
+    items.push(normalizePasswordItem({ title: name, url, websites, username, password, totp, notes, folderName, favorite }));
     if (items.length > MAX_IMPORT_ITEMS) throw new VaultUiError('import.tooManyItems');
   }
-  return { format: 'chrome-csv', items, skippedUnsupported: 0 };
+  return { format: 'chrome-csv', items, skippedUnsupported };
+}
+
+/** Keeper writes no names above its columns: folder, title, login, password, address, notes, shared folder, then its own fields. */
+export function parseKeeperCsv(text) {
+  const rows = parseCsv(text);
+  const items = [];
+  for (const row of rows) {
+    if (row.every(cell => !String(cell || '').trim())) continue;
+    const [folder = '', title = '', username = '', password = '', address = '', notes = '', shared = ''] = row;
+    const folderName = folder || shared;
+    if (!username && !password && !address) {
+      items.push(normalizeNoteItem({ title, notes, folderName }));
+    } else {
+      const totp = row.slice(7).find(cell => /^otpauth:\/\//i.test(cell)) ?? '';
+      items.push(normalizePasswordItem({ title, ...splitUris(address), username, password, totp, notes, folderName }));
+    }
+    if (items.length > MAX_IMPORT_ITEMS) throw new VaultUiError('import.tooManyItems');
+  }
+  return { format: 'keeper-csv', items, skippedUnsupported: 0 };
 }
 
 export function parseBitwardenCsv(text) {
@@ -483,6 +521,11 @@ export function parseBitwardenJson(text) {
 export function parseImportFile(text, { fileName = '', format = 'auto' } = {}) {
   const chosen = format && format !== 'auto' ? format : detectImportFormat(fileName, text);
   if (chosen === 'chrome-csv') return parseChromeCsv(text);
+  if (chosen === 'keeper-csv') {
+    // A table that has names above its columns says more than the order does.
+    const headers = headerIndexMap(parseCsv(text)[0] ?? []);
+    return hasAnyHeader(headers, PASSWORD_ALIASES) && hasAnyHeader(headers, TITLE_ALIASES) ? parseChromeCsv(text) : parseKeeperCsv(text);
+  }
   if (chosen === 'bitwarden-csv') return parseBitwardenCsv(text);
   if (chosen === 'bitwarden-json') return parseBitwardenJson(text);
   throw new VaultUiError('import.unsupportedFormat');
