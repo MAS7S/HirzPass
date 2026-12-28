@@ -3519,16 +3519,21 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* The kinds of items above the list. */
   & .shell:is(.home-layout, .collection-layout) #workspace-toolbar { display: block; padding: 0 var(--wide-side) 16px; border: 0; }
   & .shell.vault-empty-layout #workspace-toolbar, & .shell:has(#vault-kinds[hidden]) #workspace-toolbar { display: none; }
-  & .vault-kinds { display: flex; gap: 6px; overflow: clip visible; overflow-clip-margin: 4px; margin-inline-start: -13px; }
+  & .vault-kinds { display: flex; gap: 6px; overflow: auto hidden; scrollbar-width: none; margin-inline-end: -13px; margin-inline-start: -13px; }
   & .vault-kinds button { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 13px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--soft); font-size: var(--wide-text); font-weight: 500; }
   & .vault-kinds button[aria-pressed="true"] { border-color: var(--line); background: var(--surface); color: var(--ink); }
   & .vault-kinds .icon { width: 18px; height: 18px; }
   /* The drawings of the badges have a margin of a quarter, which a small icon leaves out. */
-  & :is(.vault-kinds, #more-kinds, #create-item) [class*="icon-category-"], & #create-item .sheet-tile .icon { mask-size: 190%; }
-  & .vault-kinds .icon-chevron { width: 12px; height: 12px; rotate: -90deg; }
-  & .kinds-more { position: relative; margin-inline-start: 12px; }
-  & .kinds-more::before { content: ""; position: absolute; inset-inline-start: -10px; width: 1px; height: 13px; background: var(--line); }
+  & :is(.vault-kinds, #create-item) [class*="icon-category-"], & #create-item .sheet-tile .icon { mask-size: 190%; }
   &[lang="en"] .vault-kinds button { text-transform: capitalize; }
+  & .vault-kinds:not([data-fit=""]) { gap: 0; }
+  & .vault-kinds:not([data-fit=""]) button { gap: 8px; padding-inline: 9px; }
+  & .vault-kinds[data-fit="small"] button { gap: 6px; padding-inline: 6px; font-size: 13px; }
+  & .vault-kinds[data-fit="small"] .icon { width: 16px; height: 16px; }
+  & .vault-kinds[data-fit="smallest"] button { gap: 4px; padding-inline: 4px; font-size: 12px; }
+  & .vault-kinds[data-fit="smallest"] .icon { width: 14px; height: 14px; }
+  & .vault-kinds[data-fit="icons"] button[aria-pressed="false"] { gap: 0; }
+  & .vault-kinds[data-fit="icons"] button[aria-pressed="false"] > span:not(.icon) { width: 0; overflow: hidden; }
 
   /* What can still be done, above the list of all items. */
   & .vault-tips { margin-block: 15px 37px; }
@@ -3763,11 +3768,11 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & :is(.action-sheet .sheet-group, .field-sheet-options) .icon { width: 18px; height: 18px; }
   & #item-view.action-sheet .sheet-group { background: none; }
   /* The kinds of a document: only the list, which stands above the Documents card of the start page. */
-  & dialog:is(#choose-document, #create-item, #more-kinds) { min-width: 228px; padding: 10px; border-radius: 19px; }
-  & :is(#create-item, #more-kinds) .sheet-group > button { min-height: 46px; gap: 18px; padding-inline: 18px; border: 1px solid transparent; border-radius: 12px; }
-  &:not(.touch-input) :is(#create-item, #more-kinds) .sheet-group > button:is(:hover, :focus-visible) { border-color: var(--line); background: color-mix(in srgb, var(--sheet) 94%, var(--ink)); }
+  & dialog:is(#choose-document, #create-item) { min-width: 228px; padding: 10px; border-radius: 19px; }
+  & #create-item .sheet-group > button { min-height: 46px; gap: 18px; padding-inline: 18px; border: 1px solid transparent; border-radius: 12px; }
+  &:not(.touch-input) #create-item .sheet-group > button:is(:hover, :focus-visible) { border-color: var(--line); background: color-mix(in srgb, var(--sheet) 94%, var(--ink)); }
   & #create-item .sheet-tile { display: grid; place-items: center; width: 19px; min-width: 0; height: 19px; border-radius: 0; background: none; box-shadow: none; color: var(--ink); }
-  & #create-item .sheet-tile .icon, & #more-kinds .icon { width: 19px; height: 19px; }
+  & #create-item .sheet-tile .icon { width: 19px; height: 19px; }
   & #create-item .icon-empty-password { --icon: url("./icon-category-password.svg"); }
   & #create-item .icon-empty-note { --icon: url("./icon-category-note.svg"); }
   & #create-item .icon-empty-card { --icon: url("./icon-category-card.svg"); }

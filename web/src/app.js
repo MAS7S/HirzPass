@@ -5510,12 +5510,6 @@ el('notifications-back').onclick = navigation.back;
 
 // The kinds of items above the list of a laptop. A phone has them on Browse.
 const VAULT_KINDS = ['password', 'passkey', 'note', 'card', 'contact', 'document'];
-for (const control of el('more-kinds').querySelectorAll('[data-kind]')) {
-  control.onclick = () => {
-    el('more-kinds').close();
-    openTab('browse', control.dataset.kind);
-  };
-}
 
 function renderLaptopFrame() {
   const kind = tab === 'browse' ? collection : '';
@@ -5533,39 +5527,25 @@ function renderLaptopFrame() {
     control.setAttribute('aria-pressed', String(pressed));
     return control;
   };
-  const more = chip('item.more', 'layers', false, () => el('more-kinds').showModal());
-  more.classList.add('kinds-more');
-  more.setAttribute('aria-haspopup', 'dialog');
-  more.append(node('span', '', 'icon icon-chevron'));
   el('vault-kinds').replaceChildren(chip('item.all', 'layers', !kind, () => openTab('home')),
     ...kinds.map(([name, label, icon]) => {
       const control = chip(label, icon, name === kind, () => openTab('browse', name));
       control.dataset.kind = name;
+      control.title = t(label);
       return control;
-    }), more);
+    }));
   fitKinds();
-  if (focused) (el('vault-kinds').querySelector('[aria-pressed="true"]:not([hidden])') ?? more).focus({ preventScroll: true });
+  if (focused) el('vault-kinds').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 
-/** The kinds that do not fit in one row are under More, which then shows the one that is open. Documents are always there. */
+/** All kinds stay in one row: closer together, then smaller. Only where even that has no room, the closed ones show just their icon. */
 function fitKinds() {
-  const nav = el('vault-kinds'), more = nav.lastElementChild, kinds = [...nav.querySelectorAll('[data-kind]')];
-  if (!more || !nav.clientWidth) return;
-  for (const control of kinds) control.hidden = false;
-  let room = nav.clientWidth - nav.firstElementChild.offsetWidth - 170; // More with the longest name.
-  let full = false;
-  for (const control of kinds) {
-    room -= control.offsetWidth + 6;
-    full ||= room < 0 || control.dataset.kind === 'document';
-    control.hidden = full;
-    el('more-kinds').querySelector(`[data-kind="${control.dataset.kind}"]`)?.toggleAttribute('hidden', !full);
+  const nav = el('vault-kinds');
+  if (!nav.clientWidth) return;
+  for (const fit of ['', 'close', 'small', 'smallest', 'icons']) {
+    nav.dataset.fit = fit;
+    if (nav.scrollWidth <= nav.clientWidth) return;
   }
-  const open = kinds.find(control => control.hidden && control.getAttribute('aria-pressed') === 'true');
-  const [glyph, name] = more.children;
-  glyph.className = open?.firstElementChild.className ?? 'icon';
-  glyph.hidden = !open;
-  name.textContent = open?.textContent ?? t('item.more');
-  more.setAttribute('aria-pressed', String(Boolean(open)));
 }
 let kindsWidth = 0;
 new ResizeObserver(([{ contentRect }]) => {
