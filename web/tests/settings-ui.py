@@ -95,11 +95,11 @@ def settings_layout(page, android):
     icons = page.locator(', '.join(f'#{d} .setting-group .icon' for d in ('security-settings', *PAGES.values()))).evaluate_all(
         'items => items.map(item => getComputedStyle(item).maskImage)')
     # No icon stands for two options. Authenticator has the same icon in Settings and on its own page.
-    assert len(icons) == len(set(icons)) + 1 == 25, icons
+    assert len(icons) == len(set(icons)) + 1 == 26, icons
     # Every full page starts with the same back button. The import pages have a drawing in place of the title bar.
     assert page.locator('.import-page').evaluate_all('''pages => pages.length === 2 && pages.every(page =>
         page.querySelector('.dialog-content').firstElementChild.matches('.import-back[data-close][data-i18n-label="action.back"]'))''')
-    assert page.locator('.feature-settings-dialog:not(.import-page)').evaluate_all('''pages => pages.length > 5 && pages.every(page => {
+    assert page.locator('.feature-settings-dialog:not(.import-page, .import-wide)').evaluate_all('''pages => pages.length > 5 && pages.every(page => {
         const first = page.querySelector('.settings-title').firstElementChild;
         return first.matches('.close[data-close][data-i18n-label="action.back"]') && first.textContent === '‹';
     })''')
@@ -119,7 +119,7 @@ def settings_layout(page, android):
                     place = page.evaluate(top)
                     page.locator(f'#{row}').click()
                     expect(page.locator(f'#{dialog}')).to_be_visible()
-                    expect(page.locator(f'#{dialog} h2')).to_have_text(page.locator(f'#{row} > span').nth(1).text_content())
+                    expect(page.locator(f'#{dialog} h2')).to_have_text(page.locator(f'#{row} [data-i18n]').first.text_content())
                     check_cards(page, dialog, [PAGE_ROWS[dialog]])
                     if android:
                         page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
@@ -288,7 +288,7 @@ def session_sheet(page, *, account):
         ('settings-delete', 'Delete', ('Delete vault', 'Delete account')),
     ]:
         row = page.locator(f'#{trigger}')
-        expect(row).to_have_text(title)
+        expect(row).to_have_text(title, use_inner_text=True)
         row.click()
         expect(sheet.locator('h2')).to_have_text(title)
         expect(sheet.locator('p')).to_have_count(0)
@@ -445,7 +445,7 @@ def run(browser, url, android=False):
     sheet_motion(page)
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('[data-tab=profile]:visible').click()
-    assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
+    assert page.locator('.profile-menu button').all_inner_texts() == ['Switch account', 'Settings', 'Lock app', 'Log out']
     expect(page.locator('#profile-avatar')).to_be_visible()
     expect(page.locator('#active-account')).to_be_visible()
     expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
@@ -464,7 +464,7 @@ def run(browser, url, android=False):
     expect(page.locator('#settings-language')).to_have_count(1)
     settings_layout(page, android)
     group = page.locator('#settings-import').locator('..')
-    assert group.locator('button').all_text_contents() == ['Import', 'Export', 'Automatic device backup']
+    assert group.locator('button').all_inner_texts() == ['Import', 'Export', 'Automatic device backup']
     # Without an account there is no sign-in to protect.
     expect(page.locator('#mfa-switch')).to_be_disabled()
     expect(page.locator('#mfa-switch')).not_to_be_checked()
@@ -593,7 +593,7 @@ def account_actions(browser, url):
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
         page.locator('[data-tab=profile]:visible').click()
         expect(page.locator('#active-account')).to_have_text(email)
-        assert page.locator('.profile-menu button').all_text_contents() == ['Switch account', 'Settings', 'Lock app', 'Log out']
+        assert page.locator('.profile-menu button').all_inner_texts() == ['Switch account', 'Settings', 'Lock app', 'Log out']
         expect(page.locator('.app-bar button').filter(visible=True)).to_have_count(1)
         screenshots = os.getenv('HIRZ_UI_SCREENSHOTS')
         if screenshots:

@@ -995,5 +995,13 @@
   "settings.appearanceTitle": "Appearance",
   "settings.importExport": "Import and Export",
   "settings.security": "Security",
-  "settings.privacy": "Privacy"
+  "settings.privacy": "Privacy",
+  "tips.settings": "Go to Settings",
+  "tips.biometricTitle": "Unlock HirzPass with biometrics",
+  "tips.biometricText": "Protect your passwords using face or fingerprint scan",
+  "tips.autolockTitle": "Adjust autolock time",
+  "tips.autolockText": "Take control of how often HirzPass locks itself so that you can securely access your items when needed, without any unwanted interruptions.",
+  "folder.isEmpty": "{name} is empty",
+  "folder.fill": "Stay organized by adding passwords or other items to this folder",
+  "item.lastEdited": "Last edited: {date}"
 }

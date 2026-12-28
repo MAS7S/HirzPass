@@ -995,5 +995,13 @@
   "settings.appearanceTitle": "المظهر",
   "settings.importExport": "الاستيراد والتصدير",
   "settings.security": "الأمان",
-  "settings.privacy": "الخصوصية"
+  "settings.privacy": "الخصوصية",
+  "tips.settings": "الانتقال إلى الإعدادات",
+  "tips.biometricTitle": "افتح HirzPass بالبصمة أو الوجه",
+  "tips.biometricText": "احمِ كلمات مرورك بمسح الوجه أو بصمة الإصبع",
+  "tips.autolockTitle": "اضبط وقت القفل التلقائي",
+  "tips.autolockText": "تحكّم في عدد مرات قفل HirzPass لنفسه، لتصل إلى عناصرك بأمان عند الحاجة ومن دون مقاطعات غير مرغوبة.",
+  "folder.isEmpty": "المجلد {name} فارغ",
+  "folder.fill": "حافظ على التنظيم بإضافة كلمات مرور أو عناصر أخرى إلى هذا المجلد",
+  "item.lastEdited": "آخر تعديل: {date}"
 }

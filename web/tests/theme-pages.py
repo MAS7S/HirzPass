@@ -220,7 +220,7 @@ def screens(page):
     # The dialogs that need a special state are opened directly.
     page.locator('[data-tab=home]:visible').click()
     for name in page.locator('dialog[id]').evaluate_all('items => items.map(item => item.id)'):
-        if name in ('item-view', 'editor', 'account-menu'):  # The menu of the account is filled on a laptop only.
+        if name in ('item-view', 'editor', 'account-menu', 'history-box'):  # The last two are filled on a laptop only.
             continue
         if name == 'import-guide':
             page.locator('[data-import-from=chrome]').dispatch_event('click')

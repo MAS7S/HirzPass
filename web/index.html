@@ -32,11 +32,11 @@
           <button type="button" class="laptop-link" data-side="shared"><img src="./__ASSETS__/sidebar-shared.svg" width="20" height="20" alt=""><span data-i18n="browse.shared">Shared Items</span></button>
           <button type="button" class="laptop-link" data-side="trash"><img src="./__ASSETS__/sidebar-trash.svg" width="20" height="20" alt=""><span data-i18n="browse.trash">Trash</span></button>
         </nav>
-        <details id="laptop-folders" open>
+        <div class="laptop-folders"><details id="laptop-folders" open>
           <summary><span class="icon icon-sidebar-chevron" aria-hidden="true"></span><span data-i18n="browse.folders">Folders</span></summary>
           <ul id="laptop-folder-list"></ul>
-          <button type="button" class="laptop-link" id="laptop-add-folder"><img src="./__ASSETS__/sidebar-add-folder.svg" width="20" height="20" alt=""><span data-i18n="laptop.addFolder">Add New Folder</span></button>
         </details>
+        <button type="button" id="laptop-add-folder" data-i18n-label="laptop.addFolder" data-i18n-title="laptop.addFolder" aria-label="Add New Folder" title="Add New Folder"><img src="./__ASSETS__/sidebar-add-folder.svg" width="24" height="24" alt=""></button></div>
         <button type="button" class="laptop-link" id="laptop-generator" data-side="generator"><img src="./__ASSETS__/sidebar-password-generator.svg" width="22" height="22" alt=""><span data-i18n="tool.generator">Password Generator</span></button>
       </aside>
     </div>
@@ -230,6 +230,7 @@
             </div>
             <div id="password-view-fields" hidden></div>
           </div>
+          <p id="note-view-dates" class="note-view-dates wide-only"></p>
         </section>
         <section id="password-history-view" class="history-view" aria-labelledby="history-screen-title" hidden>
           <div class="history-nav">
@@ -423,11 +424,24 @@
   <dialog id="more-kinds" class="action-sheet create-sheet" data-i18n-label="item.more" aria-label="More">
     <div class="dialog-content">
       <div class="sheet-group">
+        <button class="sheet-action" type="button" data-kind="passkey"><span class="icon icon-category-passkey" aria-hidden="true"></span><span data-i18n="browse.passkeys">Passkeys</span></button>
+        <button class="sheet-action" type="button" data-kind="note"><span class="icon icon-category-note" aria-hidden="true"></span><span data-i18n="browse.notes">Secure Notes</span></button>
+        <button class="sheet-action" type="button" data-kind="card"><span class="icon icon-category-card" aria-hidden="true"></span><span data-i18n="browse.cards">Credit Cards</span></button>
         <button class="sheet-action" type="button" data-kind="contact"><span class="icon icon-category-contact" aria-hidden="true"></span><span data-i18n="browse.contacts">Contact Info</span></button>
         <button class="sheet-action" type="button" data-kind="document"><span class="icon icon-category-document" aria-hidden="true"></span><span data-i18n="browse.documents">Documents</span></button>
       </div>
     </div>
   </dialog>
+  <dialog id="vault-tip-page" class="tool-screen tip-page" aria-labelledby="vault-tip-title" aria-describedby="vault-tip-text">
+    <button type="button" class="action-icon tip-close" data-close data-i18n-label="action.close" aria-label="Close"><span class="icon icon-tabler-x" aria-hidden="true"></span></button>
+    <div class="tip-body">
+      <span class="vault-tip-badge" aria-hidden="true"><span id="vault-tip-icon" class="icon"></span></span>
+      <h2 id="vault-tip-title"></h2>
+      <p id="vault-tip-text"></p>
+      <button type="button" id="vault-tip-open" class="main-button" data-i18n="tips.settings">Go to Settings</button>
+    </div>
+  </dialog>
+  <dialog id="history-box" class="history-box" aria-labelledby="history-screen-title"></dialog>
   <dialog id="choose-document" class="action-sheet create-sheet" aria-labelledby="choose-document-title">
     <div class="dialog-content">
       <header class="dialog-title">

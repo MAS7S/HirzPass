@@ -2378,7 +2378,7 @@ dialog.field-sheet {
 .icon-clock-history { --icon: url("./icon-clock-history.svg"); }
 .icon-select { --icon: url("./icon-select.svg"); }
 .icon-regenerate { --icon: url("./icon-regenerate.svg"); }
-.icon-sidebar-folder { --icon: url("./sidebar-folder.svg"); }
+.icon-window-lock { --icon: url("./icon-window-lock.svg"); }
 .icon-sidebar-chevron { --icon: url("./sidebar-chevron.svg"); }
 .icon-win-minimize { --icon: url("./win-minimize.svg"); }
 .icon-win-maximize { --icon: url("./win-maximize.svg"); }
@@ -3128,7 +3128,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   --wide-icon: 20px;
   --wide-button: 36px;
   --wide-row: 52px;
-  --wide-list-row: 52px;
+  --wide-list-row: 56px;
   --chrome: #e9e9ed; --chosen: #dcdce1; --nav: #f4f4f6; --nav-chosen: #fff; --nav-ink: #48484f; --nav-line: #dcdce1; --menu-line: var(--line); --lime: #d6f54a; --teal: #12d6c5; --good: #1f8f50; --segment: #e6e6ea; --segment-on: #fff; --generator: #fff; --modal: #fff; --modal-card: #f6f6f8; --modal-field: #efeff2;
   --wide-room: calc(100dvh - var(--wide-bar) - var(--wide-top) - 48px - var(--wide-head) - var(--wide-end)); /* The height for the content of a page. */
   --wide-tile: clamp(139px, (var(--wide-room) - 2 * var(--wide-gap)) / 3, (100vw - 2 * var(--wide-side) - 3 * var(--wide-gap)) / 4);
@@ -3288,7 +3288,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & :is(.action-sheet, .field-sheet) .dialog-title, & dialog.account-sheet header, & :is(.action-sheet, .folder-menu) .item-view-header { min-height: 0; margin: 0 0 4px; padding: 4px 12px 8px; border: 0; }
   & :is(.action-sheet, .field-sheet) .dialog-title h2 { padding: 0; font-size: 1.05rem; }
   & :is(.action-sheet, .field-sheet) :is(.close, .sheet-close) { display: none; }
-  & .item-action-menu .item-view-header { display: none; }
+  & :is(.item-action-menu, .folder-menu) .item-view-header { display: none; }
   & .action-sheet :is(#item-content, .dialog-content) { gap: 0; }
   & :is(.action-sheet .sheet-group, .account-sheet .profile-card, .field-sheet-options) { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   & .action-sheet :is(.sheet-group, .profile-card) + .sheet-group:not([hidden]) { margin: 6px 0 0; padding: 6px 0 0; border: 0; border-block-start: 1px solid var(--light-line, #48484c); }
@@ -3450,11 +3450,16 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .laptop-side > #laptop-generator { position: sticky; z-index: 1; bottom: 0; flex: none; background-color: var(--nav); box-shadow: 0 10px 0 var(--nav); }
   &:not(.touch-input) .laptop-side > #laptop-generator:hover { background-color: color-mix(in srgb, var(--ink) 7%, var(--nav)); }
   & #tool-generator .laptop-link[aria-current] { border-color: transparent; background-color: transparent; }
-  & #laptop-folders { flex: 1 0 auto; margin-block: 12px 13px; padding-block: 16px; border-block: 1px solid var(--nav-line); }
-  & #laptop-folders summary { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 9px; border-radius: 8px; color: var(--nav-ink); font-size: var(--wide-note); font-weight: 500; list-style: none; cursor: pointer; }
+  & .laptop-folders { position: relative; flex: 1 0 auto; margin-block: 12px 13px; padding-block: 16px; border-block: 1px solid var(--nav-line); }
+  & #laptop-add-folder { position: absolute; inset-block-start: 16px; inset-inline-end: 0; display: grid; place-items: center; width: 36px; height: 34px; min-height: 0; padding: 0; border-radius: 8px; background: none; }
+  & #laptop-add-folder img { width: 22px; height: 22px; opacity: .82; }
+  &:not(.touch-input) #laptop-add-folder:hover { background-color: color-mix(in srgb, var(--ink) 7%, transparent); }
+  & #laptop-folder-list .laptop-link { border-color: transparent; }
+  & #laptop-folder-list [aria-current] .icon-folder-filled { background-image: url("./folder-open.svg"); }
+  &:not(.touch-input) #laptop-folder-list .laptop-link:not([aria-current]):hover { border-color: var(--nav-line); color: var(--ink); }
+  & #laptop-folders summary { display: flex; align-items: center; gap: 6px; min-height: 34px; margin-inline-end: 40px; padding: 4px 9px; border-radius: 8px; color: var(--nav-ink); font-size: var(--wide-note); font-weight: 500; list-style: none; cursor: pointer; }
   & #laptop-folders summary::-webkit-details-marker { display: none; }
   & #laptop-folders summary .icon { width: 12px; height: 12px; color: #a1a1aa; }
-  &[data-theme="dark"] #laptop-folder-list .icon-sidebar-folder { color: #d4d4d8; }
   &[data-theme="dark"] :is(.laptop-group #cloud, .window-buttons button) { color: #e4e4e7; }
   & #laptop-folders:not([open]) summary .icon { rotate: -90deg; }
   &[dir="rtl"] #laptop-folders:not([open]) summary .icon { rotate: 90deg; }
@@ -3500,9 +3505,10 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .shell:is(.home-layout, .collection-layout, .overview-layout) .page-title h1 { margin: 0; color: var(--ink); font-size: var(--wide-title); font-weight: 650; }
   & .shell:is(.vault-empty-layout, .section-empty-layout:has(:is(#shared-empty, #trash-empty):not([hidden]))) .page-title { display: none; }
   & .collection-actions { gap: 6px; }
-  & .collection-actions .action-icon { width: 36px; height: 36px; min-height: 36px; border-radius: 10px; color: var(--ink); }
-  & .collection-actions .action-icon .icon { width: 20px; height: 20px; }
-  & .collection-actions #add { display: inline-flex; align-items: center; gap: 10px; width: auto; height: 40px; margin-inline-start: 6px; padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: var(--wide-text); font-weight: 550; }
+  /* The three dots stand after Create Item, in a box of the same height. */
+  & .collection-actions .action-icon { order: 1; box-sizing: border-box; width: 40px; min-width: 40px; height: 40px; min-height: 40px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); }
+  & .collection-actions .action-icon .icon { --icon: url("./icon-more.svg"); width: 18px; height: 18px; }
+  & .collection-actions #add { order: 0; display: inline-flex; align-items: center; gap: 10px; width: auto; height: 40px; margin-inline-start: 6px; padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: var(--wide-text); font-weight: 550; }
   & .collection-actions #add .icon { --icon: url("./icon-create-item.svg"); width: 18px; height: 18px; }
   & #laptop-empty-trash { min-height: 36px; padding: 5px 16px; border: 1px solid var(--side-line); border-radius: 10px; font-size: var(--wide-text); font-weight: 600; }
   & .shell:not(:has(#laptop-frame [data-side="trash"][aria-current])) #laptop-empty-trash, & .section-empty-layout #laptop-empty-trash { display: none; }
@@ -3512,8 +3518,8 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   /* The kinds of items above the list. */
   & .shell:is(.home-layout, .collection-layout) #workspace-toolbar { display: block; padding: 0 var(--wide-side) 16px; border: 0; }
   & .shell.vault-empty-layout #workspace-toolbar, & .shell:has(#vault-kinds[hidden]) #workspace-toolbar { display: none; }
-  & .vault-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: -13px; }
-  & .vault-kinds button { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 13px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--soft); font-size: var(--wide-text); font-weight: 500; }
+  & .vault-kinds { display: flex; gap: 6px; overflow: clip visible; overflow-clip-margin: 4px; margin-inline-start: -13px; }
+  & .vault-kinds button { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 13px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--soft); font-size: var(--wide-text); font-weight: 500; }
   & .vault-kinds button[aria-pressed="true"] { border-color: var(--line); background: var(--surface); color: var(--ink); }
   & .vault-kinds .icon { width: 18px; height: 18px; }
   /* The drawings of the badges have a margin of a quarter, which a small icon leaves out. */
@@ -3536,6 +3542,72 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .vault-tip-hide { position: absolute; inset-block-start: 11px; inset-inline-end: 11px; display: grid; place-items: center; width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 8px; color: var(--ink); }
   & .vault-tip-hide .icon { width: 16px; height: 16px; }
 
+  & .panel-layout #vault-tips-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* The page of a recommendation, in the middle beside the sidebar. */
+  & dialog.tip-page { display: none; background: var(--canvas); color: var(--ink); }
+  & dialog.tip-page[open] { display: grid; }
+  & .tip-close { position: absolute; inset-block-start: calc(var(--wide-bar) + 18px); inset-inline-end: 24px; width: 40px; height: 40px; }
+  & .tip-close .icon { width: 20px; height: 20px; }
+  & .tip-body { display: grid; justify-items: center; margin: auto; padding: 32px 24px 56px; text-align: center; }
+  & .tip-body .vault-tip-badge { width: 104px; height: 104px; }
+  & .tip-body .vault-tip-badge .icon { width: 52px; height: 52px; }
+  & .tip-body h2 { max-width: 420px; margin: 32px 0 14px; font-size: 2.1rem; font-weight: 700; line-height: 1.45; letter-spacing: -.02em; text-wrap: balance; }
+  &[dir="rtl"] .tip-body h2 { letter-spacing: normal; }
+  & .tip-body p { max-width: 400px; margin: 0; color: var(--soft); font-size: 1.12rem; font-weight: 500; line-height: 1.5; text-wrap: pretty; }
+  & .tip-body .main-button { width: auto; min-height: 42px; margin-block-start: 22px; padding: 6px 20px; border-radius: 12px; font-size: 1rem; font-weight: 500; }
+
+  /* An open folder: its picture before the name, and an empty one says so. */
+  & .one-folder #workspace-heading { display: flex; align-items: center; gap: 16px; }
+  & .one-folder #workspace-heading::before { content: ""; flex: none; width: 38px; height: 33px; background: url("./folder-filled.svg") center / contain no-repeat; }
+  & .folder-menu .sheet-action .icon { display: none; }
+
+  /* The panel of an item. The list stays beside it. */
+  & .shell.panel-layout {
+    --wide-panel: clamp(330px, 30vw, 430px); --wide-side: 48px;
+    & main { margin-inline-end: var(--wide-panel); }
+    & .records-content { padding-inline-end: 34px; }
+    & .page-title { padding-inline-end: 34px; }
+    & #note-view { position: fixed; z-index: 1; inset-block: var(--wide-bar) 0; inset-inline-end: 0; box-sizing: border-box; display: block; width: var(--wide-panel); padding: 16px 16px 32px; border-inline-start: 1px solid var(--nav-line); background: var(--nav); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    & #note-view[hidden] { display: none; }
+    & #note-view .note-view-nav { display: flex; justify-content: flex-end; gap: 8px; }
+    & #note-view .note-view-nav > * { flex: none; }
+    & #note-view :is(#note-back, #note-edit) { box-sizing: border-box; min-width: 0; height: 38px; min-height: 38px; margin: 0; border: 1px solid var(--side-line); border-radius: 11px; background: var(--side); color: var(--ink); font-size: var(--wide-text); font-weight: 500; text-decoration: none; }
+    & #note-view #note-back { order: 1; width: 38px; }
+    & #note-view #note-back > span { mask-image: url("./icon-panel-close.svg"); }
+    &:dir(rtl) #note-back > span { transform: scaleX(-1); }
+    & #note-view #note-edit { display: inline-flex; align-items: center; gap: 10px; padding: 0 16px; }
+    & #note-edit::before { content: ""; width: 17px; height: 17px; background: currentColor; mask: url("./icon-edit.svg") center / contain no-repeat; }
+    & #note-view .note-view-hero { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 16px; margin: 14px 0 22px; padding: 0; background: none; }
+    & #note-view #record-view-icon { grid-area: auto; margin: 0; }
+    & #note-view:is(*, .passkey-view) #record-view-icon .item-icon { width: 68px; height: 68px; border-radius: 18px; }
+    & #note-view #record-view-icon .item-icon .icon { width: 68px; height: 68px; }
+    & #note-view #record-view-icon .item-icon img { width: 46px; height: 46px; }
+    & #note-view .note-view-hero h2 { grid-area: auto; font-size: 1.35rem; text-align: center; }
+    & .note-view-actions { display: grid; gap: 8px; margin: 0; }
+    & .note-view-actions button { display: grid; gap: 6px; min-height: 64px; padding: 8px 4px; border-color: var(--side-line); border-radius: 12px; background: var(--side); font-size: var(--wide-note); font-weight: 500; }
+    & .note-view-body { margin-block-start: 24px; padding-block-start: 20px; border-block-start: 1px solid var(--nav-line); }
+    & .note-view-dates { margin: 20px 4px 0; color: var(--soft); font-size: var(--wide-note); }
+  }
+  & .note-view-dates { grid-column: 1 / -1; color: var(--soft); font-size: var(--wide-note); }
+  & .note-view-dates:empty { display: none; }
+
+  /* Password History is a box over the page. */
+  & dialog.history-box { width: min(620px, 100vw - 64px); max-height: calc(100dvh - 88px); padding: 0; border-color: var(--menu-line); border-radius: 24px; overflow: hidden auto; scrollbar-width: thin; }
+  & .history-box #password-history-view { display: block; max-width: none; margin: 0; padding: 0; border: 0; background: none; }
+  & .history-box .history-nav { display: flex; margin: 0; padding: 20px 28px; border-block-end: 1px solid var(--line); }
+  & .history-box .history-nav h2 { flex: 1; font-size: 1.27rem; }
+  & .history-box #history-toggle-all { margin: 0; background: none; border: 0; }
+  & .history-box .history-nav .browse-back { order: 1; width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 0; margin-inline-end: -10px; }
+  & .history-box .history-nav .browse-back > span { mask-image: url("./icon-tabler-x.svg"); }
+  & .history-box #password-history-view #history-account-header { margin: 0; padding: 14px 28px; border: 0; border-block-end: 1px solid var(--line); border-radius: 0; background: none; }
+  & .history-box .history-screen-list { gap: 0; padding: 8px 0 14px; }
+  & .history-box #password-history-view .history-screen-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; margin: 0; padding: 12px 28px; border: 0; border-radius: 0; background: none; }
+  & .history-box .history-entry-meta small { font-size: var(--wide-note); }
+  & .history-box .history-entry-meta small:first-of-type { order: -1; color: var(--ink); font-size: var(--wide-text); font-weight: 550; }
+  & .history-box .history-secret { order: 1; }
+  & .history-box .history-empty { padding: 28px; }
+
   /* Every list is one table: select, title, last used and the menu of the row. */
   & .shell .accounts-view { padding: 0; }
   & .shell.overview-layout .accounts-view { padding: var(--wide-top) var(--wide-side) var(--wide-end); }
@@ -3553,8 +3625,9 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .list-head { position: relative; min-height: 40px; margin-block-end: 7px; }
   & .list-head::after { content: ""; position: absolute; inset-inline: 42px 0; bottom: 0; height: 1px; background: color-mix(in srgb, var(--line) 45%, transparent); }
   & .shell:is(.home-layout, .collection-layout) #records .record { position: relative; min-height: var(--wide-list-row); border: 0; border-radius: 0; background: none; }
-  & .shell #records .record::before { content: ""; position: absolute; inset: 0 -10px 0 32px; border-radius: 10px; pointer-events: none; }
-  & .shell #records .record:is(:hover, :focus-within)::before { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  & .shell #records .record::before { content: ""; position: absolute; inset-block: 0; inset-inline: 28px -14px; border: 1px solid transparent; border-radius: 14px; pointer-events: none; }
+  & .shell #records .record:is(:hover, :focus-within, :has([aria-current]))::before { border-color: color-mix(in srgb, var(--line) 70%, transparent); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  & .shell #records .record:has([aria-current])::after { content: ""; position: absolute; inset-inline-start: 28px; top: calc(50% - 13px); width: 4px; height: 26px; border-start-end-radius: 4px; border-end-end-radius: 4px; background: var(--ink); }
   /* The boxes of the rows show when the pointer is there, or while something is selected. */
   & #records .record input[type="checkbox"] { opacity: 0; }
   & #records .record:is(:hover, :focus-within) input, &.touch-input #records .record input, & #records:has(input:checked) .record input { opacity: 1 !important; }
@@ -3569,9 +3642,10 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .list-sort[data-direction="up"]::after { background: linear-gradient(currentColor 50%, var(--side-line) 50%); opacity: 1; }
   & .list-sort[data-direction="down"]::after { background: linear-gradient(var(--side-line) 50%, currentColor 50%); opacity: 1; }
   & .record-used { padding-inline-end: 40px; color: var(--soft); font-size: var(--wide-note); }
-  & #records .more-item { position: absolute; inset-inline-end: 0; width: 36px; min-width: 36px; min-height: 36px; border-radius: 8px; opacity: 0; }
-  & #records .record:is(:hover, :focus-within) .more-item, &.touch-input #records .more-item { opacity: 1; }
-  & #records .more-item .icon { width: 16px; }
+  & #records :is(.more-item, .launch-item) { position: absolute; inset-inline-end: 0; box-sizing: border-box; display: grid; place-items: center; width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; border: 1px solid var(--side-line); border-radius: 9px; background: var(--side); color: var(--ink); opacity: 0; }
+  & #records .launch-item { inset-inline-end: 42px; }
+  & #records .record:is(:hover, :focus-within) :is(.more-item, .launch-item), &.touch-input #records :is(.more-item, .launch-item) { opacity: 1; }
+  & #records :is(.more-item, .launch-item) .icon { width: 16px; height: 16px; }
   & .shell .record-name { font-size: var(--wide-text); font-weight: 550; }
   & .record-name > .icon { width: 14px; height: 14px; margin-inline-start: 8px; vertical-align: -2px; }
   & .record.is-trashed .record-body small { display: none; }

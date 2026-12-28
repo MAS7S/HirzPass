@@ -36,7 +36,7 @@ export function renderFolders(list, folders, { open, menu, menuLabel }) {
     main.className = 'laptop-link';
     main.dataset.side = `folder:${row.id}`;
     const icon = document.createElement('span');
-    icon.className = 'icon icon-sidebar-folder';
+    icon.className = 'icon icon-folder-filled';
     icon.setAttribute('aria-hidden', 'true');
     const name = document.createElement('bdi');
     name.textContent = row.info.title;
