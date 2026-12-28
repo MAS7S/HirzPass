@@ -2428,7 +2428,7 @@ dialog.field-sheet {
 .folder-layout .more-item .icon { width: 25px; }
 /* The list of folders on a phone: large folders, close together. */
 :root:not([data-wide]) .folder-layout {
-  & .records-content { padding-block-start: 8px; }
+  &:not(.section-empty-layout) .records-content { padding-block-start: 8px; }
   & .letter-divider { display: flex; align-items: center; min-height: 33.7px; padding: 0 4px; font-size: 15.5px; }
   & .record { min-height: 53px; padding-block: 0; padding-inline: 4px 0; }
   & .record-open { gap: 16px; padding: 0; }
