@@ -2426,6 +2426,19 @@ dialog.field-sheet {
 .folder-layout .record { min-height: 64px; }
 .folder-layout .record-name { font-size: 1.06rem; }
 .folder-layout .more-item .icon { width: 25px; }
+/* The list of folders on a phone: large folders, close together. */
+:root:not([data-wide]) .folder-layout {
+  & .records-content { padding-block-start: 8px; }
+  & .letter-divider { display: flex; align-items: center; min-height: 33.7px; padding: 0 4px; font-size: 15.5px; }
+  & .record { min-height: 53px; padding-block: 0; padding-inline: 4px 0; }
+  & .record-open { gap: 16px; padding: 0; }
+  & .record-body { gap: 0; }
+  & .record-name { font-size: 15.5px; font-weight: 500; line-height: 20px; }
+  & .record-body small { color: var(--empty-ink); font-size: 11.7px; line-height: 18px; }
+  & .item-icon { flex-basis: 36.4px; width: 36.4px; height: 28.4px; border-radius: 0; }
+  & .item-icon .icon { width: 100%; height: 100%; background-image: url("./folder-list.svg"); }
+  & .more-item { margin-inline-end: -2px; }
+}
 .home-layout .top-actions { gap: 3px; }
 .home-layout .top-actions .action-icon { width: 42px; color: var(--ink); }
 @media (max-width: 355px) {
