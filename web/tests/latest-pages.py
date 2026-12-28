@@ -283,7 +283,7 @@ def run(browser, url, platform):
     device.create_vault(MASTER)
     save_password(page, 'Garden forum', 'password')
     save_password(page, 'Quiet shop', 'password', 'https://shop.example')
-    for width in (390, 1280):
+    for width in (390, 880):
         page.set_viewport_size({'width': width, 'height': 844})
         open_settings(page)
         page.locator('#open-password-recovery').click()

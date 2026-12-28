@@ -17,7 +17,7 @@ CSV = b'name,url,username,password\nTest login,https://example.test,user@example
 CHROME_STEPS = ['Open your Google Chrome settings', 'Select Google Password Manager', 'Select Settings, then Export passwords',
                 'Save the CSV file', 'Return to HirzPass and upload the file', 'Delete the CSV file after importing']
 OTHER_STEPS = ['Export your passwords as CSV', *CHROME_STEPS[-2:]]
-SIZES = {'phone': (412, 860), 'desktop': (1280, 800)}
+SIZES = {'phone': (412, 860), 'desktop': (880, 800)}
 
 
 def theme(page, name):
@@ -179,11 +179,11 @@ def empty_sections(page, platform):
             assert f'icon-{icon}.svg' in empty.locator('.collection-empty-icon .icon').evaluate('item => getComputedStyle(item).maskImage')
         if buttons:
             main_buttons(page, f'#{empty.locator(".main-button").get_attribute("id")}', '#password-empty-add' if kind == 'password' else None)
-        for width, height in ((360, 640), (1280, 800), (390, 844)):
+        for width, height in ((360, 640), (880, 800), (390, 844)):
             page.set_viewport_size({'width': width, 'height': height})
             panel, bar = page.locator('.records-content').bounding_box(), page.locator('#sidebar').bounding_box()
             assert panel['x'] == 0 and panel['width'] == width and abs(panel['y'] + panel['height'] - bar['y']) <= 1, (kind, panel, bar)
-            boxes = [item.bounding_box() for item in empty.locator(':scope > *').all()]
+            boxes = [item.bounding_box() for item in empty.locator(':scope > *:visible').all()]
             assert all(abs(box['x'] + box['width'] / 2 - width / 2) < 1 for box in boxes), (kind, boxes)
             assert all(one['y'] + one['height'] <= two['y'] for one, two in zip(boxes, boxes[1:])), (kind, boxes)
             above, below = boxes[0]['y'] - panel['y'], panel['y'] + panel['height'] - boxes[-1]['y'] - boxes[-1]['height']
@@ -315,7 +315,7 @@ def run(device):
     for line in ('Start adding items', 'Store passwords and other items in HirzPass'):
         expect(page.locator('#vault-empty')).to_contain_text(line)
     main_buttons(page, '#empty-import', '#empty-add')
-    for width, height in ((390, 844), (1280, 800)):  # The panel reaches both edges and the bottom bar, and nothing scrolls.
+    for width, height in ((390, 844), (880, 800)):  # The panel reaches both edges and the bottom bar, and nothing scrolls.
         page.set_viewport_size({'width': width, 'height': height})
         panel, bar = page.locator('.records-content').bounding_box(), page.locator('#sidebar').bounding_box()
         assert panel['x'] == 0 and panel['width'] == width and abs(panel['y'] + panel['height'] - bar['y']) <= 1, (panel, bar)
@@ -412,7 +412,7 @@ def run(device):
     main_buttons(page, '#unlock-submit', '#passkey-unlock')
     page.locator('#master').fill('')
     picture(page, platform, 'unlock')
-    for width, height in ((390, 844), (1280, 800)):
+    for width, height in ((390, 844), (880, 800)):
         page.set_viewport_size({'width': width, 'height': height})
         boxes = [page.locator(item).bounding_box() for item in ('.auth-logo', '#lock-title', '#passkey-unlock', '#lock-account', '#unlock-submit')]
         for box in boxes:

@@ -2158,7 +2158,7 @@ dialog #notice { inset-block-end: 12px; }
 }
 /* Two columns of cards on a sheet. The cards get lower on a short screen, so Trash stays above the bar. */
 .browse-overview {
-  --browse-row: clamp(76px, (100dvh - var(--bottom-bar-height) - max(13px, env(safe-area-inset-top)) - 118px) / 5, 97px);
+  --browse-row: clamp(76px, (100dvh - var(--bottom-bar-height) - max(13px, env(safe-area-inset-top)) - 120px) / 5, 97px);
   --browse-side: max(16px, (100% - 620px) / 2);
 }
 .browse-overview .page-title {
@@ -3751,7 +3751,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .overview-layout .accounts-view { padding-block-start: 0; }
   & .overview-layout .page-title { padding-block-start: max(16px, env(safe-area-inset-top)); }
   & .form-page > * > .accounts-back { position: sticky; inset-block-start: 0; z-index: 2; }
-  & .form-page > * > .accounts-back::before { content: ''; position: absolute; z-index: -1; inset-block: -20px 0; inset-inline: -50vw -100vw; background: var(--panel); }
+  & .form-page > * > .accounts-back::before { content: ''; position: absolute; z-index: -1; inset-block: -20px 0; inset-inline: 0; background: var(--panel); box-shadow: 0 0 0 100vmax var(--panel); clip-path: inset(0 -100vmax); }
 }
 #scroll-mark {
   position: fixed; inset: 0 auto auto 0; box-sizing: border-box; width: 5px; height: 30px; margin: 0; padding: 0; border: 0; border-radius: 3px;

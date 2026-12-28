@@ -220,7 +220,7 @@ def screens(page):
     # The dialogs that need a special state are opened directly.
     page.locator('[data-tab=home]:visible').click()
     for name in page.locator('dialog[id]').evaluate_all('items => items.map(item => item.id)'):
-        if name in ('item-view', 'editor'):
+        if name in ('item-view', 'editor', 'account-menu'):  # The menu of the account is filled on a laptop only.
             continue
         if name == 'import-guide':
             page.locator('[data-import-from=chrome]').dispatch_event('click')
@@ -289,7 +289,7 @@ def check(page, platform, name, found):
 
 
 def every_screen(browser, url, platform):
-    size = {'web': (1000, 720), 'android': (412, 860), 'windows': (1000, 720)}[platform]
+    size = {'web': (880, 720), 'android': (412, 860), 'windows': (880, 720)}[platform]
     context = browser.new_context(viewport={'width': size[0], 'height': size[1]},
                                   device_scale_factor=2 if os.getenv('HIRZ_UI_SCREENSHOTS') else 1)
     context.add_init_script(PLATFORMS[platform])

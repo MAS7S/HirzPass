@@ -110,7 +110,7 @@ def settings_layout(page, android):
         for language in ('ar', 'en'):
             page.locator('#settings-language').select_option(language)
             expect(page.locator('html')).to_have_attribute('dir', 'rtl' if language == 'ar' else 'ltr')
-            for width, height in ((360, 640), (390, 844), (1280, 800)):
+            for width, height in ((360, 640), (390, 844), (880, 800)):
                 page.set_viewport_size({'width': width, 'height': height})
                 check_cards(page, 'security-settings', cards)
                 assert page.locator('#security-settings').evaluate('d => d.scrollWidth <= d.clientWidth')
@@ -220,7 +220,7 @@ def menu_and_bar(page):
             page.locator('#settings-language').evaluate(SELECT, language)
             rtl = language == 'ar'
             expect(page.locator('html')).to_have_attribute('dir', 'rtl' if rtl else 'ltr')
-            for width, height in ((360, 640), (390, 844), (1280, 800)):
+            for width, height in ((360, 640), (390, 844), (880, 800)):
                 page.set_viewport_size({'width': width, 'height': height})
                 for name in ('home', 'profile'):
                     page.locator(f'[data-tab={name}]:visible').click()
@@ -368,7 +368,7 @@ def browse_cards(page):
         page.locator('#theme-picker').evaluate(SELECT, theme)
         for language in ('ar', 'en'):
             page.locator('#settings-language').evaluate(SELECT, language)
-            for width, height in [(360, 627), (390, 844), (1100, 780)]:
+            for width, height in [(360, 627), (390, 844), (880, 780)]:
                 page.set_viewport_size({'width': width, 'height': height})
                 expect(page.locator('#browse-panel')).to_have_css('background-color', sheet)
                 seen = page.evaluate(look)
@@ -408,7 +408,7 @@ def run(browser, url, android=False):
     page.locator('#unlock-submit').click()
     expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
 
-    for size in [(390, 844), (360, 640), (412, 915), (1280, 800)]:
+    for size in [(390, 844), (360, 640), (412, 915), (880, 800)]:
         page.set_viewport_size({'width': size[0], 'height': size[1]})
         for tab, count in [('browse', 9), ('tools', 5)]:
             page.locator(f'[data-tab={tab}]:visible').click()

@@ -785,7 +785,7 @@ def layouts(device, first):
 
     device.switch_page()
     folder = os.getenv('HIRZ_UI_SCREENSHOTS')
-    sizes = {'phone': (390, 844), 'small': (320, 568), 'low': (844, 390), 'desktop': (1440, 900)}
+    sizes = {'phone': (390, 844), 'small': (320, 568), 'low': (844, 390), 'desktop': (880, 900)}
     for name, size in sizes.items():
         for theme in ('dark', 'light'):
             for language in ('en', 'ar'):

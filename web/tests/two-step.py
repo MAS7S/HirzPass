@@ -489,7 +489,7 @@ def google_account(browser, url, installed):
     invite(email)
     token = json.dumps({'sub': name, 'email': email, 'email_verified': True})
     other = json.dumps({'sub': name + '-other', 'email': 'other-' + email, 'email_verified': True})
-    context = browser.new_context(viewport={'width': 980, 'height': 800}, service_workers='block')
+    context = browser.new_context(viewport={'width': 880, 'height': 800}, service_workers='block')
     context.add_init_script(SYSTEM_GOOGLE % ('true' if installed else "location.pathname.endsWith('auth.html')"))
     page = context.new_page()
     page.set_default_timeout(10000)

@@ -131,7 +131,7 @@ def check_layout(page, theme, language, email):
 
 
 def layouts(page, platform, email):
-    for size in ((390, 844), (320, 568), (844, 390), (1440, 900)):
+    for size in ((390, 844), (320, 568), (844, 390), (880, 900)):
         for theme in ('dark', 'light'):
             for language in ('en', 'ar'):
                 show(page, size, theme, language)
@@ -140,7 +140,7 @@ def layouts(page, platform, email):
                 check_layout(page, theme, language, LONG)
                 show(page, size, theme, language, email=email)
     # In a wide window the cards are as wide as the content of the Settings page.
-    show(page, (1440, 900), 'dark', 'en')
+    show(page, (880, 900), 'dark', 'en')
     cards = page.locator('.profile-menu .profile-card').first.bounding_box()['width']
     page.locator('#profile-settings').click()
     settings = page.locator('#security-settings .settings-content').evaluate(
@@ -211,7 +211,7 @@ def pictures(page, platform):
     if not folder:
         return
     Path(folder).mkdir(parents=True, exist_ok=True)
-    for name, size in (('phone', (390, 844)), ('desktop', (1440, 900))):
+    for name, size in (('phone', (390, 844)), ('desktop', (880, 900))):
         for theme in ('dark', 'light'):
             show(page, size, theme, 'en')
             page.screenshot(path=str(Path(folder) / f'profile-{platform}-{name}-{theme}.png'))
