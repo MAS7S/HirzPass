@@ -3531,6 +3531,7 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
   & .vault-kinds[data-fit="small"] button { gap: 6px; padding-inline: 6px; font-size: 13px; }
   & .vault-kinds[data-fit="small"] .icon { width: 16px; height: 16px; }
   & .vault-kinds[data-fit="smallest"] button { gap: 4px; padding-inline: 4px; font-size: 12px; }
+  &[lang="ar"] .vault-kinds[data-fit="smallest"] button { gap: 3px; padding-inline: 2px; }
   & .vault-kinds[data-fit="smallest"] .icon { width: 14px; height: 14px; }
   & .vault-kinds[data-fit="icons"] button[aria-pressed="false"] { gap: 0; }
   & .vault-kinds[data-fit="icons"] button[aria-pressed="false"] > span:not(.icon) { width: 0; overflow: hidden; }
@@ -3578,6 +3579,11 @@ dialog.prompt-box { width: min(calc(100% - 32px), 358px); padding: 25px; border:
     & .page-title { padding-inline-end: 34px; }
     & #note-view { position: fixed; z-index: 1; inset-block: var(--wide-bar) 0; inset-inline-end: 0; box-sizing: border-box; display: grid; align-content: start; gap: 16px; width: var(--wide-panel); margin: 0; padding: 12px 16px 32px; border-inline-start: 1px solid var(--nav-line); background: var(--nav); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
     & #note-view[hidden] { display: none; }
+    & #note-view .note-view-nav { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
+    & #note-view :is(#note-back, #note-edit):not([hidden]) { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; height: 38px; min-height: 38px; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); color: var(--ink); font-size: var(--wide-text); font-weight: 500; text-decoration: none; }
+    & #note-view #note-back:not([hidden]) { order: 1; width: 38px; padding: 0; }
+    & #note-view #note-back > span { flex: none; width: 19px; height: 19px; mask: url("./icon-panel-close.svg") center / contain no-repeat; }
+    & #note-edit::before { content: ""; width: 16px; height: 16px; background: currentColor; mask: url("./icon-edit.svg") center / contain no-repeat; }
     & .note-view-dates { margin: 20px 4px 0; color: var(--soft); font-size: var(--wide-note); }
   }
   & .note-view-dates { grid-column: 1 / -1; color: var(--soft); font-size: var(--wide-note); }
