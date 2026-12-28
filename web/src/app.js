@@ -1813,10 +1813,10 @@ function noteItemUse(id) {
   }
 }
 
-/** The nine sections of Browse, on a phone: a bar at the top, and a box before each item. */
-const selectsItems = () => Boolean(session) && !layout.wide() && tab === 'browse' && Boolean(collection) && !folder;
+/** Every list of items on a phone, on Home and in Browse: a bar at the top, and a box before each item. */
+const selectsItems = () => Boolean(session) && !layout.wide() && (tab === 'home' || (tab === 'browse' && Boolean(collection)));
 const selectingItems = () => selecting && selectsItems();
-/** The selected items. A search in a section hides some of them, but does not clear them. */
+/** The selected items. A search hides some of them, but does not clear them. */
 const pickedRows = () => (selectingItems() ? sectionRows : visibleRows).filter(row => selectedRows.has(row.id));
 
 function renderSelectBar() {
@@ -1824,10 +1824,13 @@ function renderSelectBar() {
   if (session && on !== el('shell').classList.contains('selecting-layout')) el('sidebar').hidden = on;
   el('shell').classList.toggle('selecting-layout', on);
   el('select-bar').hidden = !on;
+  // The bar stands in the header of the page, and Home has its own.
+  const header = on && tab === 'home' ? document.querySelector('.app-bar') : el('workspace-title-bar');
+  if (el('select-bar').parentElement !== header) header.append(el('select-bar'));
   navigation.modeChanged();
   if (!on) return;
   el('select-count').textContent = t('collection.selectedTitle', { count: number(selectedRows.size) });
-  el('select-share').hidden = !VAULT_KINDS.includes(collection);
+  el('select-share').hidden = !folder && !VAULT_KINDS.includes(collection);
   el('select-share').disabled = el('select-more').disabled = !selectedRows.size;
   el('select-all').disabled = !visibleRows.length && !selectedRows.size;
   el('select-all').setAttribute('aria-label', t(allSelected() ? 'collection.deselectAll' : 'collection.selectAll'));
@@ -1836,10 +1839,8 @@ const allSelected = () => visibleRows.length > 0 && visibleRows.every(row => sel
 
 function startSelecting(id) {
   selecting = true;
-  if (selectsItems()) {
-    selectedRows.clear();
-    if (id) selectedRows.add(id);
-  }
+  selectedRows.clear();
+  if (id) selectedRows.add(id);
   renderRows();
 }
 
@@ -1855,7 +1856,7 @@ function renderCollectionSelection(shown) {
   for (const id of selectedRows) if (!candidates.has(id)) selectedRows.delete(id);
   if (selectingItems() && !sectionRows.length) selecting = false;
   renderSelectBar();
-  el('selection-toolbar').hidden = selectingItems() || !(selecting || (layout.wide() && selectedRows.size)) || !visibleRows.length;
+  el('selection-toolbar').hidden = !layout.wide() || !selectedRows.size || !visibleRows.length;
   el('selection-count').textContent = t('collection.selectedCount', { count: number(selectedRows.size) });
   const apply = el('selection-apply');
   apply.textContent = t(tab === 'browse' && collection === 'trash' ? 'item.restore' : 'item.moveTrash');
@@ -2345,22 +2346,12 @@ function renderRecord(row, folderCount) {
     tile.append(label);
     return tile;
   }
-  if (selecting && !row.conflict) {
-    const label = node('label', '', 'record-open record-select');
-    const checkbox = node('input');
-    checkbox.type = 'checkbox';
-    checkbox.checked = selectedRows.has(row.id);
-    checkbox.onchange = () => toggleRowSelection(row.id, checkbox.checked);
-    label.append(itemIcon(info), body, checkbox);
-    tile.append(label);
-    return tile;
-  }
   primary.append(itemIcon(info), body);
   tile.append(primary);
   if (!row.conflict && !info?.trashed && ['password', 'note'].includes(info?.type)) {
     const isNote = info.type === 'note';
     // In a section of Browse on a phone a long press selects the item, and only the keys copy.
-    if (selectsItems()) keysToCopy(primary, () => void copyField(row, isNote ? 'notes' : 'password'));
+    if (selectsItems() && tab !== 'home' && !folder) keysToCopy(primary, () => void copyField(row, isNote ? 'notes' : 'password'));
     else bindFieldCopy(primary, row, isNote ? 'notes' : 'password');
   }
   const more = button('', () => void showItem(row), 'more-item');
@@ -3313,15 +3304,11 @@ el('collection-sync').onclick = () => {
 el('collection-select').onclick = () => {
   collectionOptions.close();
   startSelecting();
-  if (selectingItems()) return el('select-close').focus();
-  if (!el('selection-toolbar').hidden) el('selection-all').focus();
+  el('select-close').focus();
 };
 el('selection-all').onclick = () => {
   if (visibleRows.every(row => selectedRows.has(row.id))) selectedRows.clear();
   else for (const row of visibleRows) selectedRows.add(row.id);
-  for (const [index, control] of [...el('records').querySelectorAll('.record-select input')].entries()) {
-    control.checked = selectedRows.has(visibleRows[index].id);
-  }
   renderCollectionSelection(visibleRows);
 };
 el('selection-done').onclick = () => {
@@ -3329,13 +3316,13 @@ el('selection-done').onclick = () => {
   el(tab === 'home' ? 'home-options' : 'section-options').focus();
 };
 holdToSelect(el('records'), 'button.record-open', control => {
-  if (!selectsItems() || selecting || !visibleRows.some(row => row.id === control.dataset.recordId)) return false;
+  if (!selectsItems() || tab === 'home' || folder || selecting || !visibleRows.some(row => row.id === control.dataset.recordId)) return false;
   startSelecting(control.dataset.recordId);
   return true;
 });
 el('select-close').onclick = () => {
   stopSelecting();
-  el('section-options').focus();
+  el(tab === 'home' ? 'home-options' : 'section-options').focus();
 };
 el('select-all').onclick = () => {
   if (allSelected()) selectedRows.clear();
@@ -3367,7 +3354,7 @@ function selectActions(targets) {
     [['restore', 'item.restore', 'trash-off', run(() => updateSelectedRows(targets, { trashed: false, trashedAt: 0 }), 'collection.restored')]],
     [['purge', 'item.purge', 'trash-solid', trashSelected]],
   ];
-  if (collection === 'folder') return [[['trash', 'folder.delete', 'trash', trashSelected]]];
+  if (collection === 'folder' && !folder) return [[['trash', 'folder.delete', 'trash', trashSelected]]];
   if (collection === 'shared') {
     // Each needs items that all allow it, as in the menu of one item.
     const every = direction => targets.every(({ info }) => info.direction === direction && info.status === 'active');

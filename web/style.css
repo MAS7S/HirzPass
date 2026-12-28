@@ -2497,10 +2497,11 @@ dialog.vault-menu, #item-view.folder-menu {
 .record-select { cursor: pointer; }
 .record-select input { margin-inline-start: auto; margin-inline-end: 10px; width: 20px; height: 20px; accent-color: var(--main); }
 
-/* Selecting items in a section of Browse on a phone: the bar in place of the header, and a box before each item. */
+/* Selecting items in a list on a phone: the bar in place of the header, and a box before each item. */
 .selecting-layout.collection-layout .records-content { padding-block-end: calc(18px + env(safe-area-inset-bottom)); }
-.selecting-layout #workspace-title-bar > :not(#select-bar) { display: none; }
+.selecting-layout :is(#workspace-title-bar, .app-bar) > :not(#select-bar) { display: none; }
 .select-bar { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; margin-inline: -6px; }
+.app-bar > .select-bar { margin-inline: -2px; }
 .select-bar h2 { flex: 1; min-width: 0; margin: 0; margin-inline-start: -1px; overflow: hidden; font-size: 1.03rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .select-bar .action-icon:disabled { opacity: .4; }
 .select-bar .icon { width: 23px; height: 23px; }
