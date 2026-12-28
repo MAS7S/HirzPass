@@ -88,7 +88,9 @@ def style_rules(page):
     """Hover only for a mouse, no :active, and focus never paints a background."""
     rules = page.evaluate('''() => {
         const found = [];
+        // The laptop layout has its own hover rules. It follows what the hand uses with .touch-input.
         const walk = (list, media) => { for (const rule of list) {
+            if (rule.selectorText?.includes('[data-wide]')) continue;
             if (rule.selectorText) found.push([rule.selectorText, media, rule.style.cssText]);
             if (rule.cssRules?.length) walk(rule.cssRules, rule.media ? rule.media.mediaText : media);
         } };

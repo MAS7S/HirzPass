@@ -24,7 +24,7 @@ from playwright.sync_api import expect, sync_playwright
 from extension_browser import choose_new
 
 ROOT = Path(__file__).resolve().parents[2]
-EN = json.loads((ROOT / 'web/src/locales/en.json').read_text())
+EN = json.loads((ROOT / 'web/src/locales/en.json').read_text('utf-8'))
 MASTER = 'This is the local vault passphrase'
 PASSWORD = 'Account fixture password for Hirz'
 AUTH = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/'
