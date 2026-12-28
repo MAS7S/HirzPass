@@ -3968,14 +3968,14 @@ el('remove-form').onsubmit = event => {
       await changeItem(row, { trashed: true, trashedAt: Date.now() });
       if (session === worker) {
         el('remove').close();
-        message('account.deleted');
+        message('item.trashed');
       }
       return;
     }
     await purgeRows([row]);
     if (session !== worker) return;
     el('remove').close();
-    message('account.deleted');
+    message('item.purged');
     await refresh();
     void runSync();
   });
