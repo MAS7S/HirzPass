@@ -1,7 +1,7 @@
 """Where the pages of the browser tests that imitate the Android app keep their vaults."""
 from pathlib import Path
 
-# The released app still answers that the vaults stay in IndexedDB. Goes after the rest of the imitated app.
+# An app that keeps the vaults in IndexedDB, as before the move or when one fails. Goes after the rest of the imitated app.
 # tests/vault-store checks the database of the app.
 STORE = ''';
 (() => {
