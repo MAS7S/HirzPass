@@ -88,12 +88,16 @@ async function* savedRows(db, name) {
 }
 
 async function* nativeRows(native, name, profile, revision) {
-  for (let from = 0; ;) {
-    const page = await native.load({ table: name, profile, from });
+  let from = 0;
+  let next = native.load({ table: name, profile, from });
+  while (next) {
+    const page = await next;
     if (page.revision !== revision) throw CHANGED;
-    if (page.rows.length) yield page.rows.map(rows[name]);
-    if (!page.more) return;
     from += page.rows.length;
+    // The app prepares the next part while the page reads this one.
+    next = page.more && native.load({ table: name, profile, from });
+    if (next) next.catch(() => {}); // Nobody waits for it when this one is the last that is used.
+    if (page.rows.length) yield page.rows.map(rows[name]);
   }
 }
 

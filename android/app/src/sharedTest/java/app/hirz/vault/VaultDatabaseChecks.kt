@@ -49,7 +49,9 @@ abstract class VaultDatabaseChecks {
     private fun changes(vararg all: JSONArray) = JSONArray(all.toList())
     private fun counts(vaults: Int, records: Int, outbox: Int) = JSONObject().put("vaults", vaults).put("records", records).put("outbox", outbox)
     private fun VaultDatabase.role(mayMove: Boolean = true, by: Any = page) = open(by, mayMove).getString("role")
-    private fun VaultDatabase.rows(name: String, profile: String? = null) = load(name, profile, 0).getJSONArray("rows")
+    private fun VaultDatabase.rows(name: String, profile: String? = null) = sent(load(name, profile, 0)).getJSONArray("rows")
+    /** An answer as the page gets it. */
+    private fun sent(answer: JSONObject) = JSONObject(answer.toString())
     private fun failsToOpen(database: VaultDatabase) = assertThrows(Exception::class.java) { database.open(page, true) }
 
     private fun moved(vararg more: JSONArray): VaultDatabase = start().also {
@@ -205,10 +207,33 @@ abstract class VaultDatabaseChecks {
         assertTrue(file.delete())
         failsToOpen(start())
         opened.last().close()
+        assertFalse("an empty file in place of the lost one", file.exists())
         file.writeBytes(saved)
         val repaired = start()
         assertEquals("native", repaired.role())
         assertEquals(1, repaired.rows("records").length())
+    }
+
+    /** Nobody knows then whether the copy in IndexedDB has everything. */
+    @Test fun neverUsesACopyWhenTheWayBackIsNotCertain() {
+        val file = moved(record("a")).file
+        start().close()
+        val saved = file.readBytes()
+        val damaged = ByteArray(saved.size) { 7 }
+        assertTrue(notes.edit().putString("state", "returning").commit())
+        file.writeBytes(damaged)
+        for (mode in listOf("back", "off")) {
+            failsToOpen(start(mode))
+            opened.last().close()
+            assertArrayEquals("the damaged file is still there", damaged, file.readBytes())
+        }
+        assertTrue(file.delete())
+        failsToOpen(start("off"))
+        assertFalse(file.exists())
+        assertEquals("returning", notes.getString("state", null))
+        file.writeBytes(saved)
+        assertEquals("native", start("off").role())
+        assertEquals(1, opened.last().rows("records").length())
     }
 
     @Test fun aDamagedFileBeforeTheMoveIsReplaced() {
@@ -254,6 +279,71 @@ abstract class VaultDatabaseChecks {
         repeat(5) { assertEquals("move", start().role()) }
         assertEquals("indexeddb", start().role())
         assertEquals("move", start(version = 2).role())
+        // A note that this version cannot read must not stop the app.
+        for (note in listOf("", "1", "1:", "1:x", "1:99999999999", "x:5", ":")) {
+            assertTrue(notes.edit().putString("attempts", note).commit())
+            assertEquals(note, "move", start().role())
+            assertEquals("1:1", notes.getString("attempts", null))
+        }
+    }
+
+    /** `load` writes its text itself. The page must read exactly what was saved. */
+    @Test fun loadsEveryCharacterAsItWasSaved() {
+        val characters = (0..0xffff).filter { it !in 0xd800..0xdfff && it != 0 }.map(Int::toChar).joinToString("")
+        val texts = listOf("", "\"", "\\", "\\\"\\", "\n", "a\"", "\"a", "\\u0041", "{\"a\":\"\\\"\"}", "\u2028\ud83d\udd10", characters)
+        val database = moved(*texts.mapIndexed { at, text -> record("$at-$text".take(9), at, text) }.toTypedArray())
+        val expected = database.db().rawQuery("SELECT id, revision, envelope FROM records ORDER BY id", null).use {
+            buildList { while (it.moveToNext()) add(listOf(it.getString(0), it.getInt(1), it.getString(2))) }
+        }
+        assertEquals(texts.toSet(), expected.map { it[2] }.toSet())
+        val rows = database.rows("records", "one")
+        assertEquals(expected, List(rows.length()) { at -> rows.getJSONArray(at).let { listOf(it.getString(1), it.getInt(2), it.getString(3)) } })
+        assertEquals("[\"one\",\"0-\",0,\"\",null,null,null]", rows.getJSONArray(0).toString())
+        val answer = database.load("records", "one", 0)
+        assertTrue("the fast way", answer.get("rows") is Number)
+        assertTrue(answer.toString().all { it >= ' ' })
+        assertEquals("[]", database.rows("records", "two").toString())
+    }
+
+    @Test fun loadsALargeVaultInParts() {
+        val large = "x".repeat(30_000)
+        val all = List(1_100) { "%04d".format(it) }
+        val database = moved(*all.map { record(it, text = if (it < "0100") large else "{}") }.toTypedArray())
+        for (prepare in listOf(false, true)) {
+            val found = ArrayList<String>()
+            val parts = ArrayList<Int>()
+            do {
+                val part = sent(database.load("records", "one", found.size))
+                if (prepare) database.prepareNext()
+                val rows = part.getJSONArray("rows")
+                for (at in 0 until rows.length()) found += rows.getJSONArray(at).getString(1)
+                parts += rows.length()
+            } while (part.getBoolean("more"))
+            assertEquals(all, found)
+            assertTrue("$parts", parts.first() in 30..40 && 500 in parts)
+        }
+    }
+
+    @Test fun neverGivesAPreparedPartThatIsOldOrOfAnotherPlace() {
+        val large = "x".repeat(30_000)
+        val database = moved(*Array(100) { record("%04d".format(it), text = large) })
+        fun first() = database.load("records", "one", 0).let { sent(it).getJSONArray("rows").length() }.also { database.prepareNext() }
+        fun JSONObject.ids() = sent(this).getJSONArray("rows").let { rows -> List(rows.length()) { rows.getJSONArray(it).getString(1) } }
+
+        val from = first()
+        assertEquals("%04d".format(from), database.load("records", "one", from).ids().first())
+        first()
+        assertEquals("%04d".format(from + 1), database.load("records", "one", from + 1).ids().first())
+        first()
+        assertEquals(0, database.load("records", "two", from).ids().size)
+        first()
+        assertEquals(0, database.load("outbox", "one", from).ids().size)
+        first()
+        val base = database.revision()
+        assertTrue(database.apply(base, changes(record("%04d".format(from), 2, "{}")), null).getBoolean("saved"))
+        val later = sent(database.load("records", "one", from))
+        assertEquals(base + 1, later.getLong("revision"))
+        assertEquals(2, later.getJSONArray("rows").getJSONArray(0).getInt(2))
     }
 
     @Test fun nothingStaysOfADeletedVault() {

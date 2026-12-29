@@ -320,6 +320,40 @@ export async function twoWindows() {
   equal(results.map(({ status }) => status).sort(), ['fulfilled', 'rejected'], 'the same record');
 }
 
+/** A vault of several messages, while another window saves or the app stops answering in the middle. */
+export async function readsOneStateInParts() {
+  const { nativePromise } = globalThis.Capacitor;
+  /** Lists the records in a new window, and runs `before` with the number of each part that it asks for. */
+  const list = async before => {
+    const reader = await openNative();
+    let part = 0;
+    globalThis.Capacitor.nativePromise = async (plugin, method, options) => {
+      if (method === 'load') await before(++part);
+      return nativePromise(plugin, method, options);
+    };
+    try { return await reader.list('profile-3'); } finally { globalThis.Capacitor.nativePromise = nativePromise; }
+  };
+  await begin(exampleRows(2));
+  const other = await openNative();
+  await other.append('profile-3', Array.from({ length: 80 }, (_, at) => ({ id: `large-${at}`, envelope: sealed(at, 1, 28000) })));
+  let parts = 0;
+  await list(part => { parts = part; });
+  if (parts < 3) throw new Error(`only ${parts} parts`);
+  for (let at = 1; at <= parts; at++) {
+    // The other window adds a first and a last record.
+    const ids = (await list(async part => {
+      if (part !== at) return;
+      globalThis.Capacitor.nativePromise = nativePromise;
+      await other.append('profile-3', [' first', '~last'].map(id => ({ id: `${id}-${at}`, envelope: sealed(at) })));
+    })).map(row => row.id);
+    equal([new Set(ids).size, ids.length], [82 + 2 * at, 82 + 2 * at], `a change before part ${at}`);
+  }
+  for (let at = 1; at <= parts; at++) {
+    const answer = await list(part => { if (part >= at) throw new Error('stopped'); }).then(() => 'a list', () => 'an error');
+    equal(answer, 'an error', `stopped at part ${at}`);
+  }
+}
+
 export async function pageKeepsItsOwnRows() {
   await begin(exampleRows(4));
   const store = await openNative();
@@ -410,9 +444,22 @@ export async function speed(items = 1000, chunks = 140) {
 }
 
 const checks = { sameRules, movesEveryRow, staysWhenOff, refusesWhatJsonLoses, survivesInterruptedMoves, goesOnAfterOneFailure,
-  forgetsOldCopies, twoWindows, pageKeepsItsOwnRows, goesBack, survivesInterruptedWayBack, savesLargeChanges };
+  forgetsOldCopies, twoWindows, readsOneStateInParts, pageKeepsItsOwnRows, goesBack, survivesInterruptedWayBack, savesLargeChanges };
 
 /** The names of all checks, or the result of one: an empty text, or what went wrong. */
 export const names = Object.keys(checks);
-export const run = name => (checks[name] ?? { sameRulesOnWindows }[name])().then(() => '', error => `${error?.stack ?? error}`);
+export async function run(name) {
+  const unhandled = [];
+  const note = ({ reason }) => { if (reason?.key === 'error.storageCanceled') unhandled.push(reason.stack); };
+  addEventListener('unhandledrejection', note);
+  try {
+    await (checks[name] ?? { sameRulesOnWindows }[name])();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return unhandled.length ? `an error that nobody handled: ${unhandled[0]}` : '';
+  } catch (error) {
+    return `${error?.stack ?? error}`;
+  } finally {
+    removeEventListener('unhandledrejection', note);
+  }
+}
 export { fill, exampleRows, storeRows, databaseRows, textOf, openVaultStore };

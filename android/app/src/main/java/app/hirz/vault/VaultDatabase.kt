@@ -29,12 +29,16 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     /** The first `keys` columns are the key. */
     private class Table(val keys: Int, vararg val columns: String)
     private class Token(val page: Any, val moves: Boolean)
+    private data class Place(val name: String, val profile: String?, val from: Int)
+    private class Part(val place: Place, val revision: Long, val answer: JSONObject, val following: Place?)
 
     // Android never backs up this folder, and the backup rules of the app leave out every other one too.
     val file = File(context.noBackupFilesDir, "vaults.db")
     private val notes: SharedPreferences = context.getSharedPreferences(NOTES, Context.MODE_PRIVATE)
     private val pages = HashMap<Any, String>()
     private val tokens = HashMap<String, Token>()
+    private var following: Place? = null
+    private var prepared: Part? = null
 
     private val helper = object : SQLiteOpenHelper(context, file.path, null, 1, KeepDamagedFile) {
         init { setWriteAheadLoggingEnabled(false) }
@@ -182,22 +186,40 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
 
     /** Rows in the order of their keys, from the given place on, as many as fit in one message. */
     @Synchronized fun load(name: String, profile: String?, from: Int): JSONObject {
+        val place = Place(name, profile, from)
+        val revision = revision()
+        val part = prepared?.takeIf { it.place == place && it.revision == revision } ?: read(place)
+        prepared = null
+        following = part.following
+        return part.answer
+    }
+
+    /** Reads the part after the last one while that is on its way to the page, which asks for it next. */
+    @Synchronized fun prepareNext() {
+        val place = following ?: return
+        following = null
+        prepared = read(place)
+    }
+
+    private fun read(place: Place): Part {
+        val (name, profile, from) = place
         val table = table(name)
         val db = active()
         val where = if (profile == null) "" else "WHERE ${table.columns[0]} = ?"
         val order = table.columns.take(table.keys).joinToString()
-        val rows = JSONArray()
+        val rows = JsonText.Rows()
         var size = 0
         db.rawQuery("SELECT ${table.columns.joinToString()} FROM $name $where ORDER BY $order LIMIT $PAGE_ROWS OFFSET $from",
             profile?.let { arrayOf(it) }).use {
             while (size < PAGE_SIZE && it.moveToNext()) {
-                val row = row(it)
-                for (at in 0 until row.length()) size += (row.get(at) as? String)?.length ?: 8
-                rows.put(row)
+                for (at in 0 until it.columnCount) size += rows.put(value(it, at))
+                rows.endRow()
             }
         }
-        return JSONObject().put("revision", revision(db)).put("rows", rows)
-            .put("more", rows.length() == PAGE_ROWS || size >= PAGE_SIZE)
+        val more = rows.count == PAGE_ROWS || size >= PAGE_SIZE
+        val revision = revision(db)
+        return Part(place, revision, JSONObject().put("revision", revision).put("rows", rows.json()).put("more", more),
+            if (more) Place(name, profile, from + rows.count) else null)
     }
 
     /** Saves all of the changes, or none if another window has changed something since `base`. */
@@ -234,11 +256,16 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
      */
     private fun isNative(): Boolean {
         val note = notes.getString("state", null)
-        if (note == null && !file.exists()) return false
+        // The vaults are here, or were until a way back that may not have finished. Then a problem never leads to a copy.
+        val here = note == ACTIVE || note == RETURNING
+        if (!file.exists()) {
+            if (here) throw VaultDatabaseException("lost") // Opening it would leave an empty file in its place.
+            if (note == null) return false
+        }
         val native = try {
             state(db()) == ACTIVE
         } catch (error: Exception) {
-            if (note == ACTIVE) throw error
+            if (here) throw error
             // Nothing is only here yet, or everything was copied back.
             helper.close()
             SQLiteDatabase.deleteDatabase(file)
@@ -262,8 +289,8 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
 
     /** Counted before the move starts, so a move that ends the app cannot do so at every start. */
     private fun mayTry(): Boolean {
-        val (last, count) = notes.getString("attempts", null)?.split(':') ?: listOf("", "0")
-        val before = if (last == version.toString()) count.toInt() else 0
+        val saved = notes.getString("attempts", null)?.split(':').orEmpty()
+        val before = if (saved.firstOrNull() == version.toString()) saved.getOrNull(1)?.toIntOrNull() ?: 0 else 0
         if (before >= ATTEMPTS) return false
         return try { note("attempts" to "$version:${before + 1}"); true } catch (_: VaultDatabaseException) { false }
     }
@@ -289,6 +316,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
 
     private inline fun <T> write(work: (SQLiteDatabase) -> T): T {
         val db = db()
+        prepared = null
         settings(db)
         db.beginTransaction()
         try {
@@ -390,11 +418,13 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         }
 
         private fun row(cursor: Cursor) = JSONArray().apply {
-            for (at in 0 until cursor.columnCount) put(when (cursor.getType(at)) {
-                Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
-                Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(at)
-                else -> cursor.getString(at)
-            })
+            for (at in 0 until cursor.columnCount) put(value(cursor, at) ?: JSONObject.NULL)
+        }
+
+        private fun value(cursor: Cursor, at: Int): Any? = when (cursor.getType(at)) {
+            Cursor.FIELD_TYPE_NULL -> null
+            Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(at)
+            else -> cursor.getString(at)
         }
 
         private fun same(a: JSONArray, b: JSONArray?) = b != null && a.length() == b.length() && (0 until a.length()).all {
