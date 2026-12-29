@@ -701,7 +701,18 @@ public final class HirzDevicePlugin extends Plugin {
             call.reject("Invalid file");
             return;
         }
-        chooseFile(call, name, call.getString("type", "application/octet-stream"));
+        chooseFile(call, name, typeOf(name, call.getString("type", "application/octet-stream")));
+    }
+
+    /**
+     * The type that Android knows for the end of the name. With another type it does not take ".jpg" for the end, and a
+     * second file with the same name becomes "photo.jpg (1)", which no app opens as a picture.
+     */
+    private static String typeOf(String name, String type) {
+        if (!"application/octet-stream".equals(type)) return type;
+        String end = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+        String known = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(end);
+        return known == null ? type : known;
     }
 
     private void chooseFile(PluginCall call, String name, String type) {

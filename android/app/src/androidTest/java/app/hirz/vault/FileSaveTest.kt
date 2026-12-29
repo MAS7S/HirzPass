@@ -85,7 +85,7 @@ class FileSaveTest {
         val chosen = Intent().setData(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file))
         val window = Instrumentation.ActivityMonitor(IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            addDataType("*/*")
+            addDataType("image/jpeg") // From the name. With another type a second file is named "photo.jpg (1)".
         }, Instrumentation.ActivityResult(Activity.RESULT_OK, chosen), true)
         instrumentation.addMonitor(window)
         try {
