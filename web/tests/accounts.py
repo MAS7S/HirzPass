@@ -16,6 +16,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from android_store import STORE
 from extension_browser import (MASTER, PASSWORD, PROJECT, ROOT, QuietHandler, call, cancel_google, choose_new, confirm_master, create_user, invite,
                                no_vault_here, open_google, serve)
 
@@ -69,7 +70,7 @@ ANDROID = '(() => {' + QUICK_UNLOCK + '''window.androidBridge = {};
             if (method === 'autofillDomains') return { domains: [] };
             return {supported:true,enabled:true,changes:[]};
         } };
-})();'''
+})();''' + STORE
 WINDOWS = '(() => {' + QUICK_UNLOCK + '''globalThis.isTauri = true;
     const callbacks = [], listeners = [];
     globalThis.fixtureEmit = (event, payload) => listeners.filter(item => item.event === event)

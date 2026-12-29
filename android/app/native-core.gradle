@@ -16,6 +16,10 @@ abstract class NativeCoreTask extends DefaultTask {
     @TaskAction void build() {
         if (prebuilt.present) {
             files.sync { it.from(prebuilt).into(output) }
+            exec.exec {
+                it.workingDir = repo.get().asFile
+                it.commandLine('node', 'scripts/build-android-core.mjs', '--check', output.get().asFile.path)
+            }
         } else {
             exec.exec {
                 it.workingDir = repo.get().asFile

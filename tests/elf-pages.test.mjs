@@ -10,10 +10,10 @@ function library(parts = [{}, { offset: 0x4100, address: 0x8100 }], edit = () =>
   file.writeBigUInt64LE(64n, 32);
   file.writeUInt16LE(56, 54);
   file.writeUInt16LE(parts.length, 56);
-  for (const [row, { type = 1, offset = 0, address = 0, size = 0x100, align = 0x4000 }] of parts.entries()) {
+  for (const [row, { type = 1, offset = 0, address = 0, size = 0x100, memory = size, align = 0x4000 }] of parts.entries()) {
     const at = 64 + row * 56;
     file.writeUInt32LE(type, at);
-    for (const [field, value] of [[8, offset], [16, address], [32, size], [48, align]]) file.writeBigUInt64LE(BigInt(value), at + field);
+    for (const [field, value] of [[8, offset], [16, address], [32, size], [40, memory], [48, align]]) file.writeBigUInt64LE(BigInt(value), at + field);
   }
   edit(file);
   return file;
@@ -39,10 +39,13 @@ test('a broken file is refused with a clear reason', () => {
   assert.throws(() => checkPages(library(undefined, file => file.writeUInt16LE(2, 16))), /shared library/);
   assert.throws(() => checkPages(library(undefined, file => file.writeUInt16LE(32, 54))), /program headers/);
   assert.throws(() => checkPages(library([])), /program headers/);
-  assert.throws(() => checkPages(library(undefined, file => file.writeUInt16LE(0xffff, 56))), /outside the file/);
+  assert.throws(() => checkPages(library(undefined, file => file.writeUInt16LE(0xffff, 56))), /program headers/);
+  assert.throws(() => checkPages(library(undefined, file => file.writeUInt16LE(0xfffe, 56))), /outside the file/);
   for (const start of [0n, 0x5000n, 2n ** 64n - 1n]) {
     assert.throws(() => checkPages(library(undefined, file => file.writeBigUInt64LE(start, 32))), /outside the file/);
   }
   assert.throws(() => checkPages(library([{ type: 2 }])), /nothing in it is loaded/);
   assert.throws(() => checkPages(library([{ size: 0x6000 }])), /outside the file/);
+  assert.throws(() => checkPages(library([{ memory: 0xff }])), /larger than its memory/);
+  checkPages(library([{ memory: 0x9000 }]));
 });

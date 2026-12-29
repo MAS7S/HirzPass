@@ -8,6 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from android_store import STORE
 from extension_browser import MASTER, choose_new, ROOT, register, serve
 
 ANDROID = '''window.androidBridge = {};
@@ -16,7 +17,7 @@ ANDROID = '''window.androidBridge = {};
          'autofillSuggestions','keepAutofillSnapshot']
         .map(name => ({name,rtype:'promise'})).concat([{name:'addListener',rtype:'callback'}])}],
         nativeCallback: () => 'fixture-listener',
-        nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };'''
+        nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };''' + STORE
 WINDOWS = '''globalThis.isTauri = true;
     globalThis.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
         if (command === 'legacy_available') return false;

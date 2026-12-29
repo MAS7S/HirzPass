@@ -13,15 +13,17 @@ export function checkPages(file) {
   require(file[4] === 2 && file[5] === 1, 'not a 64-bit little-endian ELF file');
   require(file.readUInt16LE(16) === SHARED_LIBRARY, 'not a shared library');
   const [start, size, count] = [file.readBigUInt64LE(32), file.readUInt16LE(54), file.readUInt16LE(56)];
-  require(size === PROGRAM_HEADER && count > 0, 'no valid program headers');
+  // The largest number means that the real one is somewhere else. No library here has that many.
+  require(size === PROGRAM_HEADER && count > 0 && count < 0xffff, 'no valid program headers');
   require(start >= HEADER && start + BigInt(size * count) <= file.length, 'the program headers are outside the file');
 
   const parts = Array.from({ length: count }, (_, at) => file.subarray(Number(start) + at * size, Number(start) + (at + 1) * size))
     .filter(part => part.readUInt32LE(0) === LOADED);
   require(parts.length > 0, 'nothing in it is loaded');
   for (const part of parts) {
-    const [offset, address, fileSize, align] = [8, 16, 32, 48].map(at => part.readBigUInt64LE(at));
+    const [offset, address, fileSize, memorySize, align] = [8, 16, 32, 40, 48].map(at => part.readBigUInt64LE(at));
     require(offset + fileSize <= file.length, 'a loaded part is outside the file');
+    require(memorySize >= fileSize, 'a loaded part is larger than its memory');
     require(align >= PAGE && (align & (align - 1n)) === 0n, `a loaded part is aligned to ${align} bytes, not to 16 KB`);
     require(address % BigInt(PAGE) === offset % BigInt(PAGE), 'a loaded part does not fit pages of 16 KB');
   }

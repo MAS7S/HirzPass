@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+from android_store import STORE
 from extension_browser import choose_new, no_vault_here
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,7 +22,7 @@ ANDROID = '''window.androidBridge = {};
         ['autofillStatus','setCaptureAllowed','autofillPending','clearClipboard','removeListener','keyboardSettings','autofillTarget']
         .map(name => ({name,rtype:'promise'})).concat([{name:'addListener',rtype:'callback'}])}],
         nativeCallback: () => 'fixture-listener',
-        nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };'''
+        nativePromise: async () => ({supported:true,enabled:true,changes:[]}) };''' + STORE
 WINDOWS = '''globalThis.isTauri = true;
     const callbacks = [], listeners = [];
     globalThis.fixtureEmit = (event, payload) => listeners.filter(item => item.event === event)

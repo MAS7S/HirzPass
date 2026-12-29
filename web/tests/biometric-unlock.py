@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+from android_store import STORE
 from extension_browser import choose_new, confirm_master, no_vault_here
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,7 +45,7 @@ ANDROID = PROMPT + '''window.androidBridge = {};
             if (method !== 'vaultUnlock') return {supported:true,enabled:true,changes:[]};
             return options.enroll ? secret : window.openPrompt(() => secret, { timeout: rejection('closed'),
                 cancel: rejection('closed'), lockout: rejection('lockout'), broken: rejection() });
-        } };'''
+        } };''' + STORE
 WINDOWS = PROMPT + '''globalThis.isTauri = true;
     globalThis.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
         if (command === 'legacy_available') return false;

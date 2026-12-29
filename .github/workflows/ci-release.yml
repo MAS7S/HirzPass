@@ -233,7 +233,7 @@ jobs:
           fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "Windows desktop and native host tests needed: $windows"
-          android_pattern='^(android/|crates/(hirz-android|vault-core|vault-wasm)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|capacitor\.config\.json$|package(-lock)?\.json$|scripts/(android-csp|build-android-core|elf-pages)\.mjs$|scripts/android-device-tests\.sh$|tests/((native-core|elf-pages)\.test\.mjs$|fixtures/native-core-web\.)|\.github/workflows/ci-release\.yml$)'
+          android_pattern='^(android/|crates/(hirz-android|vault-core|vault-wasm)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|capacitor\.config\.json$|package(-lock)?\.json$|scripts/(android-csp|build-android-core|build-store-checks|elf-pages)\.mjs$|scripts/(android-device-tests|require-job)\.sh$|web/src/storage/|tests/((native-core|elf-pages)\.test\.mjs$|fixtures/native-core-web\.|vault-store/)|\.github/workflows/ci-release\.yml$)'
           if printf '%s\n' "$files" | grep -qE "$android_pattern"; then
             android=true
           else
