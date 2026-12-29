@@ -74,6 +74,9 @@ android {
         .orNull
     def resolvedVersionCode = rawVersionCode ? rawVersionCode.toInteger() : Math.max(1, (int) ((System.currentTimeMillis() / 1000L) - 1700000000L))
 
+    def vaultStore = providers.gradleProperty('hirz.vaultStore').orNull
+    if (vaultStore != null && !(vaultStore in ['move', 'back', 'off'])) throw new GradleException('hirz.vaultStore must be move, back or off')
+
     defaultConfig {
         applicationId "app.hirz.vault"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -86,9 +89,16 @@ android {
         }
         buildConfigField("String", "EXPECTED_SIGNING_CERT_SHA256", "\"${expectedCertSha256}\"")
         buildConfigField("String", "EXPECTED_ASSETS_SHA256", "\"${expectedAssetsSha256}\"")
+
+        // Where the vaults are kept: `move` takes them out of the WebView into VaultDatabase, `back` copies them into the
+        // WebView again, and `off` leaves them where they are. The released app does not move them yet.
+        buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'off'}\"")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'move'}\"")
+        }
         release {
             minifyEnabled true
             shrinkResources true
@@ -144,6 +154,7 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 apply from: 'native-core.gradle'
+apply from: 'store-checks.gradle'
 
 try {
     def servicesJSON = file('google-services.json')

@@ -16,9 +16,8 @@ export const sameEnvelope = (a, b) => Boolean(a && b && a.version === b.version 
 export const sameHeader = (a, b) => Boolean(a && b && ['version', 'vaultId', 'salt', 'nonce', 'ciphertext']
   .every(key => a[key] === b[key]));
 
-export async function openVaultStore() {
-  if (isTauri()) return new VaultStore(null);
-  const opening = indexedDB.open('password-vault', 1);
+async function openDatabase(name) {
+  const opening = indexedDB.open(name, 1);
   opening.onupgradeneeded = () => {
     const db = opening.result;
     db.createObjectStore('vaults', { keyPath: 'id' });
@@ -27,16 +26,28 @@ export async function openVaultStore() {
   };
   const db = await request(opening);
   db.onversionchange = () => db.close();
-  return new VaultStore(db);
+  return db;
+}
+
+/** Opens the saved vaults: a file of the Windows app, the database of the Android app, or the IndexedDB of the browser. */
+export async function openVaultStore() {
+  if (isTauri()) return new VaultStore(null, runDesktopTransaction);
+  if (globalThis.Capacitor?.getPlatform?.() === 'android') {
+    const { openAndroidStore } = await import('./android-store.js');
+    const { db, transact } = await openAndroidStore(openDatabase);
+    return new VaultStore(db, transact);
+  }
+  return new VaultStore(await openDatabase('password-vault'));
 }
 
 class VaultStore {
-  constructor(db) {
+  constructor(db, transact) {
     this.db = db;
+    this.transact = transact;
   }
 
   async run(names, mode, op) {
-    if (!this.db) return runDesktopTransaction(names, mode, op);
+    if (this.transact) return this.transact(names, mode, op);
     const tx = this.db.transaction(names, mode);
     const finished = new Promise((resolve, reject) => {
       tx.oncomplete = resolve;

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts an emulator on a GitHub runner and runs the connected Android tests on it. Then the browser WASM opens the
 # records that Android sealed. It needs web/wasm/, the synced Android project and the libraries in native-core/.
+# The WebView of older images cannot run the app, and VaultStoreTest would be skipped.
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -9,12 +10,12 @@ export ANDROID_USER_HOME="$RUNNER_TEMP/hirz-android-user"
 export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-image='system-images;android-30;default;x86_64'
+image='system-images;android-35;google_apis;x86_64'
 sdkmanager emulator platform-tools "$image"
 echo no | avdmanager create avd --name hirz-test --package "$image"
 sudo chmod a+rw /dev/kvm
 "$ANDROID_HOME/emulator/emulator" -avd hirz-test -no-window -no-audio -no-boot-anim \
-  -no-snapshot -gpu swiftshader -partition-size 2048 > "$RUNNER_TEMP/hirz-emulator.log" 2>&1 &
+  -no-snapshot -gpu swiftshader -partition-size 2047 > "$RUNNER_TEMP/hirz-emulator.log" 2>&1 &
 emulator_pid=$!
 trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
 for ((i=0; i<150; i++)); do

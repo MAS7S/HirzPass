@@ -9,6 +9,8 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from android_store import STORE
+
 ROOT = Path(__file__).resolve().parents[2]
 MASTER = 'This is the local vault passphrase'
 # Android opens what waits only after its own check (`authorized`). A new snapshot ends that, and takes away what the vault has.
@@ -49,7 +51,7 @@ ANDROID = '''window.androidBridge = {};
             if (method === 'addListener') (window.listeners ??= {})[options.eventName] = callback;
             return 'fixture-listener';
         },
-        nativePromise: async (plugin, method, options) => answers[method] ? answers[method](options) : {supported:true,enabled:true} };'''
+        nativePromise: async (plugin, method, options) => answers[method] ? answers[method](options) : {supported:true,enabled:true} };''' + STORE
 # A long press on a phone asks the page first. Any listener that refuses hides the menu with Paste.
 BLOCKED = '''() => [...document.querySelectorAll('input, textarea')]
     .filter(field => !['checkbox', 'radio', 'file', 'hidden', 'range'].includes(field.type) && !field.readOnly)

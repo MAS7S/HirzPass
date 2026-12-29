@@ -1,0 +1,35 @@
+// Puts the checks of the vault storage (tests/vault-store) into the tests that run on a phone.
+import javax.inject.Inject
+
+abstract class StoreChecksTask extends DefaultTask {
+    @Internal abstract DirectoryProperty getRepo()
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE) abstract ConfigurableFileCollection getSources()
+    @OutputDirectory abstract DirectoryProperty getOutput()
+    @Inject abstract ExecOperations getExec()
+
+    @TaskAction void build() {
+        exec.exec {
+            it.workingDir = repo.get().asFile
+            it.commandLine('node', 'scripts/build-store-checks.mjs', output.file('store-checks.js').get().asFile.path)
+        }
+    }
+}
+
+def repoDir = rootProject.layout.projectDirectory.dir('..')
+def storeChecks = tasks.register('buildStoreChecks', StoreChecksTask) {
+    repo = repoDir
+    sources.from(repoDir.file('scripts/build-store-checks.mjs'), repoDir.dir('tests/vault-store'), repoDir.dir('web/src/storage'),
+        repoDir.file('web/src/errors.js'), repoDir.file('package-lock.json'))
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(storeChecks) { it.output }
+    }
+}
+
+// These checks run on the computer and on a phone.
+android.sourceSets {
+    test.java.srcDir 'src/sharedTest/java'
+    androidTest.java.srcDir 'src/sharedTest/java'
+}

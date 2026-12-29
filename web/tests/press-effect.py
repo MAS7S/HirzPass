@@ -8,6 +8,8 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from android_store import STORE
+
 ROOT = Path(__file__).resolve().parents[2]
 MASTER = 'This is the local vault passphrase'
 ANDROID = '''window.androidBridge = {};
@@ -17,7 +19,7 @@ ANDROID = '''window.androidBridge = {};
         .map(name => ({name,rtype:'promise'})).concat([{name:'addListener',rtype:'callback'}])}],
         nativeCallback: () => 'fixture-listener',
         nativePromise: async () => ({supported:true,enabled:true,siteCredentials:true,keyboardEnabled:true,
-            passkeyProviderEnabled:true,granted:true,automatic:true,changes:[]}) };'''
+            passkeyProviderEnabled:true,granted:true,automatic:true,changes:[]}) };''' + STORE
 
 # Colors of a row and of everything around it that could light up with it.
 PAINT = '''row => [row, row.parentElement].map(item => {

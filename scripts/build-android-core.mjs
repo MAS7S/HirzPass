@@ -3,8 +3,9 @@
 //   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 //
 // Usage: node scripts/build-android-core.mjs OUTPUT_FOLDER [ANDROID_SDK_FOLDER]
+//        node scripts/build-android-core.mjs --check FOLDER   Only checks the libraries of an earlier run.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkPages } from './elf-pages.mjs';
@@ -19,12 +20,29 @@ const TARGETS = [
 
 const fail = text => { console.error(text); process.exit(1); };
 const root = fileURLToPath(new URL('..', import.meta.url));
+
+function check(library, abi) {
+  try {
+    // Only 64-bit phones have the larger pages.
+    const file = readFileSync(library);
+    if (abi.includes('64')) checkPages(file);
+  } catch (error) {
+    fail(`${abi}/${LIBRARY}: ${error.message}`);
+  }
+}
+
+if (process.argv[2] === '--check') {
+  if (!process.argv[3]) fail('Usage: node scripts/build-android-core.mjs --check FOLDER');
+  for (const { abi } of TARGETS) check(join(resolve(process.argv[3]), abi, LIBRARY), abi);
+  process.exit();
+}
+
 const [output, sdk = process.env.ANDROID_HOME] = process.argv.slice(2);
 if (!output || !sdk) fail('Usage: node scripts/build-android-core.mjs OUTPUT_FOLDER [ANDROID_SDK_FOLDER]');
 
-const tools = join(sdk, 'ndk', NDK, 'toolchains', 'llvm', 'prebuilt');
-if (!existsSync(tools)) fail(`Install the Android NDK ${NDK}. It is not in ${sdk}.`);
-const bin = join(tools, readdirSync(tools)[0], 'bin');
+const host = { win32: 'windows-x86_64', linux: 'linux-x86_64', darwin: 'darwin-x86_64' }[process.platform];
+const bin = join(sdk, 'ndk', NDK, 'toolchains', 'llvm', 'prebuilt', `${host}`, 'bin');
+if (!existsSync(bin)) fail(`Install the Android NDK ${NDK}. It is not in ${sdk}.`);
 const minSdk = /minSdkVersion = (\d+)/.exec(readFileSync(join(root, 'android/variables.gradle'), 'utf8'))[1];
 
 // Always optimized: the key derivation takes far too long otherwise.
@@ -43,12 +61,7 @@ if (cargo.status !== 0) process.exit(cargo.status ?? 1);
 
 for (const { abi, rust } of TARGETS) {
   const library = join(built, rust, 'release', LIBRARY);
-  try {
-    // Only 64-bit phones have the larger pages.
-    if (abi.includes('64')) checkPages(readFileSync(library));
-  } catch (error) {
-    fail(`${abi}/${LIBRARY}: ${error.message}`);
-  }
+  check(library, abi);
   const folder = join(resolve(output), abi);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });

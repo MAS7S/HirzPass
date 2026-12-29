@@ -155,8 +155,8 @@ class VaultCoreTest {
         val core = byDevice(today)
         val problems = Collections.synchronizedList(mutableListOf<Throwable>())
         val sealed = Collections.synchronizedList(mutableListOf<String>())
-        val working = CountDownLatch(4 * 20)
-        // Half of them open and half of them seal, until the vault is closed under them.
+        // Half of them open and half of them seal, until the vault is closed under them. Both must be at work by then.
+        val working = List(2) { CountDownLatch(2 * 20) }
         val threads = List(4) { number ->
             Thread {
                 try {
@@ -171,14 +171,14 @@ class VaultCoreTest {
                                 assertWiped(payload)
                             }
                         }
-                        working.countDown()
+                        working[number % 2].countDown()
                     }
                 } catch (error: Throwable) {
                     if (error !is VaultCoreException || error.message != "vault is locked") problems += error
                 }
             }.apply { isDaemon = true; start() }
         }
-        assertTrue(working.await(30, TimeUnit.SECONDS))
+        for (kind in working) assertTrue(kind.await(30, TimeUnit.SECONDS))
         core.close()
         threads.forEach { it.join(30_000) }
         assertFalse(threads.any(Thread::isAlive))

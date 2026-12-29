@@ -36,6 +36,7 @@ public class MainActivity extends BridgeActivity {
         if (abortIfTampered()) return;
         registerPlugin(HirzGooglePlugin.class);
         registerPlugin(HirzDevicePlugin.class);
+        registerPlugin(HirzStorePlugin.class);
         super.onCreate(savedInstanceState);
         ComponentExposure.INSTANCE.syncAll(this);
         // Capacitor reserves the system insets on the decor view outside the WebView.

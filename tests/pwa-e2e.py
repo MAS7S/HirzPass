@@ -22,6 +22,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "web/tests"))
 import freeze
+from android_store import STORE
 from extension_browser import open_google
 
 MASTER = "This is the local vault passphrase"
@@ -2672,6 +2673,22 @@ def totp_test(browser, url):
     print("TOTP: hidden by default, device verification before reveal and copy, expiry and reset passed")
 
 
+def vault_store_test(browser, url):
+    """The storage rules of the web, Windows and Android app side by side. VaultStoreTest.kt repeats them on a phone."""
+    with tempfile.TemporaryDirectory() as folder, browser.new_context() as context:
+        script = Path(folder) / "store-checks.js"
+        subprocess.run(["node", str(ROOT / "scripts/build-store-checks.mjs"), str(script), "--stand-in"], check=True)
+        page = context.new_page()
+        page.goto(url.rstrip("/") + "/manifest.webmanifest")
+        page.evaluate(script.read_text(encoding="utf-8") + "\nwindow.storeChecks = storeChecks; 0")
+        names = page.evaluate("storeChecks.names") + ["sameRulesOnWindows"]
+        assert len(names) > 10
+        for name in names:
+            problem = page.evaluate("name => storeChecks.run(name)", name)
+            assert not problem, f"{name}: {problem}"
+    print("Vault storage: the same rules on every platform, the move into the Android app and back, and every interruption passed")
+
+
 def android_autofill_test(browser, url):
     # Exercise the real vault worker and picker with a simulated Capacitor request.
     context = browser.new_context()
@@ -2738,7 +2755,7 @@ def android_autofill_test(browser, url):
                 return {};
             }
         };
-    })()""")
+    })()""" + STORE)
     page = context.new_page()
     page.goto(url)
     open_vault(page, create=True)
@@ -3080,6 +3097,7 @@ CHECKS = {
     "local": lambda: local_test(browser, local_url),
     "workspace": lambda: workspace_test(browser, local_url),
     "old recovery code": lambda: old_recovery_code_test(browser, local_url),
+    "vault store": lambda: vault_store_test(browser, local_url),
     "android autofill": lambda: android_autofill_test(browser, local_url),
     "totp": lambda: totp_test(browser, local_url),
     "language": lambda: language_test(browser, local_url),
@@ -3140,7 +3158,7 @@ PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
     ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
-    ["passkey", "passkey items", "navigation", "navigation windows"],
+    ["passkey", "passkey items", "vault store", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
     ["extension unlock", "switch account update", "theme windows",
