@@ -489,6 +489,9 @@ def page_stays_still(page):
     # The page itself scrolls again.
     swipe(size['height'] // 2, -200)
     page.wait_for_function('document.querySelector("main").scrollTop > 600')
+    # The list goes on after the finger is lifted, and would carry the next check away from its place.
+    page.wait_for_function('''() => { const { scrollTop } = document.querySelector('main');
+        const rests = window.lastTop === scrollTop; window.lastTop = scrollTop; return rests; }''', polling=200)
     devtools.detach()
 
 
