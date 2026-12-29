@@ -2950,6 +2950,10 @@ dialog.form-page { --card-soft: color-mix(in srgb, var(--soft) 80%, var(--side-i
 .vault-choice .icon + span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .vault-choice .profile-card > button::after { content: ''; flex: none; width: 15px; height: 15px; background: var(--soft); mask: url("./icon-chevron.svg") center / contain no-repeat; transform: scaleX(-1); }
 :root[dir="rtl"] .vault-choice .profile-card > button::after { transform: none; }
+.storage-problem { display: grid; gap: 16px; }
+.storage-problem[hidden] { display: none; }
+.storage-problem p { margin: 0; line-height: 1.5; text-align: center; }
+.storage-problem .main-button { width: 100%; margin-block-start: 12px; }
 .choose-layout .auth-logo { margin-block: 7vh 36px; }
 .choose-layout .auth-end { margin-block-end: auto; }
 .unlock-layout .lock-account .link { min-height: 35px; padding-block: 0; }

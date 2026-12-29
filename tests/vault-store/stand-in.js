@@ -12,6 +12,9 @@ globalThis.storeControl = {
     disk = { native: false, revision: 0, database: 'password-vault', tables: { vaults: {}, records: {}, outbox: {} }, staged: {} };
   },
   mode(next) { mode = next; },
+  // What the database of the app holds, for a test that opens the page again.
+  get disk() { return disk; },
+  set disk(saved) { disk = saved; },
 };
 storeControl.reset('move');
 

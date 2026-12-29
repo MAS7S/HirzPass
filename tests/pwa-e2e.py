@@ -3142,6 +3142,9 @@ CHECKS = {
     "switch account windows": ["accounts.py", "windows"],
     # What an older version saved stays, with no new sign-in.
     "switch account update": ["accounts.py", "--upgrade"],
+    # The vaults of the Android app in its own database: sync after the move. And what every platform shows when the
+    # saved vaults cannot be read.
+    "native storage": ["native-storage.py"],
     "vault settings web": ["vault-settings.py", "web"],
     "vault settings android": ["vault-settings.py", "android"],
     "vault settings windows": ["vault-settings.py", "windows"],
@@ -3158,7 +3161,7 @@ PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
     ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
-    ["passkey", "passkey items", "vault store", "navigation", "navigation windows"],
+    ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
     ["extension unlock", "switch account update", "theme windows",
