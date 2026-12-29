@@ -751,10 +751,32 @@ jobs:
       - name: Report Android verification failures
         if: failure()
         run: |
+          # Gradle names no failing test in its log, only in these files. First, because GitHub shows only ten errors.
+          python3 - <<'PY' || true
+          import glob, xml.etree.ElementTree as xml
+          results = 'android/app/build/outputs/androidTest-results/connected/debug/'
+          for path in glob.glob(results + '*.xml'):
+              for case in xml.parse(path).getroot().iter('testcase'):
+                  for problem in [*case.findall('failure'), *case.findall('error')]:
+                      text = f"{case.get('classname')}.{case.get('name')} ({case.get('time')} s)\n{problem.text or problem.get('message') or ''}"
+                      print('::error::' + text[:3000].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          for path in glob.glob(results + '*/logcat-*VaultStoreTest-*.txt'):
+              with open(path, encoding='utf8', errors='replace') as log:
+                  print(*(line.rstrip() for line in log if 'VaultStoreTest: ' in line), sep='\n')
+          PY
           if [[ -f "$RUNNER_TEMP/hirz-gradle.log" ]]; then
             grep -E '^e: |^.*: error: | > .* FAILED$|^> ' "$RUNNER_TEMP/hirz-gradle.log" | grep -v '^> Task ' | tail -15 |
               while IFS= read -r line; do echo "::error::${line//%/%25}"; done
           fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: android-device-test-report-${{ github.run_attempt }}
+          path: |
+            android/app/build/outputs/androidTest-results/connected/
+            android/app/build/reports/androidTests/connected/
+          retention-days: 1
+          if-no-files-found: ignore
 
   # Required check for the Android jobs. Skipped only when the pull request does not touch Android. It is not part of
   # `verify`: these jobs do not run on main, and GitHub then also skips every job that waits for `verify`.
