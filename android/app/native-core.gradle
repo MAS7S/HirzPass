@@ -1,0 +1,50 @@
+// Adds the shared Rust vault core (crates/hirz-android) to the debug app and its tests.
+// The released app does not have it yet.
+//
+// scripts/build-android-core.mjs builds it. With -Phirz.nativeLibs=<folder> Gradle takes the output of an earlier run.
+import javax.inject.Inject
+
+abstract class NativeCoreTask extends DefaultTask {
+    @Internal abstract DirectoryProperty getRepo()
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE) abstract ConfigurableFileCollection getSources()
+    @Internal abstract DirectoryProperty getSdk()
+    @InputDirectory @Optional @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getPrebuilt()
+    @OutputDirectory abstract DirectoryProperty getOutput()
+    @Inject abstract ExecOperations getExec()
+    @Inject abstract FileSystemOperations getFiles()
+
+    @TaskAction void build() {
+        if (prebuilt.present) {
+            files.sync { it.from(prebuilt).into(output) }
+        } else {
+            exec.exec {
+                it.workingDir = repo.get().asFile
+                it.commandLine('node', 'scripts/build-android-core.mjs', output.get().asFile.path, sdk.get().asFile.path)
+            }
+        }
+        def missing = ['arm64-v8a', 'armeabi-v7a', 'x86_64'].findAll { !output.file("$it/libhirz_android.so").get().asFile.file }
+        if (missing) throw new GradleException("The native vault core is missing for ${missing.join(', ')}")
+    }
+}
+
+def repoDir = rootProject.layout.projectDirectory.dir('..')
+def nativeCore = tasks.register('buildNativeCore', NativeCoreTask) {
+    repo = repoDir
+    sdk = androidComponents.sdkComponents.sdkDirectory
+    sources.from(['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-android-core.mjs', 'scripts/elf-pages.mjs',
+        'android/variables.gradle'].collect { repoDir.file(it) },
+        ['hirz-android', 'vault-core'].collect { name ->
+            fileTree(repoDir.dir("crates/$name")) { include 'Cargo.toml', 'src/**' }
+        })
+    def folder = providers.gradleProperty('hirz.nativeLibs').orNull
+    if (folder) prebuilt = repoDir.dir(folder)
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        variant.sources.jniLibs.addGeneratedSourceDirectory(nativeCore) { it.output }
+    }
+}
+
+// The vaults that the web app sealed, for VaultCoreTest.
+android.sourceSets.androidTest.assets.srcDir repoDir.dir('tests/fixtures')

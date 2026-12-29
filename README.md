@@ -162,9 +162,10 @@ The installer is saved in `target/release/bundle/nsis/`. The Windows app needs t
 
 ### Android
 
-You need JDK 21 and the Android SDK.
+You need JDK 21, the Android SDK with NDK 28.2.13676358, and the Android targets of Rust.
 
 ```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 npx cap sync android
 cd android
 ./gradlew :app:assembleDebug
@@ -178,6 +179,7 @@ The APK is saved in `android/app/build/outputs/apk/debug/`.
 cargo test --workspace --release --locked
 npm run test:wasm
 npm run test:totp
+node --test tests/native-core.test.mjs
 npm run test:firestore
 ```
 

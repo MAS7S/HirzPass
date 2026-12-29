@@ -8,9 +8,13 @@ rust-version.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+getrandom = "0.4.3"
 jni = "0.22.4"
 serde.workspace = true
 serde_json.workspace = true
+thiserror = "2.0"
 vault-core = { path = "../vault-core" }
-vault-desktop-store = { path = "../vault-desktop-store" }
 zeroize.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
