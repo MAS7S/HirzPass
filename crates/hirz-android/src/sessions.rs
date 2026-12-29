@@ -24,8 +24,11 @@ pub enum CoreError {
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 
+/// `None` holds the place of a vault that is being unlocked.
+type Vaults = HashMap<i64, Option<Arc<Vault>>>;
+
 #[derive(Default)]
-pub struct Sessions(Mutex<Option<HashMap<i64, Arc<Vault>>>>);
+pub struct Sessions(Mutex<Option<Vaults>>);
 
 impl Sessions {
     pub const fn new() -> Self {
@@ -33,16 +36,18 @@ impl Sessions {
     }
 
     pub fn unlock_with_password(&self, password: &[u8], header: &str) -> Result<i64> {
-        self.keep(Vault::unlock(password, parse(header)?)?)
+        self.open(|| Ok(Vault::unlock(password, parse(header)?)?))
     }
 
     /// `secret` is the 32 bytes that the device keeps behind its owner check.
     pub fn unlock_with_device(&self, secret: &[u8], header: &str, envelope: &str) -> Result<i64> {
-        self.keep(Vault::unlock_with_passkey(
-            secret,
-            parse(header)?,
-            parse(envelope)?,
-        )?)
+        self.open(|| {
+            Ok(Vault::unlock_with_passkey(
+                secret,
+                parse(header)?,
+                parse(envelope)?,
+            )?)
+        })
     }
 
     pub fn seal_record(
@@ -84,7 +89,30 @@ impl Sessions {
         drop(vault);
     }
 
-    fn keep(&self, vault: Vault) -> Result<i64> {
+    /// Closes every vault. One that is being unlocked right now does not open any more.
+    pub fn close_all(&self) {
+        let vaults = self.lock().take();
+        drop(vaults);
+    }
+
+    /// The place is taken before the slow and large key derivation, so too many vaults are refused at once, and calls at the
+    /// same time cannot start more derivations than there are places.
+    fn open(&self, unlock: impl FnOnce() -> Result<Vault>) -> Result<i64> {
+        let place = self.reserve()?;
+        let vault = Arc::new(unlock()?);
+        match self
+            .lock()
+            .as_mut()
+            .and_then(|vaults| vaults.get_mut(&place.handle))
+        {
+            Some(free) => *free = Some(vault),
+            // `close_all` took the place away meanwhile.
+            None => return Err(VaultError::Locked.into()),
+        }
+        Ok(place.keep())
+    }
+
+    fn reserve(&self) -> Result<Place<'_>> {
         loop {
             // Random, so an old or invented handle never reaches a vault that was opened later.
             // Taken before the lock, because the system may let the first caller wait.
@@ -97,21 +125,46 @@ impl Sessions {
                 return Err(CoreError::TooManySessions);
             }
             if handle != 0 && !vaults.contains_key(&handle) {
-                vaults.insert(handle, Arc::new(vault));
-                return Ok(handle);
+                vaults.insert(handle, None);
+                return Ok(Place {
+                    sessions: self,
+                    handle,
+                });
             }
         }
     }
 
     fn vault(&self, handle: i64) -> Result<Arc<Vault>> {
         let vaults = self.lock();
-        let vault = vaults.as_ref().and_then(|vaults| vaults.get(&handle));
+        let vault = vaults
+            .as_ref()
+            .and_then(|vaults| vaults.get(&handle)?.as_ref());
         Ok(vault.cloned().ok_or(VaultError::Locked)?)
     }
 
     /// Every change of the map is a single step, so it is sound even after a panic elsewhere.
-    fn lock(&self) -> MutexGuard<'_, Option<HashMap<i64, Arc<Vault>>>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Vaults>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The place of a vault that is being unlocked. Free again when the unlock fails, also with a panic.
+struct Place<'a> {
+    sessions: &'a Sessions,
+    handle: i64,
+}
+
+impl Place<'_> {
+    fn keep(self) -> i64 {
+        let handle = self.handle;
+        std::mem::forget(self);
+        handle
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.sessions.close(self.handle);
     }
 }
 

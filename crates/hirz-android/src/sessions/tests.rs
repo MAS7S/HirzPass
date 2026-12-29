@@ -64,6 +64,10 @@ fn handles(sessions: &Sessions, vault: &WebVault) -> Vec<i64> {
     handles
 }
 
+fn places(sessions: &Sessions) -> usize {
+    sessions.lock().as_ref().map_or(0, HashMap::len)
+}
+
 #[test]
 fn opens_and_seals_the_records_of_the_web_app() {
     let sessions = Sessions::new();
@@ -122,7 +126,7 @@ fn refuses_a_wrong_key_and_values_out_of_range() {
         sessions.unlock_with_password(vault.password.as_bytes(), "{}"),
         Err(CoreError::InvalidJson)
     );
-    assert!(sessions.lock().is_none(), "a failed unlock keeps nothing");
+    assert_eq!(places(&sessions), 0, "a failed unlock keeps nothing");
 
     let handle = handles(&sessions, vault)[0];
     let id = Vault::new_record_id().unwrap();
@@ -193,4 +197,62 @@ fn a_closed_handle_opens_nothing_and_leaves_other_vaults_open() {
     }
     assert_eq!(sessions.seal_deletion(closed, &record.id, 1), Err(locked));
     assert!(open(&sessions, kept, &record.id, &record.envelope) == record.expected());
+}
+
+#[test]
+fn a_full_house_is_refused_before_the_slow_unlock() {
+    let sessions = Sessions::new();
+    let mut held: Vec<_> = (0..MAX_SESSIONS)
+        .map(|_| sessions.reserve().unwrap())
+        .collect();
+    let refused = sessions.open(|| panic!("the key derivation started"));
+    assert_eq!(refused, Err(CoreError::TooManySessions));
+    // A vault that is still being unlocked cannot be used.
+    assert!(matches!(
+        sessions.vault(held[0].handle),
+        Err(CoreError::Vault(VaultError::Locked))
+    ));
+    held.pop();
+    let vault = &web_vaults()[0];
+    let handle = sessions
+        .unlock_with_password(vault.password.as_bytes(), &vault.header)
+        .unwrap();
+    assert!(sessions.vault(handle).is_ok());
+    drop(held);
+    assert_eq!(places(&sessions), 1);
+}
+
+#[test]
+fn a_panic_while_unlocking_frees_the_place() {
+    let sessions = Sessions::new();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sessions.open(|| panic!("made up"))
+    }));
+    assert!(result.is_err());
+    assert_eq!(places(&sessions), 0);
+}
+
+#[test]
+fn closing_all_wipes_open_vaults_and_stops_an_unlock_under_way() {
+    let sessions = Sessions::new();
+    let vault = &web_vaults()[0];
+    let opened = handles(&sessions, vault);
+    let keys: Vec<_> = opened
+        .iter()
+        .map(|handle| Arc::downgrade(&sessions.vault(*handle).unwrap()))
+        .collect();
+    let mut late = None;
+    let refused = sessions.open(|| {
+        let slow = Vault::unlock(vault.password.as_bytes(), parse(&vault.header)?)?;
+        sessions.close_all();
+        // Another vault may open before the slow one is done.
+        late = Some(handles(&sessions, vault)[0]);
+        Ok(slow)
+    });
+    assert_eq!(refused, Err(CoreError::Vault(VaultError::Locked)));
+    assert!(keys.iter().all(|key| key.upgrade().is_none()));
+    assert!(sessions.vault(late.unwrap()).is_ok());
+    sessions.close_all();
+    sessions.close_all();
+    assert_eq!(places(&sessions), 0);
 }
