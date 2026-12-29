@@ -41,6 +41,13 @@ class VaultStoreTest {
                 scenario.onActivity { it.bridge.webView.evaluateJavascript(expression, result::add) }
                 JSONArray("[${result.poll(60, TimeUnit.SECONDS) ?: throw AssertionError("The page does not answer")}]").get(0)
             }
+            // Without an account the app leaves its first page for this one at any moment. This one stays, and opens no vaults.
+            scenario.onActivity { it.bridge.webView.loadUrl("https://localhost/auth.html") }
+            val opened = System.nanoTime()
+            while (page("location.pathname + ' ' + document.readyState") != "/auth.html complete") {
+                if (System.nanoTime() - opened > TimeUnit.SECONDS.toNanos(60)) throw AssertionError("The page for the checks did not open")
+                Thread.sleep(50)
+            }
             // The app lets nothing be added to its page that the page could call. So the page leaves its wishes in a list.
             page("""window.storeControl = {
                 wishes: [],
@@ -53,7 +60,9 @@ class VaultStoreTest {
                 page("Promise.resolve($expression).catch(error => '' + error).then(value => storeControl.wishes.push(['answer', value])); 0")
                 val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(240)
                 while (System.nanoTime() < end) {
-                    val wish = page("storeControl.wishes.shift() ?? 0") as? JSONArray
+                    val next = page("window.storeControl ? storeControl.wishes.shift() ?? 0 : 'gone'")
+                    if (next == "gone") throw AssertionError("The page changed to ${page("location.pathname")} during $expression")
+                    val wish = next as? JSONArray
                     if (wish == null) { Thread.sleep(5); continue }
                     if (wish.getString(0) == "answer") return wish.get(1)
                     if (wish.getString(0) == "reset") database.forget(context)
