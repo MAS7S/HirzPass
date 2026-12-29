@@ -18,11 +18,12 @@ function throughFirestore(text) {
     text: stored.toBase64().replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '') };
 }
 
-function checkVault({ password, header, deviceSecret, deviceEnvelope, records, refused = [] }) {
+function checkVault({ password, header, deviceSecret, deviceEnvelope, records, refused }) {
   const sessions = [VaultSession.unlock(encode(password), header)];
   if (deviceSecret) {
     sessions.push(VaultSession.unlockWithPasskey(new Uint8Array(Buffer.from(deviceSecret, 'base64url')), header, deviceEnvelope));
   }
+  assert.ok(records.length > 0);
   for (const vault of sessions) {
     assert.equal(vault.headerJson(), header);
     for (const { name, id, envelope, text, bytes } of records) {
@@ -46,6 +47,7 @@ const fixture = await load(new URL('./fixtures/native-core-web.json', import.met
 
 test('the browser WASM still opens the vaults that the native core is tested with', () => {
   assert.equal(fixture.length, 2);
+  assert.ok(fixture[0].refused.length > 0);
   fixture.forEach(checkVault);
 });
 
@@ -57,8 +59,9 @@ test('the browser WASM opens every record that Android sealed', { skip: !sealedO
   vaults.forEach((vault, at) => {
     const { header, records } = fixture[at];
     assert.equal(vault.header, header);
-    assert.deepEqual(vault.records.map(({ name, text, bytes }) => ({ name, text, bytes })),
-      records.map(({ name, text, bytes }) => ({ name, text, bytes })));
+    const identity = ({ name, id, envelope, text, bytes }) => ({ name, id, revision: JSON.parse(envelope).revision, text, bytes });
+    assert.deepEqual(vault.records.map(identity), records.map(identity));
+    assert.ok(vault.refused.length > 0, 'Android also gives an envelope that it changed');
     for (const [row, record] of vault.records.entries()) assert.notEqual(record.envelope, records[row].envelope);
     checkVault(vault);
   });

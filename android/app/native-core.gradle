@@ -31,7 +31,7 @@ def repoDir = rootProject.layout.projectDirectory.dir('..')
 def nativeCore = tasks.register('buildNativeCore', NativeCoreTask) {
     repo = repoDir
     sdk = androidComponents.sdkComponents.sdkDirectory
-    sources.from(['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-android-core.mjs',
+    sources.from(['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-android-core.mjs', 'scripts/elf-pages.mjs',
         'android/variables.gradle'].collect { repoDir.file(it) },
         ['hirz-android', 'vault-core'].collect { name ->
             fileTree(repoDir.dir("crates/$name")) { include 'Cargo.toml', 'src/**' }

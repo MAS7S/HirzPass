@@ -110,7 +110,7 @@ jobs:
         run: |
           cargo test --release --locked -p vault-core -p vault-wasm -p hirz-android
           npm run test:wasm
-          node --test tests/native-core.test.mjs
+          node --test tests/native-core.test.mjs tests/elf-pages.test.mjs
       - name: Verify browser extension and cross-platform passkeys
         run: |
           npm run build:extension
@@ -233,7 +233,7 @@ jobs:
           fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "Windows desktop and native host tests needed: $windows"
-          android_pattern='^(android/|crates/(hirz-android|vault-core|vault-wasm)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|capacitor\.config\.json$|package(-lock)?\.json$|scripts/(android-csp|build-android-core)\.mjs$|tests/(native-core\.test\.mjs$|fixtures/native-core-web\.)|\.github/workflows/ci-release\.yml$)'
+          android_pattern='^(android/|crates/(hirz-android|vault-core|vault-wasm)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|capacitor\.config\.json$|package(-lock)?\.json$|scripts/(android-csp|build-android-core|elf-pages)\.mjs$|scripts/android-device-tests\.sh$|tests/((native-core|elf-pages)\.test\.mjs$|fixtures/native-core-web\.)|\.github/workflows/ci-release\.yml$)'
           if printf '%s\n' "$files" | grep -qE "$android_pattern"; then
             android=true
           else
@@ -598,10 +598,11 @@ jobs:
             SHA256SUMS-Windows.txt
           if-no-files-found: error
 
-  # The shared vault core as an Android library. Only the debug app and its tests have it so far.
+  # The shared vault core as an Android library. Only the debug app and its tests have it so far, so it does not run
+  # for a push to main, and no job that publishes may wait for it: a failure would stop the release, and so would a skip.
   android_native:
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.android == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -701,7 +702,7 @@ jobs:
   # Runs the native vault core on Android and compares it with the browser WebAssembly in both directions.
   android_device_tests:
     needs: [build_wasm, changes, android_native]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.android == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -841,12 +842,13 @@ jobs:
           dependency-graph: download-and-submit
 
   build_android:
-    needs: [verify, release_needed, android_native]
+    needs: [verify, release_needed]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read # For the result of android_device_tests.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -941,9 +943,9 @@ jobs:
           export HIRZ_ANDROID_VERSION_CODE=$(( $(date -u +%s) - 1700000000 ))
           echo "Android versionCode=$HIRZ_ANDROID_VERSION_CODE"
           if [ "$SKIP_ANDROID_TESTS" = "true" ]; then
-            gradle -p android --no-daemon :app:assembleRelease
+            gradle -p android --no-daemon :app:assembleRelease -x :app:buildNativeCore
           else
-            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
+            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease -x :app:buildNativeCore 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
           fi
           if [ -f android/app/build/outputs/apk/release/output-metadata.json ]; then
             built_vc=$(jq -r '.elements[0].versionCode // empty' android/app/build/outputs/apk/release/output-metadata.json)
@@ -958,15 +960,13 @@ jobs:
           test -s android/app/build/outputs/mapping/release/mapping.txt
           cp "$apk" HirzPass.apk
           sha256sum HirzPass.apk > SHA256SUMS-Android.txt
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # Not in `needs`: that job is skipped on a push, and GitHub then skips the release too.
+      - name: Require the connected Android tests on manual full builds
         if: github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests
-        with:
-          name: android-native-core
-          path: native-core/
-      - name: Run connected Android tests on manual full builds
-        if: github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests
-        timeout-minutes: 15
-        run: bash scripts/android-device-tests.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/require-job.sh android_device_tests
       - name: Report Android verification failures
         if: failure()
         run: |

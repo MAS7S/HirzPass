@@ -69,7 +69,9 @@ fn opens_and_seals_the_records_of_the_web_app() {
     let sessions = Sessions::new();
     let vaults = web_vaults();
     assert_eq!(vaults.len(), 2);
+    assert!(!vaults[0].refused.is_empty());
     for vault in &vaults {
+        assert!(!vault.records.is_empty());
         let header: VaultHeader = serde_json::from_str(&vault.header).unwrap();
         assert_eq!(serde_json::to_string(&header).unwrap(), vault.header);
         for handle in handles(&sessions, vault) {
@@ -134,6 +136,31 @@ fn refuses_a_wrong_key_and_values_out_of_range() {
     for revision in [i64::MIN, -1, 0, 1 << 32, i64::MAX] {
         assert!(sessions.seal_record(handle, &id, revision, b"x").is_err());
         assert!(sessions.seal_deletion(handle, &id, revision).is_err());
+    }
+}
+
+#[test]
+fn the_number_of_open_vaults_is_limited() {
+    let sessions = Sessions::new();
+    let vault = &web_vaults()[0];
+    let secret = URL_SAFE_NO_PAD
+        .decode(vault.device_secret.as_deref().unwrap())
+        .unwrap();
+    let unlock = || {
+        sessions.unlock_with_device(
+            &secret,
+            &vault.header,
+            vault.device_envelope.as_deref().unwrap(),
+        )
+    };
+    let handles: Vec<i64> = (0..MAX_SESSIONS).map(|_| unlock().unwrap()).collect();
+    assert_eq!(unlock(), Err(CoreError::TooManySessions));
+    sessions.close(handles[0]);
+    let next = unlock().unwrap();
+    assert!(!handles.contains(&next));
+    let record = &vault.records[0];
+    for handle in handles[1..].iter().chain([&next]) {
+        assert!(open(&sessions, *handle, &record.id, &record.envelope) == record.expected());
     }
 }
 

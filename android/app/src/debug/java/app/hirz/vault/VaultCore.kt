@@ -41,15 +41,21 @@ class VaultCore private constructor(handle: Long) : AutoCloseable {
 
         /** Opens the vault with the 32 bytes that Android keeps behind the fingerprint. */
         fun unlockWithDevice(secret: ByteArray, header: String, envelope: String): VaultCore = consume(secret) {
-            VaultCore(VaultCoreNative.unlockWithDevice(secret, header, envelope))
+            opened(VaultCoreNative.unlockWithDevice(secret, header, envelope))
         }
 
         /** Opens the vault with the UTF-8 bytes of the master password. */
         fun unlockWithPassword(password: ByteArray, header: String): VaultCore = consume(password) {
-            VaultCore(VaultCoreNative.unlockWithPassword(password, header))
+            opened(VaultCoreNative.unlockWithPassword(password, header))
         }
 
         fun newRecordId(): String = VaultCoreNative.newRecordId()
+
+        /** The library throws when it cannot open a vault. This makes sure that no answer without a vault gets through. */
+        private fun opened(handle: Long): VaultCore {
+            if (handle == CLOSED) throw VaultCoreException("the vault core failed")
+            return VaultCore(handle)
+        }
 
         private inline fun <T> consume(secret: ByteArray, use: () -> T): T = try {
             use()

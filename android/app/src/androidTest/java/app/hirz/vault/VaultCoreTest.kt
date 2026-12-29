@@ -4,6 +4,9 @@ import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -45,7 +48,9 @@ class VaultCoreTest {
 
     @Test fun opensEveryRecordOfTheWebApp() {
         assertEquals(2, vaults.size)
+        assertTrue(today.getJSONArray("refused").length() > 0)
         for (vault in vaults) {
+            assertTrue(vault.getJSONArray("records").length() > 0)
             val sessions = listOfNotNull(byPassword(vault), if (vault.has("deviceSecret")) byDevice(vault) else null)
             for (session in sessions) session.use { core ->
                 for (record in vault.getJSONArray("records").objects()) {
@@ -70,10 +75,21 @@ class VaultCoreTest {
                 val revision = JSONObject(envelope).getLong("revision")
                 val sealed = expected(record)?.let { core.sealRecord(id, revision, it) } ?: core.sealDeletion(id, revision)
                 assertNotEquals(envelope, sealed)
+                assertEquals(revision, JSONObject(sealed).getLong("revision"))
                 assertArrayEquals(record.getString("name"), expected(record), core.openRecord(id, sealed))
                 record.put("envelope", sealed)
             }
-            vault.put("refused", JSONArray())
+            // One changed character in what Android sealed: refused here, and by the web app.
+            val first = vault.getJSONArray("records").getJSONObject(0)
+            val id = first.getString("id")
+            val parts = JSONObject(first.getString("envelope"))
+            val refused = listOf("nonce", "ciphertext").map { field ->
+                val value = parts.getString(field)
+                val changed = first.getString("envelope").replace(value, (if (value[0] == 'A') "B" else "A") + value.drop(1))
+                fails("authentication failed") { core.openRecord(id, changed) }
+                JSONObject().put("name", "changed $field").put("id", id).put("envelope", changed)
+            }
+            vault.put("refused", JSONArray(refused))
         }
         val output = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
         assertTrue("Run this test with Gradle", output != null)
@@ -133,28 +149,68 @@ class VaultCoreTest {
         }
     }
 
-    @Test fun severalThreadsCanUseAndCloseOneVault() {
+    @Test fun closingWhileOtherThreadsWorkIsSafe() {
         val record = today.getJSONArray("records").getJSONObject(0)
+        val (id, envelope) = record.getString("id") to record.getString("envelope")
         val core = byDevice(today)
-        val problems = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val problems = Collections.synchronizedList(mutableListOf<Throwable>())
+        val sealed = Collections.synchronizedList(mutableListOf<String>())
+        val working = CountDownLatch(4 * 20)
+        // Half of them open and half of them seal, until the vault is closed under them.
         val threads = List(4) { number ->
             Thread {
                 try {
-                    repeat(200) { round ->
-                        if (number == 0 && round == 100) core.close()
-                        assertArrayEquals(expected(record), core.openRecord(record.getString("id"), record.getString("envelope")))
+                    while (true) {
+                        if (number % 2 == 0) {
+                            assertArrayEquals(expected(record), core.openRecord(id, envelope))
+                        } else {
+                            val payload = requireNotNull(expected(record))
+                            try {
+                                sealed += core.sealRecord(id, 1, payload)
+                            } finally {
+                                assertWiped(payload)
+                            }
+                        }
+                        working.countDown()
                     }
-                } catch (error: VaultCoreException) {
-                    if (error.message != "vault is locked") problems += error
                 } catch (error: Throwable) {
-                    problems += error
+                    if (error !is VaultCoreException || error.message != "vault is locked") problems += error
                 }
-            }
+            }.apply { isDaemon = true; start() }
         }
-        threads.forEach(Thread::start)
-        threads.forEach(Thread::join)
+        assertTrue(working.await(30, TimeUnit.SECONDS))
+        core.close()
+        threads.forEach { it.join(30_000) }
+        assertFalse(threads.any(Thread::isAlive))
         assertEquals(emptyList<Throwable>(), problems)
-        fails("vault is locked") { core.sealDeletion(record.getString("id"), 1) }
+        assertTrue(sealed.isNotEmpty())
+        byDevice(today).use { other ->
+            for (text in sealed) assertArrayEquals(expected(record), other.openRecord(id, text))
+        }
+    }
+
+    @Test fun refusesInputsThatAreTooLong() {
+        val header = today.getString("header")
+        val long = " ".repeat(1 shl 20)
+        val password = ByteArray(1025) { 'x'.code.toByte() }
+        fails("length is out of range") { VaultCore.unlockWithPassword(password, header) }
+        assertWiped(password)
+        val secret = ByteArray(33) { 7 }
+        fails("length is out of range") { VaultCore.unlockWithDevice(secret, header, today.getString("deviceEnvelope")) }
+        assertWiped(secret)
+        fails("length is out of range") { VaultCore.unlockWithPassword(password(today), header + long) }
+        fails("length is out of range") {
+            VaultCore.unlockWithDevice(decode(today.getString("deviceSecret")), header, long)
+        }
+        byDevice(today).use { core ->
+            val id = VaultCore.newRecordId()
+            fails("length is out of range") { core.openRecord(id, long) }
+            fails("length is out of range") { core.openRecord(long, "{}") }
+            fails("length is out of range") { core.sealDeletion(long, 1) }
+            val payload = byteArrayOf(1)
+            fails("length is out of range") { core.sealRecord(long, 1, payload) }
+            assertWiped(payload)
+        }
     }
 
     @Test fun newIdsHaveTheFormOfTheWebApp() {

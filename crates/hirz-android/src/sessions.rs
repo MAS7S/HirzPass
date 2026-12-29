@@ -9,12 +9,17 @@ use serde::{Serialize, de::DeserializeOwned};
 use vault_core::{RecordEnvelope, RecordPayload, Vault, VaultError};
 use zeroize::Zeroizing;
 
+/// Far more than the app opens at once. More means that a caller forgets to close its vaults.
+pub const MAX_SESSIONS: usize = 16;
+
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
     Vault(#[from] VaultError),
     #[error("invalid vault data")]
     InvalidJson,
+    #[error("too many open vaults")]
+    TooManySessions,
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
@@ -80,13 +85,17 @@ impl Sessions {
     }
 
     fn keep(&self, vault: Vault) -> Result<i64> {
-        let mut vaults = self.lock();
-        let vaults = vaults.get_or_insert_with(HashMap::new);
         loop {
             // Random, so an old or invented handle never reaches a vault that was opened later.
+            // Taken before the lock, because the system may let the first caller wait.
             let handle = getrandom::u64()
                 .map_err(|_| VaultError::RandomnessUnavailable)?
                 .cast_signed();
+            let mut vaults = self.lock();
+            let vaults = vaults.get_or_insert_with(HashMap::new);
+            if vaults.len() >= MAX_SESSIONS {
+                return Err(CoreError::TooManySessions);
+            }
             if handle != 0 && !vaults.contains_key(&handle) {
                 vaults.insert(handle, Arc::new(vault));
                 return Ok(handle);

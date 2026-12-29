@@ -9,16 +9,23 @@ use std::any::Any;
 use jni::{
     Env, EnvUnowned,
     errors::ErrorPolicy,
-    jni_str,
+    jni_sig, jni_str,
     objects::{JByteArray, JClass, JString},
     strings::JNIString,
     sys::jlong,
 };
 use sessions::{CoreError, Sessions};
-use vault_core::{Vault, VaultError};
+use vault_core::{MAX_MASTER_PASSWORD_BYTES, MAX_RECORD_BYTES, Vault, VaultError};
 use zeroize::Zeroizing;
 
 static SESSIONS: Sessions = Sessions::new();
+
+const DEVICE_SECRET_BYTES: usize = 32;
+/// Room for the base64 text of the largest record, and for the few short fields around it.
+const MAX_ENVELOPE_CHARS: usize = MAX_RECORD_BYTES * 3 / 2;
+/// A header and the envelope of a key have about 250 characters, and an id has 32.
+const MAX_KEY_CHARS: usize = 1024;
+const MAX_ID_CHARS: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 enum BridgeError {
@@ -26,6 +33,8 @@ enum BridgeError {
     Core(#[from] CoreError),
     #[error(transparent)]
     Vault(#[from] VaultError),
+    #[error("input length is out of range")]
+    TooLong,
     #[error("the Java bridge failed")]
     Jni(#[from] jni::errors::Error),
 }
@@ -67,8 +76,22 @@ fn throw(env: &mut Env<'_>, message: &str) {
     }
 }
 
-fn secret(env: &Env<'_>, bytes: &JByteArray<'_>) -> Result<Zeroizing<Vec<u8>>> {
+/// Both of these look at the length first, so a wrong input is refused before anything is copied.
+fn secret(env: &Env<'_>, bytes: &JByteArray<'_>, max: usize) -> Result<Zeroizing<Vec<u8>>> {
+    if bytes.len(env)? > max {
+        return Err(BridgeError::TooLong);
+    }
     Ok(Zeroizing::new(env.convert_byte_array(bytes)?))
+}
+
+fn text(env: &mut Env<'_>, value: &JString<'_>, max: usize) -> Result<String> {
+    let length = env
+        .call_method(value, jni_str!("length"), jni_sig!("()I"), &[])?
+        .i()?;
+    if usize::try_from(length).map_or(true, |length| length > max) {
+        return Err(BridgeError::TooLong);
+    }
+    Ok(value.try_to_string(env)?)
 }
 
 #[unsafe(no_mangle)]
@@ -79,8 +102,9 @@ pub extern "system" fn Java_app_hirz_vault_VaultCoreNative_unlockWithPassword<'l
     header: JString<'local>,
 ) -> jlong {
     env.with_env(|env| -> Result<_> {
-        let password = secret(env, &password)?;
-        Ok(SESSIONS.unlock_with_password(&password, &header.try_to_string(env)?)?)
+        let password = secret(env, &password, MAX_MASTER_PASSWORD_BYTES)?;
+        let header = text(env, &header, MAX_KEY_CHARS)?;
+        Ok(SESSIONS.unlock_with_password(&password, &header)?)
     })
     .resolve::<Throw>()
 }
@@ -94,8 +118,9 @@ pub extern "system" fn Java_app_hirz_vault_VaultCoreNative_unlockWithDevice<'loc
     envelope: JString<'local>,
 ) -> jlong {
     env.with_env(|env| -> Result<_> {
-        let device_secret = secret(env, &device_secret)?;
-        let (header, envelope) = (header.try_to_string(env)?, envelope.try_to_string(env)?);
+        let device_secret = secret(env, &device_secret, DEVICE_SECRET_BYTES)?;
+        let header = text(env, &header, MAX_KEY_CHARS)?;
+        let envelope = text(env, &envelope, MAX_KEY_CHARS)?;
         Ok(SESSIONS.unlock_with_device(&device_secret, &header, &envelope)?)
     })
     .resolve::<Throw>()
@@ -111,8 +136,9 @@ pub extern "system" fn Java_app_hirz_vault_VaultCoreNative_sealRecord<'local>(
     payload: JByteArray<'local>,
 ) -> JString<'local> {
     env.with_env(|env| -> Result<_> {
-        let payload = secret(env, &payload)?;
-        let sealed = SESSIONS.seal_record(handle, &id.try_to_string(env)?, revision, &payload)?;
+        let payload = secret(env, &payload, MAX_RECORD_BYTES)?;
+        let id = text(env, &id, MAX_ID_CHARS)?;
+        let sealed = SESSIONS.seal_record(handle, &id, revision, &payload)?;
         Ok(env.new_string(sealed)?)
     })
     .resolve::<Throw>()
@@ -127,7 +153,8 @@ pub extern "system" fn Java_app_hirz_vault_VaultCoreNative_sealDeletion<'local>(
     revision: jlong,
 ) -> JString<'local> {
     env.with_env(|env| -> Result<_> {
-        let sealed = SESSIONS.seal_deletion(handle, &id.try_to_string(env)?, revision)?;
+        let id = text(env, &id, MAX_ID_CHARS)?;
+        let sealed = SESSIONS.seal_deletion(handle, &id, revision)?;
         Ok(env.new_string(sealed)?)
     })
     .resolve::<Throw>()
@@ -143,7 +170,8 @@ pub extern "system" fn Java_app_hirz_vault_VaultCoreNative_openRecord<'local>(
     envelope: JString<'local>,
 ) -> JByteArray<'local> {
     env.with_env(|env| -> Result<_> {
-        let (id, envelope) = (id.try_to_string(env)?, envelope.try_to_string(env)?);
+        let id = text(env, &id, MAX_ID_CHARS)?;
+        let envelope = text(env, &envelope, MAX_ENVELOPE_CHARS)?;
         match SESSIONS.open_record(handle, &id, &envelope)? {
             Some(payload) => Ok(env.byte_array_from_slice(&payload)?),
             None => Ok(JByteArray::default()),

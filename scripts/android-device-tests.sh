@@ -25,9 +25,11 @@ for ((i=0; i<150; i++)); do
   fi
   sleep 2
 done
+output=android/app/build/outputs/connected_android_test_additional_output
+rm -rf -- "$output" # Never compare the records of an earlier run.
 gradle -p android --no-daemon -Phirz.nativeLibs=native-core :app:connectedDebugAndroidTest 2>&1 |
   tee "$RUNNER_TEMP/hirz-gradle.log"
 
-records="$(find android/app/build/outputs/connected_android_test_additional_output -name native-core-android.json)"
+records="$(find "$output" -name native-core-android.json)"
 test -f "$records"
 HIRZ_NATIVE_RECORDS="$records" node --test tests/native-core.test.mjs

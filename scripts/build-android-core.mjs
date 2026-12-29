@@ -7,10 +7,10 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkPages } from './elf-pages.mjs';
 
 const NDK = '28.2.13676358';
 const LIBRARY = 'libhirz_android.so';
-const PAGE = 16 * 1024; // Newer 64-bit phones use memory pages of this size, and refuse a library made for smaller ones.
 const TARGETS = [
   { abi: 'arm64-v8a', rust: 'aarch64-linux-android', clang: 'aarch64-linux-android' },
   { abi: 'armeabi-v7a', rust: 'armv7-linux-androideabi', clang: 'armv7a-linux-androideabi' },
@@ -26,14 +26,6 @@ const tools = join(sdk, 'ndk', NDK, 'toolchains', 'llvm', 'prebuilt');
 if (!existsSync(tools)) fail(`Install the Android NDK ${NDK}. It is not in ${sdk}.`);
 const bin = join(tools, readdirSync(tools)[0], 'bin');
 const minSdk = /minSdkVersion = (\d+)/.exec(readFileSync(join(root, 'android/variables.gradle'), 'utf8'))[1];
-
-/** The smallest alignment of the loaded parts of a 64-bit little-endian ELF file. */
-function alignment(path) {
-  const file = readFileSync(path);
-  const [start, size, count] = [Number(file.readBigUInt64LE(32)), file.readUInt16LE(54), file.readUInt16LE(56)];
-  const parts = Array.from({ length: count }, (_, at) => start + at * size).filter(at => file.readUInt32LE(at) === 1);
-  return Math.min(...parts.map(at => Number(file.readBigUInt64LE(at + 48))));
-}
 
 // Always optimized: the key derivation takes far too long otherwise.
 const built = join(root, 'target');
@@ -51,7 +43,12 @@ if (cargo.status !== 0) process.exit(cargo.status ?? 1);
 
 for (const { abi, rust } of TARGETS) {
   const library = join(built, rust, 'release', LIBRARY);
-  if (abi.includes('64') && alignment(library) < PAGE) fail(`${abi}: ${LIBRARY} does not support memory pages of 16 KB.`);
+  try {
+    // Only 64-bit phones have the larger pages.
+    if (abi.includes('64')) checkPages(readFileSync(library));
+  } catch (error) {
+    fail(`${abi}/${LIBRARY}: ${error.message}`);
+  }
   const folder = join(resolve(output), abi);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
