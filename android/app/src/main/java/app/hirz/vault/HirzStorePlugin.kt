@@ -13,7 +13,7 @@ import org.json.JSONObject
 class HirzStorePlugin : Plugin() {
     @PluginMethod fun open(call: PluginCall) = answer(call) {
         // Only the app itself moves the vaults. A window that fills a login must open at once.
-        it.open(this, call.getBoolean("move", false) == true && activity.javaClass == MainActivity::class.java)
+        it.open(this, call.getBoolean("move", false) == true && activity?.javaClass == MainActivity::class.java)
     }
 
     @PluginMethod fun begin(call: PluginCall) = answer(call) { JSONObject().put("token", it.begin(this)) }
@@ -32,7 +32,7 @@ class HirzStorePlugin : Plugin() {
 
     @PluginMethod fun status(call: PluginCall) = answer(call) { JSONObject().put("revision", it.revision()) }
 
-    @PluginMethod fun load(call: PluginCall) = answer(call) {
+    @PluginMethod fun load(call: PluginCall) = answer(call, { it.prepareNext() }) {
         it.load(call.text("table"), call.getString("profile"), call.data.getInt("from"))
     }
 
@@ -50,12 +50,14 @@ class HirzStorePlugin : Plugin() {
     private fun done(call: PluginCall, work: (VaultDatabase) -> Unit) = answer(call) { work(it); JSONObject() }
 
     /** The plugins of Capacitor share one thread, which the database must not hold up. The page waits until it gets an answer. */
-    private fun answer(call: PluginCall, work: (VaultDatabase) -> JSONObject) = thread.execute {
+    private fun answer(call: PluginCall, after: (VaultDatabase) -> Unit = {}, work: (VaultDatabase) -> JSONObject) = thread.execute {
         try {
             call.resolve(JSObject.fromJSONObject(work(VaultDatabase.of(context))))
         } catch (error: Throwable) {
             call.reject("The storage of the vaults did not answer", error.javaClass.simpleName)
+            return@execute
         }
+        try { after(VaultDatabase.of(context)) } catch (_: Throwable) { /* The page has its answer, and its next call tells what is wrong. */ }
     }
 
     private companion object {
