@@ -91,14 +91,11 @@ android {
         buildConfigField("String", "EXPECTED_ASSETS_SHA256", "\"${expectedAssetsSha256}\"")
 
         // Where the vaults are kept: `move` takes them out of the WebView into VaultDatabase, `back` copies them into the
-        // WebView again, and `off` leaves them where they are. The released app does not move them yet.
-        buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'off'}\"")
+        // WebView again, and `off` leaves them where they are. Told `off` after a move, an app still uses VaultDatabase.
+        buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'move'}\"")
     }
 
     buildTypes {
-        debug {
-            buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'move'}\"")
-        }
         release {
             minifyEnabled true
             shrinkResources true

@@ -341,7 +341,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     /** Another window ended the move, which says nothing about whether it works. */
     private fun forgetTry() {
         val (tried, count) = notes.getString("attempts", null)?.split(':')?.takeIf { it.size == 2 } ?: return
-        try { note("attempts" to "$tried:${(count.toIntOrNull() ?: return) - 1}") } catch (_: VaultDatabaseException) { /* It counts then. */ }
+        try { note("attempts" to "$tried:${((count.toIntOrNull() ?: return) - 1).coerceAtLeast(0)}") } catch (_: VaultDatabaseException) { /* It counts then. */ }
     }
 
     private fun live(token: String, role: String? = null) {
