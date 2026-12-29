@@ -1,7 +1,7 @@
 //! Unlocked vaults behind opaque handles. The data key stays in this library and is wiped with its vault.
 
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -24,15 +24,23 @@ pub enum CoreError {
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 
-/// `None` holds the place of a vault that is being unlocked.
-type Vaults = HashMap<i64, Option<Arc<Vault>>>;
+struct State {
+    vaults: BTreeMap<i64, Arc<Vault>>,
+    /// Unlocks that are at work. They use time and memory until they end, also after `close_all`.
+    unlocking: usize,
+    /// How often `close_all` ran. An unlock from an earlier round does not open its vault.
+    round: u64,
+}
 
-#[derive(Default)]
-pub struct Sessions(Mutex<Option<Vaults>>);
+pub struct Sessions(Mutex<State>);
 
 impl Sessions {
     pub const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new(State {
+            vaults: BTreeMap::new(),
+            unlocking: 0,
+            round: 0,
+        }))
     }
 
     pub fn unlock_with_password(&self, password: &[u8], header: &str) -> Result<i64> {
@@ -82,16 +90,16 @@ impl Sessions {
 
     /// The key is wiped here, or when a call that is still running on this vault ends.
     pub fn close(&self, handle: i64) {
-        let vault = self
-            .lock()
-            .as_mut()
-            .and_then(|vaults| vaults.remove(&handle));
+        let vault = self.lock().vaults.remove(&handle);
         drop(vault);
     }
 
-    /// Closes every vault. One that is being unlocked right now does not open any more.
+    /// Closes every vault, each as `close` does. One that is being unlocked right now does not open any more.
     pub fn close_all(&self) {
-        let vaults = self.lock().take();
+        let mut state = self.lock();
+        state.round += 1;
+        let vaults = std::mem::take(&mut state.vaults);
+        drop(state);
         drop(vaults);
     }
 
@@ -100,71 +108,55 @@ impl Sessions {
     fn open(&self, unlock: impl FnOnce() -> Result<Vault>) -> Result<i64> {
         let place = self.reserve()?;
         let vault = Arc::new(unlock()?);
-        match self
-            .lock()
-            .as_mut()
-            .and_then(|vaults| vaults.get_mut(&place.handle))
-        {
-            Some(free) => *free = Some(vault),
-            // `close_all` took the place away meanwhile.
-            None => return Err(VaultError::Locked.into()),
-        }
-        Ok(place.keep())
-    }
-
-    fn reserve(&self) -> Result<Place<'_>> {
         loop {
             // Random, so an old or invented handle never reaches a vault that was opened later.
             // Taken before the lock, because the system may let the first caller wait.
             let handle = getrandom::u64()
                 .map_err(|_| VaultError::RandomnessUnavailable)?
                 .cast_signed();
-            let mut vaults = self.lock();
-            let vaults = vaults.get_or_insert_with(HashMap::new);
-            if vaults.len() >= MAX_SESSIONS {
-                return Err(CoreError::TooManySessions);
+            let mut state = self.lock();
+            if state.round != place.round {
+                return Err(VaultError::Locked.into());
             }
-            if handle != 0 && !vaults.contains_key(&handle) {
-                vaults.insert(handle, None);
-                return Ok(Place {
-                    sessions: self,
-                    handle,
-                });
+            if handle != 0 && !state.vaults.contains_key(&handle) {
+                state.vaults.insert(handle, vault);
+                return Ok(handle);
             }
         }
     }
 
-    fn vault(&self, handle: i64) -> Result<Arc<Vault>> {
-        let vaults = self.lock();
-        let vault = vaults
-            .as_ref()
-            .and_then(|vaults| vaults.get(&handle)?.as_ref());
-        Ok(vault.cloned().ok_or(VaultError::Locked)?)
+    fn reserve(&self) -> Result<Place<'_>> {
+        let mut state = self.lock();
+        if state.vaults.len() + state.unlocking >= MAX_SESSIONS {
+            return Err(CoreError::TooManySessions);
+        }
+        state.unlocking += 1;
+        Ok(Place {
+            sessions: self,
+            round: state.round,
+        })
     }
 
-    /// Every change of the map is a single step, so it is sound even after a panic elsewhere.
-    fn lock(&self) -> MutexGuard<'_, Option<Vaults>> {
+    fn vault(&self, handle: i64) -> Result<Arc<Vault>> {
+        let vault = self.lock().vaults.get(&handle).cloned();
+        Ok(vault.ok_or(VaultError::Locked)?)
+    }
+
+    /// Every change of the state is a single step, so it is sound even after a panic elsewhere.
+    fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// The place of a vault that is being unlocked. Free again when the unlock fails, also with a panic.
+/// The place of an unlock that is at work. Free again when it ends in any way, also with a panic.
 struct Place<'a> {
     sessions: &'a Sessions,
-    handle: i64,
-}
-
-impl Place<'_> {
-    fn keep(self) -> i64 {
-        let handle = self.handle;
-        std::mem::forget(self);
-        handle
-    }
+    round: u64,
 }
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
-        self.sessions.close(self.handle);
+        self.sessions.lock().unlocking -= 1;
     }
 }
 

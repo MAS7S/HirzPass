@@ -46,16 +46,26 @@ class VaultCore private constructor(handle: Long) : AutoCloseable {
 
         /** Opens the vault with the 32 bytes that Android keeps behind the fingerprint. */
         fun unlockWithDevice(secret: ByteArray, header: String, envelope: String): VaultCore = consume(secret) {
+            used = true
             opened(VaultCoreNative.unlockWithDevice(secret, header, envelope))
         }
 
         /** Opens the vault with the UTF-8 bytes of the master password. */
         fun unlockWithPassword(password: ByteArray, header: String): VaultCore = consume(password) {
+            used = true
             opened(VaultCoreNative.unlockWithPassword(password, header))
         }
 
-        /** Wipes the key of every open vault. One that is being unlocked at this moment does not open any more. */
-        fun closeAll() = VaultCoreNative.closeAll()
+        /**
+         * Closes every open vault, and one that is being unlocked at this moment does not open any more. Each key is wiped at
+         * once, or when a call that is still running on its vault ends. Does nothing, and loads no library, before the first
+         * unlock.
+         */
+        fun closeAll() {
+            if (used) VaultCoreNative.closeAll()
+        }
+
+        @Volatile private var used = false
 
         fun newRecordId(): String = VaultCoreNative.newRecordId()
 

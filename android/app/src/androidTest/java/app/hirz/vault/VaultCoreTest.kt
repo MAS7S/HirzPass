@@ -202,7 +202,8 @@ class VaultCoreTest {
     }
 
     private fun openAfterCleaning() {
-        repeat(100) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (System.nanoTime() < deadline) {
             try {
                 byDevice(today)
                 return
@@ -234,7 +235,11 @@ class VaultCoreTest {
                     Thread.sleep(20)
                     null
                 }
-                if (core != null) assertArrayEquals(expected(record), core.openRecord(id, envelope))
+                if (core != null) when (it % 3) {
+                    0 -> assertArrayEquals(expected(record), core.openRecord(id, envelope))
+                    1 -> assertNotEquals(envelope, core.sealRecord(id, 1, requireNotNull(expected(record))))
+                    else -> assertNotEquals(envelope, core.sealDeletion(id, 1))
+                }
             }
         } finally {
             done.set(true)
@@ -252,6 +257,28 @@ class VaultCoreTest {
             core.close()
         }
         VaultCore.closeAll()
+        byDevice(today).use { assertArrayEquals(expected(record), it.openRecord(id, envelope)) }
+    }
+
+    @Test fun closingAllWhileVaultsOpenAndWorkIsSafe() {
+        val record = today.getJSONArray("records").getJSONObject(0)
+        val (id, envelope) = record.getString("id") to record.getString("envelope")
+        val problems = Collections.synchronizedList(mutableListOf<Throwable>())
+        val threads = List(4) {
+            Thread {
+                repeat(100) {
+                    try {
+                        byDevice(today).use { core -> assertArrayEquals(expected(record), core.openRecord(id, envelope)) }
+                    } catch (error: Throwable) {
+                        if (error !is VaultCoreException || error.message != "vault is locked") problems += error
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (threads.any(Thread::isAlive) && System.nanoTime() < deadline) VaultCore.closeAll()
+        assertFalse(threads.any(Thread::isAlive))
+        assertEquals(emptyList<Throwable>(), problems)
         byDevice(today).use { assertArrayEquals(expected(record), it.openRecord(id, envelope)) }
     }
 

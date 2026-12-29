@@ -127,7 +127,7 @@ pub extern "system" fn Java_app_hirz_vault_VaultCoreNative_close<'local>(
     .resolve::<Throw>()
 }
 
-/// Wipes the key of every open vault, and of every vault that is being unlocked right now.
+/// Closes every open vault, and stops the ones that are being unlocked from opening.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_hirz_vault_VaultCoreNative_closeAll<'local>(
     mut env: EnvUnowned<'local>,
