@@ -96,10 +96,11 @@ $app.WaitForExit()
 Install $Setup
 Assert-Installed $Version
 
-# The uninstaller copies itself to a temporary folder and returns at once, so wait for the result.
+# The uninstaller copies itself to a temporary folder and returns at once, so wait for everything that it removes.
 Start-Process -FilePath "$dir\uninstall.exe" -ArgumentList '/S' -Wait
 $deadline = (Get-Date).AddSeconds(30)
-while ((Test-Path $dir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+$removed = { @(@($dir) + $shortcuts | Where-Object { Test-Path $_ }).Count -eq 0 -and @(Get-HirzEntries).Count -eq 0 }
+while (-not (& $removed) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
 Assert (@(Get-HirzEntries).Count -eq 0) 'Uninstalling left an Installed Apps entry'
 foreach ($path in @($dir) + $shortcuts) { Assert (-not (Test-Path $path)) "Uninstalling left $path" }
 Assert (Test-Path $legacyData) 'Uninstalling must keep vault data'
