@@ -78,6 +78,11 @@
                 <button type="button" id="download-vault"><span><i class="icon icon-tabler-download" aria-hidden="true"></i><b data-i18n="vault.download">Download vault</b></span></button>
               </div>
             </form>
+            <div id="storage-problem" class="storage-problem" role="alert" hidden>
+              <p data-i18n="storage.kept">HirzPass did not delete anything. Try again, or close the app and open it again.</p>
+              <p data-i18n="storage.careful">If this keeps happening, do not uninstall HirzPass or clear its data. A vault that is not synced and has no backup would be lost. You can still open a synced vault on another device.</p>
+              <button id="storage-retry" class="main-button" type="button" data-i18n="storage.retry">Try again</button>
+            </div>
             <div id="vault-choice" class="vault-choice" hidden>
               <div id="vault-choice-here" class="profile-card"></div>
               <div class="profile-card">

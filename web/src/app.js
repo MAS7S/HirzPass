@@ -86,6 +86,8 @@ const android = Capacitor.getPlatform() === 'android';
 const splash = el('unlock-splash');
 // Until the server has answered, there is no page to show for the account that is signed in.
 let startFailed = false;
+// The saved vaults could not be read. Then the page says so and offers nothing else, above all no new vault.
+let storageFailed = false;
 const awaitsApproval = () => Boolean(firebaseOptions) && !startFailed && !user && !session && !accountsPage;
 const showSplash = visible => { splash.style.display = visible || awaitsApproval() ? 'grid' : 'none'; };
 // A sign-in has just ended on the page before this one, so the user has not chosen a vault yet.
@@ -724,7 +726,7 @@ function vaultOption(name, chosen, choose) {
 }
 
 function renderLocked() {
-  const blocked = Boolean((desktop || firebaseOptions) && !user);
+  const blocked = storageFailed || Boolean((desktop || firebaseOptions) && !user);
   const choice = choosing && !blocked && !session;
   const migrating = !choice && offersLegacy();
   const creating = !choice && !selectedId && !migrating;
@@ -733,6 +735,7 @@ function renderLocked() {
   const quickUnlock = !blocked && !choice && !creating && !migrating && supportsPasskeys()
     && !recoveryProfile?.rotation && canQuickUnlock(recoveryProfile);
   el('unlock-form').hidden = blocked || choice;
+  el('storage-problem').hidden = !storageFailed;
   el('vault-choice').hidden = !choice;
   if (choice) renderVaultChoice();
   el('passkey-unlock').hidden = !quickUnlock;
@@ -742,7 +745,7 @@ function renderLocked() {
   el('vault-more').hidden = !unlocking;
   el('download-vault').hidden = !connection;
   const account = currentAccount()?.email || user?.email || '';
-  el('shell').classList.toggle('unlock-layout', (unlocking || choice || creating && !blocked) && !session);
+  el('shell').classList.toggle('unlock-layout', (unlocking || choice || storageFailed || creating && !blocked) && !session);
   el('shell').classList.toggle('choose-layout', choice);
   el('shell').classList.toggle('create-layout', creating && !blocked && !session);
   // The unlock screen keeps its other choices on Switch account. The other lock screens show them.
@@ -762,7 +765,7 @@ function renderLocked() {
   options.append(vaultOption(t('vault.new'), creating, openNewVault));
   // One vault needs no picker. An old vault without an owner always shows its name, because it may not be theirs.
   el('profile-field').hidden = blocked || here < 2 && !(recoveryProfile && isOwnerless(recoveryProfile));
-  el('lock-title').textContent = blocked ? t('app.name') : choice ? t('vault.choose') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
+  el('lock-title').textContent = storageFailed ? t('storage.title') : blocked ? t('app.name') : choice ? t('vault.choose') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
   el('lock-caption').textContent = migrating ? t('vault.legacyDescription') : creating
     ? t('vault.createDescription') : '';
   el('lock-caption').hidden = blocked || choice || unlocking;
@@ -1134,6 +1137,7 @@ function leaveCreating() {
   renderLocked();
 }
 
+el('storage-retry').onclick = () => location.reload();
 el('new-vault').onclick = el('unlock-new').onclick = el('choose-new').onclick = openNewVault;
 for (const id of ['download-vault', 'choose-download']) el(id).onclick = event => void downloadVault(event.currentTarget, null);
 
@@ -5460,9 +5464,9 @@ async function start() {
   el('import').disabled = true;
   loadLanguage();
   updateInterfaceLanguage();
-  await ensureStore();
+  const saved = await ensureStore().then(opened => opened.profiles()).catch(error => { storageFailed = true; throw error; });
   // Before anything can remove an account, because its settings go with it.
-  for (const item of await store.profiles()) if (!item.settings) await keepEarlierSettings(item).catch(() => {});
+  for (const item of saved) if (!item.settings) await keepEarlierSettings(item).catch(() => {});
   if (desktop) {
     await listen('hirz-session-lock', () => {
       windowsSessionLocked = true;
@@ -5564,7 +5568,13 @@ async function endUnlistedSessions() {
   });
 }
 
-void start().then(() => { if (!firebaseOptions) void resumeVault(); }).catch(error => { startFailed = true; showSplash(false); renderLocked(); message(errorKey(error, 'error.setup')); });
+void start().then(() => { if (!firebaseOptions) void resumeVault(); }).catch(error => {
+  startFailed = true;
+  showSplash(false);
+  renderLocked();
+  const key = errorKey(error, 'error.setup');
+  if (!storageFailed || key === 'error.quota') message(key); // The page itself tells the rest.
+});
 
 const deviceTheme = window.matchMedia('(prefers-color-scheme: dark)');
 let nightMode = null; // Android reports a change itself, because its WebView may keep the old answer.

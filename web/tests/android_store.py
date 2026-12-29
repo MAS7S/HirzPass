@@ -1,4 +1,5 @@
 """Where the pages of the browser tests that imitate the Android app keep their vaults."""
+from pathlib import Path
 
 # The released app still answers that the vaults stay in IndexedDB. Goes after the rest of the imitated app.
 # tests/vault-store checks the database of the app.
@@ -8,4 +9,25 @@ STORE = ''';
     PluginHeaders.push({ name: 'HirzStore', methods: [{ name: 'open', rtype: 'promise' }] });
     window.Capacitor.nativePromise = async (plugin, method, options) => plugin === 'HirzStore'
         ? { role: 'indexeddb', database: 'password-vault', old: [] } : nativePromise(plugin, method, options);
+})();'''
+
+# The database of the app instead, which stays when the page opens again. `fixture.vaultStore` is the VAULT_STORE of the
+# build: `off` or `move`. While `fixture.storageBroken` is set, the app cannot open its database.
+DATABASE = ';(() => { const real = window.Capacitor;' + (
+    Path(__file__).resolve().parents[2] / 'tests/vault-store/stand-in.js').read_text(encoding='utf-8') + '''
+    const { PluginHeaders: [header], nativePromise: answer } = window.Capacitor;
+    delete globalThis.__TAURI_INTERNALS__;
+    window.Capacitor = real;
+    real.PluginHeaders = [...real.PluginHeaders.filter(item => item.name !== 'HirzStore'), header];
+    const other = real.nativePromise;
+    const kept = localStorage.getItem('fixture.database');
+    if (kept) storeControl.disk = JSON.parse(kept);
+    real.nativePromise = async (plugin, method, options) => {
+        if (plugin !== 'HirzStore') return other(plugin, method, options);
+        if (localStorage.getItem('fixture.storageBroken')) throw new Error('The storage of the vaults did not answer');
+        storeControl.mode(localStorage.getItem('fixture.vaultStore') ?? 'off');
+        const result = await answer(plugin, method, options);
+        localStorage.setItem('fixture.database', JSON.stringify(storeControl.disk));
+        return result;
+    };
 })();'''
