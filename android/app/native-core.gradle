@@ -1,5 +1,5 @@
-// Adds the shared Rust vault core (crates/hirz-android) to the debug app and its tests.
-// The released app does not have it yet.
+// Adds the shared Rust vault core (crates/hirz-android) to the app. The released app does not use it yet: NATIVE_CORE in
+// build.gradle is off there.
 //
 // scripts/build-android-core.mjs builds it. With -Phirz.nativeLibs=<folder> Gradle takes the output of an earlier run.
 import javax.inject.Inject
@@ -45,7 +45,7 @@ def nativeCore = tasks.register('buildNativeCore', NativeCoreTask) {
 }
 
 androidComponents {
-    onVariants(selector().withBuildType('debug')) { variant ->
+    onVariants(selector().all()) { variant ->
         variant.sources.jniLibs.addGeneratedSourceDirectory(nativeCore) { it.output }
     }
 }

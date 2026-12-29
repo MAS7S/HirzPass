@@ -44,15 +44,21 @@ class VaultCore private constructor(handle: Long) : AutoCloseable {
     companion object {
         private const val CLOSED = 0L
 
+        /**
+         * Whether the app may use this core: the build switches it on, and its library loads on this phone. Ask before
+         * anything else, and keep to the way without it when the answer is no.
+         */
+        fun usable(): Boolean = BuildConfig.NATIVE_CORE && load()
+
         /** Opens the vault with the 32 bytes that Android keeps behind the fingerprint. */
         fun unlockWithDevice(secret: ByteArray, header: String, envelope: String): VaultCore = consume(secret) {
-            used = true
+            needLibrary()
             opened(VaultCoreNative.unlockWithDevice(secret, header, envelope))
         }
 
         /** Opens the vault with the UTF-8 bytes of the master password. */
         fun unlockWithPassword(password: ByteArray, header: String): VaultCore = consume(password) {
-            used = true
+            needLibrary()
             opened(VaultCoreNative.unlockWithPassword(password, header))
         }
 
@@ -62,12 +68,28 @@ class VaultCore private constructor(handle: Long) : AutoCloseable {
          * unlock.
          */
         fun closeAll() {
-            if (used) VaultCoreNative.closeAll()
+            if (loaded == true) VaultCoreNative.closeAll()
         }
 
-        @Volatile private var used = false
+        fun newRecordId(): String {
+            needLibrary()
+            return VaultCoreNative.newRecordId()
+        }
 
-        fun newRecordId(): String = VaultCoreNative.newRecordId()
+        /** Null until something needs the library. One that is missing or damaged is not tried again before the next start. */
+        @Volatile private var loaded: Boolean? = null
+
+        @Synchronized private fun load(): Boolean = loaded ?: try {
+            System.loadLibrary("hirz_android")
+            true
+        } catch (_: LinkageError) {
+            false
+        }.also { loaded = it }
+
+        /** An ordinary failure instead of an Error, which would end the app. */
+        private fun needLibrary() {
+            if (!load()) throw VaultCoreException("the vault core is missing")
+        }
 
         /** The library throws when it cannot open a vault. This makes sure that no answer without a vault gets through. */
         private fun opened(handle: Long): VaultCore {
@@ -84,15 +106,11 @@ class VaultCore private constructor(handle: Long) : AutoCloseable {
 }
 
 /**
- * Loads the library at its first call. That is inside `consume`, so a missing library leaves no secret behind.
+ * The companion of [VaultCore] loads the library before the first call.
  * [owner] is the vault of the handle. As an argument it stays in memory until the call returns, so Java cannot clean it up,
  * and close it, while it is at work.
  */
 private object VaultCoreNative {
-    init {
-        System.loadLibrary("hirz_android")
-    }
-
     @JvmStatic external fun unlockWithPassword(password: ByteArray, header: String): Long
     @JvmStatic external fun unlockWithDevice(secret: ByteArray, header: String, envelope: String): Long
     @JvmStatic external fun sealRecord(owner: VaultCore, handle: Long, id: String, revision: Long, payload: ByteArray): String

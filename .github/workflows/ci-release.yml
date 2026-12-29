@@ -233,7 +233,7 @@ jobs:
           fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "Windows desktop and native host tests needed: $windows"
-          android_pattern='^(android/|crates/(hirz-android|vault-core|vault-wasm)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|capacitor\.config\.json$|package(-lock)?\.json$|scripts/(android-csp|build-android-core|build-store-checks|elf-pages)\.mjs$|scripts/(android-device-tests|require-job)\.sh$|web/src/storage/|tests/((native-core|elf-pages)\.test\.mjs$|fixtures/native-core-web\.|vault-store/)|\.github/workflows/ci-release\.yml$)'
+          android_pattern='^(android/|crates/(hirz-android|vault-core|vault-wasm)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|capacitor\.config\.json$|package(-lock)?\.json$|scripts/(android-csp|build-android-core|build-store-checks|elf-pages)\.mjs$|scripts/(android-device-tests|android-emulator|check-release-core|require-job)\.sh$|web/src/storage/|tests/((native-core|elf-pages)\.test\.mjs$|fixtures/native-core-web\.|release-core/|vault-store/)|\.github/workflows/ci-release\.yml$)'
           if printf '%s\n' "$files" | grep -qE "$android_pattern"; then
             android=true
           else
@@ -598,11 +598,11 @@ jobs:
             SHA256SUMS-Windows.txt
           if-no-files-found: error
 
-  # The shared vault core as an Android library. Only the debug app and its tests have it so far, so it does not run
-  # for a push to main, and no job that publishes may wait for it: a failure would stop the release, and so would a skip.
+  # The shared vault core as an Android library, for every build of the app. It always runs on main: build_android waits for
+  # it, and GitHub would skip the whole release if it were skipped.
   android_native:
     needs: changes
-    if: needs.changes.outputs.android == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests))
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -778,10 +778,79 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
+  # Tests the native vault core inside a minified release APK, with the library, without it and with a damaged one, on the
+  # oldest Android that the app supports, on 15 and on 17.
+  android_release_check:
+    needs: [build_wasm, changes, android_native]
+    if: needs.changes.outputs.android == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache Gradle and Robolectric dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2
+          key: ${{ runner.os }}-${{ runner.arch }}-android-deps-${{ hashFiles('android/**/build.gradle', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-deps-
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: 9.6.0
+          cache-disabled: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-wasm
+          path: web/wasm/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-native-core
+          path: native-core/
+      - name: Install Node dependencies and build unified web app
+        run: |
+          npm ci
+          npm run build -- --production
+          npx cap sync android
+      - name: Build the release APK with a key that is made only for this run
+        run: |
+          keystore="$RUNNER_TEMP/hirz-test.p12"
+          HIRZ_ANDROID_STORE_PASSWORD="$(openssl rand -hex 16)"
+          export HIRZ_ANDROID_STORE_PASSWORD
+          keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass:env HIRZ_ANDROID_STORE_PASSWORD \
+            -alias test -keyalg EC -groupname secp256r1 -validity 2 -dname CN=test
+          certificate="$(keytool -exportcert -keystore "$keystore" -storepass:env HIRZ_ANDROID_STORE_PASSWORD -alias test |
+            sha256sum | cut -d' ' -f1)"
+          {
+            echo "HIRZ_KEYSTORE_PATH=$keystore"
+            echo "HIRZ_ANDROID_STORE_PASSWORD=$HIRZ_ANDROID_STORE_PASSWORD"
+            echo "HIRZ_ANDROID_KEY_PASSWORD=$HIRZ_ANDROID_STORE_PASSWORD"
+            echo "HIRZ_ANDROID_KEY_ALIAS=test"
+            echo "HIRZ_ANDROID_SIGNING_CERT_SHA256=$certificate"
+          } | tee -a "$GITHUB_ENV" > "$RUNNER_TEMP/hirz-key.env"
+          set -a; source "$RUNNER_TEMP/hirz-key.env"; set +a
+          gradle -p android --no-daemon -Phirz.nativeLibs=native-core :app:assembleRelease
+      - name: Test the vault core of the release APK
+        run: bash scripts/check-release-core.sh android/app/build/outputs/apk/release/app-release.apk android-24 android-35 android-37.0
+
   # Required check for the Android jobs. Skipped only when the pull request does not touch Android. It is not part of
-  # `verify`: these jobs do not run on main, and GitHub then also skips every job that waits for `verify`.
+  # `verify`: most of these jobs do not run on main, and GitHub then also skips every job that waits for `verify`.
   test_android:
-    needs: [changes, android_native, android_check, android_device_tests]
+    needs: [changes, android_native, android_check, android_device_tests, android_release_check]
     if: always() && github.event_name == 'pull_request' && needs.changes.outputs.android != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -864,7 +933,7 @@ jobs:
           dependency-graph: download-and-submit
 
   build_android:
-    needs: [verify, release_needed]
+    needs: [verify, release_needed, android_native]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.release_needed.outputs.needed != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -901,6 +970,10 @@ jobs:
         with:
           name: browser-wasm
           path: web/wasm/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-native-core
+          path: native-core/
       - name: Install Node dependencies and build unified web app
         env:
           FIREBASE_WEB_CONFIG: ${{ secrets.FIREBASE_WEB_CONFIG || vars.FIREBASE_WEB_CONFIG }}
@@ -965,9 +1038,9 @@ jobs:
           export HIRZ_ANDROID_VERSION_CODE=$(( $(date -u +%s) - 1700000000 ))
           echo "Android versionCode=$HIRZ_ANDROID_VERSION_CODE"
           if [ "$SKIP_ANDROID_TESTS" = "true" ]; then
-            gradle -p android --no-daemon :app:assembleRelease -x :app:buildNativeCore
+            gradle -p android --no-daemon -Phirz.nativeLibs=native-core :app:assembleRelease
           else
-            gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease -x :app:buildNativeCore 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
+            gradle -p android --no-daemon -Phirz.nativeLibs=native-core :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/hirz-gradle.log"
           fi
           if [ -f android/app/build/outputs/apk/release/output-metadata.json ]; then
             built_vc=$(jq -r '.elements[0].versionCode // empty' android/app/build/outputs/apk/release/output-metadata.json)
@@ -980,6 +1053,9 @@ jobs:
             exit 1
           fi
           test -s android/app/build/outputs/mapping/release/mapping.txt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l "$apk" "lib/$abi/libhirz_android.so" > /dev/null || { echo "::error::The APK has no native vault core for $abi"; exit 1; }
+          done
           cp "$apk" HirzPass.apk
           sha256sum HirzPass.apk > SHA256SUMS-Android.txt
       # Not in `needs`: that job is skipped on a push, and GitHub then skips the release too.

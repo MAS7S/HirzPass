@@ -77,6 +77,9 @@ android {
     def vaultStore = providers.gradleProperty('hirz.vaultStore').orNull
     if (vaultStore != null && !(vaultStore in ['move', 'back', 'off'])) throw new GradleException('hirz.vaultStore must be move, back or off')
 
+    def nativeCore = providers.gradleProperty('hirz.nativeCore').orNull
+    if (nativeCore != null && !(nativeCore in ['on', 'off'])) throw new GradleException('hirz.nativeCore must be on or off')
+
     defaultConfig {
         applicationId "app.hirz.vault"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -95,8 +98,13 @@ android {
         buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'move'}\"")
     }
 
+    // Whether the app may use the native vault core (VaultCore.usable). Every build holds its library.
     buildTypes {
+        debug {
+            buildConfigField("boolean", "NATIVE_CORE", "${nativeCore != 'off'}")
+        }
         release {
+            buildConfigField("boolean", "NATIVE_CORE", "${nativeCore == 'on'}")
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
