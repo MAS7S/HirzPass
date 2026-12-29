@@ -1,5 +1,6 @@
 /target/
 /web/wasm/
+/native-core/
 /node_modules/
 /.firebase/
 /*-debug.log
