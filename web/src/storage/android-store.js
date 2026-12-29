@@ -171,6 +171,28 @@ async function cleanOldCopies(openDatabase, names, vaults) {
   }
 }
 
+/**
+ * Cleans the older copies whenever a vault left or got another password. What failed is tried again with the next change
+ * of a vault and when the app comes back to the front, and at the next start.
+ */
+function cleaner(openDatabase, names) {
+  let wanted, done;
+  const headersOf = vaults => JSON.stringify(vaults.map(({ id, header }) => [id, header]));
+  const clean = async () => {
+    const vaults = wanted, headers = headersOf(vaults);
+    if (!names.length || headers === done) return;
+    try {
+      await cleanOldCopies(openDatabase, names, vaults);
+      done = headers;
+    } catch { /* See above. */ }
+  };
+  if (names.length) document.addEventListener('visibilitychange', () => { if (wanted && !document.hidden) clean(); });
+  return vaults => {
+    wanted = vaults;
+    return clean();
+  };
+}
+
 /** Runs the operations of VaultStore on the database of the app, one after the other as IndexedDB does. */
 function runner(native, vaultsChanged) {
   // The sealed rows that this page has read. They count until another window saves something.
@@ -224,9 +246,7 @@ function runner(native, vaultsChanged) {
     revision = answer.revision;
     for (const [place, { rows: after }] of changed) cache.set(place, after);
     const vaults = [...changed.values()].find(({ name }) => name === 'vaults');
-    if (vaults && [...vaults.before].some(([key, old]) => !same(old.header, vaults.rows.get(key)?.header))) {
-      await vaultsChanged([...vaults.rows.values()]);
-    }
+    if (vaults) await vaultsChanged([...vaults.rows.values()]);
     return result;
   }
 
@@ -251,7 +271,8 @@ function runner(native, vaultsChanged) {
 }
 
 /**
- * Opens the place where the vaults are: `transact` for the database of the app, or `db` for the IndexedDB of the page.
+ * Opens the place where the vaults are: `transact` for the database of the app, or `db` for the IndexedDB of the page,
+ * with `vaultsChanged` to call after a change of the vaults there.
  * The app decides. If it asks for a move that fails, the vaults stay where they were, and a later start tries again.
  */
 export async function openAndroidStore(openDatabase, plugin = registerPlugin('HirzStore')) {
@@ -275,16 +296,16 @@ export async function openAndroidStore(openDatabase, plugin = registerPlugin('Hi
     place = await native.open({ move: false });
   }
 
-  const clean = vaults => cleanOldCopies(openDatabase, place.old, vaults).catch(() => {}); // The next start tries again.
+  const clean = cleaner(openDatabase, place.old);
   if (place.role === 'native') {
     const transact = runner(native, clean);
     await clean(await transact(['vaults'], 'readonly', store => store.getAll()));
     return { transact };
   }
   const db = await openDatabase(place.database);
-  if (place.old.length) {
-    await native.discard().catch(() => {});
-    await clean(await ask(db.transaction('vaults').objectStore('vaults').getAll()));
-  }
-  return { db };
+  if (!place.old.length) return { db };
+  await native.discard().catch(() => {});
+  const vaultsChanged = async () => clean(await ask(db.transaction('vaults').objectStore('vaults').getAll()));
+  await vaultsChanged();
+  return { db, vaultsChanged };
 }

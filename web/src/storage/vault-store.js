@@ -34,16 +34,17 @@ export async function openVaultStore() {
   if (isTauri()) return new VaultStore(null, runDesktopTransaction);
   if (globalThis.Capacitor?.getPlatform?.() === 'android') {
     const { openAndroidStore } = await import('./android-store.js');
-    const { db, transact } = await openAndroidStore(openDatabase);
-    return new VaultStore(db, transact);
+    const { db, transact, vaultsChanged } = await openAndroidStore(openDatabase);
+    return new VaultStore(db, transact, vaultsChanged);
   }
   return new VaultStore(await openDatabase('password-vault'));
 }
 
 class VaultStore {
-  constructor(db, transact) {
+  constructor(db, transact, vaultsChanged) {
     this.db = db;
     this.transact = transact;
+    this.vaultsChanged = vaultsChanged;
   }
 
   async run(names, mode, op) {
@@ -56,6 +57,8 @@ class VaultStore {
     try {
       const result = await op(...names.map(name => tx.objectStore(name)));
       await finished;
+      // The change is saved, whatever happens to older copies.
+      if (mode === 'readwrite' && names.includes('vaults')) await this.vaultsChanged?.().catch(() => {});
       return result;
     } catch (error) {
       try { tx.abort(); } catch { /* Already complete. */ }

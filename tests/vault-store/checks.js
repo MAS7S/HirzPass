@@ -281,6 +281,7 @@ export async function goesOnAfterOneFailure() {
 
 export async function forgetsOldCopies() {
   await begin(exampleRows(8));
+  const before = await databaseRows();
   const store = await openNative();
   await store.updateProfile('profile-2', () => ({ settings: { autolock: '1' } }));
   equal((await databaseRows()).vaults.length, 3, 'after a change of the settings');
@@ -297,6 +298,11 @@ export async function forgetsOldCopies() {
   indexedDB.open = () => { throw new Error('ended'); };
   try { await store.removeProfile('profile-3', headerOf(3)); } finally { indexedDB.open = open; }
   equal((await databaseRows()).vaults.length, 1, 'not cleaned yet');
+  // The app comes back to the front, or starts again.
+  document.dispatchEvent(new Event('visibilitychange'));
+  for (let tries = 0; tries < 100 && (await databaseRows()).vaults.length; tries++) await new Promise(resolve => setTimeout(resolve, 20));
+  equal((await databaseRows()).vaults.length, 0, 'after the app came back');
+  await fill({ vaults: before.vaults.filter(item => item.id === 'profile-3'), records: before.records.filter(row => row.profile === 'profile-3') });
   await openVaultStore();
   old = await databaseRows();
   equal([old.vaults, old.records, old.outbox].flat().length, 0, 'after the next start');
@@ -380,6 +386,12 @@ export async function goesBack() {
   equal((await databaseRows()).records.some(row => row.id === 'later'), false, 'the oldest copy');
   const again = await openVaultStore();
   equal(isNative(again), false, 'the next start');
+
+  // The vaults are in IndexedDB again, and the oldest copy still follows them.
+  equal((await databaseRows()).vaults.map(item => item.id), ['profile-1', 'profile-3'], 'the oldest copy after the way back');
+  await again.updateProfile('profile-3', () => ({ header: headerOf(9) }));
+  equal((await databaseRows()).vaults.map(item => item.id), ['profile-1'], 'the oldest copy after a new password');
+  await again.updateProfile('profile-3', () => ({ header: headerOf(3) }));
 
   await control().mode('move');
   const forward = await openVaultStore();
