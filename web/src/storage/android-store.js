@@ -183,7 +183,8 @@ function cleaner(openDatabase, names) {
     if (!names.length || headers === done) return;
     try {
       await cleanOldCopies(openDatabase, names, vaults);
-      done = headers;
+      // An older cleaning can end after a newer one.
+      if (headers === headersOf(wanted)) done = headers;
     } catch { /* See above. */ }
   };
   if (names.length) document.addEventListener('visibilitychange', () => { if (wanted && !document.hidden) clean(); });
