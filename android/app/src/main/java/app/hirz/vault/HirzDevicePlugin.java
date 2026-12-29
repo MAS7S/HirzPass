@@ -68,6 +68,7 @@ public final class HirzDevicePlugin extends Plugin {
 
     private VaultUnlockPrompt unlockPrompt;
     private KeyboardPermission keyboardPermission;
+    private final FileSave fileSave = new FileSave();
     private volatile PluginCall cardRead;
     private NfcAdapter cardAdapter;
     private final Handler cardTimer = new Handler(Looper.getMainLooper());
@@ -178,6 +179,7 @@ public final class HirzDevicePlugin extends Plugin {
         alive.remove(this);
         foreground = false;
         finishCardRead(null);
+        fileSave.clear();
         if (unlockPrompt != null) unlockPrompt.cancel();
         if (keyboardPermission != null) keyboardPermission.close();
         super.handleOnDestroy();
@@ -682,72 +684,69 @@ public final class HirzDevicePlugin extends Plugin {
     @PluginMethod
     public void saveBackup(PluginCall call) {
         String name = call.getString("name");
-        String encrypted = call.getString("encrypted");
-        if (name == null || !name.matches("hirz-[0-9-]+[.]json") || encrypted == null) {
+        if (name == null || !name.matches("hirz-[0-9-]+[.]json") ||
+            !fileSave.hold(call, "encrypted", text -> text.getBytes(StandardCharsets.UTF_8))) {
             call.reject("Invalid backup");
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, name);
-        startActivityForResult(call, intent, "writeBackup");
-    }
-
-    @ActivityCallback
-    private void writeBackup(PluginCall call, ActivityResult result) {
-        if (call == null) return;
-        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null ||
-            result.getData().getData() == null) {
-            call.resolve(new JSObject().put("saved", false));
-            return;
-        }
-        execute(() -> {
-            try (OutputStream stream = getContext().getContentResolver()
-                .openOutputStream(result.getData().getData())) {
-                if (stream == null) throw new IOException("Missing backup destination");
-                stream.write(call.getString("encrypted").getBytes(StandardCharsets.UTF_8));
-            } catch (IOException | SecurityException error) {
-                call.reject("The encrypted backup could not be saved");
-                return;
-            }
-            call.resolve(new JSObject().put("saved", true));
-        });
+        chooseFile(call, name, "application/json");
     }
 
     /** Saves a decrypted attachment or a template where the user chooses. The WebView itself has no downloads. */
     @PluginMethod
     public void saveFile(PluginCall call) {
         String name = call.getString("name");
-        if (name == null || name.isEmpty() || name.length() > 255 || name.contains("/") || call.getString("data") == null) {
+        if (name == null || name.isEmpty() || name.length() > 255 || name.contains("/") ||
+            !fileSave.hold(call, "data", text -> Base64.decode(text, Base64.DEFAULT))) {
             call.reject("Invalid file");
             return;
         }
+        chooseFile(call, name, typeOf(name, call.getString("type", "application/octet-stream")));
+    }
+
+    /**
+     * The type that Android knows for the end of the name. With another type it does not take ".jpg" for the end, and a
+     * second file with the same name becomes "photo.jpg (1)", which no app opens as a picture.
+     */
+    private static String typeOf(String name, String type) {
+        if (!"application/octet-stream".equals(type)) return type;
+        String end = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+        String known = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(end);
+        return known == null ? type : known;
+    }
+
+    private void chooseFile(PluginCall call, String name, String type) {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(call.getString("type", "application/octet-stream"));
+        intent.setType(type);
         intent.putExtra(Intent.EXTRA_TITLE, name);
-        startActivityForResult(call, intent, "writeFile");
+        try {
+            startActivityForResult(call, intent, "writeFile");
+        } catch (RuntimeException error) {
+            fileSave.clear();
+            call.reject("The file could not be saved");
+        }
     }
 
     @ActivityCallback
     private void writeFile(PluginCall call, ActivityResult result) {
-        if (call == null) return;
-        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null ||
-            result.getData().getData() == null) {
-            call.resolve(new JSObject().put("saved", false));
+        Uri target = result.getResultCode() == Activity.RESULT_OK && result.getData() != null ? result.getData().getData() : null;
+        if (target == null) {
+            fileSave.clear();
+            if (call != null) call.resolve(new JSObject().put("saved", false));
             return;
         }
+        byte[] bytes = fileSave.take();
+        // The page that waited is gone too, so only Android can tell the user.
+        if (bytes == null) android.widget.Toast.makeText(getContext(), R.string.file_not_saved, android.widget.Toast.LENGTH_LONG).show();
         execute(() -> {
-            try (OutputStream stream = getContext().getContentResolver()
-                .openOutputStream(result.getData().getData())) {
-                if (stream == null) throw new IOException("Missing destination");
-                stream.write(Base64.decode(call.getString("data"), Base64.DEFAULT));
-            } catch (IOException | SecurityException | IllegalArgumentException error) {
-                call.reject("The file could not be saved");
+            try {
+                FileSave.write(getContext().getContentResolver(), target, bytes);
+            } catch (IOException | RuntimeException error) {
+                if (call != null) call.reject("The file could not be saved");
                 return;
             }
-            call.resolve(new JSObject().put("saved", true));
+            if (call != null) call.resolve(new JSObject().put("saved", true));
         });
     }
 
