@@ -1,3 +1,11 @@
+use std::{
+    sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use vault_core::{MAX_RECORD_BYTES, VaultHeader};
@@ -64,6 +72,11 @@ fn handles(sessions: &Sessions, vault: &WebVault) -> Vec<i64> {
     handles
 }
 
+fn places(sessions: &Sessions) -> usize {
+    let state = sessions.lock();
+    state.vaults.len() + state.unlocking
+}
+
 #[test]
 fn opens_and_seals_the_records_of_the_web_app() {
     let sessions = Sessions::new();
@@ -122,7 +135,7 @@ fn refuses_a_wrong_key_and_values_out_of_range() {
         sessions.unlock_with_password(vault.password.as_bytes(), "{}"),
         Err(CoreError::InvalidJson)
     );
-    assert!(sessions.lock().is_none(), "a failed unlock keeps nothing");
+    assert_eq!(places(&sessions), 0, "a failed unlock keeps nothing");
 
     let handle = handles(&sessions, vault)[0];
     let id = Vault::new_record_id().unwrap();
@@ -193,4 +206,137 @@ fn a_closed_handle_opens_nothing_and_leaves_other_vaults_open() {
     }
     assert_eq!(sessions.seal_deletion(closed, &record.id, 1), Err(locked));
     assert!(open(&sessions, kept, &record.id, &record.envelope) == record.expected());
+}
+
+#[test]
+fn a_full_house_is_refused_before_the_slow_unlock() {
+    let sessions = Sessions::new();
+    let mut held: Vec<_> = (0..MAX_SESSIONS)
+        .map(|_| sessions.reserve().unwrap())
+        .collect();
+    let refused = sessions.open(|| panic!("the key derivation started"));
+    assert_eq!(refused, Err(CoreError::TooManySessions));
+    held.pop();
+    let vault = &web_vaults()[0];
+    let handle = sessions
+        .unlock_with_password(vault.password.as_bytes(), &vault.header)
+        .unwrap();
+    assert!(sessions.vault(handle).is_ok());
+    drop(held);
+    assert_eq!(places(&sessions), 1);
+}
+
+#[test]
+fn a_panic_while_unlocking_frees_the_place() {
+    let sessions = Sessions::new();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sessions.open(|| panic!("made up"))
+    }));
+    assert!(result.is_err());
+    assert_eq!(places(&sessions), 0);
+    let handle = handles(&sessions, &web_vaults()[0])[0];
+    assert!(sessions.vault(handle).is_ok());
+}
+
+#[test]
+fn closing_all_wipes_open_vaults_and_stops_an_unlock_under_way() {
+    let sessions = Sessions::new();
+    let vault = &web_vaults()[0];
+    let opened = handles(&sessions, vault);
+    let keys: Vec<_> = opened
+        .iter()
+        .map(|handle| Arc::downgrade(&sessions.vault(*handle).unwrap()))
+        .collect();
+    let mut late = None;
+    let refused = sessions.open(|| {
+        let slow = Vault::unlock(vault.password.as_bytes(), parse(&vault.header)?)?;
+        sessions.close_all();
+        // Another vault may open before the slow one is done.
+        late = Some(handles(&sessions, vault)[0]);
+        Ok(slow)
+    });
+    assert_eq!(refused, Err(CoreError::Vault(VaultError::Locked)));
+    assert!(keys.iter().all(|key| key.upgrade().is_none()));
+    assert!(sessions.vault(late.unwrap()).is_ok());
+    sessions.close_all();
+    sessions.close_all();
+    assert_eq!(places(&sessions), 0);
+}
+
+/// The unlocks that `close_all` stopped still use their time and memory, so they still count.
+#[test]
+fn unlocks_under_way_count_until_they_end_also_after_closing_all() {
+    let sessions = Sessions::new();
+    let vault = &web_vaults()[0];
+    let started = Barrier::new(MAX_SESSIONS + 1);
+    let end = Barrier::new(MAX_SESSIONS + 1);
+    let slow = || {
+        sessions.open(|| {
+            started.wait();
+            end.wait();
+            Ok(Vault::unlock(
+                vault.password.as_bytes(),
+                parse(&vault.header)?,
+            )?)
+        })
+    };
+    let refused = || sessions.open(|| Err(CoreError::InvalidJson));
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..MAX_SESSIONS).map(|_| scope.spawn(slow)).collect();
+        started.wait();
+        let full = refused();
+        sessions.close_all();
+        let after = refused();
+        // The threads end before anything is checked, or a failure would wait for them forever.
+        end.wait();
+        for thread in threads {
+            assert_eq!(
+                thread.join().unwrap(),
+                Err(CoreError::Vault(VaultError::Locked))
+            );
+        }
+        assert_eq!(full, Err(CoreError::TooManySessions));
+        assert_eq!(after, Err(CoreError::TooManySessions));
+    });
+    assert_eq!(places(&sessions), 0);
+    let handle = handles(&sessions, vault)[0];
+    assert!(sessions.vault(handle).is_ok());
+}
+
+#[test]
+fn unlocks_at_the_same_time_stop_at_the_limit() {
+    let sessions = Sessions::new();
+    let vault = &web_vaults()[0];
+    let (started, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let unlock = || {
+        let result = sessions.open(|| {
+            started.fetch_add(1, Ordering::SeqCst);
+            // Stays at work until every other thread has its answer. The limit of time only ends a failed test.
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while refused.load(Ordering::SeqCst) < MAX_SESSIONS && Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            Ok(Vault::unlock(
+                vault.password.as_bytes(),
+                parse(&vault.header)?,
+            )?)
+        });
+        if result == Err(CoreError::TooManySessions) {
+            refused.fetch_add(1, Ordering::SeqCst);
+        }
+        result
+    };
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..2 * MAX_SESSIONS).map(|_| scope.spawn(unlock)).collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    assert_eq!(started.into_inner(), MAX_SESSIONS);
+    assert_eq!(refused.into_inner(), MAX_SESSIONS);
+    let opened: Vec<_> = results.into_iter().flatten().collect();
+    assert_eq!(opened.len(), MAX_SESSIONS);
+    assert!(opened.iter().all(|handle| sessions.vault(*handle).is_ok()));
+    assert_eq!(places(&sessions), MAX_SESSIONS);
 }

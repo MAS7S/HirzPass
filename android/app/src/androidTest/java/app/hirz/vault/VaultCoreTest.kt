@@ -7,6 +7,7 @@ import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -187,6 +188,98 @@ class VaultCoreTest {
         byDevice(today).use { other ->
             for (text in sealed) assertArrayEquals(expected(record), other.openRecord(id, text))
         }
+    }
+
+    /** The library keeps at most 16 vaults, so this only works when Java closes the ones that nobody closed. */
+    @Test fun aForgottenVaultIsClosed() {
+        val record = today.getJSONArray("records").getJSONObject(0)
+        byDevice(today).use { kept ->
+            repeat(5) {
+                repeat(10) { openAfterCleaning() }
+            }
+            assertArrayEquals(expected(record), kept.openRecord(record.getString("id"), record.getString("envelope")))
+        }
+    }
+
+    private fun openAfterCleaning() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (System.nanoTime() < deadline) {
+            try {
+                byDevice(today)
+                return
+            } catch (error: VaultCoreException) {
+                assertEquals("too many open vaults", error.message)
+                Runtime.getRuntime().gc()
+                System.runFinalization()
+                Thread.sleep(20)
+            }
+        }
+        throw AssertionError("Forgotten vaults stay open")
+    }
+
+    /** Nobody holds these vaults but their own call, while Java cleans up all the time. */
+    @Test fun aVaultIsNotCleanedUpDuringItsOwnCall() {
+        val record = today.getJSONArray("records").getJSONObject(0)
+        val (id, envelope) = record.getString("id") to record.getString("envelope")
+        val done = AtomicBoolean()
+        val cleaner = Thread {
+            while (!done.get()) {
+                Runtime.getRuntime().gc()
+                System.runFinalization()
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            repeat(200) {
+                val core = try { byDevice(today) } catch (error: VaultCoreException) {
+                    assertEquals("too many open vaults", error.message)
+                    Thread.sleep(20)
+                    null
+                }
+                if (core != null) when (it % 3) {
+                    0 -> assertArrayEquals(expected(record), core.openRecord(id, envelope))
+                    1 -> assertNotEquals(envelope, core.sealRecord(id, 1, requireNotNull(expected(record))))
+                    else -> assertNotEquals(envelope, core.sealDeletion(id, 1))
+                }
+            }
+        } finally {
+            done.set(true)
+            cleaner.join(30_000)
+        }
+    }
+
+    @Test fun closingAllLocksEveryVaultAndNewOnesOpen() {
+        val record = today.getJSONArray("records").getJSONObject(0)
+        val (id, envelope) = record.getString("id") to record.getString("envelope")
+        val open = List(3) { byDevice(today) }
+        VaultCore.closeAll()
+        for (core in open) {
+            fails("vault is locked") { core.openRecord(id, envelope) }
+            core.close()
+        }
+        VaultCore.closeAll()
+        byDevice(today).use { assertArrayEquals(expected(record), it.openRecord(id, envelope)) }
+    }
+
+    @Test fun closingAllWhileVaultsOpenAndWorkIsSafe() {
+        val record = today.getJSONArray("records").getJSONObject(0)
+        val (id, envelope) = record.getString("id") to record.getString("envelope")
+        val problems = Collections.synchronizedList(mutableListOf<Throwable>())
+        val threads = List(4) {
+            Thread {
+                repeat(100) {
+                    try {
+                        byDevice(today).use { core -> assertArrayEquals(expected(record), core.openRecord(id, envelope)) }
+                    } catch (error: Throwable) {
+                        if (error !is VaultCoreException || error.message != "vault is locked") problems += error
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (threads.any(Thread::isAlive) && System.nanoTime() < deadline) VaultCore.closeAll()
+        assertFalse(threads.any(Thread::isAlive))
+        assertEquals(emptyList<Throwable>(), problems)
+        byDevice(today).use { assertArrayEquals(expected(record), it.openRecord(id, envelope)) }
     }
 
     @Test fun refusesInputsThatAreTooLong() {
