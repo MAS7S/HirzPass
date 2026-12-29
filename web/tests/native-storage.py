@@ -1,8 +1,8 @@
 """The vaults of the Android app in its own database: a synced vault that moves there with changes that wait for the server,
-and the page that every platform shows when the saved vaults cannot be read.
+and what every platform shows when the saved vaults cannot be read, and while a large change is on its way to the server.
 
 The database is the stand-in of tests/vault-store; VaultStoreTest.kt checks the real one. Run with the Firebase emulators,
-after `npm run build:emulator`: python3 web/tests/native-storage.py [sync] [web] [android] [windows]
+after `npm run build:emulator`: python3 web/tests/native-storage.py [sync] [web] [android] [windows] [progress]
 """
 import json
 import os
@@ -215,8 +215,55 @@ def says_what_is_wrong(browser, url, platform):
     print(f'Broken storage on {platform}: a page that stays, and the vault opens after Try again', flush=True)
 
 
+def says_how_much_is_left(browser, url, platform):
+    email = f'progress-{uuid.uuid4().hex[:8]}@example.test'
+    create_user(email)
+    device = Device(browser, url, platform)
+    page = device.page
+    device.sign_in_first(email)
+    device.create_vault(MASTER)
+    device.save('First login')
+    device.sync('Link current vault')
+    progress = page.locator('#sync-progress')
+
+    # The server gets the first write only when the test lets it through, so the number cannot run away.
+    held, holding = [], [True]
+    device.context.route('**/documents:commit*', lambda route: held.append(route) if holding[0] else route.continue_())
+    page.locator('[data-tab=home]:visible').click()
+    page.locator('#add:visible').click()
+    page.locator('.sheet-action[data-create-item=password]').click()
+    page.locator('#editor [name=title]').fill('Large login')
+    with page.expect_file_chooser() as chooser:
+        page.locator('#editor-attach-file').click()
+    chooser.value.set_files({'name': 'large.bin', 'mimeType': 'application/octet-stream', 'buffer': FILE})
+    page.get_by_role('button', name='Save account').click()
+    expect(page.locator('#records')).to_contain_text('Large login', timeout=20000)
+    for language in ('ar', 'en'):
+        page.evaluate("""language => { const picker = document.querySelector('#settings-language');
+            picker.value = language; picker.dispatchEvent(new Event('change', { bubbles: true })); }""", language)
+        text = TEXT[language]
+        page.locator('#cloud').click()
+        page.get_by_role('button', name=text['sync.now'], exact=True).click()
+        expect(page.locator('#sync-running')).to_have_text(text['sync.running'])
+        # The login, the three parts of its file, and the login again, now with the file.
+        expect(page.locator('#sync-left')).to_have_text(text['sync.left'].replace('{count}', '5'))
+        if language == 'ar':
+            page.locator('#sync [data-close]').click()
+            expect(page.locator('#sync')).to_be_hidden()
+    holding[0] = False
+    for route in held:
+        route.continue_()
+    expect(page.locator('#sync')).to_be_hidden(timeout=20000)
+    page.locator('#cloud').click()
+    expect(page.locator('#sync')).to_be_visible()
+    expect(progress).to_be_hidden()
+    device.close()
+    print(f'Sync on {platform}: the page says that it runs and how much is left, in both languages', flush=True)
+
+
 if __name__ == '__main__':
-    checks = {'sync': moves_with_waiting_changes, **{name: lambda *at, name=name: says_what_is_wrong(*at, name) for name in PLATFORMS}}
+    checks = {'sync': moves_with_waiting_changes, **{name: lambda *at, name=name: says_what_is_wrong(*at, name) for name in PLATFORMS},
+              'progress': lambda *at: [says_how_much_is_left(*at, name) for name in PLATFORMS]}
     with serve('dist-emulator') as address, sync_playwright() as runner:
         chromium = runner.chromium.launch(executable_path=os.getenv('HIRZ_CHROMIUM'))
         for name in [name for name in checks if name in sys.argv] or checks:

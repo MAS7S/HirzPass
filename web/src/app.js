@@ -4590,9 +4590,18 @@ el('compare-form').onsubmit = event => {
   }, event.submitter);
 };
 
+/** A large file takes minutes, so the page says that something happens and how much is left. */
+function renderSyncProgress() {
+  const running = Boolean(syncTask && syncTask.worker === session);
+  el('sync-progress').hidden = !running;
+  el('sync-running').textContent = running ? t('sync.running') : '';
+  el('sync-left').textContent = running && syncTask.left ? t('sync.left', { count: syncTask.left }) : '';
+}
+
 function renderCloud() {
   const region = el('sync-actions');
   region.replaceChildren();
+  renderSyncProgress();
   el('sync-replace-confirm').hidden = true;
   el('sync-help').hidden = !user;
   if (!connection) {
@@ -5294,13 +5303,19 @@ function runSync(manual = false) {
             syncName: async cloudName => {
               if (!await syncVaultName(worker, current, latest, cloudName, isCurrent)) task.again = true;
             },
+            progress: left => {
+              task.left = left;
+              renderSyncProgress();
+            },
           });
           if (isCurrent()) await refresh();
         } while (task.again && isCurrent());
       } finally {
         if (syncTask === task) syncTask = undefined;
+        renderSyncProgress();
       }
     })();
+    renderSyncProgress();
   } else {
     syncTask.again = true;
   }

@@ -318,6 +318,8 @@
   "sync.linked": "Vault linked to this account",
   "sync.signedIn": "Signed in to sync account",
   "sync.now": "Sync now",
+  "sync.running": "Syncing…",
+  "sync.left": "Left to upload: {count}",
   "sync.link": "Link current vault",
   "sync.replaceBroken": "Replace broken cloud vault",
   "sync.replaceWarning": "This permanently removes the broken cloud copy and its cloud records, then uploads the vault open on this device.",
