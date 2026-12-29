@@ -6,9 +6,13 @@ import android.database.Cursor
 import android.database.DatabaseErrorHandler
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import android.database.sqlite.SQLiteStatement
+import android.util.AtomicFile
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,6 +39,8 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     // Android never backs up this folder, and the backup rules of the app leave out every other one too.
     val file = File(context.noBackupFilesDir, "vaults.db")
     private val notes: SharedPreferences = context.getSharedPreferences(NOTES, Context.MODE_PRIVATE)
+    /** Says once more where the vaults are, in case the notes get lost. */
+    private val signFile = AtomicFile(File("${file.path}.place"))
     private val pages = HashMap<Any, String>()
     private val tokens = HashMap<String, Token>()
     private var following: Place? = null
@@ -70,13 +76,13 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     @Synchronized fun open(page: Any, mayMove: Boolean): JSONObject {
         leave(page)
         // A window that shows up during a move ends it. The page that was moving asks again and uses the old place.
-        tokens.values.removeAll { it.moves }
+        if (tokens.values.removeAll { it.moves }) forgetTry()
         val native = isNative()
         try { clearStaged() } catch (_: Exception) { /* For example a full phone. The vaults must open all the same. */ }
         val wanted = if (native) BACK else MOVE
         val moves = mayMove && mode == wanted && pages.isEmpty() && mayTry()
         pages[page] = if (moves) wanted else if (native) NATIVE else INDEXED_DB
-        val source = notes.getString("database", FIRST)
+        val source = notes.getString("database", null) ?: if (readSign() == RETURNED_HERE) RETURNED else FIRST
         // Also a way back that did not finish leaves a copy.
         if (moves && native) note("copied" to RETURNED)
         return JSONObject().put("role", pages[page]).put("database", source)
@@ -112,7 +118,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
                     bind(insert, 1, token)
                     bind(insert, 2, change.getString(0))
                     bind(insert, 3, change.getJSONArray(1).toString())
-                    bind(insert, 4, change.optJSONArray(2)?.toString())
+                    bind(insert, 4, rowOf(change)?.toString()?.also { checkSize(listOf(it)) })
                     insert.executeInsert()
                 }
             }
@@ -157,6 +163,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
             db.execSQL("DELETE FROM staged")
         }
         note("state" to ACTIVE, "attempts" to null)
+        writeSign(ACTIVE)
         tokens.remove(token)
         pages.keys.forEach { pages[it] = NATIVE }
     }
@@ -167,7 +174,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         note("state" to RETURNING)
         write { db ->
             if (state(db) != ACTIVE || revision(db) != revision) throw VaultDatabaseException("changed")
-            db.execSQL("UPDATE meta SET state = '$WAITING'")
+            db.execSQL("UPDATE meta SET state = '$RETURNED_HERE'")
         }
         isNative()
         note("attempts" to null)
@@ -177,7 +184,9 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
 
     /** Deletes what a finished way back left here. A page asks for it once it has opened the copy in IndexedDB. */
     @Synchronized fun discard() {
-        if (!file.exists() || isNative() || TABLES.keys.all { DatabaseUtils.queryNumEntries(db(), it) == 0L }) return
+        if (!file.exists() || isNative()) return
+        clearStaged()
+        if (TABLES.keys.all { DatabaseUtils.queryNumEntries(db(), it) == 0L }) return
         write { db -> for (name in TABLES.keys) db.execSQL("DELETE FROM $name") }
     }
 
@@ -238,7 +247,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
             if (changes != null) Writer(db, revision).use { writer ->
                 for (at in 0 until changes.length()) {
                     val change = changes.getJSONArray(at)
-                    writer.put(change.getString(0), change.getJSONArray(1), change.optJSONArray(2))
+                    writer.put(change.getString(0), change.getJSONArray(1), rowOf(change))
                 }
             }
             db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
@@ -251,34 +260,68 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     fun close() = helper.close()
 
     /**
-     * Whether the vaults are here. A note outside the database says so too: if the database was lost or replaced, the old
-     * copy in IndexedDB must not quietly take its place.
+     * Whether the vaults are here. The notes and the sign outside the database say so too: if the database was lost or
+     * replaced, the old copy in IndexedDB must not quietly take its place. No file is ever deleted here.
      */
     private fun isNative(): Boolean {
         val note = notes.getString("state", null)
+        val sign = readSign()
         // The vaults are here, or were until a way back that may not have finished. Then a problem never leads to a copy.
-        val here = note == ACTIVE || note == RETURNING
+        val here = note == ACTIVE || note == RETURNING || (sign != null && sign != RETURNED_HERE)
         if (!file.exists()) {
             if (here) throw VaultDatabaseException("lost") // Opening it would leave an empty file in its place.
-            if (note == null) return false
+            return false
         }
-        val native = try {
-            state(db()) == ACTIVE
+        val state = try {
+            state(db())
         } catch (error: Exception) {
             if (here) throw error
-            // Nothing is only here yet, or everything was copied back.
+            // Nothing is only here yet, or everything was copied back. A passing problem, such as a full phone, ends by itself.
             helper.close()
-            SQLiteDatabase.deleteDatabase(file)
-            false
+            if (error is SQLiteDatabaseCorruptException) setAside()
+            return false
         }
-        if (native) {
+        if (state == ACTIVE) {
             if (note != ACTIVE) note("state" to ACTIVE)
-        } else if (note == ACTIVE) {
+            writeSign(ACTIVE)
+        } else if (note == ACTIVE || here && state != RETURNED_HERE) {
             throw VaultDatabaseException("lost")
-        } else if (note == RETURNING) {
-            note("state" to null, "database" to RETURNED)
+        } else if (state == RETURNED_HERE) {
+            if (note == RETURNING || notes.getString("database", null) != RETURNED) note("state" to null, "database" to RETURNED)
+            writeSign(RETURNED_HERE)
         }
-        return native
+        return state == ACTIVE
+    }
+
+    /** Makes room for a new database. An earlier damaged file stays, and then nothing moves. */
+    private fun setAside() {
+        val aside = File("${file.path}.damaged")
+        if (aside.exists()) return
+        File("${file.path}-journal").renameTo(File("${aside.path}-journal"))
+        file.renameTo(aside)
+    }
+
+    /** What the sign says. One that cannot be read still tells that the vaults were moved once. */
+    private fun readSign(): String? = try {
+        signFile.readFully().toString(Charsets.UTF_8)
+    } catch (_: FileNotFoundException) {
+        null
+    } catch (_: IOException) {
+        ""
+    }
+
+    /** The notes are saved already. If this fails, for example on a full phone, the next start tries again. */
+    private fun writeSign(state: String) {
+        if (readSign() == state) return
+        try {
+            val out = signFile.startWrite()
+            try {
+                out.write(state.toByteArray())
+                signFile.finishWrite(out)
+            } catch (_: IOException) {
+                signFile.failWrite(out)
+            }
+        } catch (_: IOException) { /* See above. */ }
     }
 
     private fun note(vararg changes: Pair<String, String?>) {
@@ -293,6 +336,12 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         val before = if (saved.firstOrNull() == version.toString()) saved.getOrNull(1)?.toIntOrNull() ?: 0 else 0
         if (before >= ATTEMPTS) return false
         return try { note("attempts" to "$version:${before + 1}"); true } catch (_: VaultDatabaseException) { false }
+    }
+
+    /** Another window ended the move, which says nothing about whether it works. */
+    private fun forgetTry() {
+        val (tried, count) = notes.getString("attempts", null)?.split(':')?.takeIf { it.size == 2 } ?: return
+        try { note("attempts" to "$tried:${(count.toIntOrNull() ?: return) - 1}") } catch (_: VaultDatabaseException) { /* It counts then. */ }
     }
 
     private fun live(token: String, role: String? = null) {
@@ -317,6 +366,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     private inline fun <T> write(work: (SQLiteDatabase) -> T): T {
         val db = db()
         prepared = null
+        following = null
         settings(db)
         db.beginTransaction()
         try {
@@ -334,6 +384,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
             val values = row ?: key
             if (key.length() != table.keys || values.length() != (if (row == null) table.keys else table.columns.size) ||
                 (0 until table.keys).any { key.get(it).toString() != values.get(it).toString() }) throw VaultDatabaseException("not a row")
+            checkSize(List(values.length(), values::get))
             val statement = statements.getOrPut("$name ${row == null}") {
                 db.compileStatement(if (row == null) "DELETE FROM $name WHERE ${table.columns.take(table.keys).joinToString(" AND ") { "$it = ?" }}"
                 else "INSERT OR REPLACE INTO $name (${table.columns.joinToString()}, changed) " +
@@ -378,9 +429,13 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         private const val ACTIVE = "active"
         private const val SWITCHING = "switching"
         private const val RETURNING = "returning"
+        /** In the database after a finished way back, so an empty file in its place is not taken for one. */
+        private const val RETURNED_HERE = "returned"
         private const val ATTEMPTS = 5
         private const val PAGE_ROWS = 500
         private const val PAGE_SIZE = 1 shl 20
+        /** Android reads no row above about 2 MB, so a larger one could be saved but never opened again. */
+        private const val ROW_SIZE = 3 shl 19
 
         private val TABLES = linkedMapOf(
             "vaults" to Table(1, "id", "vault_id", "owner", "cloud", "data"),
@@ -415,6 +470,20 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
             is String -> statement.bindString(at, value)
             is Int, is Long -> statement.bindLong(at, (value as Number).toLong())
             else -> throw VaultDatabaseException("not a row")
+        }
+
+        /** The row of a change, or null to delete it. Anything else must not pass for a deletion. */
+        private fun rowOf(change: JSONArray): JSONArray? {
+            if (change.length() != 3) throw VaultDatabaseException("not a row")
+            return if (change.isNull(2)) null else change.optJSONArray(2) ?: throw VaultDatabaseException("not a row")
+        }
+
+        private fun checkSize(values: List<Any?>) {
+            val texts = values.filterIsInstance<String>()
+            // No character takes more than three bytes, so most rows need no exact count.
+            if (texts.sumOf { it.length * 3L } > ROW_SIZE && texts.sumOf { it.toByteArray().size.toLong() } > ROW_SIZE) {
+                throw VaultDatabaseException("a row is too large")
+            }
         }
 
         private fun row(cursor: Cursor) = JSONArray().apply {

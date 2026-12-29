@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.res.XmlResourceParser
 import android.database.DatabaseUtils
+import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -242,6 +243,7 @@ abstract class VaultDatabaseChecks {
         database.close()
         database.file.writeBytes(ByteArray(9000) { 7 })
         assertEquals("indexeddb", start("off").role())
+        assertEquals(9000L, File("${database.file.path}.damaged").length())
         assertEquals("move", start().role())
     }
 
@@ -357,6 +359,143 @@ abstract class VaultDatabaseChecks {
         assertTrue(isInFile())
         assertTrue(database.apply(database.revision(), changes(JSONArray().put("records").put(row("one", "a")).put(JSONObject.NULL)), null).getBoolean("saved"))
         assertFalse(isInFile())
+    }
+
+    private fun sign() = File("${opened.last().file.path}.place").let { if (it.exists()) it.readText() else null }
+    private fun loseNotes() { opened.forEach { it.close() }; assertTrue(notes.edit().clear().commit()) }
+    private fun returned(): VaultDatabase {
+        moved(record("a"))
+        val database = start("back")
+        database.finishBack(database.open(page, true).getString("token"), database.revision())
+        return database
+    }
+
+    @Test fun findsTheVaultsWithoutItsNotes() {
+        val file = moved(record("a")).file
+        assertEquals("active", sign())
+        loseNotes()
+        assertEquals("native", start("off").role())
+        assertEquals("active", notes.getString("state", null))
+        // The sign of an app that moved before there was one.
+        assertTrue(File("${file.path}.place").delete())
+        assertEquals("native", start("off").role())
+        assertEquals("active", sign())
+
+        loseNotes()
+        val saved = file.readBytes()
+        for (problem in listOf(ByteArray(saved.size) { 7 }, ByteArray(0))) {
+            file.writeBytes(problem)
+            failsToOpen(start())
+            opened.last().close()
+            assertTrue(file.exists())
+        }
+        assertTrue(file.delete())
+        failsToOpen(start())
+        assertFalse(file.exists())
+        file.writeBytes(saved)
+        assertEquals("native", start("off").role())
+        assertEquals(1, opened.last().rows("records").length())
+    }
+
+    /** For example another program that holds the file for a moment. */
+    @Test fun aPassingProblemDeletesNothing() {
+        fun whileLocked(file: File, work: () -> Unit) = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("BEGIN EXCLUSIVE")
+            try { work() } finally { it.execSQL("ROLLBACK") }
+        }
+        val file = moved(record("a")).file
+        loseNotes()
+        whileLocked(file) { failsToOpen(start("off")) }
+        assertEquals("native", start("off").role())
+        assertEquals(1, opened.last().rows("records").length())
+
+        start().forget(context)
+        start().open(page, true).getString("token").let { opened.last().stage(it, changes(vault("one"))) }
+        opened.last().close()
+        whileLocked(file) { assertEquals("indexeddb", start("off").role()) }
+        assertTrue(file.exists())
+        assertFalse(File("${file.path}.damaged").exists())
+        assertEquals("move", start().role())
+    }
+
+    @Test fun anEmptyFileIsNoFinishedWayBack() {
+        val file = moved(record("a")).file
+        opened.last().close()
+        assertTrue(notes.edit().putString("state", "returning").commit())
+        file.writeBytes(ByteArray(0))
+        failsToOpen(start("off"))
+        assertEquals("returning", notes.getString("state", null))
+    }
+
+    @Test fun findsTheReturnedVaultsWithoutItsNotes() {
+        val file = returned().file
+        fun place() = start("off").open(page, true).let { opening -> listOf("role", "database").map(opening::getString) }
+        val expected = listOf("indexeddb", "password-vault-returned")
+        for (sign in listOf("returned", "active")) {
+            // The second one: the app ended before it could change the sign.
+            loseNotes()
+            File("${file.path}.place").writeText(sign)
+            assertEquals(expected, place())
+            assertEquals("returned", sign())
+        }
+        loseNotes()
+        assertTrue(file.delete())
+        assertEquals(expected, place())
+        val again = start()
+        val token = again.open(page, true).getString("token")
+        again.stage(token, changes(vault("two")))
+        again.finishMove(token, counts(1, 0, 0))
+        assertEquals("active", sign())
+        loseNotes()
+        assertEquals("native", start("off").role())
+    }
+
+    @Test fun discardLeavesNoRowsOnTheirWay() {
+        val database = returned()
+        database.db().execSQL("INSERT INTO staged (token, store, key, row) VALUES ('gone', 'vaults', '[\"one\"]', '[]')")
+        database.discard()
+        for (name in listOf("vaults", "records", "outbox", "staged")) assertEquals(name, 0L, DatabaseUtils.queryNumEntries(database.db(), name))
+    }
+
+    @Test fun refusesWhatIsNoRow() {
+        val database = moved(record("a"))
+        val base = database.revision()
+        val token = database.begin(page)
+        for (wrong in listOf("bad", 1, JSONObject())) {
+            val change = JSONArray().put("records").put(row("one", "a")).put(wrong)
+            assertThrows(VaultDatabaseException::class.java) { database.apply(base, changes(change), null) }
+            assertThrows(VaultDatabaseException::class.java) { database.stage(token, changes(change)) }
+        }
+        assertThrows(VaultDatabaseException::class.java) { database.apply(base, changes(JSONArray().put("records").put(row("one", "a"))), null) }
+        // Android could save this row, but never read it again.
+        for (text in listOf("x".repeat(1_600_000), "\u20ac".repeat(600_000))) {
+            assertThrows(VaultDatabaseException::class.java) { database.apply(base, changes(record("b", text = text)), null) }
+            assertThrows(VaultDatabaseException::class.java) { database.stage(token, changes(record("b", text = text))) }
+        }
+        assertEquals(base, database.revision())
+        assertTrue(database.apply(base, changes(record("b", text = "x".repeat(1_500_000))), null).getBoolean("saved"))
+        assertEquals(2, database.rows("records").length())
+    }
+
+    @Test fun aWindowThatEndsAMoveUsesUpNoTry() {
+        val other = Any()
+        repeat(8) {
+            val database = start()
+            assertEquals("move", database.role())
+            assertEquals("indexeddb", database.role(by = other))
+        }
+        repeat(5) { assertEquals("move", start().role()) }
+        assertEquals("indexeddb", start().role())
+    }
+
+    @Test fun writesHalfOfAPairAsAnEscape() {
+        val texts = listOf("\ud83d", "\udd10", "a\ud83db", "\udd10\ud83d", "\ud83d\ud83d\udd10", "\u0000", "\ud83d\udd10")
+        val rows = JsonText.Rows()
+        texts.forEach(rows::put)
+        rows.endRow()
+        val text = rows.json().toString()
+        assertEquals(texts, JSONArray(text).getJSONArray(0).let { row -> List(row.length(), row::getString) })
+        assertEquals(text, text.toByteArray().toString(Charsets.UTF_8))
     }
 
     @Test fun manyThreadsLoseNoChange() {

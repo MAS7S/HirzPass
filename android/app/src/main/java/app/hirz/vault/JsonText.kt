@@ -1,5 +1,6 @@
 package app.hirz.vault
 
+import com.getcapacitor.JSObject
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,9 +50,13 @@ internal class JsonText private constructor(private val text: String) : Number()
             var from = 0
             for (at in value.indices) {
                 val char = value[at]
-                if (char >= ' ' && char != '"' && char != '\\') continue
+                // Half of a pair is no text that every reader takes.
+                val half = char.isSurrogate() && !(if (char.isHighSurrogate()) value.getOrNull(at + 1)?.isLowSurrogate() == true
+                    else value.getOrNull(at - 1)?.isHighSurrogate() == true)
+                if (char >= ' ' && char != '"' && char != '\\' && !half) continue
                 text.append(value, from, at)
-                if (char < ' ') text.append("\\u00").append(HEX[char.code shr 4]).append(HEX[char.code and 15]) else text.append('\\').append(char)
+                if (half) text.append("\\u").append(Integer.toHexString(char.code))
+                else if (char < ' ') text.append("\\u00").append(HEX[char.code shr 4]).append(HEX[char.code and 15]) else text.append('\\').append(char)
                 from = at + 1
             }
             text.append(value, from, value.length).append('"')
@@ -61,9 +66,9 @@ internal class JsonText private constructor(private val text: String) : Number()
     private companion object {
         const val HEX = "0123456789abcdef"
 
-        /** Whether the JSONObject of this phone does what the comment above says. If not, it takes the slow way. */
+        /** Whether the JSONObject of this phone, and the copy that Capacitor makes of it, do what the comment above says. If not, it takes the slow way. */
         val works = try {
-            JSONObject().put("a", JsonText("[\"b\"]")).toString() == "{\"a\":[\"b\"]}"
+            JSObject.fromJSONObject(JSONObject().put("a", JsonText("[\"b\"]"))).toString() == "{\"a\":[\"b\"]}"
         } catch (_: Exception) {
             false
         }
