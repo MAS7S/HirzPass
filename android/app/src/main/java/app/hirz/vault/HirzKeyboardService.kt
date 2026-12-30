@@ -29,6 +29,8 @@ internal object KeyboardUnlock {
     var token: String? = null
     var approved = false
     var onApproved: (() -> Unit)? = null
+    /** The window that unlocks has closed, over the app of this package. */
+    var onClosed: ((String?) -> Unit)? = null
     fun clear() { token = null; approved = false }
 }
 
@@ -72,11 +74,32 @@ class KeyboardUnlockActivity : FillAuthentication() {
         finish()
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) KeyboardUnlock.onClosed?.invoke(intent.getStringExtra("pkg"))
+    }
+
     override fun onDestroy() {
         unlockHandler.removeCallbacksAndMessages(null)
         if (isFinishing && !KeyboardUnlock.approved && intent.getStringExtra("token") == KeyboardUnlock.token)
             KeyboardUnlock.clear()
         super.onDestroy()
+    }
+}
+
+/**
+ * Android need not show the keyboard again when the owner is back in the field, so the keyboard asks for that itself. The app
+ * gets the focus a moment after the window closed, and can hide the keyboard then: this asks until it stays, for 3 seconds at most.
+ */
+internal class KeyboardReturn(private val handler: android.os.Handler, private val shown: () -> Boolean, private val show: () -> Unit) : Runnable {
+    private var left = 0
+    private var steady = 0
+
+    fun start() { stop(); left = 30; steady = 0; handler.postDelayed(this, 100) }
+    fun stop() = handler.removeCallbacks(this)
+    override fun run() {
+        if (shown()) steady++ else { steady = 0; show() }
+        if (--left > 0 && steady < 8) handler.postDelayed(this, 100)
     }
 }
 
@@ -166,6 +189,18 @@ class HirzKeyboardService : InputMethodService() {
     private var query = ""
     private var toolbar: LinearLayout? = null
     private val clearFill = Runnable { closePicker() }
+    private var unlockedOver: String? = null
+    private val comeBack = KeyboardReturn(expiry, { isInputViewShown }) {
+        val editor = currentInputEditorInfo
+        if (editor != null && editor.packageName == unlockedOver && editor.inputType != InputType.TYPE_NULL) showAgain()
+    }
+
+    private fun showAgain() {
+        if (Build.VERSION.SDK_INT >= 28) requestShowSelf(0)
+        else @Suppress("DEPRECATION") window?.window?.attributes?.token?.let {
+            getSystemService(InputMethodManager::class.java)?.showSoftInputFromInputMethod(it, 0)
+        }
+    }
 
     private fun closePicker() {
         target = null
@@ -287,6 +322,7 @@ class HirzKeyboardService : InputMethodService() {
         LoginFocusService.onPageChanged = {
             expiry.post { if (isInputViewShown) refreshVaultUi() }
         }
+        KeyboardUnlock.onClosed = { pkg -> unlockedOver = pkg; comeBack.start() }
         KeyboardUnlock.onApproved = {
             refreshVaultUi()
             expiry.removeCallbacks(refreshVisibleVault)
@@ -487,6 +523,7 @@ class HirzKeyboardService : InputMethodService() {
         expiry.removeCallbacks(clearFill)
         expiry.removeCallbacks(refreshVisibleVault)
         KeyboardUnlock.onApproved = null
+        KeyboardUnlock.onClosed = null
         LoginFocusService.onPageChanged = null
         delayedFill?.let(expiry::removeCallbacks)
         KeyboardUnlock.clear()

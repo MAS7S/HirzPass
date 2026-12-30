@@ -149,6 +149,27 @@ class KeyboardAccountTest {
         for (page in listOf(website("github.com"), unknown, null)) assertEquals("B", moveOn(page, restarting = true).first)
     }
 
+    @Test fun afterUnlockingTheKeyboardAsksToBeShownUntilItStays() {
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        var shown = true
+        var asked = 0
+        val back = KeyboardReturn(android.os.Handler(android.os.Looper.getMainLooper()), { shown }) { asked++; if (asked == 3) shown = true }
+        back.start()
+        looper.idleFor(java.time.Duration.ofMillis(300))
+        shown = false // The app got the focus back, and Android hid the keyboard.
+        looper.idleFor(java.time.Duration.ofSeconds(5))
+        assertEquals(3, asked)
+        shown = false // Now the owner closed it.
+        looper.idleFor(java.time.Duration.ofSeconds(5))
+        assertEquals(3, asked)
+        // An app that does not want it is not asked forever.
+        val refused = KeyboardReturn(android.os.Handler(android.os.Looper.getMainLooper()), { false }) { asked++ }
+        asked = 0
+        refused.start()
+        looper.idleFor(java.time.Duration.ofSeconds(10))
+        assertEquals(30, asked)
+    }
+
     @Test fun anotherWindowOrWebsiteStopsTheSearchFromFilling() {
         assertFalse(website("github.com", 1).sameAs(website("github.com", 2)))
         assertFalse(website("github.com").sameAs(website("evil.example")))
