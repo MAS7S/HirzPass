@@ -48,7 +48,9 @@ class KeyboardReturnTest {
 
     private fun waitFor(what: String, check: () -> Boolean) {
         repeat(150) { if (check()) return; Thread.sleep(100) }
-        throw AssertionError("$what never came")
+        throw AssertionError("$what never came. Windows:\n" + screen.windows.joinToString("\n") {
+            "${it.id} type ${it.type} focused ${it.isFocused} parent ${it.parent?.id} ${it.root?.packageName} ${it.title}"
+        })
     }
 
     @After fun cleanUp() {
@@ -64,7 +66,11 @@ class KeyboardReturnTest {
         waitFor("the focus") { opened.hasWindowFocus() }
         val content = opened.findViewById<ViewGroup>(android.R.id.content)
         var below = -1
-        waitFor("the window") { screen.windows.singleOrNull { it.isFocused }?.let { below = it.id } != null }
+        // Android lists the windows a moment later, so the focused one can still be the one before. The view knows its own.
+        waitFor("the window") {
+            instrumentation.runOnMainSync { below = content.createAccessibilityNodeInfo().windowId }
+            screen.windows.any { it.id == below && it.isFocused }
+        }
         val list = PopupWindow(TextView(context).apply { text = "List" }, 400, 200, true).apply {
             windowLayoutType = WindowManager.LayoutParams.FIRST_SUB_WINDOW + 5 // TYPE_APPLICATION_ABOVE_SUB_PANEL, as in AutofillPopupWindow
         }
