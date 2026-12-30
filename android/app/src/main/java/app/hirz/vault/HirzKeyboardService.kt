@@ -216,6 +216,8 @@ class HirzKeyboardService : InputMethodService() {
             delayedFill = null
         }
         resetInlineSuggestions()
+        // Browsers also restart the input of the same view for another field of a page, so [restarting] says nothing here.
+        if (!accountDialogOpen && pendingAccountId == null && searchFill == null && choice.leaveField()) selected = null
         val active = target ?: return
         if (accountDialogOpen || pendingAccountId != null) {
             if (info?.packageName == active.pkg) refreshVaultUi()
@@ -629,7 +631,8 @@ class HirzKeyboardService : InputMethodService() {
         val preferredId = when {
             searchFill != null || fillingPick -> selectedId
             choice.id != null -> if (choice.countsOn(active.pkg, page, SystemClock.elapsedRealtime())) selectedId else null
-            else -> selectedId.takeIf { pageHost == sessionHost }
+            // In a browser without a known website, only a picked account counts.
+            else -> selectedId.takeIf { pageHost == sessionHost && (page == null || pageHost != null) }
         }
         sessionHost = pageHost
         sessionPage = page
@@ -886,7 +889,7 @@ internal class AccountChoice {
     /**
      * Another website ends the choice. Where two windows show different websites, it counts only in the window where the owner
      * picked it. While nobody knows the window or its website, it waits. Two cases stay where the website is never known, each for
-     * [BLIND] at most: the same window without a readable address, and a browser while the detection is off.
+     * [BLIND] at most: the same window without a readable address, and a browser while the detection is off, until [leaveField].
      */
     fun countsOn(app: String, page: BrowserPage?, now: Long): Boolean {
         val picked = this.page
@@ -903,6 +906,9 @@ internal class AccountChoice {
         if (counts && site != null) this.page = page
         return counts
     }
+
+    /** While the detection is off, the next field can be in any window and on any website. True when that ended the choice. */
+    fun leaveField(): Boolean = (page?.detected == false).also { if (it) clear() }
 
     private companion object { const val BLIND = 60_000L }
 }

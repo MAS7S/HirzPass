@@ -129,6 +129,26 @@ class KeyboardAccountTest {
         assertFalse(choice.countsOn(chrome, unknown, 1))
     }
 
+    /** The next field can be in another window or on another website, and nobody would know. */
+    @Test fun withoutTheDetectionTheAccountEndsWithTheField() {
+        val keyboard = org.robolectric.Robolectric.buildService(HirzKeyboardService::class.java).get()
+        fun field(name: String) = HirzKeyboardService::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val choice = field("choice").get(keyboard) as AccountChoice
+        val editor = android.view.inputmethod.EditorInfo().apply { packageName = chrome; inputType = InputType.TYPE_CLASS_TEXT }
+        fun moveOn(page: BrowserPage?, restarting: Boolean, pending: String? = null): Pair<String?, Any?> {
+            choice.make("B", "me", chrome, page, 0)
+            field("selected").set(keyboard, JSONObject().put("id", "B"))
+            field("pendingAccountId").set(keyboard, pending)
+            keyboard.onStartInput(editor, restarting)
+            return choice.id to field("selected").get(keyboard)
+        }
+        for (restarting in listOf(true, false)) assertEquals(null to null, moveOn(BrowserPage.OFF, restarting))
+        // The search is just closing, and its account is not filled yet.
+        assertEquals("B", moveOn(BrowserPage.OFF, restarting = true, pending = "B").first)
+        // Here the website, the window or the app decides.
+        for (page in listOf(website("github.com"), unknown, null)) assertEquals("B", moveOn(page, restarting = true).first)
+    }
+
     @Test fun anotherWindowOrWebsiteStopsTheSearchFromFilling() {
         assertFalse(website("github.com", 1).sameAs(website("github.com", 2)))
         assertFalse(website("github.com").sameAs(website("evil.example")))
