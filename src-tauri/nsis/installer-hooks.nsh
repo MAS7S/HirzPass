@@ -85,7 +85,31 @@
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
+; Tauri's uninstaller tries to delete each shortcut once and ignores a failure. One that another
+; program (Explorer, search, a virus scanner) holds open at that moment would stay for good, so
+; try again for up to 10 seconds. A shortcut that starts something else is kept.
+!macro HIRZ_DELETE_SHORTCUT shortcut
+  ${For} $4 1 40
+    ${IfNot} ${FileExists} "${shortcut}"
+      ${ExitFor}
+    ${EndIf}
+    !insertmacro IsShortcutTarget "${shortcut}" "$INSTDIR\${MAINBINARYNAME}.exe"
+    Pop $3
+    ${If} $3 = 1
+      Delete "${shortcut}"
+    ${EndIf}
+    ${If} ${FileExists} "${shortcut}"
+      Sleep 250
+    ${EndIf}
+  ${Next}
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    !insertmacro HIRZ_DELETE_SHORTCUT "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    !insertmacro HIRZ_DELETE_SHORTCUT "$DESKTOP\${PRODUCTNAME}.lnk"
+    ClearErrors
+  ${EndIf}
   DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\app.hirz.vault"
   DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\app.hirz.vault"
   Delete "$INSTDIR\hirz-native-host.json"
