@@ -172,6 +172,42 @@ class HirzDevicePluginRoutingTest {
         service.destroy()
     }
 
+    /** Android starts a service that it stopped only after the setting was off for a moment. */
+    @Test
+    @Config(sdk = [34])
+    fun loginDetectionThatAndroidStoppedStartsAgain() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = ComponentName(context, LoginFocusService::class.java).flattenToString()
+        val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        fun saved() = Settings.Secure.getString(context.contentResolver, key)
+        shadowOf(context).grantPermissions("android.permission.WRITE_SECURE_SETTINGS")
+        Settings.Secure.putString(context.contentResolver, key, "other.app/.Service:$own")
+        assertTrue(LoginDetectionSettings.stopped(context))
+
+        LoginDetectionSettings.resume(context)
+        assertEquals("other.app/.Service", saved())
+        shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+        assertEquals("other.app/.Service:$own", saved())
+        val service = Robolectric.buildService(LoginFocusService::class.java).create()
+        LoginFocusService::class.java.getDeclaredMethod("onServiceConnected").apply { isAccessible = true }.invoke(service.get())
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+        assertFalse(LoginDetectionSettings.stopped(context))
+        assertNull(shadowOf(context).nextStartedActivity)
+        service.destroy()
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun theKeyboardMessageOpensThePageThatCanTurnTheDetectionOn() {
+        val context = RuntimeEnvironment.getApplication()
+        LoginDetectionSettings.resume(context)
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(context).nextStartedActivity.action)
+        // Android does not list the service while automatic switching is off.
+        KeyboardSwitch.setAutomatic(context, false)
+        LoginDetectionSettings.resume(context)
+        assertEquals(MainActivity::class.java.name, shadowOf(context).nextStartedActivity.component?.className)
+    }
+
     @Test
     @Config(sdk = [34])
     fun backupTreeIntentRequestsPersistableReadWriteAndInitialUri() {
