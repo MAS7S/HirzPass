@@ -72,7 +72,11 @@ class KeyboardReturnTest {
             screen.windows.any { it.id == below && it.isFocused }
         }
         val list = PopupWindow(TextView(context).apply { text = "List" }, 400, 200, true).apply {
-            windowLayoutType = WindowManager.LayoutParams.FIRST_SUB_WINDOW + 5 // TYPE_APPLICATION_ABOVE_SUB_PANEL, as in AutofillPopupWindow
+            // As in AutofillPopupWindow. A list that takes every touch would hide the window below from the detection.
+            setTouchModal(false)
+            isOutsideTouchable = true
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            windowLayoutType = WindowManager.LayoutParams.FIRST_SUB_WINDOW + 5 // TYPE_APPLICATION_ABOVE_SUB_PANEL
         }
         try {
             instrumentation.runOnMainSync { list.showAtLocation(content, Gravity.CENTER, 0, 0) }
