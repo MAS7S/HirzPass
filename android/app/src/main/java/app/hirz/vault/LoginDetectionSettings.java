@@ -25,6 +25,8 @@ final class LoginDetectionSettings {
     private static final long CHECK_MS = 250;
     private static final long RESTART_MS = 500;
 
+    private static boolean resuming; // Only used on the main thread.
+
     private LoginDetectionSettings() {}
 
     /**
@@ -37,7 +39,11 @@ final class LoginDetectionSettings {
         if (enabled && stopped(context)) {
             // Android starts a service that it stopped only after the setting was off for a moment.
             if (!write(context, false)) { done.accept(false); return; }
-            handler.postDelayed(() -> set(context, true, done), RESTART_MS);
+            handler.postDelayed(() -> set(context, true, started -> {
+                // It was on before, and only then does HirzPass say that Android stopped it.
+                if (!started) write(context, true);
+                done.accept(started);
+            }), RESTART_MS);
             return;
         }
         if (!enabled && running != null) running.disableSelf();
@@ -95,11 +101,16 @@ final class LoginDetectionSettings {
 
     /** From the message of the HirzPass keyboard: starts what the owner had turned on, or opens the page where they can. */
     static void resume(Context context) {
+        if (resuming) return;
         if (!KeyboardSwitch.INSTANCE.automaticEnabled(context)) {
             // Android does not list the service then. The switch for it is in HirzPass.
             context.startActivity(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } else if (stopped(context) && KeyboardSwitch.INSTANCE.granted(context)) {
-            set(context, true, started -> { if (!started) open(context, Build.MANUFACTURER); });
+            resuming = true;
+            set(context, true, started -> {
+                resuming = false;
+                if (!started) open(context, Build.MANUFACTURER);
+            });
         } else open(context, Build.MANUFACTURER);
     }
 

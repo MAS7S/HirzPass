@@ -196,6 +196,28 @@ class HirzDevicePluginRoutingTest {
         service.destroy()
     }
 
+    /** A second tap changes nothing. Where Android refuses, the setting stays on, so that HirzPass still says what happened. */
+    @Test
+    @Config(sdk = [34])
+    fun loginDetectionThatDoesNotStartAgainOpensThePageOnce() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = ComponentName(context, LoginFocusService::class.java).flattenToString()
+        val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        shadowOf(context).grantPermissions("android.permission.WRITE_SECURE_SETTINGS")
+        Settings.Secure.putString(context.contentResolver, key, "other.app/.Service:$own")
+        LoginDetectionSettings.resume(context)
+        LoginDetectionSettings.resume(context)
+        assertNull(shadowOf(context).nextStartedActivity)
+        shadowOf(Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
+        LoginDetectionSettings.resume(context)
+        assertNull(shadowOf(context).nextStartedActivity)
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(context).nextStartedActivity.action)
+        assertNull(shadowOf(context).nextStartedActivity)
+        assertEquals("other.app/.Service:$own", Settings.Secure.getString(context.contentResolver, key))
+        assertTrue(LoginDetectionSettings.stopped(context))
+    }
+
     @Test
     @Config(sdk = [34])
     fun theKeyboardMessageOpensThePageThatCanTurnTheDetectionOn() {

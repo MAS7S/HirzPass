@@ -1,6 +1,8 @@
 package app.hirz.vault
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONObject
@@ -19,7 +21,9 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowAccessibilityNodeInfo
+import org.robolectric.shadows.ShadowAccessibilityWindowInfo
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** Robolectric cannot search by the name of a view. Like Android, this finds views only, never a part of a page. */
 @Implements(AccessibilityNodeInfo::class)
@@ -34,6 +38,35 @@ class SearchableNode : ShadowAccessibilityNodeInfo() {
         }
         search(self)
     }
+
+    @Implementation
+    fun findFocus(focus: Int): AccessibilityNodeInfo? {
+        fun search(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+            if (node.isFocused) node else (0 until node.childCount).firstNotNullOfOrNull { search(node.getChild(it)) }
+        return search(self)
+    }
+
+    @Implementation
+    public override fun performAction(action: Int, arguments: Bundle?): Boolean {
+        val text = arguments?.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)
+        if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) written += "${self.viewIdResourceName.substringAfter("/")}=$text"
+        return true
+    }
+
+    /** A copy of a node loses its window here, so the tests keep the window in the name of its root. */
+    @Implementation
+    public override fun getWindowId() = self.viewIdResourceName?.substringAfter("window:", "")?.toIntOrNull() ?: -1
+
+    companion object {
+        /** What was written into the fields of all windows. */
+        val written = mutableListOf<String>()
+    }
+}
+
+/** Android gives new windows at every call. Robolectric gives the same ones again, so they must stay usable. */
+@Implements(AccessibilityWindowInfo::class)
+class KeptWindow : ShadowAccessibilityWindowInfo() {
+    @Implementation public override fun recycle() = Unit
 }
 
 /** Takes every browser of the list for a real one: a test cannot sign like it. */
@@ -42,7 +75,7 @@ class TestedDetection : LoginFocusService() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [SearchableNode::class])
+@Config(sdk = [35], shadows = [SearchableNode::class, KeptWindow::class])
 class BrowsersTest {
     private val res = File(System.getProperty("hirz.repo"), "android/app/src/main/res")
     private val chrome = "com.android.chrome"
@@ -50,7 +83,7 @@ class BrowsersTest {
     private val firefox = "org.mozilla.firefox"
     private val service by lazy { Robolectric.buildService(TestedDetection::class.java).get() }
 
-    @After fun forget() { LoginFocusService.onPageChanged = null }
+    @After fun forget() { LoginFocusService.onPageChanged = null; SearchableNode.written.clear() }
 
     private fun node(pkg: String, id: String? = null, text: String? = null, description: String? = null, type: String = "android.view.View",
         vararg children: AccessibilityNodeInfo): AccessibilityNodeInfo = AccessibilityNodeInfo.obtain().apply {
@@ -71,7 +104,11 @@ class BrowsersTest {
 
     private fun show(vararg roots: AccessibilityNodeInfo, active: AccessibilityNodeInfo? = roots.firstOrNull(), focused: AccessibilityNodeInfo? = active) {
         val windows = roots.mapIndexed { at, root ->
-            AccessibilityWindowInfo.obtain().also { shadowOf(it).apply { setId(at + 1); setRoot(root); setActive(root === active); setFocused(root === focused) } }
+            AccessibilityWindowInfo.obtain().also {
+                shadowOf(it).apply { setId(at + 1); setActive(root === active); setFocused(root === focused) }
+                root.viewIdResourceName = "window:$at" // See SearchableNode.
+                shadowOf(it).setRoot(root)
+            }
         }
         shadowOf(service as AccessibilityService).setWindows(windows)
         shadowOf(service as AccessibilityService).setRootInActiveWindow(active)
@@ -150,6 +187,78 @@ class BrowsersTest {
         assertEquals("example.com", host(chrome, bar(chrome, "url_bar", "example.com/a"), bar(chrome, "url_bar", "example.com/b")))
         assertNull(host(chrome, bar(chrome, "url_bar", "example.com"), bar(chrome, "url_bar", "other.example")))
         assertNull(host(chrome, bar(chrome, "url_bar", "example.com"), bar(chrome, "url_bar", "http://example.com")))
+    }
+
+    /** A page can hide its address (fullscreen), or have one that cannot be read. Another window must not answer for it. */
+    @Test fun anotherWindowNeverAnswersForTheOneInUse() {
+        val hidden = { node(chrome, children = arrayOf(node(chrome, "$chrome:id/url_bar", "evil.example").apply { isVisibleToUser = false })) }
+        for (evil in listOf(hidden, { node(chrome) }, { bar(chrome, "url_bar", "b\u00FCcher.example") }, { bar(chrome, "url_bar", "evil.example/{x}") }))
+            assertNull(host(chrome, evil(), bar(chrome, "url_bar", "bank.example")))
+        // Without an address, a window that is not in use changes nothing.
+        assertEquals("bank.example", host(chrome, bar(chrome, "url_bar", "bank.example"), hidden()))
+    }
+
+    @Test fun nobodyKnowsTheWebsiteWhenTheActiveWindowIsNotTheOneWithTheFocus() {
+        val bank = bar(chrome, "url_bar", "bank.example")
+        val other = node(chrome)
+        show(bank, other, active = other, focused = bank)
+        assertNull(service.browserHost(chrome))
+    }
+
+    @Test fun everyScreenCounts() {
+        fun onTwoScreens(phone: AccessibilityNodeInfo, monitor: AccessibilityNodeInfo) {
+            show(phone, monitor, active = monitor, focused = monitor)
+            val windows = service.windows
+            shadowOf(service as AccessibilityService).setWindowsOnDisplay(0, windows.take(1))
+            shadowOf(service as AccessibilityService).setWindowsOnDisplay(2, windows.drop(1))
+        }
+        onTwoScreens(node("app.example"), bar(chrome, "url_bar", "example.com"))
+        assertEquals("example.com", service.browserHost(chrome))
+        onTwoScreens(bar(chrome, "url_bar", "bank.example"), node(chrome))
+        assertNull(service.browserHost(chrome))
+        onTwoScreens(bar(chrome, "url_bar", "bank.example"), bar(chrome, "url_bar", "evil.example"))
+        assertNull(service.browserHost(chrome))
+    }
+
+    private fun login(name: String, address: String?): AccessibilityNodeInfo {
+        val user = node(chrome, "$name/user").apply { isEditable = true; isFocused = true }
+        val password = node(chrome, "$name/password").apply { isEditable = true; isPassword = true }
+        return node(chrome, children = arrayOf(node(chrome, "$chrome:id/url_bar", address), user, password))
+    }
+
+    private fun fill(host: String): Boolean {
+        var done = false
+        service.fillBoth(chrome, "me", "secret", host) { done = true }
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        return done
+    }
+
+    @Test fun onlyTheWindowInUseIsFilled() {
+        show(login("bank", "bank.example"), node(chrome))
+        assertTrue(fill("bank.example"))
+        assertEquals(listOf("user=me", "password=secret"), SearchableNode.written)
+    }
+
+    @Test fun nothingIsWrittenIntoAPageWithoutItsOwnAddress() {
+        show(login("evil", null), bar(chrome, "url_bar", "bank.example"))
+        assertFalse(fill("bank.example"))
+        show(login("evil", "evil.example"))
+        assertFalse(fill("bank.example"))
+        assertEquals(emptyList<String>(), SearchableNode.written)
+    }
+
+    @Test fun aFieldOfAnotherWindowIsNeverFilled() {
+        show(node(chrome), login("other", "bank.example"))
+        assertFalse(service.fillFocused(chrome, "secret"))
+        assertEquals(emptyList<String>(), SearchableNode.written)
+        show(login("bank", "bank.example"))
+        assertTrue(service.fillFocused(chrome, "me"))
+        assertEquals(listOf("user=me"), SearchableNode.written)
+    }
+
+    @Test fun firefoxThatCannotBeReadWholeHasNoAddress() {
+        val many = Array(600) { node(firefox) }
+        assertNull(host(firefox, node(firefox, children = arrayOf(node(firefox, "ADDRESSBAR_URL_BOX", description = " example.com. Search"), *many))))
     }
 
     @Test fun anotherAppIsNeverRead() {

@@ -101,14 +101,15 @@ internal fun taggedAddressIn(description: String?): String? =
 internal fun isWebContent(node: AccessibilityNodeInfo) = node.className?.contains("WebView", ignoreCase = true) == true
 
 /**
- * The address in the address bar of this browser, from all of its [windows]. Null when there is none, when it is not HTTPS,
- * and when two windows show different websites. Text outside the address bar never counts: a page chooses the title of its tab.
+ * The address in the address bar of the window that the owner types in. Null when that window shows none, when it is not HTTPS,
+ * and when one of the [others] shows a different website. The others can only refuse: a page can hide its own address, and the
+ * one of another window must never stand in for it. Text outside the address bar never counts: a page chooses the title of its tab.
  */
-internal fun Browser.address(pkg: String, windows: List<AccessibilityNodeInfo>): String? {
-    val found = windows.mapNotNull { addressBar(pkg, it) ?: if (tagged) taggedBar(it) else null }
-    return found.firstOrNull()?.takeIf { first ->
-        found.all { it.isNotEmpty() && compatibilityHost(it) == compatibilityHost(first) }
-    }
+internal fun Browser.address(pkg: String, typed: AccessibilityNodeInfo?, others: List<AccessibilityNodeInfo>): String? {
+    fun shown(window: AccessibilityNodeInfo) = addressBar(pkg, window) ?: if (tagged) taggedBar(window) else null
+    val address = typed?.let(::shown)?.takeIf { it.isNotEmpty() } ?: return null
+    val host = compatibilityHost(address)
+    return address.takeIf { others.mapNotNull(::shown).all { compatibilityHost(it) == host } }
 }
 
 private fun Browser.addressBar(pkg: String, window: AccessibilityNodeInfo): String? {
@@ -132,7 +133,9 @@ private fun taggedBar(window: AccessibilityNodeInfo): String? {
     var secure = true
     var left = 500
     fun search(node: AccessibilityNodeInfo, depth: Int) {
-        if (--left < 0 || depth > 40 || !node.isVisibleToUser || isWebContent(node)) return
+        if (!node.isVisibleToUser || isWebContent(node)) return
+        // The warning could be in the part that was not read.
+        if (--left < 0 || depth > 40) { secure = false; return }
         when (node.viewIdResourceName) {
             TAGGED_ADDRESS -> address = taggedAddressIn(node.contentDescription?.toString())
             TAGGED_NOT_SECURE -> secure = false

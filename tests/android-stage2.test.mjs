@@ -30,7 +30,7 @@ test('Autofill and KeyboardSwitch enforce HTTPS-only URLs, browser signing verif
   // The one place that reads an address bar, for the keyboard too.
   const browsersKt = await readFile('android/app/src/main/java/app/hirz/vault/Browsers.kt', 'utf8');
   assert.match(browsersKt, /!node\.isFocused && node\.isVisibleToUser/);
-  assert.match(keyboardKt, /browsers\.getValue\(pkg\)\.address\(pkg, roots\)/);
+  assert.match(keyboardKt, /browsers\.getValue\(pkg\)\.address\(pkg, windows\.typed, windows\.others\)/);
   assert.match(keyboardKt, /isFillBothPostDelayValid\(/);
   assert.match(imeKt, /expectedHost = sessionHost/);
 });

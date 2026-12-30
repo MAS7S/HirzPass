@@ -157,8 +157,14 @@ open class LoginFocusService : AccessibilityService() {
     }
 
     /** Open only for tests, which cannot sign like a browser. */
-    internal open fun verifiedBrowserPackage(pkg: String?): Boolean =
-        pkg in browsers && isVerifiedBrowser(pkg, runCatching { signer(pkg!!) }.getOrNull())
+    internal open fun verifiedBrowserPackage(pkg: String?): Boolean {
+        if (pkg == null || pkg !in browsers) return false
+        // A page sends many events a second, and reading a signature is slow.
+        val now = android.os.SystemClock.elapsedRealtime()
+        checkedBrowser?.let { (checked, verified, time) -> if (checked == pkg && now - time < 5000) return verified }
+        return isVerifiedBrowser(pkg, runCatching { signer(pkg) }.getOrNull()).also { checkedBrowser = Triple(pkg, it, now) }
+    }
+    private var checkedBrowser: Triple<String, Boolean, Long>? = null
 
     fun fillBoth(
         pkg: String,
@@ -168,10 +174,12 @@ open class LoginFocusService : AccessibilityService() {
         complete: () -> Unit,
     ): Boolean {
         val verifiedBrowser = verifiedBrowserPackage(pkg)
-        val initialHost = expectedHost ?: if (verifiedBrowser) browserHost(pkg) else null
-        if (verifiedBrowser && initialHost == null) return false
-        val root = rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != pkg) { root.recycle(); return false }
+        val shownHost = if (verifiedBrowser) browserHost(pkg) else null
+        val initialHost = expectedHost ?: shownHost
+        // The user name already goes to the page, so its website has to be the right one before that.
+        if (verifiedBrowser && (initialHost == null || !initialHost.equals(shownHost, ignoreCase = true))) return false
+        val root = typedWindow(pkg) ?: return false
+        val window = root.windowId
         val entries = fields(root)
         val pass = entries.firstOrNull { password(it) }
         val user = pass?.let { entries.take(entries.indexOf(it)).lastOrNull { node -> !password(node) } }
@@ -185,13 +193,13 @@ open class LoginFocusService : AccessibilityService() {
         if (!write(user, username)) { entries.forEach { it.recycle() }; return false }
         android.os.Handler(mainLooper).postDelayed({
             try {
-                val current = rootInActiveWindow
-                val samePackage = current?.packageName?.toString() == pkg
+                val current = typedWindow(pkg)
+                val sameWindow = current != null && current.windowId == window
                 current?.recycle()
                 val refreshed = pass.refresh()
                 val currentHost = if (verifiedBrowser || initialHost != null) browserHost(pkg) else null
                 val validAfterDelay = isFillBothPostDelayValid(
-                    sameWindowPackage = samePackage,
+                    sameWindowPackage = sameWindow,
                     refreshed = refreshed,
                     nodePackage = pass.packageName?.toString(),
                     targetPackage = pkg,
@@ -209,18 +217,14 @@ open class LoginFocusService : AccessibilityService() {
     }
 
     private fun <T> withFocusedEditor(pkg: String, action: (android.view.accessibility.AccessibilityNodeInfo) -> T?): T? {
-        val roots = if (verifiedBrowserPackage(pkg)) windowsOf(pkg) else listOfNotNull(rootInActiveWindow)
+        val root = typedWindow(pkg) ?: return null
         try {
-            for (root in roots) {
-                if (root.packageName?.toString() != pkg) continue
-                val field = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) ?: continue
-                try {
-                    if (!field.isFocused || !field.isVisibleToUser || !field.isEditable || field.packageName?.toString() != pkg) continue
-                    action(field)?.let { return it }
-                } finally { field.recycle() }
-            }
-            return null
-        } finally { roots.forEach { it.recycle() } }
+            val field = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+            try {
+                if (!field.isFocused || !field.isVisibleToUser || !field.isEditable || field.packageName?.toString() != pkg) return null
+                return action(field)
+            } finally { field.recycle() }
+        } finally { root.recycle() }
     }
 
     fun focusedPasswordField(pkg: String): Boolean = withFocusedEditor(pkg) { focusedPassword(it) } == true
@@ -238,6 +242,7 @@ open class LoginFocusService : AccessibilityService() {
     private var detectionPending = false
     private var restorePending = false
     private var eventPackage: String? = null
+    private var changedBrowser: String? = null
     private val restoreKeyboard = Runnable {
         restorePending = false
         KeyboardSwitch.restore(this)
@@ -245,7 +250,10 @@ open class LoginFocusService : AccessibilityService() {
     private val detectFocused = Runnable {
         detectionPending = false
         val pkg = eventPackage
-        if (pkg != null) { updateManualOverride(pkg, null); noticePage(pkg) }
+        if (pkg != null) updateManualOverride(pkg, null)
+        // The last event can be from another app, such as the status bar.
+        changedBrowser?.let(::noticePage)
+        changedBrowser = null
         if (pkg != null && samsung(pkg)) inspectSamsung(pkg, null, false) else inspectFocus(null)
     }
 
@@ -297,23 +305,45 @@ open class LoginFocusService : AccessibilityService() {
 
     private fun samsung(pkg: String?) = pkg?.contains("sbrowser") == true
 
+    /** The windows of one app: the one that the owner types in, if it is known, and the others. */
+    private class AppWindows(val typed: android.view.accessibility.AccessibilityNodeInfo?,
+        val others: List<android.view.accessibility.AccessibilityNodeInfo>) {
+        val all = listOfNotNull(typed) + others
+    }
+
     /**
-     * All windows of the browser [pkg], the one that the owner types in first. The keyboard or a window on top of the browser
-     * can be the active window, so that one alone is not enough.
+     * The windows of the browser [pkg] on every screen. The keyboard, or a window on top of the browser, can be the active
+     * window, so the window with the input focus comes first. Where the two name different windows of the browser, nobody knows
+     * where the owner types.
      */
-    private fun windowsOf(pkg: String): List<android.view.accessibility.AccessibilityNodeInfo> {
-        val open = windows
+    private fun windowsOf(pkg: String): AppWindows {
+        val open = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
+            windowsOnAllDisplays.let { screens -> (0 until screens.size()).flatMap { screens.valueAt(it) } } else windows
+        fun own(root: android.view.accessibility.AccessibilityNodeInfo?) =
+            root?.takeIf { (it.packageName?.toString() == pkg).also { own -> if (!own) it.recycle() } }
+        val focused = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+        val others = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
         try {
-            val roots = open.sortedByDescending { it.isFocused }.mapNotNull { it.root }
-            return roots.ifEmpty { listOfNotNull(rootInActiveWindow) }
-                .filter { root -> (root.packageName?.toString() == pkg).also { if (!it) root.recycle() } }
+            for (window in open) own(window.root)?.let { (if (window.isFocused) focused else others) += it }
         } finally { open.forEach { it.recycle() } }
+        val active = own(rootInActiveWindow)
+        // With several screens, each can have its own window with the focus.
+        val only = focused.singleOrNull() ?: return AppWindows(active, focused + others)
+        if (active != null && active.windowId != only.windowId) return AppWindows(null, others + only + active)
+        active?.recycle()
+        return AppWindows(only, others)
+    }
+
+    /** The website is read from this window, and only this one is filled. */
+    private fun typedWindow(pkg: String): android.view.accessibility.AccessibilityNodeInfo? {
+        if (verifiedBrowserPackage(pkg)) return windowsOf(pkg).run { others.forEach { it.recycle() }; typed }
+        return rootInActiveWindow?.takeIf { (it.packageName?.toString() == pkg).also { own -> if (!own) it.recycle() } }
     }
 
     private fun pageAddress(pkg: String): String? {
         if (!verifiedBrowserPackage(pkg)) return null
-        val roots = windowsOf(pkg)
-        try { return browsers.getValue(pkg).address(pkg, roots) } finally { roots.forEach { it.recycle() } }
+        val windows = windowsOf(pkg)
+        try { return browsers.getValue(pkg).address(pkg, windows.typed, windows.others) } finally { windows.all.forEach { it.recycle() } }
     }
 
     fun browserPage(pkg: String): String? = normalizeHttpsPage(pageAddress(pkg))
@@ -322,6 +352,7 @@ open class LoginFocusService : AccessibilityService() {
     private var lastPage: Pair<String, String?>? = null
 
     internal fun noticePage(pkg: String) {
+        if (onPageChanged == null) { lastPage = null; return }
         if (!verifiedBrowserPackage(pkg)) return
         val page = pkg to browserHost(pkg)
         if (page == lastPage) return
@@ -401,7 +432,7 @@ open class LoginFocusService : AccessibilityService() {
     private val diagnosticUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60 * 1000
 
     private fun inspectSamsung(pkg: String, source: android.view.accessibility.AccessibilityNodeInfo?, diagnose: Boolean) {
-        val roots = windowsOf(pkg)
+        val roots = windowsOf(pkg).all
         var focused: android.view.accessibility.AccessibilityNodeInfo? = null
         try {
             for (root in roots) {
@@ -481,6 +512,7 @@ open class LoginFocusService : AccessibilityService() {
             return
         }
         eventPackage = event.packageName?.toString()
+        if (eventPackage in browsers) changedBrowser = eventPackage
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val root = rootInActiveWindow ?: return
             try {
