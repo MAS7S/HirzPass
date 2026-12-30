@@ -8,19 +8,25 @@ trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
 
 # Usage: start_emulator PLATFORM, for example android-35
 start_emulator() {
-  local image="system-images;$1;google_apis;x86_64" i
+  local image="system-images;$1;google_apis;x86_64" api="${1#android-}" size=(-partition-size 2047) i
   mkdir -p "$ANDROID_AVD_HOME"
   sdkmanager emulator platform-tools "$image" > /dev/null
   echo no | avdmanager create avd --force --name hirz-test --package "$image"
+  if (( ${api%%.*} >= 36 )); then # These need more than the small default device.
+    echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/hirz-test.avd/config.ini"
+    size=(-memory 4096)
+  fi
   sudo chmod a+rw /dev/kvm
   "$ANDROID_HOME/emulator/emulator" -avd hirz-test -no-window -no-audio -no-boot-anim \
-    -no-snapshot -gpu swiftshader -partition-size 2047 > "$RUNNER_TEMP/hirz-emulator.log" 2>&1 &
+    -no-snapshot -gpu swiftshader "${size[@]}" > "$RUNNER_TEMP/hirz-emulator.log" 2>&1 &
   emulator_pid=$!
   for ((i=0; i<150; i++)); do
     if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then return; fi
     if ! kill -0 "$emulator_pid" 2>/dev/null; then break; fi
     sleep 2
   done
+  { adb devices; df -h "$RUNNER_TEMP"; free -m; adb shell getprop | grep -E 'boot|init.svc.(zygote|system)'
+    adb logcat -d '*:E' | tail -40; } 2>&1 | cut -c1-300 || true
   tail -12 "$RUNNER_TEMP/hirz-emulator.log" | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
   exit 1
 }
