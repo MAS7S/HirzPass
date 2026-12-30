@@ -74,6 +74,7 @@ abstract class FillVaultChecks {
     @After fun forget() {
         FillVault.lock()
         copy.edit().clear().commit()
+        database.leave(page) // The other tests share this database, and it moves no vaults while a page is open.
         database.forget(context)
     }
 
