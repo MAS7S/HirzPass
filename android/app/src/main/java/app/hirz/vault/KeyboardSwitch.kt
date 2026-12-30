@@ -314,7 +314,8 @@ open class LoginFocusService : AccessibilityService() {
     /**
      * The windows of the browser [pkg] on every screen. The keyboard, or a window on top of the browser, can be the active
      * window, so the window with the input focus comes first. Where the two name different windows of the browser, nobody knows
-     * where the owner types.
+     * where the owner types. A window on top can also take the focus while the owner still types in the browser: the autofill
+     * list of Android does. Then the browser is only known when it has a single window.
      */
     private fun windowsOf(pkg: String): AppWindows {
         val open = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
@@ -332,6 +333,8 @@ open class LoginFocusService : AccessibilityService() {
             }
         } finally { open.forEach { it.recycle() } }
         val active = own(rootInActiveWindow)
+        if (active == null && focused.isEmpty())
+            return if (!unknownFocus && others.size == 1) AppWindows(others.single(), emptyList()) else AppWindows(null, others)
         if (unknownFocus && active == null) return AppWindows(null, focused + others)
         // With several screens, each can have its own window with the focus.
         val only = focused.singleOrNull() ?: return AppWindows(active, (focused + others).filter { root ->

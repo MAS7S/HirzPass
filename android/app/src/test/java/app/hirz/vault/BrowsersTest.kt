@@ -243,6 +243,28 @@ class BrowsersTest {
         assertEquals("example.com", service.browserHost(chrome))
     }
 
+    /** The autofill list of Android belongs to the system and takes the focus, while the owner still types in the browser. */
+    @Test fun aListOverTheOnlyWindowDoesNotHideTheWebsite() {
+        val list = { node("android") }
+        list().let { show(bar(chrome, "url_bar", "github.com"), it, active = it, focused = it) }
+        assertEquals("github.com", service.browserHost(chrome))
+        // With two windows, nobody knows under which one the owner types.
+        for (other in listOf(bar(chrome, "url_bar", "evil.example"), node(chrome))) {
+            list().let { show(bar(chrome, "url_bar", "github.com"), other, it, active = it, focused = it) }
+            assertNull(service.browserHost(chrome))
+        }
+        // The website is that of the page, also here.
+        list().let { show(node(chrome), it, active = it, focused = it) }
+        assertNull(service.browserHost(chrome))
+    }
+
+    @Test fun bothFieldsAreFilledUnderAList() {
+        val list = node("android")
+        show(login("github", "github.com"), list, active = list, focused = list)
+        assertTrue(fill("github.com"))
+        assertEquals(listOf("user=me", "password=secret"), SearchableNode.written)
+    }
+
     /** The keyboard read nothing while a window was on top. The same website is news for it then. */
     @Test fun theKeyboardHearsThatTheWebsiteIsBack() {
         var heard = 0

@@ -114,6 +114,8 @@ class HirzKeyboardService : InputMethodService() {
     private var searchFill: SearchFill? = null
     private val resumeSearchFill = Runnable { completeSearchSelection() }
     private var sessionHost: String? = null
+    private var knownHost: Pair<String, String>? = null // The last website that was known, with its browser.
+    private var matching = emptySet<String>() // The accounts of the website or app in use.
 
     private fun completeSearchSelection() {
         val pending = searchFill ?: return
@@ -136,7 +138,11 @@ class HirzKeyboardService : InputMethodService() {
             return
         }
         refreshVaultUi()
-        if (selected?.optString("id") != pending.id) {
+        // The search has just closed, or the autofill list is open: the website is often back in a moment, and only then are
+        // both fields filled.
+        val waits = sessionHost == null && knownHost?.first == pending.target.pkg &&
+            SystemClock.uptimeMillis() < pending.deadline - 1000
+        if (selected?.optString("id") != pending.id || waits) {
             expiry.removeCallbacks(resumeSearchFill)
             expiry.postDelayed(resumeSearchFill, 50)
             return
@@ -147,7 +153,7 @@ class HirzKeyboardService : InputMethodService() {
             fillError("Input field changed. Tap User or Pass to fill it.")
             return
         }
-        fill(if (password) "password" else "username")
+        fill(searchFillField(password, pending.id in matching))
     }
     private var searching = false
     private var query = ""
@@ -357,7 +363,7 @@ class HirzKeyboardService : InputMethodService() {
             ?: run { fillError("No active input editor. Tap the website field again."); return }
         target = active
         val value = when (field) {
-            "all" -> record.optString("username")
+            "all", "both" -> record.optString("username")
             "otp" -> totp(record.optString("totp"))
             else -> record.optString(field)
         }
@@ -368,11 +374,13 @@ class HirzKeyboardService : InputMethodService() {
             returnAfterFill()
             return
         }
-        if (field == "all" && LoginFocusService.active?.fillBoth(active.pkg, record.optString("username"),
+        if ((field == "all" || field == "both" && record.optString("password").isNotEmpty()) &&
+            LoginFocusService.active?.fillBoth(active.pkg, record.optString("username"),
                 record.optString("password"), expectedHost = sessionHost) { returnAfterFill() } == true) {
             closePicker()
             return
         }
+        if (field == "both") { fill("username"); return } // The page shows only one of them.
         if (field == "all" && keyboardPasswordField(active.type)) { fillError("Tap the username field first, or use Pass."); return }
         val password = if (field == "all") record.optString("password") else null
         val verifiedBrowser = isVerifiedBrowser(active.pkg, signer(active.pkg))
@@ -607,6 +615,7 @@ class HirzKeyboardService : InputMethodService() {
             whole == null || whole.has("password") && whole.optString("password").isEmpty()
         }.map { it.getString("id") }.toSet()
         accounts = rankedKeyboardAccounts(records, ranks, withoutPassword)
+        matching = ranks.filterValues { it < 2 }.keys
         // Another window, such as the search of this keyboard, hides the website for a moment. Then this looks once more.
         if (pageHost == null && sessionHost != null) expiry.postDelayed(refreshVisibleVault, 600)
         val preferredId = when {
@@ -615,6 +624,7 @@ class HirzKeyboardService : InputMethodService() {
             else -> selectedId.takeIf { pageHost == sessionHost }
         }
         sessionHost = pageHost
+        if (pageHost != null) knownHost = active.pkg to pageHost
         selected = accounts.firstOrNull { it.getString("id") == preferredId }
             ?: accounts.firstOrNull { (ranks[it.getString("id")] ?: 2) < 2 }
         target = active
@@ -794,7 +804,8 @@ class HirzKeyboardService : InputMethodService() {
                 pendingAccountId = visible[position].optString("id")
                 pendingAccountTarget = originalTarget
                 selected = visible[position]
-                choice.make(visible[position].optString("id"), originalTarget.profile, sessionHost)
+                choice.make(visible[position].optString("id"), originalTarget.profile, sessionHost,
+                    knownHost?.takeIf { it.first == originalTarget.pkg }?.second)
                 searchFill = SearchFill(visible[position].optString("id"), originalTarget, originalPassword,
                     SystemClock.uptimeMillis() + 1800)
                 dialog.dismiss()
@@ -834,6 +845,13 @@ internal fun keyboardPasswordField(inputType: Int, label: String = ""): Boolean 
     return typed || keyboardPasswordLabel.containsMatchIn(label.replace('_', ' ').replace('-', ' '))
 }
 
+/**
+ * What to fill after the owner picked an account in the search. Both fields only for an account of this website or app:
+ * the search also lists all others, and a password must not go to another website with the same tap.
+ */
+internal fun searchFillField(passwordField: Boolean, matches: Boolean) =
+    if (passwordField) "password" else if (matches) "both" else "username"
+
 /** The account that the owner picked, and the website where they did. It never counts on another one. */
 internal class AccountChoice {
     var id: String? = null
@@ -841,14 +859,26 @@ internal class AccountChoice {
     var profile: String? = null
         private set
     private var host: String? = null
+    private var pickedUnknown = false
 
-    fun make(id: String, profile: String, host: String?) { this.id = id; this.profile = profile; this.host = host }
-    fun clear() { id = null; profile = null; host = null }
+    /** [page] is the website now. Where it is not known, the choice belongs to the [last] one that was. */
+    fun make(id: String, profile: String, page: String?, last: String? = null) {
+        this.id = id
+        this.profile = profile
+        host = page ?: last
+        pickedUnknown = page == null
+    }
+    fun clear() { id = null; profile = null; host = null; pickedUnknown = false }
 
-    /** While the website [page] is not known, the choice only waits: it could be any page. Another website ends it. */
+    /**
+     * While the website [page] is not known, the choice only waits: it could be any page. Only an account that the owner picked
+     * just there counts there. Another website ends the choice.
+     */
     fun countsOn(page: String?): Boolean {
-        if (page != null && page != host) clear()
-        return id != null && page == host
+        if (page == null) return id != null && pickedUnknown
+        if (page != host) clear()
+        pickedUnknown = false
+        return id != null
     }
 }
 

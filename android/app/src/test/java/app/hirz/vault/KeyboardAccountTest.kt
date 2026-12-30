@@ -80,7 +80,30 @@ class KeyboardAccountTest {
         assertFalse(choice.countsOn("evil.example"))
         assertNull(choice.id)
         assertFalse(choice.countsOn("bank.example"))
-        // In an app there is no website at all.
+    }
+
+    /** The owner picks again while the autofill list of Android hides the website. */
+    @Test fun anAccountPickedWhileTheWebsiteIsHiddenStays() {
+        val choice = AccountChoice()
+        choice.make("github", "me", null, last = "github.com")
+        assertTrue(choice.countsOn(null))
+        assertTrue(choice.countsOn("github.com"))
+        assertTrue(choice.countsOn("github.com"))
+        assertFalse(choice.countsOn(null)) // From here on it waits again.
+        assertTrue(choice.countsOn("github.com"))
+        choice.make("github", "me", null, last = "github.com")
+        assertFalse(choice.countsOn("evil.example"))
+        assertNull(choice.id)
+    }
+
+    @Test fun theSearchFillsBothFieldsOnlyForThisWebsite() {
+        assertEquals("both", searchFillField(passwordField = false, matches = true))
+        assertEquals("username", searchFillField(passwordField = false, matches = false))
+        assertEquals("password", searchFillField(passwordField = true, matches = true))
+    }
+
+    @Test fun inAnAppThereIsNoWebsite() {
+        val choice = AccountChoice()
         choice.make("C", "me", null)
         assertTrue(choice.countsOn(null))
         assertFalse(choice.countsOn("evil.example"))

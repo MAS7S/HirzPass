@@ -4,8 +4,11 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.PixelFormat
 import android.os.ParcelFileDescriptor
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -81,6 +84,30 @@ class LoginDetectionTest {
         open("https://other.example/")
         waitFor("the next website") { true.takeIf { LoginFocusService.active?.browserHost(chrome) == "other.example" } }
         assertNull(LoginFocusService.active?.browserHost("com.chrome.beta"))
+    }
+
+    /** The autofill list of Android takes the focus from the browser in the same way. */
+    @Test fun aWindowOnTopDoesNotHideTheWebsite() {
+        detect(true)
+        open("https://example.com/")
+        val service = LoginFocusService.active!!
+        waitFor("the website") { true.takeIf { service.browserHost(chrome) == "example.com" } }
+        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+        val windows = context.getSystemService(WindowManager::class.java)
+        val list = TextView(context).apply { text = "List"; isFocusable = true }
+        try {
+            instrumentation.runOnMainSync {
+                windows.addView(list, WindowManager.LayoutParams(400, 200, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM, PixelFormat.OPAQUE))
+            }
+            waitFor("the focus of the list") {
+                service.windows.filter { it.isFocused }.map { it.root }.singleOrNull()?.takeIf { it.packageName == context.packageName }
+            }
+            assertEquals("example.com", service.browserHost(chrome))
+        } finally {
+            instrumentation.runOnMainSync { if (list.isAttachedToWindow) windows.removeViewImmediate(list) }
+            shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW default")
+        }
     }
 
     @Test fun theKeyboardSaysThatTheDetectionIsOff() {
