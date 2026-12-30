@@ -57,6 +57,10 @@ class LoginDetectionTest {
         return screen.windows.firstNotNullOfOrNull { window -> window.root?.let(::search) }
     }
 
+    private fun hasText(node: AccessibilityNodeInfo): Boolean = (0 until node.childCount).any { at ->
+        node.getChild(at)?.let { !it.text.isNullOrBlank() || hasText(it) } == true
+    }
+
     private fun detect(on: Boolean) {
         shell(if (on) "settings put secure enabled_accessibility_services $detection; settings put secure accessibility_enabled 1"
             else "settings delete secure enabled_accessibility_services")
@@ -112,6 +116,9 @@ class LoginDetectionTest {
         shell("ime enable $keyboard; ime set $keyboard")
         open("https://example.com/")
         val message = context.getString(R.string.keyboard_detection_off)
+        // Chrome takes the focus out of the address bar when a page arrives, and the keyboard goes with it. Without a network,
+        // the page is the message of Chrome about that.
+        waitFor("the page") { node { isWebContent(it) }?.takeIf(::hasText) }
         waitFor("the address bar") { node { it.viewIdResourceName == "$chrome:id/url_bar" && it.isVisibleToUser } }
             .performAction(AccessibilityNodeInfo.ACTION_CLICK)
         waitFor("the message") { node { it.text?.toString() == message } }
