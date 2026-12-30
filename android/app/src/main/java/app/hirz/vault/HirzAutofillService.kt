@@ -425,8 +425,8 @@ internal fun excludedInput(input: Int, html: Map<String, String>, description: S
 /** Whether two steps of a login are in the same place. Many websites ask for the password on another subdomain. */
 private fun sameStep(before: String?, now: String?) = if (before == null || now == null) before == now else sameSite(before, now)
 
-// Updating a saved account requires one unambiguous username and site or signed-app match. On a [page] that is not known to
-// belong to the app (no [host]), the account must be of that website too: another website never changes an account of the app.
+// Updating a saved account requires one unambiguous username and site or signed-app match. On a [page] inside an app, the account
+// must be of that website too, or on the website of the app itself ([host]) of none: then it was saved in the app.
 internal fun matchingSavedAccount(index: org.json.JSONArray, username: String, host: String?,
                                   pkg: String?, signature: String?, browser: Boolean, page: String? = null): String? {
     if (username.isBlank()) return null
@@ -437,8 +437,8 @@ internal fun matchingSavedAccount(index: org.json.JSONArray, username: String, h
             host != null && (0 until hosts.length()).any { sameSite(hosts.optString(it), host) }
         } else {
             val apps = row.optJSONArray("apps") ?: return@filter false
-            val hosts = row.optJSONArray("hosts")
-            if (page != null && host == null && (hosts == null || (0 until hosts.length()).none { sameSite(hosts.optString(it), page) }))
+            val hosts = row.optJSONArray("hosts") ?: org.json.JSONArray()
+            if (page != null && (0 until hosts.length()).none { sameSite(hosts.optString(it), page) } && (host == null || hosts.length() > 0))
                 return@filter false
             signature != null && (0 until apps.length()).any { i ->
                 val app = apps.optJSONObject(i)

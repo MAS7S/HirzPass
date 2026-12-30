@@ -33,6 +33,9 @@ class SaveMatchTest {
         assertEquals("a", match(null))
         assertEquals("a", match("login.example.com"))
         assertNull(match("evil.example"))
-        assertEquals("the website of a known app", "a", match("app.example", "app.example"))
+        assertNull("an account of another website", match("app.example", "app.example"))
+        linked.getJSONObject(0).put("hosts", JSONArray())
+        assertEquals("saved in the app, now on its website", "a", match("app.example", "app.example"))
+        assertNull(match("evil.example"))
     }
 }

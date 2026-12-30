@@ -149,8 +149,9 @@ class HirzKeyboardService : InputMethodService() {
     private var matching = emptySet<String>() // The accounts of the website or app in use.
     private var linked = emptySet<String>() // Those of them that are linked to the signature of the app.
     private var newApp = false // Known only by its package name, and not confirmed yet.
-    /** The field that was seen on a web page inside an app. Android does not tell this keyboard which website that is. */
+    /** The field that is, or can be, on a web page inside an app. Android does not tell this keyboard which website that is. */
     private var webTarget: Target? = null
+    private var unsure = 0 // How often in a row the detection could not see the field, for example under another window.
 
     private fun completeSearchSelection() {
         val pending = searchFill ?: return
@@ -185,17 +186,20 @@ class HirzKeyboardService : InputMethodService() {
             else fillError("Input field changed. Tap Search again.")
             return
         }
-        val web = webTarget != null
-        if (pending.web && !web) { // The detection can need a moment to see the app again.
+        if (pending.web) { // The owner was asked, so this field gets it at once or never.
+            searchFill = null
+            if (sameField) fillOnce(pending.id, pending.field ?: if (password) "password" else "username")
+            else fillError("Input field changed. Tap Search again.")
+            return
+        }
+        if (unsure > 0) { // The detection can need a moment to see the app again. Until then this can be a page.
             expiry.removeCallbacks(resumeSearchFill)
             expiry.postDelayed(resumeSearchFill, 50)
             return
         }
-        if (web) {
+        if (webTarget != null) { // The app opened a page meanwhile, and the owner was not asked about that.
             searchFill = null
-            // The question before a web page was asked only where the owner picked on one.
-            if (pending.web && sameField) fillOnce(pending.id, pending.field ?: if (password) "password" else "username")
-            else fillError("Input field changed. Tap Search again.")
+            fillError("Input field changed. Tap Search again.")
             return
         }
         if (choice.id != pending.id) {
@@ -490,7 +494,7 @@ class HirzKeyboardService : InputMethodService() {
                     LoginFocusService.active?.browserHost(active.pkg)?.equals(initialHost, ignoreCase = true) == true)
                 if (next?.packageName == active.pkg &&
                     currentInputBinding?.uid == active.uid && sameHost && keyboardPasswordField(next.inputType) &&
-                    (verifiedBrowser || !webInput(next.inputType) && LoginFocusService.active?.inWebPage(active.pkg) != true)) {
+                    (verifiedBrowser || !webInput(next.inputType) && LoginFocusService.active?.let { it.inWebPage(active.pkg) == false } != false)) {
                     val nextTarget = active.copy(field = next.fieldId, type = next.inputType)
                     insertText(nextTarget, password) { returnAfterFill() }
                 }
@@ -713,7 +717,11 @@ class HirzKeyboardService : InputMethodService() {
         val page = if (detection?.verifiedBrowserPackage(active.pkg) ?: isVerifiedBrowser(active.pkg, signature))
             detection?.readPage(active.pkg) ?: BrowserPage.OFF else null
         val pageHost = page?.host
-        val seen = if (page != null) false else webInput(active.type) || detection?.inWebPage(active.pkg) ?: (webTarget == active)
+        val onPage = if (page != null || detection == null) false else detection.inWebPage(active.pkg)
+        // Without an answer it counts as a web page: better one question too many than a password for an unknown website.
+        val seen = page == null && (webInput(active.type) || onPage != false)
+        unsure = if (seen && onPage == null) unsure + 1 else 0
+        if (unsure in 1..5) expiry.postDelayed(refreshVisibleVault, 600)
         webTarget = active.takeIf { seen }
         val host = pageHost ?: if (seen) null else packageDomain(active.pkg, resources.getStringArray(R.array.autofill_package_domains)
             .associate { it.substringBefore('=') to it.substringAfter('=') })
@@ -988,7 +996,8 @@ class HirzKeyboardService : InputMethodService() {
 /** A field of a web page, as a WebView gives it. Phone and number fields do not say it; for them the detection has to be on. */
 internal fun webInput(inputType: Int): Boolean = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
     inputType and InputType.TYPE_MASK_VARIATION in listOf(InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,
-        InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+        InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_URI) // A page chooses this one with type=url. No login of an app has it.
 
 private val keyboardPasswordLabel = Regex("""\b(?:password|passwd)\b|كلمة\s*(?:المرور|السر)""", RegexOption.IGNORE_CASE)
 

@@ -330,7 +330,8 @@ class KeyboardPickTest {
         for ((pkg, own) in listOf(app to "inapp", named to "chat1")) {
             inApp(pkg, appText)
             assertEquals(own, header())
-            for (type in listOf(webText, webSecret, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) {
+            for (type in listOf(webText, webSecret, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)) {
                 inApp(pkg, type)
                 assertEquals(null, header())
                 assertEquals(emptySet<String>(), get("matching"))
@@ -437,5 +438,84 @@ class KeyboardPickTest {
         pass()
         assertEquals(listOf("inapp-name", "chat1-name"), arrived())
         assertEquals(null, message())
+    }
+
+    /** Another window hides the app, so nobody knows whether a phone field is on a page. */
+    @Test fun whileTheAppIsHiddenItCanBeAPage() {
+        installApps()
+        fun hide() {
+            shadowOf(detection as AccessibilityService).setRootInActiveWindow(node("com.other", null))
+            call("refreshVaultUi", keyboard.currentInputEditorInfo)
+        }
+        inApp(app, InputType.TYPE_CLASS_PHONE, web = false)
+        assertEquals("inapp", header())
+        hide()
+        assertEquals(null, header())
+        call("fill", "password", null)
+        tap("inapp")
+        assertEquals(question("inapp"), message())
+        press(android.content.DialogInterface.BUTTON_NEGATIVE)
+        assertEquals(emptyList<String>(), arrived())
+        tap("inapp")
+        press(android.content.DialogInterface.BUTTON_POSITIVE)
+        assertEquals(listOf("inapp-secret"), arrived())
+        typed.clear()
+        // Picked while it was surely the app: that waits until the app is seen again.
+        inApp(app, InputType.TYPE_CLASS_PHONE, web = false)
+        pick("inapp")
+        hide()
+        call("searchClosed"); pass(500)
+        assertEquals(emptyList<String>(), arrived())
+        shadowOf(detection as AccessibilityService).setRootInActiveWindow(node(app, null, null, node(app, "app/field").apply { isEditable = true; isFocused = true }))
+        pass(500)
+        assertEquals(listOf("user=inapp-name"), arrived().map { if ("=" in it) it.replace("field=", "user=") else "user=$it" })
+    }
+
+    @Test fun anAppThatNamesNoFieldIsStillTheApp() {
+        installApps()
+        inApp(app, InputType.TYPE_CLASS_PHONE, web = false)
+        fun window(vararg children: AccessibilityNodeInfo) {
+            shadowOf(detection as AccessibilityService).setRootInActiveWindow(node(app, null, null, *children))
+            call("refreshVaultUi", keyboard.currentInputEditorInfo)
+        }
+        window(node(app, "app/drawn"))
+        assertEquals("inapp", header())
+        window(node(app, "app/drawn"), node(app, null).apply { className = "android.webkit.WebView" })
+        assertEquals(null, header())
+    }
+
+    /** The field in use is the one of the app, but the password field in the same window belongs to a page. */
+    @Test fun bothFieldsAreNeverFilledIntoAPageBelowTheField() {
+        installApps()
+        inApp(app, InputType.TYPE_CLASS_PHONE, web = false)
+        val password = { node(app, "app/password").apply { isEditable = true; isPassword = true } }
+        fun window(second: AccessibilityNodeInfo) = shadowOf(detection as AccessibilityService).setRootInActiveWindow(
+            node(app, null, null, node(app, "app/field").apply { isEditable = true; isFocused = true }, second))
+        window(node(app, null, null, password()).apply { className = "android.webkit.WebView" })
+        assertEquals(false, detection.fillBoth(app, "name", "secret") {})
+        assertEquals(emptyList<String>(), arrived())
+        window(password())
+        assertEquals(true, detection.fillBoth(app, "name", "secret") {})
+    }
+
+    /** All goes on to the next field by itself, and that one can be on a page. */
+    @Test fun thePasswordAfterTheUserNameNeverGoesIntoAPage() {
+        installApps()
+        set(InputMethodService::class.java, "mInputBinding", keyboard,
+            android.view.inputmethod.InputBinding(BaseInputConnection(View(context), false), android.os.Binder(), 10001, 1))
+        for ((next, expected) in listOf(webSecret to 1, appSecret to 2)) {
+            typed.clear()
+            inApp(app, appText)
+            call("fill", "all", null)
+            keyboard.currentInputEditorInfo.apply { inputType = next; fieldId = next }
+            pass(400)
+            assertEquals(expected, arrived().size)
+        }
+        inApp(app, appText)
+        typed.clear()
+        call("fill", "all", null)
+        inApp(app, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, web = true)
+        pass(400)
+        assertEquals("only the detection knows this page", listOf("inapp-name"), arrived())
     }
 }

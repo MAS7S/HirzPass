@@ -150,7 +150,7 @@ class LoginDetectionTest {
                 web = WebView(opened)
                 web.settings.javaScriptEnabled = true
                 layout.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 800))
-                web.loadDataWithBaseURL("https://login.example/", listOf("text", "email", "password", "tel", "number").joinToString("") {
+                web.loadDataWithBaseURL("https://login.example/", listOf("text", "email", "password", "url", "tel", "number").joinToString("") {
                     "<p><input id=$it type=$it></p>"
                 }, "text/html", "utf-8", null)
             }
@@ -161,13 +161,15 @@ class LoginDetectionTest {
                 return editor.inputType
             }
             val service = LoginFocusService.active!!
-            for ((field, named) in mapOf("text" to true, "email" to true, "password" to true, "tel" to false, "number" to false)) {
-                val expected = if (field == "tel") InputType.TYPE_CLASS_PHONE else if (field == "number") InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
+            val text = InputType.TYPE_CLASS_TEXT
+            for ((field, expected) in mapOf("text" to (text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT),
+                "email" to (text or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS), "password" to (text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD),
+                "url" to (text or InputType.TYPE_TEXT_VARIATION_URI), "tel" to InputType.TYPE_CLASS_PHONE, "number" to InputType.TYPE_CLASS_NUMBER)) {
                 waitFor("the $field field") {
                     instrumentation.runOnMainSync { web.requestFocus(); web.evaluateJavascript("document.getElementById('$field')?.focus()", null) }
-                    true.takeIf { kind().let { it and InputType.TYPE_MASK_CLASS == expected && webInput(it) == named &&
-                        keyboardPasswordField(it) == (field == "password") } }
+                    true.takeIf { kind() and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) == expected }
                 }
+                assertEquals(field, field !in listOf("tel", "number"), webInput(expected))
                 waitFor("the page around the $field field") { true.takeIf { service.inWebPage(context.packageName) == true } }
             }
             instrumentation.runOnMainSync { layout.getChildAt(0).requestFocus() }

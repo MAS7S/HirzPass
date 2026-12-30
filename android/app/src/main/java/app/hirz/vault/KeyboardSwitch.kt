@@ -229,14 +229,29 @@ open class LoginFocusService : AccessibilityService() {
         } finally { root.recycle() }
     }
 
-    /** Whether the field in use of an app is on a web page. Null while another window hides it. */
+    /** Whether the field in use of an app is on a web page. Null while nobody knows, for example under a window that hides it. */
     fun inWebPage(pkg: String): Boolean? {
-        val root = typedWindow(pkg) ?: return null
+        val root = windowsOf(pkg).run { others.forEach { it.recycle() }; typed } ?: return null
         try {
-            val field = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+            // Some apps draw their fields themselves and name none. Without any page in the window it is the app.
+            val field = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: return if (mayShowPage(root)) null else false
             // Apps can nest their own views deeper than any toolbar of a browser.
             try { return inWebContent(field, 200) } finally { field.recycle() }
         } finally { root.recycle() }
+    }
+
+    private fun mayShowPage(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+        var visited = 0
+        fun search(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int): Boolean {
+            if (isWebContent(node) || ++visited > 500 || depth > 200) return true
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                try { if (search(child, depth + 1)) return true } finally { child.recycle() }
+            }
+            return false
+        }
+        return search(root, 0)
     }
 
     fun focusedPasswordField(pkg: String): Boolean = withFocusedEditor(pkg) { focusedPassword(it) } == true
