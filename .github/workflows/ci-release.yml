@@ -779,7 +779,8 @@ jobs:
           if-no-files-found: ignore
 
   # Tests the native vault core inside a minified release APK, with the library, without it and with a damaged one, on the
-  # oldest Android that the app supports, on 15 and on 17.
+  # oldest Android that the app supports and on 15. Not on 17: without a graphics card the surfaceflinger of its emulator
+  # stops every few seconds (emulator 37.3.10, image 37.0).
   android_release_check:
     needs: [build_wasm, changes, android_native]
     if: needs.changes.outputs.android == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests))
@@ -845,7 +846,7 @@ jobs:
           set -a; source "$RUNNER_TEMP/hirz-key.env"; set +a
           gradle -p android --no-daemon -Phirz.nativeLibs=native-core :app:assembleRelease
       - name: Test the vault core of the release APK
-        run: bash scripts/check-release-core.sh android/app/build/outputs/apk/release/app-release.apk android-24 android-35 android-37.0
+        run: bash scripts/check-release-core.sh android/app/build/outputs/apk/release/app-release.apk android-24 android-35
 
   # Required check for the Android jobs. Skipped only when the pull request does not touch Android. It is not part of
   # `verify`: most of these jobs do not run on main, and GitHub then also skips every job that waits for `verify`.
