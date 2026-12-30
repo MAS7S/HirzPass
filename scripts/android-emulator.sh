@@ -30,5 +30,6 @@ start_emulator() {
 stop_emulator() {
   kill "$emulator_pid"
   wait "$emulator_pid" || true
+  emulator_pid=
   adb kill-server
 }

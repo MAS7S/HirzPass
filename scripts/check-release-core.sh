@@ -43,21 +43,29 @@ fail() {
 
 # Usage: check LIBRARY_FOLDER works|missing
 check() {
-  local output
+  local output status=0
   output="$(adb shell "CLASSPATH=$folder/check.jar:$installed app_process -Djava.library.path=$1 / ReleaseCoreCheck \
-    $folder/native-core-web.json $2" 2>&1)" || true
+    $folder/native-core-web.json $2" 2>&1)" || status=$?
   echo "$output"
-  grep -q '^PASSED' <<< "$output" || fail "$platform: the check with the library in $1 failed"
+  # A crash while the process ends comes after the word.
+  if [ "$status" != 0 ] || ! grep -qE '^PASSED\s*$' <<< "$output"; then
+    fail "$platform: the check with the library in $1 failed (status $status)"
+  fi
 }
 
 starts() {
-  local pid
-  adb logcat -c || true
+  local pid crash
+  adb logcat -b all -c || true
   adb shell am force-stop "$app"
   adb shell am start -W -n "$app/.MainActivity" | grep -q 'Status: ok' || fail "$platform: the app does not start $1"
-  sleep 10
   pid="$(adb shell pidof "$app" | tr -d '\r')" || true
-  [ -n "$pid" ] || fail "$platform: the app closed after its start $1"
+  sleep 10
+  # Android may start an app again after a crash, and then it has another number.
+  if [ -z "$pid" ] || [ "$pid" != "$(adb shell pidof "$app" | tr -d '\r')" ]; then
+    fail "$platform: the app closed after its start $1"
+  fi
+  crash="$(adb logcat -d -b crash)" || fail "$platform: the log of crashes cannot be read"
+  if grep -qE "Process: $app|>>> $app" <<< "$crash"; then fail "$platform: the app crashed after its start $1"; fi
   echo "ok: the app starts $1"
 }
 

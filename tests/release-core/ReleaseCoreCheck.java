@@ -27,8 +27,15 @@ public class ReleaseCoreCheck {
     }
 
     private static VaultCore open() throws Exception {
-        return VaultCore.Companion.unlockWithDevice(
-            decode(vault.getString("deviceSecret")), vault.getString("header"), vault.getString("deviceEnvelope"));
+        byte[] secret = decode(vault.getString("deviceSecret"));
+        VaultCore core = VaultCore.Companion.unlockWithDevice(
+            secret, vault.getString("header"), vault.getString("deviceEnvelope"));
+        wiped(secret);
+        return core;
+    }
+
+    private static void wiped(byte[] secret) {
+        require(Arrays.equals(secret, new byte[secret.length]), "a secret was not wiped");
     }
 
     private static void require(boolean condition, String problem) {
@@ -71,12 +78,15 @@ public class ReleaseCoreCheck {
     }
 
     private static void works() throws Exception {
-        try (VaultCore core = VaultCore.Companion.unlockWithPassword(
-                vault.getString("password").getBytes(StandardCharsets.UTF_8), vault.getString("header"))) {
+        byte[] password = vault.getString("password").getBytes(StandardCharsets.UTF_8);
+        try (VaultCore core = VaultCore.Companion.unlockWithPassword(password, vault.getString("header"))) {
+            wiped(password);
             read(core);
             String id = VaultCore.Companion.newRecordId();
             byte[] text = "{\"made\":\"up\"}".getBytes(StandardCharsets.UTF_8);
-            byte[] opened = core.openRecord(id, core.sealRecord(id, 1, text.clone()));
+            byte[] payload = text.clone();
+            byte[] opened = core.openRecord(id, core.sealRecord(id, 1, payload));
+            wiped(payload);
             require(Arrays.equals(text, opened), "wrong contents after sealing");
             require(core.openRecord(id, core.sealDeletion(id, 2)) == null, "a deletion has contents");
         }
@@ -106,7 +116,7 @@ public class ReleaseCoreCheck {
         });
         cleaner.setDaemon(true);
         cleaner.start();
-        int reads = 0;
+        int calls = 0;
         long end = System.nanoTime() + 10_000_000_000L;
         while (System.nanoTime() < end) {
             VaultCore core;
@@ -117,13 +127,16 @@ public class ReleaseCoreCheck {
                 Thread.sleep(2);
                 continue;
             }
-            read(core);
-            reads++;
+            // The last call on a vault is the one that needs the owner argument.
+            if (calls % 3 == 0) read(core);
+            else if (calls % 3 == 1) core.sealRecord(record.getString("id"), 1, new byte[] {1});
+            else core.sealDeletion(record.getString("id"), 1);
+            calls++;
         }
         done.set(true);
         cleaner.join();
-        require(reads > 100, "only " + reads + " reads");
-        System.out.println("ok: owner keeps a vault during its call, " + reads + " reads");
+        require(calls > 300, "only " + calls + " calls");
+        System.out.println("ok: owner keeps a vault during its call, " + calls + " calls");
 
         VaultCore.Companion.closeAll();
         refused("vault is locked", () -> read(kept));
@@ -140,7 +153,10 @@ public class ReleaseCoreCheck {
             byte[] secret = decode(vault.getString("deviceSecret"));
             refused("the vault core is missing", () -> VaultCore.Companion.unlockWithDevice(
                 secret, vault.getString("header"), vault.getString("deviceEnvelope")));
-            require(Arrays.equals(secret, new byte[32]), "the secret was not wiped");
+            wiped(secret);
+            byte[] password = vault.getString("password").getBytes(StandardCharsets.UTF_8);
+            refused("the vault core is missing", () -> VaultCore.Companion.unlockWithPassword(password, vault.getString("header")));
+            wiped(password);
             refused("the vault core is missing", () -> VaultCore.Companion.newRecordId());
             VaultCore.Companion.closeAll();
         }

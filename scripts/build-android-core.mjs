@@ -26,6 +26,7 @@ function check(library, abi) {
     // Only 64-bit phones have the larger pages.
     const file = readFileSync(library);
     if (abi.includes('64')) checkPages(file);
+    else if (file.toString('latin1', 0, 5) !== '\x7fELF\x01') throw new Error('not a 32-bit library');
   } catch (error) {
     fail(`${abi}/${LIBRARY}: ${error.message}`);
   }

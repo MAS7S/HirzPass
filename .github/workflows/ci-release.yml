@@ -940,7 +940,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      actions: read # For the result of android_device_tests.
+      actions: read # For the results of the two device jobs.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1059,13 +1059,15 @@ jobs:
           done
           cp "$apk" HirzPass.apk
           sha256sum HirzPass.apk > SHA256SUMS-Android.txt
-      # Not in `needs`: that job is skipped on a push, and GitHub then skips the release too.
+      # Not in `needs`: these jobs are skipped on a push, and GitHub then skips the release too.
       - name: Require the connected Android tests on manual full builds
         if: github.event_name == 'workflow_dispatch' && !inputs.skip_android_tests
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: bash scripts/require-job.sh android_device_tests
+        run: |
+          bash scripts/require-job.sh android_device_tests
+          bash scripts/require-job.sh android_release_check
       - name: Report Android verification failures
         if: failure()
         run: |
