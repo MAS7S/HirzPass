@@ -220,6 +220,40 @@ class BrowsersTest {
         assertNull(service.browserHost(chrome))
     }
 
+    @Test fun aWindowInUseThatDoesNotAnswerIsNotReplaced() {
+        val screens = shadowOf(service as AccessibilityService)
+        show(bar(chrome, "url_bar", "bank.example"))
+        val silent = AccessibilityWindowInfo.obtain().also { shadowOf(it).apply { setId(9); setFocused(true) } }
+        screens.setWindows(service.windows + silent)
+        screens.setRootInActiveWindow(null)
+        assertNull(service.browserHost(chrome))
+        assertFalse(fill("bank.example"))
+    }
+
+    @Test fun eachScreenCanHaveItsOwnFocus() {
+        val phone = bar(chrome, "url_bar", "bank.example")
+        val monitor = node(chrome)
+        show(phone, monitor, active = monitor, focused = monitor)
+        service.windows.forEach { shadowOf(it).setFocused(true) }
+        assertNull(service.browserHost(chrome))
+    }
+
+    @Test fun theActiveWindowDecidesWhenNoneHasTheFocus() {
+        show(bar(chrome, "url_bar", "example.com"), focused = null)
+        assertEquals("example.com", service.browserHost(chrome))
+    }
+
+    /** The keyboard read nothing while a window was on top. The same website is news for it then. */
+    @Test fun theKeyboardHearsThatTheWebsiteIsBack() {
+        var heard = 0
+        LoginFocusService.onPageChanged = { heard++ }
+        show(bar(chrome, "url_bar", "example.com")); service.noticePage(chrome)
+        show(node(chrome)); assertNull(service.readHost(chrome))
+        heard = 0
+        show(bar(chrome, "url_bar", "example.com")); service.noticePage(chrome)
+        assertEquals(1, heard)
+    }
+
     private fun login(name: String, address: String?): AccessibilityNodeInfo {
         val user = node(chrome, "$name/user").apply { isEditable = true; isFocused = true }
         val password = node(chrome, "$name/password").apply { isEditable = true; isPassword = true }

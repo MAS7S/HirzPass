@@ -105,8 +105,7 @@ class HirzKeyboardService : InputMethodService() {
     private var target: Target? = null
     private var accounts = emptyList<org.json.JSONObject>()
     private var selected: org.json.JSONObject? = null
-    private var sessionAccountId: String? = null
-    private var sessionProfile: String? = null
+    private val choice = AccountChoice()
     private var accountDialogOpen = false
     private var pendingAccountId: String? = null
     private var pendingAccountTarget: Target? = null
@@ -312,7 +311,7 @@ class HirzKeyboardService : InputMethodService() {
                 val pending = pendingAccountTarget
                 val restoredId = pendingAccountId?.takeIf { pending != null && pending.pkg == active.pkg &&
                     pending.uid == active.uid && pending.profile == active.profile }
-                val selectedId = restoredId ?: sessionAccountId?.takeIf { sessionProfile == active.profile } ?: selected?.optString("id")?.takeIf {
+                val selectedId = restoredId ?: choice.id?.takeIf { choice.profile == active.profile } ?: selected?.optString("id")?.takeIf {
                     previous != null && previous.pkg == active.pkg && previous.uid == active.uid && previous.profile == active.profile
                 }
                 updateAccounts(vault, active, records, selectedId)
@@ -590,7 +589,7 @@ class HirzKeyboardService : InputMethodService() {
     private fun updateAccounts(vault: NativeVault, active: Target, rows: org.json.JSONArray, selectedId: String? = null) {
         val records = rows.objects()
         val signature = signer(active.pkg)
-        val pageHost = if (isVerifiedBrowser(active.pkg, signature)) LoginFocusService.active?.browserHost(active.pkg) else null
+        val pageHost = if (isVerifiedBrowser(active.pkg, signature)) LoginFocusService.active?.readHost(active.pkg) else null
         val host = pageHost ?: packageDomain(active.pkg, resources.getStringArray(R.array.autofill_package_domains)
             .associate { it.substringBefore('=') to it.substringAfter('=') })
         val ranks = vault.index().objects().associate { row ->
@@ -608,11 +607,13 @@ class HirzKeyboardService : InputMethodService() {
             whole == null || whole.has("password") && whole.optString("password").isEmpty()
         }.map { it.getString("id") }.toSet()
         accounts = rankedKeyboardAccounts(records, ranks, withoutPassword)
-        if (pageHost != sessionHost) {
-            sessionAccountId = null
-            sessionProfile = null
+        // Another window, such as the search of this keyboard, hides the website for a moment. Then this looks once more.
+        if (pageHost == null && sessionHost != null) expiry.postDelayed(refreshVisibleVault, 600)
+        val preferredId = when {
+            searchFill != null -> selectedId
+            choice.id != null -> if (choice.countsOn(pageHost)) selectedId else null
+            else -> selectedId.takeIf { pageHost == sessionHost }
         }
-        val preferredId = if (pageHost != sessionHost && searchFill == null) null else selectedId
         sessionHost = pageHost
         selected = accounts.firstOrNull { it.getString("id") == preferredId }
             ?: accounts.firstOrNull { (ranks[it.getString("id")] ?: 2) < 2 }
@@ -690,8 +691,7 @@ class HirzKeyboardService : InputMethodService() {
         if (selected != null && !FillVault.isUnlocked(this, active?.profile)) {
             selected = null
             accounts = emptyList()
-            sessionAccountId = null
-            sessionProfile = null
+            choice.clear()
         }
         val record = selected
         if (record != null) {
@@ -794,8 +794,7 @@ class HirzKeyboardService : InputMethodService() {
                 pendingAccountId = visible[position].optString("id")
                 pendingAccountTarget = originalTarget
                 selected = visible[position]
-                sessionAccountId = visible[position].optString("id")
-                sessionProfile = originalTarget.profile
+                choice.make(visible[position].optString("id"), originalTarget.profile, sessionHost)
                 searchFill = SearchFill(visible[position].optString("id"), originalTarget, originalPassword,
                     SystemClock.uptimeMillis() + 1800)
                 dialog.dismiss()
@@ -833,6 +832,24 @@ internal fun keyboardPasswordField(inputType: Int, label: String = ""): Boolean 
         else -> false
     }
     return typed || keyboardPasswordLabel.containsMatchIn(label.replace('_', ' ').replace('-', ' '))
+}
+
+/** The account that the owner picked, and the website where they did. It never counts on another one. */
+internal class AccountChoice {
+    var id: String? = null
+        private set
+    var profile: String? = null
+        private set
+    private var host: String? = null
+
+    fun make(id: String, profile: String, host: String?) { this.id = id; this.profile = profile; this.host = host }
+    fun clear() { id = null; profile = null; host = null }
+
+    /** While the website [page] is not known, the choice only waits: it could be any page. Another website ends it. */
+    fun countsOn(page: String?): Boolean {
+        if (page != null && page != host) clear()
+        return id != null && page == host
+    }
 }
 
 internal fun rankedKeyboardAccounts(

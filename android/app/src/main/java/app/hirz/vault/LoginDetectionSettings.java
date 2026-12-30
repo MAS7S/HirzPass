@@ -39,24 +39,24 @@ final class LoginDetectionSettings {
         if (enabled && stopped(context)) {
             // Android starts a service that it stopped only after the setting was off for a moment.
             if (!write(context, false)) { done.accept(false); return; }
-            handler.postDelayed(() -> set(context, true, started -> {
-                // It was on before, and only then does HirzPass say that Android stopped it.
-                if (!started) write(context, true);
-                done.accept(started);
-            }), RESTART_MS);
+            // If that fails, the setting stays on as it was, and HirzPass still says that Android stopped the service.
+            handler.postDelayed(() -> {
+                if (write(context, true)) check(context, true, false, CHECKS, handler, done);
+                else done.accept(false);
+            }, RESTART_MS);
             return;
         }
         if (!enabled && running != null) running.disableSelf();
         else if (!write(context, enabled)) { done.accept(false); return; }
-        check(context, enabled, CHECKS, handler, done);
+        check(context, enabled, enabled, CHECKS, handler, done);
     }
 
-    private static void check(Context context, boolean enabled, int left, Handler handler, Consumer<Boolean> done) {
+    private static void check(Context context, boolean enabled, boolean undo, int left, Handler handler, Consumer<Boolean> done) {
         boolean running = LoginFocusService.Companion.getActive() != null;
         if (running == enabled && enabled(context) == enabled) done.accept(true);
-        else if (left > 0) handler.postDelayed(() -> check(context, enabled, left - 1, handler, done), CHECK_MS);
+        else if (left > 0) handler.postDelayed(() -> check(context, enabled, undo, left - 1, handler, done), CHECK_MS);
         else {
-            if (enabled) write(context, false); // The device refused: do not leave the setting claiming it is on.
+            if (undo) write(context, false); // The device refused: do not leave the setting claiming it is on.
             done.accept(false);
         }
     }

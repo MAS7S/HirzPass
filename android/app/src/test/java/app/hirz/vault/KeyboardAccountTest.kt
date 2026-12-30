@@ -3,6 +3,7 @@ package app.hirz.vault
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import android.text.InputType
@@ -59,5 +60,29 @@ class KeyboardAccountTest {
         val other = JSONObject().put("id", "other").put("password", "fixture")
         val ranked = rankedKeyboardAccounts(listOf(other, linked), mapOf("linked" to 0, "other" to 2))
         assertEquals("linked", ranked.first().getString("id"))
+    }
+
+    @Test fun theChosenAccountWaitsWhileTheWebsiteIsNotKnown() {
+        val choice = AccountChoice()
+        choice.make("B", "me", "bank.example")
+        assertTrue(choice.countsOn("bank.example"))
+        // The search of the keyboard is closing: no account may count for a page that nobody knows, however often this looks.
+        assertFalse(choice.countsOn(null))
+        assertFalse(choice.countsOn(null))
+        assertEquals("B", choice.id)
+        assertTrue(choice.countsOn("bank.example"))
+    }
+
+    @Test fun theChosenAccountNeverCountsOnAnotherWebsite() {
+        val choice = AccountChoice()
+        choice.make("B", "me", "bank.example")
+        assertFalse(choice.countsOn(null))
+        assertFalse(choice.countsOn("evil.example"))
+        assertNull(choice.id)
+        assertFalse(choice.countsOn("bank.example"))
+        // In an app there is no website at all.
+        choice.make("C", "me", null)
+        assertTrue(choice.countsOn(null))
+        assertFalse(choice.countsOn("evil.example"))
     }
 }

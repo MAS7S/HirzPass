@@ -92,6 +92,12 @@ class LoginDetectionTest {
         waitFor("the message") { node { it.text?.toString() == message } }
         detect(true)
         waitFor("the keyboard without the message") { true.takeIf { node { it.text?.toString() == message } == null && node { it.text?.toString() == "Pass" } != null } }
+        // Which window has the focus decides which website counts, also while this keyboard is open.
+        val service = LoginFocusService.active!!
+        waitFor("the focus of Chrome") {
+            val focused = service.windows.filter { it.isFocused }.map { it.root }
+            focused.singleOrNull()?.takeIf { it.packageName == chrome && it.windowId == service.rootInActiveWindow?.windowId }
+        }
         detect(false)
         waitFor("the message again") { node { it.text?.toString() == message } }
     }

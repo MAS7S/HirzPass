@@ -323,12 +323,20 @@ open class LoginFocusService : AccessibilityService() {
             root?.takeIf { (it.packageName?.toString() == pkg).also { own -> if (!own) it.recycle() } }
         val focused = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
         val others = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+        var unknownFocus = false
         try {
-            for (window in open) own(window.root)?.let { (if (window.isFocused) focused else others) += it }
+            for (window in open) {
+                val root = window.root
+                if (root == null) { if (window.isFocused) unknownFocus = true; continue }
+                own(root)?.let { (if (window.isFocused) focused else others) += it }
+            }
         } finally { open.forEach { it.recycle() } }
         val active = own(rootInActiveWindow)
+        if (unknownFocus && active == null) return AppWindows(null, focused + others)
         // With several screens, each can have its own window with the focus.
-        val only = focused.singleOrNull() ?: return AppWindows(active, focused + others)
+        val only = focused.singleOrNull() ?: return AppWindows(active, (focused + others).filter { root ->
+            (active == null || root.windowId != active.windowId).also { if (!it) root.recycle() }
+        })
         if (active != null && active.windowId != only.windowId) return AppWindows(null, others + only + active)
         active?.recycle()
         return AppWindows(only, others)
@@ -349,7 +357,11 @@ open class LoginFocusService : AccessibilityService() {
     fun browserPage(pkg: String): String? = normalizeHttpsPage(pageAddress(pkg))
     fun browserHost(pkg: String): String? = pageAddress(pkg)?.let(::compatibilityHost)
 
+    /** What the keyboard, or [noticePage], read last. */
     private var lastPage: Pair<String, String?>? = null
+
+    /** For the keyboard. A page that differs from what it read here is news for it. */
+    fun readHost(pkg: String): String? = browserHost(pkg).also { lastPage = pkg to it }
 
     internal fun noticePage(pkg: String) {
         if (onPageChanged == null) { lastPage = null; return }
