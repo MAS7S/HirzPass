@@ -37,7 +37,7 @@ abstract class FillVaultChecks {
     private val expected by lazy { JSONObject(login.getString("text")) }
     protected val masterPassword: String get() = saved.getString("password")
     private val page = Any()
-    private val copy get() = context.getSharedPreferences(NativeVault.PREFS_NAME, Context.MODE_PRIVATE)
+    protected val copy get() = context.getSharedPreferences(NativeVault.PREFS_NAME, Context.MODE_PRIVATE)
 
     private fun row(vararg columns: Any?) = JSONArray(columns.map { it ?: JSONObject.NULL })
     private fun change(name: String, key: List<String>, row: JSONArray?) = JSONArray().put(name).put(JSONArray(key)).put(row ?: JSONObject.NULL)
@@ -53,8 +53,8 @@ abstract class FillVaultChecks {
 
     private fun secret() = Base64.decode(saved.getString("deviceSecret"), Base64.URL_SAFE)
     private fun found() = requireNotNull(FillVault.find(context, "one"))
-    private fun byDevice() = found().let { VaultCore.unlockWithDevice(secret(), it.header, requireNotNull(it.deviceEnvelope)) }
-    private fun open(unlock: () -> VaultCore = ::byDevice) {
+    protected fun byDevice() = found().let { VaultCore.unlockWithDevice(secret(), it.header, requireNotNull(it.deviceEnvelope)) }
+    protected fun open(unlock: () -> VaultCore = ::byDevice) {
         val begun = FillVault.begin()
         assertTrue(FillVault.open(context, "one", unlock(), begun))
     }
@@ -117,7 +117,8 @@ abstract class FillVaultChecks {
         write(change("records", listOf("one", id), null))
         assertNull("deleted", password())
         write(change("vaults", listOf("one"), null))
-        assertNull(FillVault.find(context, "one"))
+        assertThrows(VaultDatabaseException::class.java) { FillVault.find(context, "one") }
+        assertTrue(FillVault.replacesCopy(context, "one"))
     }
 
     @Test fun everyLockClosesIt() {
@@ -136,6 +137,35 @@ abstract class FillVaultChecks {
         assertFalse(FillVault.open(context, "one", core, begun))
         assertThrows(VaultCoreException::class.java) { core.openRecord(id, login.getString("envelope")) }
         assertFalse(FillVault.isOpen("one"))
+    }
+
+    /** When no lock is running any more, a vault that looks open must give its logins. */
+    @Test fun aLockNeverClosesAVaultThatOpensAfterIt() {
+        repeat(300) {
+            val locks = List(3) { thread { FillVault.lock() } }
+            val begun = FillVault.begin()
+            try { FillVault.open(context, "one", byDevice(), begun) } catch (error: VaultCoreException) { assertEquals("vault is locked", error.message) }
+            locks.forEach(Thread::join)
+            if (FillVault.isOpen("one")) assertNotNull("round $it", password())
+        }
+    }
+
+    @Test fun aVaultThatTheCoreClosedDoesNotLookOpen() {
+        open()
+        VaultCore.closeAll()
+        assertNull(password())
+        assertFalse(FillVault.isOpen("one"))
+    }
+
+    /** The copy would open with the screen lock of the phone, so it must not take the place of a lost database. */
+    @Test fun aLostDatabaseNeverLeadsToTheCopy() {
+        val copyRow = JSONArray().put(JSONObject().put("id", id).put("password", "old"))
+        assertTrue(FillMemory.put(context, "one", copyRow, FillMemory.beginSnapshot(context)))
+        database.close()
+        assertTrue(database.file.delete())
+        assertThrows(VaultDatabaseException::class.java) { FillVault.find(context, "one") }
+        assertFalse(FillVault.isUnlocked(context, "one"))
+        assertFalse(database.file.exists())
     }
 
     @Test fun theCopyThatRunsOutLeavesTheVaultOpen() {
@@ -160,6 +190,8 @@ abstract class FillVaultChecks {
         start.countDown()
         threads.forEach { it.join(60_000); assertFalse(it.isAlive) }
         problem.get()?.let { throw it }
+        val readable = password() != null
+        assertEquals("a closed vault looks open", readable, FillVault.isOpen("one"))
         FillVault.lock()
         assertNull(password())
     }

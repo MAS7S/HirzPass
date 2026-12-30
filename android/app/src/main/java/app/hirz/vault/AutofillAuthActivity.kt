@@ -22,7 +22,7 @@ class AutofillAuthActivity : FillAuthentication() {
 
     override fun openPicker() {
         val vault = NativeVault(this)
-        if (vault.profile != intent.getStringExtra("profile")) { finish(); return }
+        if (vault.profile != intent.getStringExtra("profile")) { FillVault.lock(); finish(); return }
         val records = runCatching { FillVault.rows(this, vault) }.getOrElse { return unlockFirst() }
         val pkg = intent.getStringExtra("pkg").orEmpty()
         val host = intent.getStringExtra("host")

@@ -218,9 +218,9 @@ class HirzAutofillService : AutofillService() {
         val authorized = FillMemory.isAuthorized(profileId)
         val cached = if (authorized) FillMemory.read(profileId) else null
         val unlockedRows = cached?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.optString("id") } }
-        val vaultOpen = FillVault.isOpen(profileId)
+        val vaultOpen = FillVault.isOpen(profileId) && FillMemory.interactive(this)
         // While the vault itself can be opened, an unlocked copy is not enough.
-        val locked = !vaultOpen && (!authorized || cached == null || FillVault.find(this, profileId) != null)
+        val locked = !vaultOpen && (!authorized || cached == null || FillVault.replacesCopy(this, profileId))
         var currentWindow = 0
         fun visit(node: AssistStructure.ViewNode, inherited: String?, parentScheme: String?, insideWeb: Boolean, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return
@@ -302,7 +302,7 @@ class HirzAutofillService : AutofillService() {
             }
             addOption(getString(R.string.autofill_search), null, 0)
             if (searchOnly || locked) return response.build()
-            val index = runCatching { NativeVault(this).index() }.getOrElse { org.json.JSONArray() }
+            val index = runCatching { NativeVault(this).index(waiting = !vaultOpen) }.getOrElse { org.json.JSONArray() }
             val subdomainDomains = AutofillDomains.subdomainDomains(this)
             val matched = mutableListOf<Pair<Boolean, org.json.JSONObject>>()
             for (i in 0 until index.length()) {

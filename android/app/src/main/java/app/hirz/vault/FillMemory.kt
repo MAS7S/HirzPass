@@ -29,7 +29,7 @@ internal object FillMemory {
         context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
             context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
 
-    internal fun watchScreen(context: Context) {
+    @Synchronized internal fun watchScreen(context: Context) {
         val application = context.applicationContext
         if (watchedApplication.get() === application) return
         ContextCompat.registerReceiver(application, object : BroadcastReceiver() {

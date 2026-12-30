@@ -43,6 +43,7 @@ class KeyboardUnlockActivity : FillAuthentication() {
         val token = intent.getStringExtra("token")
         val profile = intent.getStringExtra("profile")
         if (isFinishing || isDestroyed || token == null || token != KeyboardUnlock.token || profile == null) {
+            FillVault.lock()
             finish()
             return
         }
@@ -59,6 +60,7 @@ class KeyboardUnlockActivity : FillAuthentication() {
                 unlockHandler.postDelayed({ completeUnlock(deadline) }, 100)
                 return
             }
+            FillVault.lock()
             android.widget.Toast.makeText(this, R.string.fill_unlock_first, android.widget.Toast.LENGTH_SHORT).show()
             finish()
             return

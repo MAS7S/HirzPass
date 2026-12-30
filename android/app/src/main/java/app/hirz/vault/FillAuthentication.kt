@@ -24,7 +24,17 @@ open class FillAuthentication : Activity() {
      * logins in [NativeVault], with a fingerprint or the screen lock.
      */
     private fun confirm(state: Bundle?) {
-        FillVault.find(this, intent.getStringExtra("profile"))?.let { vault ->
+        val profile = intent.getStringExtra("profile")
+        val vault = try {
+            FillVault.find(this, profile)
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, R.string.fill_master_failed, android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        if (vault != null) {
+            // An old suggestion can still name the vault that was active before.
+            if (NativeVault.activeProfile(this) != profile) { finish(); return }
             unlock = FillUnlock(this, vault) { openPicker() }.also { it.start() }
             return
         }

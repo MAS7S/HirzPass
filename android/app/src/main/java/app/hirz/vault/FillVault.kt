@@ -26,6 +26,8 @@ internal class SealedVault(
  */
 internal object FillVault {
     const val SEALED = "sealed"
+    /** What the core says when a vault is closed. */
+    const val LOCKED = "vault is locked"
     private const val OPEN_MS = 60_000L
     private var core: VaultCore? = null
     private var profile: String? = null
@@ -36,15 +38,22 @@ internal object FillVault {
 
     /**
      * The vault that autofill must open, or null to go on with the copy in [NativeVault]: the switch is off, the library is
-     * missing, or the vaults are not in the database, or cannot be read there.
+     * missing, or the vaults are not in the database. It throws when they are there but this one cannot be read: then the
+     * copy, which the screen lock of the phone opens, must not quietly take its place.
      */
     fun find(context: Context, profile: String?): SealedVault? {
         if (profile == null || !VaultCore.usable()) return null
-        return try {
-            VaultDatabase.of(context).saved("vaults", profile)?.let { sealedVault(profile, it) }
-        } catch (_: Exception) {
-            null
-        }
+        val database = VaultDatabase.of(context)
+        val row = database.saved("vaults", profile)
+        if (row == null && database.holdsVaults()) throw VaultDatabaseException("no such vault")
+        return row?.let { sealedVault(profile, it) }
+    }
+
+    /** Whether only the vault itself may fill in, also when it cannot be read now. */
+    fun replacesCopy(context: Context, profile: String?): Boolean = try {
+        find(context, profile) != null
+    } catch (_: Exception) {
+        true
     }
 
     /** Call it when the owner was checked, and give the answer to [open]. A lock in between makes that answer worthless. */
@@ -84,21 +93,23 @@ internal object FillVault {
             val envelope = VaultDatabase.of(context).saved("records", profile, id)?.let(::fillableEnvelope) ?: return null
             val content = open.openRecord(id, envelope) ?: return null
             try { fillableLogin(id, content) } finally { content.fill(0) }
-        } catch (_: Exception) {
-            null // Also when the vault was locked just now.
+        } catch (error: Exception) {
+            // A closed vault must not look open.
+            if (error is VaultCoreException && error.message == LOCKED) synchronized(this) { if (core === open) lock() }
+            null
         }
     }
 
     /** Whether autofill can fill in now. While the vault itself can be opened, the unlocked copy is not enough. */
     fun isUnlocked(context: Context, profile: String?): Boolean =
-        isOpen(profile) || FillMemory.read(profile) != null && find(context, profile) == null
+        isOpen(profile) || FillMemory.read(profile) != null && !replacesCopy(context, profile)
 
     /** What a list shows: names only from the vault, or whole logins from the copy. [complete] gives the login of a row. */
     @Throws(UserNotAuthenticatedException::class)
     fun rows(context: Context, vault: NativeVault): JSONArray {
         val profile = vault.profile
         if (!isOpen(profile)) {
-            if (find(context, profile) != null) throw UserNotAuthenticatedException()
+            if (replacesCopy(context, profile)) throw UserNotAuthenticatedException()
             return vault.records()
         }
         return sealedRows(vault.index(waiting = false))
@@ -108,17 +119,17 @@ internal object FillVault {
     fun complete(context: Context, profile: String?, row: JSONObject): JSONObject? =
         if (!row.optBoolean(SEALED)) row else profile?.let { login(context, it, row.getString("id")) }
 
-    fun lock() {
-        synchronized(this) {
-            handler.removeCallbacks(timeout)
-            core?.close()
-            core = null
-            profile = null
-            deadline = 0
-            generation++
-        }
-        // One that is being opened at this moment must not open any more. Only autofill uses the core.
-        try { VaultCore.closeAll() } catch (_: VaultCoreException) { /* begin() has changed the number, so open() refuses it. */ }
+    @Synchronized fun lock() {
+        handler.removeCallbacks(timeout)
+        val open = core
+        core = null
+        profile = null
+        deadline = 0
+        generation++
+        open?.close()
+        // One that is being opened at this moment must not open any more. Only autofill uses the core. This stays inside the
+        // lock: later it could close a vault that was opened after this one, which would then still look open.
+        try { VaultCore.closeAll() } catch (_: VaultCoreException) { /* The number has changed, so open() refuses it. */ }
     }
 }
 
@@ -135,8 +146,9 @@ internal fun sealedVault(profile: String, row: JSONArray): SealedVault {
     // The same rule as isVaultPasskeyUsable in web/src/crypto/passkey.js.
     val device = saved.optJSONObject("passkey")
         ?.takeIf { it.optBoolean("native") && it.optString("method") == "android-keystore-per-use" }
+    // Without one of the two parts the master password still opens it.
     return SealedVault(profile, header.getString("vaultId"), header.toString(),
-        device?.getString("credentialId"), device?.getJSONObject("envelope")?.toString())
+        device?.optString("credentialId")?.ifEmpty { null }, device?.optJSONObject("envelope")?.toString())
 }
 
 /** From a row of `records`. The app leaves a login out of autofill while two versions of it wait for a decision. */

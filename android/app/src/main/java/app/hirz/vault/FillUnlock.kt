@@ -77,7 +77,7 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
             activity.runOnUiThread {
                 val core = result.getOrNull()
                 if (gone()) core?.close()
-                else if (core == null) failed(result.exceptionOrNull() as Exception)
+                else if (core == null) (result.exceptionOrNull() as Exception).let { if (it.message == FillVault.LOCKED) activity.finish() else failed(it) }
                 else if (FillVault.open(activity, vault.profile, core, begun)) { stop(); opened() }
                 else activity.finish()
             }
@@ -123,19 +123,24 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
             text?.let(problem::setText)
         }
         fun submit() {
-            if (!confirm.isEnabled || field.text.isEmpty()) return
+            if (gone() || !confirm.isEnabled || field.text.isEmpty()) return
             if (attempts.mustWait(vault.vaultId)) return show(R.string.fill_master_later)
             val password = field.text.utf8()
             field.text.clear()
             show(R.string.fill_master_opening)
             unlock({
                 try {
-                    VaultCore.unlockWithPassword(password, vault.header).also { attempts.succeeded(vault.vaultId) }
-                } catch (error: VaultCoreException) {
-                    if (error.message == WRONG) attempts.failed(vault.vaultId)
-                    throw error
+                    attempts.attempt(vault.vaultId) { VaultCore.unlockWithPassword(password, vault.header) }
+                } finally {
+                    password.fill(0) // Also when it had to wait.
                 }
-            }) { error -> show(if (error.message == WRONG) R.string.fill_master_wrong else R.string.fill_master_failed) }
+            }) { error ->
+                show(when {
+                    error is VaultAttempts.TooEarly -> R.string.fill_master_later
+                    error.message == VaultAttempts.WRONG -> R.string.fill_master_wrong
+                    else -> R.string.fill_master_failed
+                })
+            }
         }
         confirm.setOnClickListener { submit() }
         field.setOnEditorActionListener { _, action, _ -> (action == EditorInfo.IME_ACTION_DONE).also { if (it) submit() } }
@@ -143,8 +148,6 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
     }
 
     private companion object {
-        /** What vault-core says when a key does not open the vault. */
-        const val WRONG = "vault authentication failed"
         val worker = Executors.newSingleThreadExecutor()
     }
 }
@@ -164,6 +167,19 @@ internal fun CharSequence.utf8(): ByteArray {
 
 /** Slows down guessing the master password, by the same rule as web/src/crypto/attempts.js. */
 internal class VaultAttempts(private val prefs: SharedPreferences, private val now: () -> Long = System::currentTimeMillis) {
+    class TooEarly : Exception()
+
+    /** One check at a time, also from two windows. Otherwise several guesses could start before the first one counts. */
+    fun <T> attempt(vaultId: String, verify: () -> T): T = synchronized(Companion) {
+        if (mustWait(vaultId)) throw TooEarly()
+        try {
+            verify().also { succeeded(vaultId) }
+        } catch (error: VaultCoreException) {
+            if (error.message == WRONG) failed(vaultId)
+            throw error
+        }
+    }
+
     fun mustWait(vaultId: String): Boolean = prefs.getLong("$vaultId.until", 0) - now() in 1..MAX_DELAY
 
     fun succeeded(vaultId: String) {
@@ -178,6 +194,8 @@ internal class VaultAttempts(private val prefs: SharedPreferences, private val n
 
     companion object {
         const val NAME = "fill-attempts"
+        /** What vault-core says when a key does not open the vault. */
+        const val WRONG = "vault authentication failed"
         private const val MAX_DELAY = 60_000L
         private const val MAX_FAILURES = 9
     }

@@ -3,8 +3,10 @@ package app.hirz.vault
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,11 +42,36 @@ class FillVaultTest : FillVaultChecks() {
         assertTrue(waitFor("the button") { text(R.string.fill_master_open)?.takeIf { it.isEnabled } }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
+    private fun press(key: String) = ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand("input keyevent $key")).use { it.readBytes() }
+
+    @Test fun theScreenThatTurnsOffLocksIt() {
+        open()
+        try {
+            press("KEYCODE_SLEEP")
+            waitFor("the lock") { true.takeIf { !FillVault.isOpen("one") } }
+            val begun = FillVault.begin()
+            assertFalse(FillVault.open(context, "one", byDevice(), begun))
+        } finally {
+            press("KEYCODE_WAKEUP")
+            press("KEYCODE_MENU") // Takes the lock screen away.
+            waitFor("the screen") { true.takeIf { FillMemory.interactive(context) } }
+        }
+    }
+
+    /** An old suggestion can still name the vault that was active before. */
+    @Test fun aWindowForAnotherVaultOpensNothing() {
+        copy.edit().putString("profile", "two").commit()
+        val screen = Intent(context, AutofillAuthActivity::class.java).putExtra("profile", "one")
+        ActivityScenario.launch<AutofillAuthActivity>(screen).use { assertEquals(Lifecycle.State.DESTROYED, it.state) }
+        assertFalse(FillVault.isOpen("one"))
+    }
+
     /** The phone of this test has no fingerprint, so the window must ask for the master password. */
     @Test fun theWindowOpensTheVaultWithTheMasterPassword() {
         val attempts = context.getSharedPreferences(VaultAttempts.NAME, Context.MODE_PRIVATE)
         val screen = Intent(context, AutofillAuthActivity::class.java).putExtra("profile", "one")
-        context.getSharedPreferences(NativeVault.PREFS_NAME, Context.MODE_PRIVATE).edit().putString("profile", "one").commit()
+        copy.edit().putString("profile", "one").commit()
         try {
             ActivityScenario.launch<AutofillAuthActivity>(screen).use {
                 answer("wrong")

@@ -7,12 +7,15 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +68,25 @@ class FillUnlockTest {
         assertTrue(prefs.all.isEmpty())
     }
 
+    @Test fun guessesFromSeveralWindowsWaitForEachOther() {
+        val attempts = List(6) { VaultAttempts(context.getSharedPreferences(VaultAttempts.NAME, Context.MODE_PRIVATE)) { 1_000_000 } }
+        repeat(2) { attempts[0].failed("a") }
+        val checked = AtomicInteger()
+        val early = AtomicInteger()
+        attempts.map {
+            thread {
+                try {
+                    it.attempt("a") { checked.incrementAndGet(); Thread.sleep(50); throw VaultCoreException(VaultAttempts.WRONG) }
+                } catch (_: VaultAttempts.TooEarly) { early.incrementAndGet() } catch (_: VaultCoreException) { }
+            }
+        }.forEach(Thread::join)
+        assertEquals(listOf(1, 5), listOf(checked.get(), early.get()))
+        // Only a wrong password counts.
+        assertThrows(VaultCoreException::class.java) { attempts[0].attempt("b") { throw VaultCoreException("vault is locked") } }
+        assertEquals("open", attempts[0].attempt("b") { "open" })
+        assertFalse(attempts[0].mustWait("b"))
+    }
+
     private fun vault(passkey: JSONObject?) = sealedVault("one", JSONArray(listOf("one", JSONObject.NULL, JSONObject.NULL, JSONObject.NULL,
         JSONObject().put("header", JSONObject().put("vaultId", "v").put("version", 1)).put("passkey", passkey).toString())))
 
@@ -75,6 +97,8 @@ class FillUnlockTest {
         assertEquals("v", vault(null).vaultId)
         for (other in listOf(null, JSONObject(key.toString()).put("method", "android-keystore"), JSONObject(key.toString()).put("native", false)))
             assertNull(vault(other).deviceKey)
+        assertNull(vault(JSONObject(key.toString()).apply { remove("credentialId") }).deviceKey)
+        assertNull(vault(JSONObject(key.toString()).apply { remove("envelope") }).deviceEnvelope)
     }
 
     @Test fun withoutAFingerprintItAsksForTheMasterPasswordAndKeepsNothingTyped() {
