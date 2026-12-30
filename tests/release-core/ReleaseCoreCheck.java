@@ -16,7 +16,7 @@ import org.json.JSONObject;
  * Runs on a phone, without the app, on the classes and the library inside the released APK: R8 may have broken what works in
  * the debug app. scripts/check-release-core.sh starts it. The vaults are made up: tests/fixtures/native-core-web.json.
  *
- * Arguments: FIXTURE works|missing
+ * Arguments: FIXTURE works|missing true|false, where the last one is NATIVE_CORE of this build
  */
 public class ReleaseCoreCheck {
     private static JSONObject vault;
@@ -173,8 +173,11 @@ public class ReleaseCoreCheck {
         for (int i = 0; record == null; i++) {
             if (!records.getJSONObject(i).isNull("text")) record = records.getJSONObject(i);
         }
-        require(!VaultCore.Companion.usable(), "NATIVE_CORE is on in this build");
-        if (arguments[1].equals("works")) works();
+        boolean works = arguments[1].equals("works");
+        // Without the library, or with the switch off, the released app goes on with the copy in NativeVault.
+        boolean on = Boolean.parseBoolean(arguments[2]);
+        require(VaultCore.Companion.usable() == (on && works), "usable is wrong, the switch is " + (on ? "on" : "off"));
+        if (works) works();
         else missing();
         System.out.println("PASSED");
         System.exit(0);

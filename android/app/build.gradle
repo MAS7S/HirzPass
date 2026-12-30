@@ -98,13 +98,16 @@ android {
         buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'move'}\"")
     }
 
-    // Whether the app may use the native vault core (VaultCore.usable). Every build holds its library.
+    // Whether the app may use the native vault core (VaultCore.usable): autofill reads the vault itself, and a new passkey
+    // goes straight into it. Every build holds its library, and still writes the copy in NativeVault. So the way back is a
+    // release with `nativeCore == 'on'` in `release` here: it uses that copy again at once, and nothing has to be moved.
+    // The tests on a phone need the core, so `debug` stays on.
     buildTypes {
         debug {
             buildConfigField("boolean", "NATIVE_CORE", "${nativeCore != 'off'}")
         }
         release {
-            buildConfigField("boolean", "NATIVE_CORE", "${nativeCore == 'on'}")
+            buildConfigField("boolean", "NATIVE_CORE", "${nativeCore != 'off'}")
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
