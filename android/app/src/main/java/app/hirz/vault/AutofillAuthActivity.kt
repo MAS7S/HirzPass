@@ -145,6 +145,7 @@ class AutofillAuthActivity : FillAuthentication() {
     }
 
     private fun deliver(row: JSONObject, unknown: String) {
+        if (chosen != null) return // A second tap while the first one already asks to unlock.
         val vault = NativeVault(this)
         val profile = intent.getStringExtra("profile")
         if (profile == null || vault.profile != profile) { finish(); return }

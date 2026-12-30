@@ -222,6 +222,21 @@ class AutofillServiceTest {
         }
     }
 
+    /** The copy of the logins can be open, for example after a passkey, while the vault itself is not. */
+    @Test fun aLockedVaultGivesNothingFromACopyThatIsStillOpen() {
+        unlock()
+        shadowOf(context.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(true)
+        assertNotNull(FillMemory.read("one"))
+        assertFalse(FillVault.ready(context, "one"))
+        val options = options(user(focused = true), password())
+        assertNotNull("still open", FillMemory.read("one"))
+        assertEquals(listOf("github1", "github2", search), options.titles())
+        for (option in options) {
+            assertNotNull(option.sender)
+            assertEquals(mapOf("user" to null, "password" to null), option.values)
+        }
+    }
+
     /** Android hides an option without a value once the field has text, for example the name from the last visit. */
     @Test fun aLockedVaultStaysOfferedOverAFieldWithText() {
         for (dataset in hidden(ask(page(user(focused = true), password()))!!, "getDatasets") as List<*>) {
@@ -400,10 +415,15 @@ class AutofillServiceTest {
             password("again", new = true)).account("github1").values
         assertEquals(setOf("user", "current"), change("current").keys)
         assertEquals(setOf("user", "new"), change("new").keys)
-        val sign = ask(page(user(focused = true), password("new", new = true), password("again", new = true)))
-        assertEquals(setOf("user"), options(sign).account("github1").values.keys)
-        val save = hidden(sign!!, "getSaveInfo")!!
-        assertEquals("a new account can still be saved", listOf(ids["new"]), (hidden(save, "getRequiredIds") as Array<*>).toList())
+        // Android asks again for the next field only while no answer names it, so the first one must not.
+        fun sign(focus: String) = ask(page(user(focused = focus == "user"), password("new", focus == "new", new = true), password("again", new = true)))!!
+        fun saved(response: FillResponse) = (hidden(hidden(response, "getSaveInfo")!!, "getRequiredIds") as Array<*>).toList()
+        val first = sign("user")
+        assertEquals(setOf("user"), options(first).account("github1").values.keys)
+        assertEquals(listOf(ids["user"]), saved(first))
+        val second = sign("new")
+        assertEquals(setOf("user", "new"), options(second).account("github1").values.keys)
+        assertEquals("a new account can still be saved", listOf(ids["new"]), saved(second))
     }
 
     @Test fun whatTheWebsiteSaysCountsMoreThanTheName() {
@@ -438,6 +458,28 @@ class AutofillServiceTest {
         assertEquals(setOf("user", "password"), mixed.values.keys)
         val two = options(Node("one", tag = "iframe", children = arrayOf(user(focused = true))), Node("two", tag = "iframe", children = arrayOf(password())))
         assertEquals("two frames without a website are not one", setOf("user"), two.account(search).values.keys)
+    }
+
+    /** A page in an app can hold frames too, and those are not the app. */
+    @Test fun aFrameWithoutAWebsiteGetsNothingFromTheAppAroundIt() {
+        unlock()
+        val fields = arrayOf(user(focused = true), password())
+        val frame = options(ask(listOf(Node("page", tag = null, domain = "https://app.example", children = arrayOf(
+            Node("frame", tag = "iframe", children = fields)))), app))
+        assertEquals(listOf(search), frame.titles())
+        val window = open(frame.single().sender)
+        searchFor(window, "inapp")
+        choose(window, "inapp")
+        assertNull("the owner did not confirm yet", filled(window))
+        assertEquals(listOf("inapp", search), options(ask(listOf(Node("page", tag = null, domain = "https://app.example", children = fields)), app)).titles())
+    }
+
+    @Test fun websitesWithoutHttpsAreNotOne() {
+        fun fields(first: String, second: String) = options(
+            Node("one", tag = "div", domain = first, children = arrayOf(user(focused = true))),
+            Node("two", tag = "div", domain = second, children = arrayOf(password())), domain = null).account(search).values.keys
+        assertEquals(setOf("user"), fields("http://a.example", "http://b.example"))
+        assertEquals(setOf("user", "password"), fields("http://a.example", "http://a.example"))
     }
 
     @Test fun aLinkToAnAppCountsOnlyInThatApp() {

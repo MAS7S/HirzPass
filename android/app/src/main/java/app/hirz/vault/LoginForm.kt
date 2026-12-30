@@ -5,7 +5,7 @@ import org.json.JSONArray
 
 /**
  * A field that a login can go into. [origin] is the website that asks for it: null when the page names none, and empty when
- * it must get no account by itself. [frame] tells apart the frames that name no website.
+ * it must get no account by itself. Then [frame] tells apart what is not the same website.
  */
 internal data class AutofillField(val id: AutofillId, val kind: FieldKind, val focused: Boolean, val origin: String?, val window: Int,
     val webInput: Boolean, val frame: Int, val newPassword: Boolean)
@@ -15,10 +15,8 @@ internal class LoginForm(val focus: AutofillField, val fields: List<AutofillFiel
     /** A field for a new password gets the old one only when the owner is in it. */
     val password = if (focus.kind == FieldKind.PASSWORD && (focus.focused || !focus.newPassword)) focus
         else nearest(focus, FieldKind.PASSWORD, before = false) { !it.newPassword }
-    /** What the owner types there can be saved, also a new password. */
-    val savedPassword = password ?: nearest(focus, FieldKind.PASSWORD, before = false) ?: focus.takeIf { it.kind == FieldKind.PASSWORD }
     val user = if (focus.kind == FieldKind.USERNAME) focus
-        else nearest(password ?: focus, FieldKind.USERNAME, before = true) ?: unknownBefore(password ?: savedPassword)
+        else nearest(password ?: focus, FieldKind.USERNAME, before = true) ?: unknownBefore(password ?: fields.firstOrNull { it.kind == FieldKind.PASSWORD })
     val otp = if (focus.kind == FieldKind.OTP) focus else nearest(focus, FieldKind.OTP, before = false)
 
     /** The first one on the side where it usually is, else the nearest one on the other side. */

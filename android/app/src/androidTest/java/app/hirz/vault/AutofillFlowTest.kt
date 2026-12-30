@@ -77,6 +77,10 @@ class AutofillFlowTest : SealedVaultChecks() {
     @Test fun oneTapAndTheMasterPasswordFillTheFields() {
         index(JSONArray().put(JSONObject().put("id", id).put("title", title).put("pkg", context.packageName)
             .put("signature", context.signer(context.packageName))))
+        // The copy next to the vault can be open, for example after a passkey. It must not take the place of the locked vault.
+        FillMemory.authorize(context, "one")
+        assertTrue(FillMemory.put(context, "one", JSONArray().put(JSONObject().put("id", id).put("title", title).put("username", "old")
+            .put("password", "old")), FillMemory.requireAuthorization("one")))
         val opened = instrumentation.startActivitySync(Intent(context, AutofillTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             val layout = opened.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
@@ -87,15 +91,12 @@ class AutofillFlowTest : SealedVaultChecks() {
                 nodes().mapNotNull { it.text?.toString() }.takeIf { title in it && context.getString(R.string.autofill_search) in it }
             }
             assertFalse(FillVault.isOpen("one"))
+            // Once: another tap would hide that the first one did nothing.
+            Thread.sleep(1000)
+            val place = Rect().apply(waitFor("the account") { nodes().firstOrNull { it.text?.toString() == title } }::getBoundsInScreen)
+            shell("input tap ${place.centerX()} ${place.centerY()}")
             val field = waitFor("the master password") {
                 nodes().firstOrNull { it.isPassword && it.isEditable && it.isEnabled && it.hintText?.toString() == context.getString(R.string.fill_master) }
-                    ?: null.also {
-                        nodes().firstOrNull { it.text?.toString() == title }?.let {
-                            val place = Rect().apply(it::getBoundsInScreen)
-                            shell("input tap ${place.centerX()} ${place.centerY()}")
-                            Thread.sleep(1000)
-                        }
-                    }
             }
             assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
                 Bundle().apply { putCharSequence(ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, masterPassword) }))

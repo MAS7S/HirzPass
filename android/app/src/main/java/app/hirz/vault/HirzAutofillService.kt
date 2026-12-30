@@ -184,12 +184,13 @@ class HirzAutofillService : AutofillService() {
             for (i in 0 until node.childCount) findAddress(node.getChildAt(i), web, depth + 1)
         }
         if (browser) for (i in 0 until structure.windowNodeCount) findAddress(structure.getWindowNodeAt(i).rootViewNode, false, 0)
-        val cached = if (FillMemory.isAuthorized(profileId)) FillMemory.read(profileId) else null
-        val unlockedRows = cached?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.optString("id") } }
         val vaultOpen = FillVault.isOpen(profileId) && FillMemory.interactive(this)
         val locked = !FillVault.ready(this, profileId)
+        // The copy can be open while the vault is not, for example after a passkey. It must not answer for a locked vault.
+        val copy = if (locked || vaultOpen) null else FillMemory.read(profileId)
+        val unlockedRows = copy?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.optString("id") } }
         var currentWindow = 0
-        var frames = 0
+        val frames = mutableMapOf<String, Int>()
         fun visit(node: AssistStructure.ViewNode, inherited: String?, parentScheme: String?, insideWeb: Boolean, insideHidden: Boolean,
             parentFrame: Int, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return
@@ -199,10 +200,13 @@ class HirzAutofillService : AutofillService() {
             val domain = node.webDomain
             // A frame that does not say whose it is gets nothing from the page around it. What is inside can still name itself.
             val nameless = html?.tag.equals("iframe", true) && domain.isNullOrBlank()
-            val frame = if (nameless) ++frames else parentFrame
             val outerScheme = parentScheme.takeUnless { nameless }
             val scheme = if (Build.VERSION.SDK_INT >= 28) node.webScheme ?: outerScheme else outerScheme
             val origin = if (nameless) "" else resolveWebOrigin(domain, scheme, inherited, address = compatibilityDomain)
+            // What gets no account still belongs together only within one website. A frame without a name is always its own.
+            val frame = if (nameless) frames.getOrPut("#${frames.size}") { frames.size + 1 }
+                else if (origin == "" && !domain.isNullOrBlank()) frames.getOrPut("$scheme://$domain") { frames.size + 1 }
+                else parentFrame
             val attrs = html?.attributes.orEmpty().associate { it.first.lowercase() to it.second.lowercase() }
             val id = node.autofillId
             val description = listOfNotNull(node.idEntry, node.hint, node.contentDescription).joinToString(" ")
@@ -235,7 +239,10 @@ class HirzAutofillService : AutofillService() {
             val otp = form.otp?.id
             audit.put("users", eligible.count { it.kind == FieldKind.USERNAME }).put("passwords", eligible.count { it.kind == FieldKind.PASSWORD })
             val candidate = packageDomain(pkg, packageDomains)
-            val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain) else candidate
+            // A page without HTTPS, or a frame that does not say whose it is, is not the app around it either.
+            val unknownSite = focus.origin == ""
+            val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain) else candidate.takeUnless { unknownSite }
+            val app = signature.takeUnless { unknownSite }
             val response = FillResponse.Builder()
             // [place] is the one above the keyboard, or null when there is none for it.
             fun addOption(label: String, recordId: String?, place: Int?, image: Int = R.mipmap.ic_launcher): Boolean {
@@ -244,7 +251,7 @@ class HirzAutofillService : AutofillService() {
                     putExtra("nativeApp", !browser)
                     putExtra("profile", NativeVault(this@HirzAutofillService).profile)
                     putExtra("recordId", recordId)
-                    putExtra("pkg", pkg); putExtra("signature", signature); putExtra("host", host)
+                    putExtra("pkg", pkg); putExtra("signature", app); putExtra("host", host)
                     if (focus.kind == FieldKind.UNKNOWN && user == null && password == null && otp == null) putExtra("unknownId", focus.id)
                     putExtra("usernameId", user); putExtra("passwordId", password); putExtra("otpId", otp)
                 }
@@ -269,14 +276,14 @@ class HirzAutofillService : AutofillService() {
                 password?.let { set(it, record?.optString("password")) }
                 otp?.takeIf { code }?.let { set(it, null) }
                 if (focus.kind == FieldKind.UNKNOWN && user == null && password == null && otp == null) set(focus.id, null)
-                if (record == null || code) dataset.setAuthentication(auth.intentSender)
+                if (locked || record == null || code) dataset.setAuthentication(auth.intentSender)
                 response.addDataset(dataset.build())
                 return true
             }
             // The names can be read while the vault is locked. Once the vault itself is asked, only what it has can be filled.
             val index = if (searchOnly) org.json.JSONArray() else
                 runCatching { vault.index(waiting = !vaultOpen && !FillVault.replacesCopy(this, profileId)) }.getOrElse { org.json.JSONArray() }
-            val matches = matchingLogins(index, browser, pkg, signature, host, AutofillDomains.subdomainDomains(this))
+            val matches = matchingLogins(index, browser, pkg, app, host, AutofillDomains.subdomainDomains(this))
             val rows = (0 until index.length()).mapNotNull { index.optJSONObject(it) }.filter { it.optString("id") in matches }
                 .sortedByDescending { matches[it.optString("id")] }
             // The search comes last and always has its place above the keyboard.
@@ -288,13 +295,13 @@ class HirzAutofillService : AutofillService() {
             }
             addOption(getString(R.string.autofill_search), null, minOf(offered, last).takeIf { it >= 0 })
             val profile = NativeVault(this).profile
-            val saved = form.savedPassword?.id
-            if (!searchOnly && !locked && profile != null && (saved != null || user != null) && pkg != packageName) {
+            // A field for a new password is not named before the owner is in it: Android would not ask again for it, and offer nothing there.
+            if (!searchOnly && !locked && profile != null && (password != null || user != null) && pkg != packageName) {
                 val previousUser = user ?: priorState?.takeIf {
                     it.getString("pkg") == pkg && it.getString("host") == host && it.getString("profile") == profile
                 }?.getParcelable<AutofillId>("user")
-                val info = if (saved != null) SaveInfo.Builder(
-                    SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(saved)
+                val info = if (password != null) SaveInfo.Builder(
+                    SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(password)
                 ).apply {
                     previousUser?.let { setOptionalIds(arrayOf(it)) }
                     setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
@@ -303,7 +310,7 @@ class HirzAutofillService : AutofillService() {
                 }
                 response.setSaveInfo(info.build()).setClientState(android.os.Bundle().apply {
                     putString("profile", profile); putString("pkg", pkg); putString("signature", signature)
-                    putString("host", host); putParcelable("pass", saved); putParcelable("user", previousUser)
+                    putString("host", host); putParcelable("pass", password); putParcelable("user", previousUser)
                 })
             }
             audit.put("host", host?.let { runCatching { com.google.common.net.InternetDomainName.from(it).topPrivateDomain().toString() }.getOrNull() }).put("matches", offered).put("result", if (offered == 0) "Search available" else "Accounts and search available")
