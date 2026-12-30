@@ -474,6 +474,23 @@ class AutofillServiceTest {
         assertEquals(listOf("inapp", search), options(ask(listOf(Node("page", tag = null, domain = "https://app.example", children = fields)), app)).titles())
     }
 
+    /** Some apps bring their login page with them. */
+    @Test fun aPageOfTheAppItselfGetsTheAccountsOfTheApp() {
+        fun titles(pkg: String, domain: String, vararg inside: Node) =
+            options(ask(listOf(Node("page", tag = null, domain = domain, children = inside)), pkg)).titles()
+        val fields = arrayOf(user(focused = true), password())
+        for (own in listOf("file:///android_asset/login.html", "http://localhost", "http://127.0.0.1:8080"))
+            assertEquals(own, listOf("inapp", search), titles(app, own, *fields))
+        assertEquals(listOf(search), titles(app, "http://app.example", *fields))
+        assertEquals("another app can answer there for a website", listOf(search),
+            titles(app, "https://evil.example", Node("frame", tag = "iframe", domain = "http://localhost", children = fields)))
+        assertEquals(listOf(search), titles(browser, "http://localhost", *fields))
+    }
+
+    @Test fun onlyNewPasswordsStillGetTheSearch() {
+        assertEquals(listOf("github1", "github2", search), options(password("new", new = true), password("again", new = true)).titles())
+    }
+
     @Test fun websitesWithoutHttpsAreNotOne() {
         fun fields(first: String, second: String) = options(
             Node("one", tag = "div", domain = first, children = arrayOf(user(focused = true))),

@@ -201,8 +201,12 @@ class HirzAutofillService : AutofillService() {
             // A frame that does not say whose it is gets nothing from the page around it. What is inside can still name itself.
             val nameless = html?.tag.equals("iframe", true) && domain.isNullOrBlank()
             val outerScheme = parentScheme.takeUnless { nameless }
-            val scheme = if (Build.VERSION.SDK_INT >= 28) node.webScheme ?: outerScheme else outerScheme
-            val origin = if (nameless) "" else resolveWebOrigin(domain, scheme, inherited, address = compatibilityDomain)
+            val named = if (Build.VERSION.SDK_INT >= 28) node.webScheme ?: outerScheme else outerScheme
+            // A page that an app brings with it is the app itself. Inside a website it could be anything on this phone.
+            val ownPage = !browser && !nameless && inherited == null &&
+                (named.equals("file", true) || domain?.lowercase(java.util.Locale.ROOT) in setOf("localhost", "127.0.0.1"))
+            val scheme = named.takeUnless { ownPage }
+            val origin = if (nameless) "" else if (ownPage) null else resolveWebOrigin(domain, scheme, inherited, address = compatibilityDomain)
             // What gets no account still belongs together only within one website. A frame without a name is always its own.
             val frame = if (nameless) frames.getOrPut("#${frames.size}") { frames.size + 1 }
                 else if (origin == "" && !domain.isNullOrBlank()) frames.getOrPut("$scheme://$domain") { frames.size + 1 }
@@ -237,6 +241,8 @@ class HirzAutofillService : AutofillService() {
             val user = form.user?.id
             val password = form.password?.id
             val otp = form.otp?.id
+            // Then the owner says which value goes into the field.
+            val asksValue = user == null && password == null && otp == null
             audit.put("users", eligible.count { it.kind == FieldKind.USERNAME }).put("passwords", eligible.count { it.kind == FieldKind.PASSWORD })
             val candidate = packageDomain(pkg, packageDomains)
             // A page without HTTPS, or a frame that does not say whose it is, is not the app around it either.
@@ -252,7 +258,7 @@ class HirzAutofillService : AutofillService() {
                     putExtra("profile", NativeVault(this@HirzAutofillService).profile)
                     putExtra("recordId", recordId)
                     putExtra("pkg", pkg); putExtra("signature", app); putExtra("host", host)
-                    if (focus.kind == FieldKind.UNKNOWN && user == null && password == null && otp == null) putExtra("unknownId", focus.id)
+                    if (asksValue) putExtra("unknownId", focus.id)
                     putExtra("usernameId", user); putExtra("passwordId", password); putExtra("otpId", otp)
                 }
                 val auth = PendingIntent.getActivity(this, actionCode.incrementAndGet(), intent, PendingIntent.FLAG_UPDATE_CURRENT or
@@ -263,7 +269,7 @@ class HirzAutofillService : AutofillService() {
                 val dataset = if (Build.VERSION.SDK_INT >= 33) Dataset.Builder(Presentations.Builder().apply {
                     setMenuPresentation(menu); inline?.let { setInlinePresentation(it) }
                 }.build()) else Dataset.Builder(menu).apply { if (Build.VERSION.SDK_INT >= 30 && inline != null) setInlinePresentation(inline) }
-                val record = recordId?.takeIf { user != null || password != null || otp != null }?.let { if (vaultOpen) FillVault.login(this, profileId, it) else unlockedRows?.get(it) }
+                val record = recordId?.takeUnless { asksValue }?.let { if (vaultOpen) FillVault.login(this, profileId, it) else unlockedRows?.get(it) }
                 // A code is made at the tap, so that it is never an old one. That needs the window, but no unlocking.
                 val code = otp != null && (record == null || totp(record.optString("totp")) != null)
                 if (record != null && !code && user == null && password == null) return false
@@ -275,7 +281,7 @@ class HirzAutofillService : AutofillService() {
                 user?.let { set(it, record?.optString("username")) }
                 password?.let { set(it, record?.optString("password")) }
                 otp?.takeIf { code }?.let { set(it, null) }
-                if (focus.kind == FieldKind.UNKNOWN && user == null && password == null && otp == null) set(focus.id, null)
+                if (asksValue) set(focus.id, null)
                 if (locked || record == null || code) dataset.setAuthentication(auth.intentSender)
                 response.addDataset(dataset.build())
                 return true
