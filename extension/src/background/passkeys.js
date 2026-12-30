@@ -62,6 +62,9 @@ export async function beginPasskey(request, sender, services) {
       text => typeof text !== 'string' || text.length > 1024)) return native;
     try { algorithm = siteAlgorithm(options); } catch { return native; }
   }
+  // This comes before any look at the vault, so a website that is not listed cannot find out what is in it or whether it is open.
+  // The browser makes its own check then, and other passkeys of this computer still work.
+  if (related && !await isRelatedOrigin(rp, origin, services.signal)) return native;
   const cache = await storage.loadVaultCache();
   if (!cache?.header) return native;
   const { header } = cache;
@@ -89,8 +92,6 @@ export async function beginPasskey(request, sender, services) {
     matches = find(cache);
     if (!matches.length) return native;
   }
-  // The browser makes its own check then, and other passkeys of this computer still work.
-  if (related && !await isRelatedOrigin(rp, origin, services.signal)) return native;
   const hello = cache.biometric?.provider === 'native' && await available();
   const view = {
     language: prefs.language, theme: prefs.theme, rp, origin, create, hello, locked,

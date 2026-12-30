@@ -154,7 +154,7 @@ test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and str
     csp,
     /connect-src 'self' https:\/\/identitytoolkit\.googleapis\.com https:\/\/securetoken\.googleapis\.com https:\/\/firestore\.googleapis\.com/,
   );
-  // Of other websites the extension may read this one address only, over HTTPS.
+  // The background worker may read this address of other websites. The pages may not, see the test of the built files.
   const lists = ' https://*/.well-known/webauthn;';
   assert.ok(csp.endsWith(lists));
   assert.doesNotMatch(csp.slice(0, -lists.length), /'unsafe-inline'|'unsafe-eval'|\*/);
@@ -1582,6 +1582,13 @@ test('dist-extension bundle contains all MV3 Phase 2 artifacts without external 
 
   for (const rel of requiredFiles) {
     await access(new URL(rel, ROOT));
+  }
+
+  for (const rel of requiredFiles.filter(name => name.endsWith('.html'))) {
+    const policy = /<head>\n  <meta http-equiv="Content-Security-Policy" content="(connect-src 'self' [^"]*)">/
+      .exec(await readFile(new URL(rel, ROOT), 'utf8'))?.[1];
+    assert.ok(policy, `${rel} has no policy of its own`);
+    assert.doesNotMatch(policy, /\*|webauthn/, `${rel} may read the lists of related websites`);
   }
 
   for (const bundleRel of ['dist-extension/background.js', 'dist-extension/assets/app/app.js', 'dist-extension/assets/app/auth.js', 'dist-extension/offscreen.js', 'dist-extension/unlock-bridge.js', 'dist-extension/content.js']) {
@@ -3510,9 +3517,18 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
     return Response.json(list);
   };
   t.after(() => { globalThis.fetch = previousFetch; });
-  // Without a passkey for it, or without a list that names this website, HirzPass stays out of it.
-  assert.deepEqual((await start('get', { ...get, rpId: related })).result, { fallback: true });
-  assert.deepEqual(asked, [], 'nobody is asked about a passkey that is not here');
+  // An unlisted website sees the same with and without a passkey, and with an open and a closed vault: one request, no
+  // look at the vault, and then the browser answers.
+  const readVault = storage.loadVaultCache;
+  for (const rpId of [related, 'example.net']) {
+    asked.length = 0;
+    storage.loadVaultCache = async () => { throw new Error('The vault was read'); };
+    const outcome = await start('get', { ...get, rpId });
+    storage.loadVaultCache = readVault;
+    assert.deepEqual(outcome.result, { fallback: true });
+    assert.deepEqual(asked, [`https://${rpId}/.well-known/webauthn`]);
+  }
+  asked.length = 0;
   const elsewhere = { ...create, rp: { id: related, name: 'Fixture' } };
   for (list of [null, {}, { origins: ['https://example.org'] }]) {
     assert.deepEqual((await start('create', elsewhere)).result, { fallback: true });

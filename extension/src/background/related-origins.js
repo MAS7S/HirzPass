@@ -1,4 +1,4 @@
-import { getDomainWithoutSuffix } from 'tldts';
+import { parse } from 'tldts';
 
 // WebAuthn asks for at least five names. Chrome allows the same number.
 const MAX_LABELS = 5;
@@ -15,8 +15,9 @@ function listsOrigin(origins, origin) {
     let url;
     try { url = new URL(item); } catch { continue; }
     if (!['https:', 'http:'].includes(url.protocol)) continue;
-    const label = getDomainWithoutSuffix(url.hostname, { allowPrivateDomains: true });
-    if (!label || (!seen.has(label) && seen.size >= MAX_LABELS)) continue;
+    // tldts also takes endings that nobody registered, like `.lan`. Android does not.
+    const { domainWithoutSuffix: label, isIcann, isPrivate } = parse(url.hostname, { allowPrivateDomains: true });
+    if (!label || !(isIcann || isPrivate) || (!seen.has(label) && seen.size >= MAX_LABELS)) continue;
     if (url.origin === origin) return true;
     seen.add(label);
   }
@@ -41,7 +42,7 @@ async function readShort(response) {
 
 /**
  * One company can use one passkey on several websites. [rp] lists them itself, and without a clear answer this is false.
- * The policy in manifest.json lets the extension read only this one address of other websites, and only over HTTPS.
+ * Only the background worker may do this: scripts/build-extension.mjs gives every page of the extension a stricter policy.
  */
 export async function isRelatedOrigin(rp, origin, signal) {
   try {

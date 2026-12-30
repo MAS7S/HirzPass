@@ -139,7 +139,13 @@ def main():
 
 
 def worker_of(browser):
-    return browser.service_workers[0] if browser.service_workers else browser.wait_for_event('serviceworker')
+    """The background worker of this extension; Chromium has built-in extensions of its own."""
+    for _ in range(200):
+        for worker in browser.service_workers:
+            if worker.evaluate('chrome.runtime.getManifest().name') == 'HirzPass':
+                return worker
+        browser.pages[0].wait_for_timeout(100)
+    raise AssertionError('The extension worker did not start')
 
 
 def check(browser):
@@ -181,9 +187,13 @@ def check(browser):
     used = answer(page)
     assert used.get('id') == made['id'] and used['client']['origin'] == LISTED, used
 
-    # The policy of the extension ends at that one address.
-    other = worker.evaluate(f"() => fetch('https://{RP}/other').then(() => 'read', error => error.name)")
-    assert other == 'TypeError', other
+    # The worker may read this address and no other one. The pages of the extension may not read even this one.
+    read = "url => fetch(url).then(() => 'read', error => error.name)"
+    assert worker.evaluate(read, f'https://{RP}{WELL_KNOWN}') == 'read'
+    assert worker.evaluate(read, f'https://{RP}/other') == 'TypeError'
+    for name in ('popup.html', 'vault.html', 'passkey.html'):
+        page.goto(worker.evaluate('name => chrome.runtime.getURL(name)', name))
+        assert page.evaluate(read, f'https://{RP}{WELL_KNOWN}') == 'TypeError', name
     print('The websites of one company share a passkey, and any other website is left to the browser')
 
 
