@@ -371,6 +371,7 @@ open class LoginFocusService : AccessibilityService() {
         val id = node.viewIdResourceName.orEmpty().substringAfter(":id/").lowercase(java.util.Locale.ROOT)
         val hint = node.hintText?.toString()?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
         return id in setOf("url_bar", "location_bar", "location_bar_edit_text", "location_bar_text", "omnibox", "address_bar") ||
+            browsers[node.packageName?.toString()]?.addressBars?.any { it.equals(id, ignoreCase = true) } == true ||
             hint in setOf("url", "address", "search or url", "search or enter url", "رابط", "عنوان") ||
             node.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
             node.inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_URI

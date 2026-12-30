@@ -200,6 +200,13 @@ class BrowsersTest {
         }
     }
 
+    @Test fun anAddressBarIsNoLoginField() {
+        for ((pkg, browser) in browsers) for (id in browser.addressBars) {
+            val field = input(pkg, android.text.InputType.TYPE_CLASS_TEXT).apply { viewIdResourceName = "$pkg:id/$id" }
+            assertFalse("$pkg $id", service.loginField(field, hasPassword = true))
+        }
+    }
+
     @Test fun theKeyboardHearsOfANewWebsiteInEveryBrowser() {
         var heard = 0
         LoginFocusService.onPageChanged = { heard++ }
