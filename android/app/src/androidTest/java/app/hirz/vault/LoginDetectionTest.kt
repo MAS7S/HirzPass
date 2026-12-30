@@ -91,22 +91,20 @@ class LoginDetectionTest {
         detect(true)
         open("https://example.com/")
         val service = LoginFocusService.active!!
-        waitFor("the website") { true.takeIf { service.browserHost(chrome) == "example.com" } }
-        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
-        val windows = context.getSystemService(WindowManager::class.java)
-        val list = TextView(context).apply { text = "List"; isFocusable = true }
+        val page = waitFor("the website") { service.readPage(chrome).takeIf { it.host == "example.com" && it.window != null } }
+        val windows = service.getSystemService(WindowManager::class.java)
+        val list = TextView(service).apply { text = "List"; isFocusable = true }
         try {
             instrumentation.runOnMainSync {
-                windows.addView(list, WindowManager.LayoutParams(400, 200, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                windows.addView(list, WindowManager.LayoutParams(400, 200, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM, PixelFormat.OPAQUE))
             }
             waitFor("the focus of the list") {
                 service.windows.filter { it.isFocused }.map { it.root }.singleOrNull()?.takeIf { it.packageName == context.packageName }
             }
-            assertEquals("example.com", service.browserHost(chrome))
+            assertEquals(page, service.readPage(chrome))
         } finally {
             instrumentation.runOnMainSync { if (list.isAttachedToWindow) windows.removeViewImmediate(list) }
-            shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW default")
         }
     }
 

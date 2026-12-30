@@ -361,15 +361,25 @@ open class LoginFocusService : AccessibilityService() {
     fun browserHost(pkg: String): String? = pageAddress(pkg)?.let(::compatibilityHost)
 
     /** What the keyboard, or [noticePage], read last. */
-    private var lastPage: Pair<String, String?>? = null
+    private var lastPage: Pair<String, BrowserPage>? = null
 
-    /** For the keyboard. A page that differs from what it read here is news for it. */
-    fun readHost(pkg: String): String? = browserHost(pkg).also { lastPage = pkg to it }
+    /** For the keyboard. A page, or a window, that differs from what it read here is news for it. */
+    internal fun readPage(pkg: String): BrowserPage = pageInUse(pkg).also { lastPage = pkg to it }
+
+    private fun pageInUse(pkg: String): BrowserPage {
+        if (!verifiedBrowserPackage(pkg)) return BrowserPage(null, null, null)
+        val browser = browsers.getValue(pkg)
+        val windows = windowsOf(pkg)
+        try {
+            val shown = windows.typed?.let { browser.shown(pkg, it) }?.let(::compatibilityHost)
+            return BrowserPage(shown?.takeIf { browser.agree(pkg, it, windows.others) }, shown, windows.typed?.windowId)
+        } finally { windows.all.forEach { it.recycle() } }
+    }
 
     internal fun noticePage(pkg: String) {
         if (onPageChanged == null) { lastPage = null; return }
         if (!verifiedBrowserPackage(pkg)) return
-        val page = pkg to browserHost(pkg)
+        val page = pkg to pageInUse(pkg)
         if (page == lastPage) return
         lastPage = page
         onPageChanged?.invoke()
@@ -488,8 +498,9 @@ open class LoginFocusService : AccessibilityService() {
         if (samsung(pkg)) { inspectSamsung(pkg!!, source, false); return }
         val root = rootInActiveWindow ?: run { scheduleRestore(); return }
         try {
-            // Ignore our own IME/dialog windows while the underlying login field retains focus.
-            if (root.packageName?.toString() == packageName) return
+            // Ignore our own IME/dialog windows, and the autofill list of Android, while the underlying login field retains focus.
+            // To switch the keyboard now would also end this one, with the account that the owner picked in it.
+            if (root.packageName?.toString() in setOf(packageName, "android")) return
             val focused = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
             val samsungWindow = samsung(root.packageName?.toString())
             val sourceFocus = if (samsungWindow && (focused == null || !inputNode(focused)))

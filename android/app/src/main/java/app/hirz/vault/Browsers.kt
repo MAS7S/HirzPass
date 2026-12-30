@@ -106,10 +106,29 @@ internal fun isWebContent(node: AccessibilityNodeInfo) = node.className?.contain
  * one of another window must never stand in for it. Text outside the address bar never counts: a page chooses the title of its tab.
  */
 internal fun Browser.address(pkg: String, typed: AccessibilityNodeInfo?, others: List<AccessibilityNodeInfo>): String? {
-    fun shown(window: AccessibilityNodeInfo) = addressBar(pkg, window) ?: if (tagged) taggedBar(window) else null
-    val address = typed?.let(::shown)?.takeIf { it.isNotEmpty() } ?: return null
-    val host = compatibilityHost(address)
-    return address.takeIf { others.mapNotNull(::shown).all { compatibilityHost(it) == host } }
+    val address = typed?.let { shown(pkg, it) }?.takeIf { it.isNotEmpty() } ?: return null
+    return address.takeIf { agree(pkg, compatibilityHost(address), others) }
+}
+
+/** What the address bar of this one window shows. Empty for an address that must not be used. */
+internal fun Browser.shown(pkg: String, window: AccessibilityNodeInfo): String? =
+    addressBar(pkg, window) ?: if (tagged) taggedBar(window) else null
+
+internal fun Browser.agree(pkg: String, host: String?, others: List<AccessibilityNodeInfo>) =
+    others.mapNotNull { shown(pkg, it) }.all { compatibilityHost(it) == host }
+
+/**
+ * Where the owner types in a browser. [host] is the website when all windows agree, and only this one offers accounts. [shown] is
+ * the website of the [window] in use alone. Not [detected]: the detection is off, so nothing is known.
+ */
+internal data class BrowserPage(val host: String?, val shown: String?, val window: Int?, val detected: Boolean = true) {
+    val site get() = host ?: shown
+
+    /** False when [now] is surely another window or another website. */
+    fun sameAs(now: BrowserPage) = (window == null || now.window == null || window == now.window) &&
+        (site == null || now.site == null || site == now.site)
+
+    companion object { val OFF = BrowserPage(null, null, null, detected = false) }
 }
 
 private fun Browser.addressBar(pkg: String, window: AccessibilityNodeInfo): String? {

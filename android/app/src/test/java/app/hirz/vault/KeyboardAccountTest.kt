@@ -62,38 +62,79 @@ class KeyboardAccountTest {
         assertEquals("linked", ranked.first().getString("id"))
     }
 
+    private val chrome = "com.android.chrome"
+    private val unknown = BrowserPage(null, null, null)
+    private fun website(host: String, window: Int = 1) = BrowserPage(host, host, window)
+    /** Another window shows a different website. */
+    private fun beside(host: String, window: Int) = BrowserPage(null, host, window)
+    private fun picked(page: BrowserPage?, last: String? = null, app: String = chrome) =
+        AccountChoice().apply { make("B", "me", app, page, 0, last) }
+
     @Test fun theChosenAccountWaitsWhileTheWebsiteIsNotKnown() {
-        val choice = AccountChoice()
-        choice.make("B", "me", "bank.example")
-        assertTrue(choice.countsOn("bank.example"))
+        val choice = picked(website("bank.example"))
+        assertTrue(choice.countsOn(chrome, website("bank.example"), 1))
         // The search of the keyboard is closing: no account may count for a page that nobody knows, however often this looks.
-        assertFalse(choice.countsOn(null))
-        assertFalse(choice.countsOn(null))
+        for (page in listOf(unknown, unknown, BrowserPage(null, null, 1), BrowserPage.OFF)) assertFalse(choice.countsOn(chrome, page, 1))
         assertEquals("B", choice.id)
-        assertTrue(choice.countsOn("bank.example"))
+        assertTrue(choice.countsOn(chrome, website("bank.example"), 1))
     }
 
     @Test fun theChosenAccountNeverCountsOnAnotherWebsite() {
-        val choice = AccountChoice()
-        choice.make("B", "me", "bank.example")
-        assertFalse(choice.countsOn(null))
-        assertFalse(choice.countsOn("evil.example"))
+        for (other in listOf(website("evil.example"), beside("evil.example", 1), beside("evil.example", 2))) {
+            val choice = picked(website("bank.example"))
+            assertFalse(choice.countsOn(chrome, unknown, 1))
+            assertFalse(choice.countsOn(chrome, other, 1))
+            assertNull(choice.id)
+            assertFalse(choice.countsOn(chrome, website("bank.example"), 1))
+        }
+    }
+
+    /** Two windows of Chrome side by side: the password of GitHub was filled into the other website. */
+    @Test fun inASplitScreenTheAccountStaysInItsWindow() {
+        val choice = picked(beside("github.com", 1), last = "github.com")
+        assertTrue(choice.countsOn(chrome, beside("github.com", 1), 1))
+        assertFalse(choice.countsOn(chrome, beside("github.com", 2), 1)) // The same website, but it was not picked there.
+        assertTrue(choice.countsOn(chrome, beside("github.com", 1), 1))
+        assertFalse(choice.countsOn(chrome, BrowserPage(null, null, 2), 1)) // The other window hides its address.
+        assertFalse(choice.countsOn(chrome, unknown, 1))
+        assertFalse(choice.countsOn(chrome, beside("auth.wikimedia.org", 2), 1))
         assertNull(choice.id)
-        assertFalse(choice.countsOn("bank.example"))
+        assertFalse(choice.countsOn(chrome, beside("github.com", 1), 1))
     }
 
     /** The owner picks again while the autofill list of Android hides the website. */
     @Test fun anAccountPickedWhileTheWebsiteIsHiddenStays() {
-        val choice = AccountChoice()
-        choice.make("github", "me", null, last = "github.com")
-        assertTrue(choice.countsOn(null))
-        assertTrue(choice.countsOn("github.com"))
-        assertTrue(choice.countsOn("github.com"))
-        assertFalse(choice.countsOn(null)) // From here on it waits again.
-        assertTrue(choice.countsOn("github.com"))
-        choice.make("github", "me", null, last = "github.com")
-        assertFalse(choice.countsOn("evil.example"))
-        assertNull(choice.id)
+        val choice = picked(unknown, last = "github.com")
+        assertFalse(choice.countsOn(chrome, unknown, 1))
+        assertTrue(choice.countsOn(chrome, website("github.com"), 1))
+        assertFalse(choice.countsOn(chrome, unknown, 1))
+        assertTrue(choice.countsOn(chrome, website("github.com"), 1))
+        val moved = picked(unknown, last = "github.com")
+        assertFalse(moved.countsOn(chrome, website("evil.example"), 1))
+        assertNull(moved.id)
+    }
+
+    @Test fun aWindowWithoutAnAddressKeepsTheAccountForAMinute() {
+        val hidden = BrowserPage(null, null, 1)
+        val choice = picked(hidden)
+        assertTrue(choice.countsOn(chrome, hidden, 59_999))
+        assertFalse(choice.countsOn(chrome, BrowserPage(null, null, 2), 1))
+        assertFalse(choice.countsOn(chrome, hidden, 60_000))
+    }
+
+    @Test fun withoutTheDetectionTheAccountStaysForAMinute() {
+        val choice = picked(BrowserPage.OFF)
+        assertTrue(choice.countsOn(chrome, BrowserPage.OFF, 59_999))
+        assertFalse(choice.countsOn(chrome, BrowserPage.OFF, 60_000))
+        assertFalse(choice.countsOn(chrome, unknown, 1))
+    }
+
+    @Test fun anotherWindowOrWebsiteStopsTheSearchFromFilling() {
+        assertFalse(website("github.com", 1).sameAs(website("github.com", 2)))
+        assertFalse(website("github.com").sameAs(website("evil.example")))
+        assertFalse(beside("github.com", 1).sameAs(beside("evil.example", 1)))
+        assertTrue(website("github.com").sameAs(beside("github.com", 1)))
+        assertTrue(unknown.sameAs(website("github.com")))
     }
 
     @Test fun theSearchFillsBothFieldsOnlyForThisWebsite() {
@@ -102,10 +143,11 @@ class KeyboardAccountTest {
         assertEquals("password", searchFillField(passwordField = true, matches = true))
     }
 
-    @Test fun inAnAppThereIsNoWebsite() {
-        val choice = AccountChoice()
-        choice.make("C", "me", null)
-        assertTrue(choice.countsOn(null))
-        assertFalse(choice.countsOn("evil.example"))
+    @Test fun anAccountPickedInAnAppStaysInThatApp() {
+        val choice = picked(null, app = "com.example")
+        assertTrue(choice.countsOn("com.example", null, 1_000_000))
+        assertFalse(choice.countsOn("com.other", null, 1))
+        for (page in listOf(website("evil.example"), unknown, BrowserPage.OFF)) assertFalse(choice.countsOn(chrome, page, 1))
+        assertFalse(picked(BrowserPage.OFF).countsOn("com.example", null, 1))
     }
 }

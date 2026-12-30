@@ -258,6 +258,55 @@ class BrowsersTest {
         assertNull(service.browserHost(chrome))
     }
 
+    /** GitHub above, another website below, both in Chrome. */
+    @Test fun anAccountPickedInOneWindowDoesNotReachTheOther() {
+        fun split(typeBelow: Boolean): BrowserPage {
+            val above = bar(chrome, "url_bar", "github.com/login")
+            val below = bar(chrome, "url_bar", "auth.wikimedia.org")
+            show(above, below, active = if (typeBelow) below else above)
+            return service.readPage(chrome)
+        }
+        val above = split(typeBelow = false)
+        assertEquals(BrowserPage(null, "github.com", 0), above)
+        val choice = AccountChoice().apply { make("github2", "me", chrome, above, 0, last = "github.com") }
+        assertTrue(choice.countsOn(chrome, split(typeBelow = false), 1))
+        var heard = 0
+        LoginFocusService.onPageChanged = { heard++ }
+        val below = split(typeBelow = true)
+        assertEquals(BrowserPage(null, "auth.wikimedia.org", 1), below)
+        assertFalse(above.sameAs(below))
+        assertFalse(choice.countsOn(chrome, below, 1))
+        assertNull(choice.id)
+        split(typeBelow = false)
+        heard = 0
+        val lower = bar(chrome, "url_bar", "auth.wikimedia.org")
+        show(bar(chrome, "url_bar", "github.com"), lower, active = lower)
+        service.noticePage(chrome)
+        assertEquals(1, heard) // The website was unknown before and still is, but the window is another one.
+    }
+
+    /** To go back to the keyboard before this one ends it, and with it the picked account. */
+    @Test fun theAutofillListDoesNotBringBackTheOtherKeyboard() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions("android.permission.WRITE_SECURE_SETTINGS")
+        val setting = android.provider.Settings.Secure.DEFAULT_INPUT_METHOD
+        val own = android.content.ComponentName(app, HirzKeyboardService::class.java).flattenToShortString()
+        val before = KeyboardSwitch::class.java.getDeclaredField("previous").apply { isAccessible = true }
+        val inspect = LoginFocusService::class.java.getDeclaredMethod("inspectFocus", AccessibilityNodeInfo::class.java).apply { isAccessible = true }
+        fun keyboardUnder(top: AccessibilityNodeInfo): String? {
+            android.provider.Settings.Secure.putString(app.contentResolver, setting, own)
+            before.set(KeyboardSwitch, "com.other/.Keyboard")
+            show(login("github", "github.com"), top, active = top)
+            inspect.invoke(service, null)
+            shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+            return android.provider.Settings.Secure.getString(app.contentResolver, setting)
+        }
+        try {
+            assertEquals(own, keyboardUnder(node("android")))
+            assertEquals("com.other/.Keyboard", keyboardUnder(node("com.example")))
+        } finally { before.set(KeyboardSwitch, null) }
+    }
+
     @Test fun bothFieldsAreFilledUnderAList() {
         val list = node("android")
         show(login("github", "github.com"), list, active = list, focused = list)
@@ -270,7 +319,7 @@ class BrowsersTest {
         var heard = 0
         LoginFocusService.onPageChanged = { heard++ }
         show(bar(chrome, "url_bar", "example.com")); service.noticePage(chrome)
-        show(node(chrome)); assertNull(service.readHost(chrome))
+        show(node(chrome)); assertNull(service.readPage(chrome).host)
         heard = 0
         show(bar(chrome, "url_bar", "example.com")); service.noticePage(chrome)
         assertEquals(1, heard)
