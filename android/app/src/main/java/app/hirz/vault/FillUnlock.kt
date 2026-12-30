@@ -20,11 +20,29 @@ import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.Executors
 
+/** What happens with the vault that [FillUnlock] opened. */
+internal interface UnlockUse {
+    /** The fingerprint was right, and the vault opens now. */
+    fun confirmed() = Unit
+    /** Takes over the vault, or gives false when it is not wanted any more. [begun] is from [FillVault.begin]. */
+    fun opened(core: VaultCore, begun: Long): Boolean
+    /** Something locked every vault while this one opened. */
+    fun locked()
+    fun cancelled()
+}
+
 /**
- * Opens a vault for autofill with the fingerprint, through the same key as the app itself. Without a fingerprint it asks for
- * the master password: the screen lock of the phone cannot open a vault. The result goes to [FillVault].
+ * Opens a vault with the fingerprint, through the same key as the app itself. Without a fingerprint it asks for the master
+ * password: the screen lock of the phone cannot open a vault.
  */
-internal class FillUnlock(private val activity: Activity, private val vault: SealedVault, private val opened: () -> Unit) {
+internal class FillUnlock(private val activity: Activity, private val vault: SealedVault, private val use: UnlockUse) {
+    /** For autofill, where the result goes to [FillVault]. */
+    constructor(activity: Activity, vault: SealedVault, done: () -> Unit) : this(activity, vault, object : UnlockUse {
+        override fun opened(core: VaultCore, begun: Long) = FillVault.open(activity, vault.profile, core, begun).also { if (it) done() }
+        override fun locked() = activity.finish()
+        override fun cancelled() = activity.finish()
+    })
+
     private val cancel = CancellationSignal()
     private val attempts = VaultAttempts(activity.getSharedPreferences(VaultAttempts.NAME, Context.MODE_PRIVATE))
     private var dialog: AlertDialog? = null
@@ -36,6 +54,12 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
         } catch (_: Exception) {
             askPassword() // For example a new fingerprint on the phone, which ends the key.
         }
+    }
+
+    /** With the key that the window of Android has just opened. When it is not open after all, HirzPass asks by itself. */
+    fun start(key: PasskeyTap.Key) {
+        use.confirmed()
+        unlock({ VaultCore.unlockWithDevice(key.open(activity), vault.header, requireNotNull(vault.deviceEnvelope)) }) { start() }
     }
 
     fun stop() {
@@ -55,12 +79,15 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
             .apply { if (Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(BIOMETRIC_STRONG) }
             .build()
             .authenticate(BiometricPrompt.CryptoObject(cipher), cancel, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (gone()) return
+                    use.confirmed()
                     unlock({ VaultCore.unlockWithDevice(keys.open(name, cipher), vault.header, envelope) }) { askPassword() }
+                }
 
                 override fun onAuthenticationError(code: Int, message: CharSequence) = when (code) {
                     BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
-                    BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> activity.finish()
+                    BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> use.cancelled()
                     else -> askPassword() // No fingerprint on this phone, or too many tries.
                 }
             })
@@ -77,9 +104,11 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
             activity.runOnUiThread {
                 val core = result.getOrNull()
                 if (gone()) core?.close()
-                else if (core == null) (result.exceptionOrNull() as Exception).let { if (it.message == FillVault.LOCKED) activity.finish() else failed(it) }
-                else if (FillVault.open(activity, vault.profile, core, begun)) { stop(); opened() }
-                else activity.finish()
+                else if (core == null) (result.exceptionOrNull() as Exception).let { if (it.message == FillVault.LOCKED) { stop(); use.locked() } else failed(it) }
+                else {
+                    stop()
+                    if (!use.opened(core, begun)) use.locked()
+                }
             }
         }
     }
@@ -106,8 +135,8 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
                 addView(problem)
             })
             .setPositiveButton(R.string.fill_master_open, null)
-            .setNegativeButton(android.R.string.cancel) { _, _ -> activity.finish() }
-            .setOnCancelListener { activity.finish() }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> use.cancelled() }
+            .setOnCancelListener { use.cancelled() }
             .create()
         asking.setCanceledOnTouchOutside(false)
         // A dialog has a window of its own, which screenshots could show.

@@ -3167,11 +3167,11 @@ async function authorizeWaiting(worker, item) {
   if (allowed && session === worker) await refresh();
 }
 /** Another window of the app may have saved a passkey, or one waits, while this vault stayed open. */
-async function takeSavedOutside() {
+async function takeSavedOutside(saved = false) {
   const worker = session, item = profile;
   if (!android || !worker || !item) return;
   const { waiting } = await devicePlugin.autofillWaiting({ profile: item.id }).catch(() => ({}));
-  if (session !== worker || (!waiting && outsideMark() === seenOutside)) return;
+  if (session !== worker || (!saved && !waiting && outsideMark() === seenOutside)) return;
   seenOutside = outsideMark();
   waitingAskedBy = undefined;
   await refresh();
@@ -6343,7 +6343,7 @@ if (android) {
     if (!document.hidden) void refreshFillSettings().catch(() => {});
   });
   // Also behind the browser, while this vault is open.
-  void devicePlugin.addListener('passkeySaved', () => void takeSavedOutside().catch(() => {})).catch(() => {});
+  void devicePlugin.addListener('passkeySaved', () => void takeSavedOutside(true).catch(() => {})).catch(() => {});
   void devicePlugin.addListener('serviceSettingsChanged', () => {
     void cardReader?.refresh();
     void refreshFillSettings().catch(() => {});

@@ -20,45 +20,39 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Autofill opens the vault itself: the real library, the real database, and records that the web app sealed
- * (tests/fixtures/native-core-web.json, made-up data). It needs a phone that is on and unlocked.
+ * A vault that the web app sealed (tests/fixtures/native-core-web.json, made-up data), moved into the real database. It opens
+ * with the real library, and needs a phone that is on and unlocked.
  */
-abstract class FillVaultChecks {
+abstract class SealedVaultChecks {
     abstract val context: Context
     abstract val fixture: String
 
-    private val database get() = VaultDatabase.of(context)
-    private val saved by lazy { JSONArray(fixture).getJSONObject(0) }
-    private val login by lazy {
+    protected val database get() = VaultDatabase.of(context)
+    protected val saved: JSONObject by lazy { JSONArray(fixture).getJSONObject(0) }
+    protected val login: JSONObject by lazy {
         val records = saved.getJSONArray("records")
         (0 until records.length()).map(records::getJSONObject).first { it.getString("name") == "login" }
     }
-    private val id get() = login.getString("id")
-    private val expected by lazy { JSONObject(login.getString("text")) }
+    protected val id: String get() = login.getString("id")
     protected val masterPassword: String get() = saved.getString("password")
-    private val page = Any()
+    protected val page = Any()
     protected val copy get() = context.getSharedPreferences(NativeVault.PREFS_NAME, Context.MODE_PRIVATE)
 
-    private fun row(vararg columns: Any?) = JSONArray(columns.map { it ?: JSONObject.NULL })
-    private fun change(name: String, key: List<String>, row: JSONArray?) = JSONArray().put(name).put(JSONArray(key)).put(row ?: JSONObject.NULL)
-    private fun vault() = change("vaults", listOf("one"), row("one", null, null, null, JSONObject().put("id", "one")
-        .put("header", JSONObject(saved.getString("header"))).put("passkey", JSONObject().put("credentialId", "0".repeat(32))
+    protected fun row(vararg columns: Any?) = JSONArray(columns.map { it ?: JSONObject.NULL })
+    protected fun change(name: String, key: List<String>, row: JSONArray?) = JSONArray().put(name).put(JSONArray(key)).put(row ?: JSONObject.NULL)
+    protected fun vault(header: JSONObject = JSONObject(saved.getString("header"))) = change("vaults", listOf("one"), row("one", null, null, null,
+        JSONObject().put("id", "one").put("header", header).put("passkey", JSONObject().put("credentialId", "0".repeat(32))
             .put("native", true).put("method", "android-keystore-per-use").put("envelope", JSONObject(saved.getString("deviceEnvelope")))).toString()))
-    private fun record(id: String, envelope: String?, conflict: String? = null) =
+    protected fun record(id: String, envelope: String?, conflict: String? = null) =
         change("records", listOf("one", id), row("one", id, 1, envelope, null, conflict, null))
 
-    private fun write(vararg changes: JSONArray) {
+    protected fun write(vararg changes: JSONArray) {
         assertTrue(database.apply(database.revision(), JSONArray(changes.toList()), null).getBoolean("saved"))
     }
 
     private fun secret() = Base64.decode(saved.getString("deviceSecret"), Base64.URL_SAFE)
-    private fun found() = requireNotNull(FillVault.find(context, "one"))
+    internal fun found() = requireNotNull(FillVault.find(context, "one"))
     protected fun byDevice() = found().let { VaultCore.unlockWithDevice(secret(), it.header, requireNotNull(it.deviceEnvelope)) }
-    protected fun open(unlock: () -> VaultCore = ::byDevice) {
-        val begun = FillVault.begin()
-        assertTrue(FillVault.open(context, "one", unlock(), begun))
-    }
-    private fun password() = FillVault.login(context, "one", id)?.getString("password")
 
     @Before fun move() {
         assertTrue(VaultCore.usable())
@@ -77,6 +71,17 @@ abstract class FillVaultChecks {
         database.leave(page) // The other tests share this database, and it moves no vaults while a page is open.
         database.forget(context)
     }
+}
+
+/** Autofill opens the vault itself. */
+abstract class FillVaultChecks : SealedVaultChecks() {
+    private val expected by lazy { JSONObject(login.getString("text")) }
+
+    protected fun open(unlock: () -> VaultCore = ::byDevice) {
+        val begun = FillVault.begin()
+        assertTrue(FillVault.open(context, "one", unlock(), begun))
+    }
+    private fun password() = FillVault.login(context, "one", id)?.getString("password")
 
     @Test fun givesTheLoginAsTheWebAppSealedIt() {
         assertNull(password())

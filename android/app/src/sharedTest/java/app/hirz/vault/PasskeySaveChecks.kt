@@ -1,0 +1,191 @@
+package app.hirz.vault
+
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** A new passkey goes into the vault itself: the real library and the real database. */
+abstract class PasskeySaveChecks : SealedVaultChecks() {
+    /** The key of the waiting passkeys opens now, as after a fingerprint. */
+    abstract fun checkOwner()
+
+    private val gate = SaveGate()
+    private var asked = 0
+    /** As the page of the app gets them. */
+    protected fun rows(name: String) = JSONObject(database.load(name, null, 0).toString()).getJSONArray("rows")
+    private fun records() = rows("records").let { all -> List(all.length(), all::getJSONArray) }.filter { it.getString(1) != id }
+    private fun waiting() = copy.all.keys.filter { it.startsWith("passkey.") }.map { it.removePrefix("passkey.") }
+
+    protected fun passkey(user: String = "person") = JSONObject().put("type", "password").put("title", "A/B \u0645\u0641\u062a\u0627\u062d \uD83D\uDE00 \"\\/")
+        .put("username", user).put("password", "").put("url", "https://example.test").put("modifiedAt", 1766900000000)
+        .put("siteKey", NativePasskeys.create("example.test", JSONObject().put("id", "dXNlcg"), NativePasskeys.ES256).first.put("createdAt", 1766900000000))
+
+    private fun opened() = OpenedVault(found(), byDevice())
+    private fun save(account: JSONObject, opened: OpenedVault? = opened(), confirm: () -> PasskeyFailure? = { FillMemory.authorize(context); null }) =
+        PasskeySave(context, NativeVault(context), gate) { asked++; confirm() }.save("one", account, opened).also { gate.reopen() }
+    private fun fails(expected: PasskeyFailure, work: () -> Unit) =
+        assertEquals(expected, assertThrows(CredentialFailure::class.java) { work() }.reason)
+    private fun nothingIsSaved() {
+        assertEquals(emptyList<JSONArray>(), records())
+        assertEquals(0, rows("outbox").length())
+        assertEquals(emptyList<String>(), waiting())
+    }
+
+    @Before fun use() {
+        checkOwner()
+        NativeVault(context).replace("one", JSONArray(), JSONArray())
+    }
+
+    @Test fun thePasskeyIsInTheVaultAndWorksAtOnce() {
+        val account = passkey()
+        val base = database.revision()
+        val vault = opened()
+        save(account, vault)
+        assertEquals(0, asked)
+        val record = records().single()
+        val name = record.getString(1)
+        assertTrue(name.matches(Regex("[0-9a-f]{32}")))
+        assertEquals(row("one", name, 1, record.getString(3), null, null, null).toString(), record.toString())
+        assertEquals(row("one", name, 1, record.getString(3), null, null).toString(), rows("outbox").getJSONArray(0).toString())
+        assertEquals(1, rows("outbox").length())
+        assertEquals(base + 1, database.revision())
+        val content = VaultCore.unlockWithPassword(masterPassword.utf8(), found().header).use { it.openRecord(name, record.getString(3))!! }
+        // JSON.stringify would write the same.
+        assertEquals(account.toString().replace("\\/", "/"), String(content))
+        assertEquals(account.toString(), JSONObject(String(content)).toString())
+
+        // Signing in uses the copy, which has the same id. The app needs no fingerprint for it, and takes it away later.
+        assertEquals(listOf(name), waiting())
+        assertEquals(listOf(name), NativeVault(context).index().objects().map { it.getString("id") })
+        FillMemory.clear()
+        assertTrue(NativeVault.isWaiting(context, "one"))
+        assertEquals(0, NativeVault(context).pending("one").length())
+        FillMemory.authorize(context)
+        assertEquals(account.getJSONObject("siteKey").toString(), NativeVault(context).passkey(name, "one").toString())
+        val snapshot = JSONArray().put(JSONObject().put("id", name).put("title", "t").put("siteKey", account.getJSONObject("siteKey")))
+        NativeVault(context).replace("one", snapshot, snapshot)
+        assertEquals(emptyList<String>(), waiting())
+        assertEquals(listOf(name), NativeVault(context).index().objects().map { it.getString("id") })
+        assertFalse("autofill stays locked", FillVault.isOpen("one"))
+    }
+
+    @Test fun withoutItsCopyItIsStillSaved() {
+        copy.edit().putString("profile", "one").commit()
+        val other = object : android.content.ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences(if (name == NativeVault.PREFS_NAME) "no-copy" else name, mode)
+        }
+        PasskeySave(context, NativeVault(other), gate) { throw AssertionError("asked") }.save("one", passkey(), opened())
+        assertEquals(1, records().size)
+        assertEquals(emptyList<String>(), waiting())
+    }
+
+    /** The app is open and writes its own rows, over and over. Nothing gets lost, on either side. */
+    @Test fun anOpenAppThatWritesAtTheSameTimeLosesNothing() {
+        val problem = AtomicReference<Throwable>()
+        val app = thread {
+            try {
+                repeat(40) { at ->
+                    do {
+                        val base = database.revision()
+                        val change = record("app$at", login.getString("envelope"))
+                    } while (!database.apply(base, JSONArray().put(change), null).getBoolean("saved"))
+                }
+            } catch (error: Throwable) { problem.set(error) }
+        }
+        repeat(8) { save(passkey("person$it")) }
+        app.join(60_000)
+        problem.get()?.let { throw it }
+        assertEquals(48, records().size)
+        assertEquals(waiting().toSet(), records().map { it.getString(1) }.filter { !it.startsWith("app") }.toSet())
+    }
+
+    @Test fun anotherPasskeyOfTheSameAccountStaysAsItIs() {
+        save(passkey())
+        val first = records().single().toString()
+        save(passkey())
+        assertEquals(2, records().size)
+        assertTrue(first in records().map { it.toString() })
+        assertEquals(2, NativeVault(context).index().length())
+    }
+
+    /** For example a new snapshot of the open app, which closes every vault. The owner is still there. */
+    @Test fun aVaultThatClosesMeanwhileLeavesThePasskeyWaiting() {
+        val vault = opened()
+        VaultCore.closeAll()
+        save(passkey(), vault)
+        assertEquals(1, asked)
+        assertEquals(emptyList<JSONArray>(), records())
+        assertEquals(waiting(), NativeVault(context).pending("one").objects().map { it.getString("recordId") })
+        assertEquals(1, waiting().size)
+    }
+
+    @Test fun aPhoneThatLocksMeanwhileSavesNothing() {
+        val vault = opened()
+        FillMemory.clear()
+        fails(PasskeyFailure.UNLOCK_FAILED) { save(passkey(), vault) { PasskeyFailure.UNLOCK_FAILED } }
+        nothingIsSaved()
+        // Even when somebody was checked before: a locked phone gives no authorization.
+        gate.reopen()
+        fails(PasskeyFailure.SAVE_FAILED) { save(passkey(), vault) { null } }
+        nothingIsSaved()
+    }
+
+    @Test fun whoCancelsSavesNothing() {
+        fails(PasskeyFailure.BIOMETRIC_CANCELLED) { save(passkey(), opened().also { it.core.close() }) { PasskeyFailure.BIOMETRIC_CANCELLED } }
+        nothingIsSaved()
+        assertTrue(gate.leave())
+        for (vault in listOf(opened(), null)) fails(PasskeyFailure.BIOMETRIC_CANCELLED) { save(passkey(), vault) }
+        nothingIsSaved()
+    }
+
+    @Test fun aVaultThatIsNotActiveAnyMoreGetsNothing() {
+        val vault = opened()
+        copy.edit().putString("profile", "two").commit()
+        fails(PasskeyFailure.SAVE_FAILED) { save(passkey(), vault) }
+        assertEquals(0, asked)
+        nothingIsSaved()
+        fails(PasskeyFailure.SAVE_FAILED) { save(passkey(), null) }
+        nothingIsSaved()
+    }
+
+    /** Sealed with the key of before, the app could never open the record. */
+    @Test fun aVaultWithANewMasterPasswordLeavesThePasskeyWaiting() {
+        val vault = opened()
+        write(vault(JSONObject(saved.getString("header")).put("salt", "changed")))
+        save(passkey(), vault)
+        assertEquals(emptyList<JSONArray>(), records())
+        assertEquals(1, waiting().size)
+    }
+
+    @Test fun aDatabaseThatRefusesLeavesThePasskeyWaiting() {
+        val vault = opened()
+        write(change("vaults", listOf("one"), null))
+        save(passkey(), vault)
+        assertEquals(emptyList<JSONArray>(), records())
+        write(vault())
+        val other = opened()
+        database.close()
+        assertTrue(database.file.delete())
+        save(passkey("lost"), other)
+        assertEquals(2, waiting().size)
+        assertFalse(database.file.exists())
+    }
+
+    @Test fun aRecordThatDoesNotOpenAgainIsNotSaved() {
+        opened().core.use { core ->
+            val envelope = core.sealRecord("f".repeat(32), 1, "{}".toByteArray())
+            assertThrows(VaultCoreException::class.java) {
+                database.add("one", "e".repeat(32), envelope, { true }) { core.openRecord("e".repeat(32), it) }
+            }
+        }
+        nothingIsSaved()
+    }
+}

@@ -257,6 +257,34 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         return JSONObject().put("saved", saved).put("revision", revision)
     }
 
+    /**
+     * Saves a new record and its change for the server in one step, by the rules of `commit` in vault-store.js for a record
+     * that did not exist. [unchanged] looks at the vault as it is now, and [verify] at the envelope as the database gives it
+     * back. When one of them refuses, nothing changes. A page that is open sees the new revision and loads its rows again.
+     */
+    @Synchronized fun add(profile: String, id: String, envelope: String, unchanged: (JSONArray) -> Boolean, verify: (String) -> Unit) {
+        if (!holdsVaults()) throw VaultDatabaseException("not in use")
+        active()
+        write { db ->
+            val vault = find(db, "vaults", JSONArray().put(profile))
+            if (vault == null || !unchanged(vault)) throw VaultDatabaseException("the vault changed")
+            val key = JSONArray().put(profile).put(id)
+            val waiting = DatabaseUtils.longForQuery(db, "SELECT EXISTS (SELECT 1 FROM outbox WHERE profile = ? AND id = ?)", arrayOf(profile, id))
+            if (find(db, "records", key) != null || waiting != 0L) throw VaultDatabaseException("the record exists")
+            val revision = revision(db) + 1
+            val change = JSONArray(listOf(profile, id, 1, envelope, JSONObject.NULL, JSONObject.NULL))
+            Writer(db, revision).use {
+                it.put("records", key, JSONArray(listOf(profile, id, 1, envelope, JSONObject.NULL, JSONObject.NULL, JSONObject.NULL)))
+                it.put("outbox", JSONArray(listOf(profile, id, 1)), change)
+            }
+            db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
+            if (!same(change, find(db, "outbox", JSONArray(listOf(profile, id, 1))))) throw VaultDatabaseException("a row differs")
+            verify(find(db, "records", key)!!.getString(3))
+        }
+        // Once more from the file, now that it is saved.
+        if (saved("records", profile, id)?.getString(3) != envelope) throw VaultDatabaseException("a row differs")
+    }
+
     /** One row for autofill, or null when it does not exist or the vaults are not here. */
     fun saved(name: String, vararg key: String): JSONArray? = read { find(it, name, JSONArray(key)) }
 
@@ -266,6 +294,9 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     /**
      * For autofill, which changes nothing at all: no file, no note, no sign. What needs a repair waits for the app. Null means
      * that the vaults are not here, and it throws when they should be but cannot be read.
+     *
+     * One thing cannot wait, because the app may stay closed for long: a change that ended in the middle, for example when
+     * Android stopped the app. SQLite takes it back by itself, but only for a connection that may write.
      */
     @Synchronized private fun <T> read(work: (SQLiteDatabase) -> T): T? {
         val note = notes.getString("state", null)
@@ -273,6 +304,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         val here = note == ACTIVE || note == RETURNING || (sign != null && sign != RETURNED_HERE)
         val problem = try {
             if (file.exists()) {
+                if (here && file.length() > 0 && File("${file.path}-journal").length() > 0) state(db())
                 val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
                 SQLiteDatabase.openDatabase(file.path, null, flags, KeepDamagedFile).use { db ->
                     val state = state(db)

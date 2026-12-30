@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts an emulator on a GitHub runner and runs the connected Android tests on it. Then the browser WASM opens the
-# records that Android sealed. It needs web/wasm/, the synced Android project and the libraries in native-core/.
+# records that Android sealed, and the passkey that it saved. It needs web/wasm/, the synced Android project and the
+# libraries in native-core/.
 # The WebView of older images cannot run the app, and VaultStoreTest would be skipped.
 set -euo pipefail
 
@@ -14,5 +15,7 @@ gradle -p android --no-daemon -Phirz.nativeLibs=native-core :app:connectedDebugA
   tee "$RUNNER_TEMP/hirz-gradle.log"
 
 records="$(find "$output" -name native-core-android.json)"
+passkey="$(find "$output" -name passkey-android.json)"
 test -f "$records"
-HIRZ_NATIVE_RECORDS="$records" node --test tests/native-core.test.mjs
+test -f "$passkey"
+HIRZ_NATIVE_RECORDS="$records" HIRZ_NATIVE_PASSKEY="$passkey" node --test tests/native-core.test.mjs

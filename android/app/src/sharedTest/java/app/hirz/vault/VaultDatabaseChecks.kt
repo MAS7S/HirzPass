@@ -94,6 +94,95 @@ abstract class VaultDatabaseChecks {
         unchanged { assertFalse(it.holdsVaults()) }
     }
 
+    private fun VaultDatabase.addNew(id: String = "new", profile: String = "one", unchanged: (JSONArray) -> Boolean = { true }, verify: (String) -> Unit = {}) =
+        add(profile, id, "{\"revision\":1}", unchanged, verify)
+
+    /** The same rows that `commit` in vault-store.js makes of a new record. An open page must notice them. */
+    @Test fun aRecordFromOutsideTheAppIsSavedWithItsChange() {
+        val database = moved(record("a"))
+        val base = database.revision()
+        val seen = mutableListOf<String>()
+        database.addNew(unchanged = { it.getString(0) == "one" }) { seen += it }
+        val envelope = "{\"revision\":1}"
+        assertEquals(listOf(envelope), seen)
+        assertEquals(row("one", "new", 1, envelope, null, null, null).toString(), database.saved("records", "one", "new").toString())
+        assertEquals(listOf(row("one", "new", 1, envelope, null, null)).toString(), database.rows("outbox").toString())
+        assertEquals(base + 1, database.revision())
+        // The page still holds the rows from before, so it has to load them again first.
+        assertFalse(database.apply(base, changes(record("a", 2)), null).getBoolean("saved"))
+        assertEquals(2, database.rows("records").length())
+        assertEquals(envelope, start("off").saved("records", "one", "new")!!.getString(3))
+    }
+
+    @Test fun aRecordFromOutsideTheAppChangesNothingWhenItIsRefused() {
+        val database = moved(record("a"), waiting("b", 1))
+        val before = listOf("vaults", "records", "outbox").map { database.rows(it).toString() } + database.revision()
+        for (refused in listOf<() -> Unit>(
+            { database.addNew(profile = "two") },
+            { database.addNew("a") },
+            { database.addNew("b") },
+            { database.addNew(unchanged = { false }) },
+            { database.addNew { throw VaultCoreException("cannot be opened") } },
+            { DatabaseUtils.longForQuery(database.db(), "PRAGMA max_page_count = 1", null); database.add("one", "large", "x".repeat(200_000), { true }) {} },
+        )) {
+            assertThrows(Exception::class.java) { refused() }
+            assertEquals(before, listOf("vaults", "records", "outbox").map { database.rows(it).toString() } + database.revision())
+        }
+    }
+
+    @Test fun aRecordFromOutsideTheAppNeedsTheVaultsHere() {
+        val empty = start()
+        assertThrows(VaultDatabaseException::class.java) { empty.addNew() }
+        assertFalse(empty.file.exists())
+        // While the page moves the vaults here, they are still in the old place.
+        val moving = start()
+        moving.stage(moving.open(page, true).getString("token"), changes(vault("one")))
+        assertThrows(VaultDatabaseException::class.java) { moving.addNew() }
+        start().forget(context)
+        val back = returned()
+        assertThrows(VaultDatabaseException::class.java) { back.addNew() }
+    }
+
+    /** The way back copies the rows of one revision, so one that came later must not get lost. */
+    @Test fun aRecordFromOutsideTheAppStopsAWayBackThatMissedIt() {
+        moved(record("a"))
+        val database = start("back")
+        val token = database.open(page, true).getString("token")
+        val copied = database.revision()
+        database.addNew()
+        assertThrows(VaultDatabaseException::class.java) { database.finishBack(token, copied) }
+        assertEquals("back", start("back").role())
+        assertEquals(2, opened.last().rows("records").length())
+    }
+
+    /** Android can stop the app at any moment. Autofill must work at the next touch, with all or nothing of the change. */
+    @Test fun aChangeThatEndedInTheMiddleIsTakenBackAlsoForAutofill() {
+        val file = moved(record("a", text = "x".repeat(9000))).file
+        val journal = File("${file.path}-journal")
+        opened.last().close()
+        val (half, undo) = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.rawQuery("PRAGMA journal_mode = TRUNCATE", null).use { it.moveToFirst() }
+            db.rawQuery("PRAGMA cache_size = 1", null).use { it.moveToFirst() }
+            db.execSQL("BEGIN IMMEDIATE")
+            db.execSQL("UPDATE records SET envelope = 'half'")
+            for (at in 0 until 60) db.execSQL("INSERT INTO records VALUES ('one', 'new$at', 1, '${"y".repeat(3000)}', NULL, NULL, NULL, 9)")
+            (file.readBytes() to journal.readBytes()).also { db.execSQL("ROLLBACK") }
+        }
+        assertTrue(undo.isNotEmpty())
+        fun kill() {
+            opened.last().close()
+            file.writeBytes(half)
+            journal.writeBytes(undo)
+        }
+        kill()
+        assertEquals("x".repeat(9000), start("off").saved("records", "one", "a")!!.getString(3))
+        assertEquals(1, opened.last().rows("records").length())
+        kill()
+        start("off").addNew()
+        assertEquals(2, opened.last().rows("records").length())
+        assertEquals("ok", DatabaseUtils.stringForQuery(opened.last().db(), "PRAGMA integrity_check", null))
+    }
+
     @Test fun androidNeverBacksItUp() {
         assertEquals(0, context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
         val file = moved().file
