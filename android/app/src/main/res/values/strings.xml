@@ -8,6 +8,7 @@
     <string name="quick_fill_tile">HirzPass</string>
     <string name="fill_unlock_first">Open your vault to synchronize accounts for autofill.</string>
     <string name="fill_nothing">This account has nothing for this field.</string>
+    <string name="fill_new_app">HirzPass knows this app only by its package name, and a fake app can use the same one. Fill in “%1$s” only if you installed the app from a store you trust.\n\nHirzPass asks this once for each app.</string>
     <string name="fill_master">Master Password</string>
     <string name="fill_master_use">Use Master Password</string>
     <string name="fill_master_open">Unlock</string>

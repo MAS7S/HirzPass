@@ -130,10 +130,36 @@ class AutofillAuthActivity : FillAuthentication() {
         layout.requestFocus()
     }
 
-    /** Fills [record], after a question only where one is needed: for an unknown field, or for an account of something else. */
+    /** An app that HirzPass knows only by its package name, before the owner confirmed it. */
+    private fun isNewApp() = intent.getBooleanExtra("nativeApp", false) && intent.getStringExtra("host") != null &&
+        !AutofillDomains.isConfirmedApp(this, intent.getStringExtra("profile").orEmpty(), intent.getStringExtra("pkg").orEmpty(),
+            intent.getStringExtra("signature"))
+
+    /**
+     * Fills [record], after a question only where one is needed: for an unknown field, for an account of something else, or once
+     * for an app that is known only by its package name. An account that is linked to the signature of the app needs none.
+     */
     private fun choose(record: JSONObject, destination: String, cancelled: () -> Unit) {
         val unknown = intent.hasExtra("unknownId")
-        if (!unknown && record.getString("id") in matches) return deliver(record, "")
+        val match = matches[record.getString("id")]
+        if (match != true && isNewApp()) {
+            AlertDialog.Builder(this).setTitle(destination)
+                .setMessage(getString(R.string.fill_new_app, record.optString("title")))
+                .setNegativeButton(android.R.string.cancel) { _, _ -> cancelled() }
+                .setOnCancelListener { cancelled() }
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    AutofillDomains.confirmApp(this, intent.getStringExtra("profile").orEmpty(), intent.getStringExtra("pkg").orEmpty(),
+                        intent.getStringExtra("signature"))
+                    if (unknown) ask(record, destination, cancelled) else deliver(record, "")
+                }.show()
+            return
+        }
+        if (!unknown && match != null) return deliver(record, "")
+        ask(record, destination, cancelled)
+    }
+
+    private fun ask(record: JSONObject, destination: String, cancelled: () -> Unit) {
+        val unknown = intent.hasExtra("unknownId")
         val dialog = AlertDialog.Builder(this).setTitle(destination)
             .setNegativeButton(android.R.string.cancel) { _, _ -> cancelled() }
             .setOnCancelListener { cancelled() }

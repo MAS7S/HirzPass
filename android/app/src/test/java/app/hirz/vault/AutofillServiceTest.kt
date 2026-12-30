@@ -64,6 +64,7 @@ class ChosenAutofill : ShadowAutofillManager() {
 class AutofillServiceTest {
     private val browser = "org.example.browser"
     private val app = "org.example.app"
+    private val named = "com.whatsapp" // One of the apps that are known only by their package name.
     private val context = RuntimeEnvironment.getApplication()
     private val service by lazy { Robolectric.buildService(HirzAutofillService::class.java).create().get() }
 
@@ -190,15 +191,17 @@ class AutofillServiceTest {
         val signed = install(browser, "0102")
         table[browser] = Browser(setOf(signed), listOf("url_bar"))
         val owner = install(app, "0304")
+        install(named, "0506")
         val accounts = JSONArray().put(account("github1", "github.com")).put(account("github2", "github.com") { put("totp", "JBSWY3DPEHPK3PXP") })
             .put(account("bank", "bank.example")).put(account("inapp", "app.example") { put("pkg", app).put("signature", owner) })
             .put(account("browser", "old.example") { put("pkg", browser).put("signature", signed) })
+            .put(account("chat1", "whatsapp.com")).put(account("chat2", "whatsapp.com"))
         NativeVault(context).replace("one", accounts, accounts)
     }
 
     private fun unlock() {
         FillMemory.authorize(context, "one")
-        assertEquals(5, NativeVault(context).records().length())
+        assertEquals(7, NativeVault(context).records().length())
     }
 
     @After fun forget() {
@@ -376,6 +379,95 @@ class AutofillServiceTest {
         ok()
         assertEquals(mapOf("user" to "bank-name", "password" to "bank-secret"), filled(other))
         assertTrue(NativeVault.isWaiting(context, "one"))
+    }
+
+    // An app that is known only by its package name.
+
+    private val appFields = listOf(Node("user", text, hint = "username", focused = true, tag = null), Node("password", secret, hint = "password", tag = null))
+    private fun named() = options(ask(appFields, named))
+    private val chat1 = mapOf("user" to "chat1-name", "password" to "chat1-secret")
+    private val nothing = mapOf("user" to null, "password" to null)
+
+    @Test fun anAppKnownOnlyByItsNameIsConfirmedOnce() {
+        unlock()
+        val first = named()
+        assertEquals(listOf("chat1", "chat2", search), first.titles())
+        for (option in first) {
+            assertNotNull("one tap must not be enough", option.sender)
+            assertEquals("no login leaves the vault before the answer", nothing, option.values)
+        }
+        val refused = open(first.account("chat1").sender)
+        assertNull(filled(refused))
+        ok(android.content.DialogInterface.BUTTON_NEGATIVE)
+        assertNull(filled(refused))
+        assertTrue(refused.isFinishing)
+        assertNotNull("a refusal is not remembered", named().account("chat1").sender)
+
+        val window = open(named().account("chat1").sender)
+        assertNull("the owner did not confirm yet", filled(window))
+        ok()
+        assertEquals(chat1, filled(window))
+
+        val next = named()
+        assertNull("the next one fills at once", next.account("chat1").sender)
+        assertEquals(chat1, next.account("chat1").values)
+        assertEquals("also with another account", "chat2-secret", next.account("chat2").values["password"])
+        ShadowDialog.reset()
+        val list = open(next.account(search).sender)
+        choose(list, "chat2")
+        assertEquals("chat2-secret", filled(list)!!["password"])
+        assertNull(ShadowDialog.getLatestDialog())
+    }
+
+    @Test fun aNewAppIsConfirmedAfterUnlockingToo() {
+        val window = open(named().account("chat1").sender, ::unlock)
+        assertNull("the owner did not confirm yet", filled(window))
+        ok()
+        assertEquals(chat1, filled(window))
+        FillMemory.clear()
+        ShadowDialog.reset()
+        assertEquals("only the question of the unlock is left", chat1, filled(open(named().account("chat1").sender, ::unlock)))
+        assertNull(ShadowDialog.getLatestDialog())
+    }
+
+    @Test fun anotherAppWithTheSameNameIsAskedAboutAgain() {
+        AutofillDomains.confirmApp(context, "one", named, context.signer(named))
+        unlock()
+        assertNull(named().account("chat1").sender)
+        install(named, "0708")
+        val option = named().account("chat1")
+        assertNotNull(option.sender)
+        assertEquals(nothing, option.values)
+        assertNull(filled(open(option.sender)))
+        assertFalse("not for another vault", AutofillDomains.isConfirmedApp(context, "two", named, "any"))
+        assertTrue(AutofillDomains.forgetVault(context, "one"))
+        install(named, "0506")
+        assertNotNull("a deleted vault takes its answers along", named().account("chat1").sender)
+    }
+
+    /** Only one question, also for an account of something else. */
+    @Test fun theSearchConfirmsANewAppToo() {
+        unlock()
+        val window = open(named().account(search).sender)
+        searchFor(window, "bank")
+        choose(window, "bank")
+        ok()
+        assertEquals("bank-secret", filled(window)!!["password"])
+        assertNull(named().account("chat1").sender)
+        val other = open(named().account(search).sender)
+        searchFor(other, "bank")
+        choose(other, "bank")
+        assertNull("an account of something else is still asked about", filled(other))
+    }
+
+    @Test fun anUnknownFieldOfANewAppAsksBoth() {
+        val fields = listOf(Node("new", secret, hint = "newPassword", tag = null), Node("field", text, focused = true, tag = null))
+        val window = open(options(ask(fields, named)).account("chat1").sender, ::unlock)
+        assertNull("first the app", (ShadowDialog.getLatestDialog() as android.app.AlertDialog).listView)
+        ok()
+        assertNull(filled(window))
+        (ShadowDialog.getLatestDialog() as android.app.AlertDialog).listView.performItemClick(null, 1, 1)
+        assertEquals(mapOf("field" to "chat1-secret"), filled(window))
     }
 
     @Test fun theQuickTileAlwaysAsks() {

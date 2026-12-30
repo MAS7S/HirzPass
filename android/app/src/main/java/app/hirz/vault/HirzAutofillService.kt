@@ -249,9 +249,11 @@ class HirzAutofillService : AutofillService() {
             val unknownSite = focus.origin == ""
             val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain) else candidate.takeUnless { unknownSite }
             val app = signature.takeUnless { unknownSite }
+            // Known only by its package name, which another app could use too. The owner confirms it once, in the window.
+            val newApp = !browser && host != null && !AutofillDomains.isConfirmedApp(this, profileId, pkg, app)
             val response = FillResponse.Builder()
-            // [place] is the one above the keyboard, or null when there is none for it.
-            fun addOption(label: String, recordId: String?, place: Int?, image: Int = R.mipmap.ic_launcher): Boolean {
+            // [place] is the one above the keyboard, or null when there is none for it. With [asks], the login waits for the window.
+            fun addOption(label: String, recordId: String?, place: Int?, image: Int = R.mipmap.ic_launcher, asks: Boolean = false): Boolean {
                 val intent = Intent(this, AutofillAuthActivity::class.java).apply {
                     action = UUID.randomUUID().toString()
                     putExtra("nativeApp", !browser)
@@ -273,16 +275,17 @@ class HirzAutofillService : AutofillService() {
                 // A code is made at the tap, so that it is never an old one. That needs the window, but no unlocking.
                 val code = otp != null && (record == null || totp(record.optString("totp")) != null)
                 if (record != null && !code && user == null && password == null) return false
+                val given = record.takeUnless { asks }
                 fun set(id: AutofillId, value: String?) {
                     val text = value?.let(android.view.autofill.AutofillValue::forText)
-                    // Android hides an option without a value as soon as the field has some text. A locked vault stays offered.
-                    if (locked && Build.VERSION.SDK_INT >= 28) dataset.setValue(id, text, ANY_TEXT) else dataset.setValue(id, text)
+                    // Android hides an option without a value as soon as the field has some text. A locked vault and a new app stay offered.
+                    if ((locked || asks) && Build.VERSION.SDK_INT >= 28) dataset.setValue(id, text, ANY_TEXT) else dataset.setValue(id, text)
                 }
-                user?.let { set(it, record?.optString("username")) }
-                password?.let { set(it, record?.optString("password")) }
+                user?.let { set(it, given?.optString("username")) }
+                password?.let { set(it, given?.optString("password")) }
                 otp?.takeIf { code }?.let { set(it, null) }
                 if (asksValue) set(focus.id, null)
-                if (locked || record == null || code) dataset.setAuthentication(auth.intentSender)
+                if (locked || given == null || code) dataset.setAuthentication(auth.intentSender)
                 response.addDataset(dataset.build())
                 return true
             }
@@ -297,7 +300,8 @@ class HirzAutofillService : AutofillService() {
             var offered = 0
             for (row in rows) {
                 if (offered == 19) break
-                if (addOption(row.optString("title"), row.optString("id"), offered.takeIf { it < last }, row.badge())) offered++
+                val asks = newApp && matches[row.optString("id")] == false
+                if (addOption(row.optString("title"), row.optString("id"), offered.takeIf { it < last }, row.badge(), asks)) offered++
             }
             addOption(getString(R.string.autofill_search), null, minOf(offered, last).takeIf { it >= 0 })
             val profile = NativeVault(this).profile
