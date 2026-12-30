@@ -96,12 +96,32 @@ $app.WaitForExit()
 Install $Setup
 Assert-Installed $Version
 
-# The uninstaller copies itself to a temporary folder and returns at once, so wait for everything that it removes.
-Start-Process -FilePath "$dir\uninstall.exe" -ArgumentList '/S' -Wait
-$deadline = (Get-Date).AddSeconds(30)
-$removed = { @(@($dir) + $shortcuts | Where-Object { Test-Path $_ }).Count -eq 0 -and @(Get-HirzEntries).Count -eq 0 }
-while (-not (& $removed) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
-Assert (@(Get-HirzEntries).Count -eq 0) 'Uninstalling left an Installed Apps entry'
-foreach ($path in @($dir) + $shortcuts) { Assert (-not (Test-Path $path)) "Uninstalling left $path" }
+# With -Busy another program holds the shortcuts open, as Explorer, search or a virus scanner can do at any time.
+function Uninstall([switch]$Busy) {
+  $held = @(if ($Busy) { $shortcuts | ForEach-Object { [IO.File]::Open($_, 'Open', 'Read', 'Read') } })
+  try {
+    # The uninstaller copies itself to a temporary folder and returns at once, so wait for everything that it removes.
+    Start-Process -FilePath "$dir\uninstall.exe" -ArgumentList '/S'
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Test-Path $dir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    if ($Busy) { Start-Sleep -Seconds 2 }
+  } finally {
+    $held | ForEach-Object { $_.Dispose() }
+  }
+  $removed = { @(@($dir) + $shortcuts | Where-Object { Test-Path $_ }).Count -eq 0 -and @(Get-HirzEntries).Count -eq 0 }
+  while (-not (& $removed) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+  Assert (@(Get-HirzEntries).Count -eq 0) 'Uninstalling left an Installed Apps entry'
+  Assert (-not (Test-Path $dir)) "Uninstalling left $dir"
+  foreach ($link in $shortcuts | Where-Object { Test-Path $_ }) {
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+    throw "Uninstalling left $link, which starts '$target' (busy: $Busy)"
+  }
+}
+
+Uninstall -Busy
+Write-Host 'Uninstalling removes shortcuts that were in use.'
+Install $Setup
+Assert-Installed $Version
+Uninstall
 Assert (Test-Path $legacyData) 'Uninstalling must keep vault data'
 Write-Host "HirzPass $Version installs, upgrades, registers and uninstalls cleanly."
