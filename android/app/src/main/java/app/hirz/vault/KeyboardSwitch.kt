@@ -351,8 +351,8 @@ open class LoginFocusService : AccessibilityService() {
                 parent = current.parent
             } finally { current.recycle() }
         }
-        parent?.recycle()
-        return false
+        // Deeper than any toolbar, so this is a page.
+        return (parent != null).also { parent?.recycle() }
     }
 
     private val loginWords = Regex("""\b(email|mail|user|username|login|sign in|password|pass|otp|code|phone|mobile)\b""")
