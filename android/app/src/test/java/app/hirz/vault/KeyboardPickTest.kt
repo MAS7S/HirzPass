@@ -126,7 +126,7 @@ class KeyboardPickTest {
     }
 
     private fun pass(milliseconds: Long = 3000) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(milliseconds))
-    private fun searchCloses() { call("completeSearchSelection"); pass() }
+    private fun searchCloses() { call("searchClosed"); pass() }
     private fun arrived() = SearchableNode.written + typed
 
     @Test fun thePickedAccountFillsBothFields() {
@@ -235,9 +235,30 @@ class KeyboardPickTest {
         }
     }
 
+    /** The other window has the same field, but another connection. Or its field comes too late to be the one of the pick. */
+    @Test fun aPickUnderAnUnknownListDoesNotFollowTheOwner() {
+        focus(password = true)
+        split(use = 0)
+        pick("github2", password = true)
+        split(use = 2)
+        call("searchClosed")
+        pass(300)
+        focus(password = true)
+        pass()
+        assertEquals(emptyList<String>(), arrived())
+        split(use = 2)
+        pick("github2", password = true)
+        set(InputMethodService::class.java, "mStartedInputConnection", keyboard, null)
+        call("searchClosed")
+        pass(900)
+        focus(password = true)
+        pass()
+        assertEquals(emptyList<String>(), arrived())
+    }
+
     /** Later, the owner can already be in the other window. */
     @Test fun aPickUnderAnUnknownListIsNotFilledLater() {
-        assertEquals(listOf(false, true, true, false), listOf(0L, 300, 800, 801).map { blindFill(BrowserPage("a.com", "a.com", 1), BrowserPage(null, null, null), it) })
+        assertEquals(listOf(false, true, true, false), listOf(499L, 500, 800, 801).map { blindFill(BrowserPage("a.com", "a.com", 1), BrowserPage(null, null, null), it) })
         assertEquals(listOf(true, true, false), listOf(0L, 800, 801).map { blindFill(BrowserPage(null, null, null), BrowserPage(null, null, null), it) })
         assertEquals(false, blindFill(BrowserPage("a.com", "a.com", 1), BrowserPage("b.com", "b.com", 2), 500))
         assertEquals(false, blindFill(BrowserPage(null, null, 1), BrowserPage(null, null, 1), 500))

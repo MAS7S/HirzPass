@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
@@ -133,7 +134,10 @@ class HirzKeyboardService : InputMethodService() {
     private var pendingAccountId: String? = null
     private var pendingAccountTarget: Target? = null
     private var insertionGeneration = 0
-    private data class SearchFill(val id: String, val target: Target, val password: Boolean, val page: BrowserPage?, val deadline: Long, var back: Long = 0)
+    private class SearchFill(val id: String, val target: Target, val password: Boolean, val page: BrowserPage?, val deadline: Long) {
+        var closed = 0L // When the search closed.
+        var connection: InputConnection? = null // The field that was in use right after that.
+    }
     /** An account from the search, and the page that it may be filled into. */
     private class Picked(val id: String, val page: BrowserPage?)
     private var searchFill: SearchFill? = null
@@ -165,11 +169,13 @@ class HirzKeyboardService : InputMethodService() {
         refreshVaultUi()
         val password = passwordEditor(editor)
         val sameField = password == pending.password && (password || editor.inputType == pending.target.type)
-        if (pending.back == 0L) pending.back = SystemClock.uptimeMillis()
-        if (sameField && blindFill(pending.page, sessionPage, SystemClock.uptimeMillis() - pending.back)) {
+        val connection = currentInputConnection
+        if (pending.connection == null) pending.connection = connection
+        if (sameField && blindFill(pending.page, sessionPage, SystemClock.uptimeMillis() - pending.closed)) {
             searchFill = null
             choice.clear()
-            fillOnce(pending.id, password)
+            // Another connection can be another window with the same field.
+            if (connection === pending.connection) fillOnce(pending.id, password) else fillError("Input field changed. Tap Search again.")
             return
         }
         if (choice.id != pending.id) {
@@ -859,6 +865,13 @@ class HirzKeyboardService : InputMethodService() {
         searchFill = SearchFill(id, from, password, sessionPage, SystemClock.uptimeMillis() + 1800)
     }
 
+    private fun searchClosed() {
+        accountDialogOpen = false
+        searchFill?.closed = SystemClock.uptimeMillis()
+        // Resolve the selected ID from the vault only after the browser owns input again.
+        expiry.post { refreshVaultUi(); completeSearchSelection() }
+    }
+
     private fun showAccountPicker() {
         refreshVaultUi()
         if (accounts.isEmpty()) return
@@ -903,11 +916,7 @@ class HirzKeyboardService : InputMethodService() {
             attributes = attributes.apply { token = window.window?.decorView?.windowToken }
             addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
-        dialog.setOnDismissListener {
-            accountDialogOpen = false
-            // Resolve the selected ID from the vault only after the browser owns input again.
-            expiry.post { refreshVaultUi(); completeSearchSelection() }
-        }
+        dialog.setOnDismissListener { searchClosed() }
         update()
         dialog.show()
     }
@@ -941,7 +950,7 @@ internal fun searchFillField(passwordField: Boolean, matches: Boolean) =
  */
 internal fun blindFill(picked: BrowserPage?, now: BrowserPage?, since: Long): Boolean {
     if (picked?.detected != true || now?.detected != true || since > 800) return false
-    return if (picked.window == null) true else now.window == null && since >= 300
+    return if (picked.window == null) true else now.window == null && since >= 500
 }
 
 /** The account that the owner picked, and where they did: the app, the website and the window. It never counts on another website. */
