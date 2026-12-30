@@ -173,8 +173,10 @@ public class ReleaseCoreCheck {
         for (int i = 0; record == null; i++) {
             if (!records.getJSONObject(i).isNull("text")) record = records.getJSONObject(i);
         }
-        require(!VaultCore.Companion.usable(), "NATIVE_CORE is on in this build");
-        if (arguments[1].equals("works")) works();
+        boolean works = arguments[1].equals("works");
+        // The released app uses the core, and without its library it goes on with the copy in NativeVault.
+        require(VaultCore.Companion.usable() == works, works ? "NATIVE_CORE is off in this build" : "usable without a library");
+        if (works) works();
         else missing();
         System.out.println("PASSED");
         System.exit(0);

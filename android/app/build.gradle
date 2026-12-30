@@ -96,15 +96,15 @@ android {
         // Where the vaults are kept: `move` takes them out of the WebView into VaultDatabase, `back` copies them into the
         // WebView again, and `off` leaves them where they are. Told `off` after a move, an app still uses VaultDatabase.
         buildConfigField("String", "VAULT_STORE", "\"${vaultStore ?: 'move'}\"")
+
+        // Whether the app may use the native vault core (VaultCore.usable): autofill reads the vault itself, and a new passkey
+        // goes straight into it. Every build holds its library, and still writes the copy in NativeVault. So the way back is a
+        // release with `off` as the default here: it uses that copy again at once, and nothing has to be moved.
+        buildConfigField("boolean", "NATIVE_CORE", "${(nativeCore ?: 'on') == 'on'}")
     }
 
-    // Whether the app may use the native vault core (VaultCore.usable). Every build holds its library.
     buildTypes {
-        debug {
-            buildConfigField("boolean", "NATIVE_CORE", "${nativeCore != 'off'}")
-        }
         release {
-            buildConfigField("boolean", "NATIVE_CORE", "${nativeCore == 'on'}")
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

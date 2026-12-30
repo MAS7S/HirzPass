@@ -1,5 +1,5 @@
-// Adds the shared Rust vault core (crates/hirz-android) to the app. The released app does not use it yet: NATIVE_CORE in
-// build.gradle is off there.
+// Adds the shared Rust vault core (crates/hirz-android) to the app. NATIVE_CORE in build.gradle says whether the app
+// uses it.
 //
 // scripts/build-android-core.mjs builds it. With -Phirz.nativeLibs=<folder> Gradle takes the output of an earlier run.
 import javax.inject.Inject

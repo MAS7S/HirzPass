@@ -16,8 +16,8 @@
 -keep,allowoptimization class app.hirz.vault.KeyboardPermissionService { public <init>(); }
 -keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
 
-# The native vault core. Rust finds VaultCoreException by its name, and Java finalize. While NATIVE_CORE is off, R8 would
-# remove most of VaultCore, and scripts/check-release-core.sh calls its public functions by name.
+# The native vault core. Rust finds VaultCoreException by its name, and Java finalize. scripts/check-release-core.sh
+# calls the public functions of VaultCore by name, also in a build with NATIVE_CORE off, where R8 would remove most of them.
 -keep class app.hirz.vault.VaultCore { public *; protected void finalize(); }
 -keep class app.hirz.vault.VaultCore$Companion { public *; }
 -keep class app.hirz.vault.VaultCoreNative { native <methods>; }
