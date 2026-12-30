@@ -16,6 +16,13 @@
 -keep,allowoptimization class app.hirz.vault.KeyboardPermissionService { public <init>(); }
 -keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
 
+# The native vault core. Rust finds VaultCoreException by its name, and Java finalize. Nothing in the released app calls
+# VaultCore yet, so without this rule it would be gone and scripts/check-release-core.sh could not test it.
+-keep class app.hirz.vault.VaultCore { *; }
+-keep class app.hirz.vault.VaultCore$Companion { *; }
+-keep class app.hirz.vault.VaultCoreNative { native <methods>; }
+-keep class app.hirz.vault.VaultCoreException { <init>(java.lang.String); }
+
 # Strip Android Log calls from release builds.
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int) return false;

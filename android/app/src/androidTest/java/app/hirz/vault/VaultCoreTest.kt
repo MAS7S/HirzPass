@@ -47,6 +47,8 @@ class VaultCoreTest {
         assertTrue("$error", error.message.orEmpty().contains(message))
     }
 
+    @Test fun isUsableInTheDebugApp() = assertTrue(VaultCore.usable())
+
     @Test fun opensEveryRecordOfTheWebApp() {
         assertEquals(2, vaults.size)
         assertTrue(today.getJSONArray("refused").length() > 0)
