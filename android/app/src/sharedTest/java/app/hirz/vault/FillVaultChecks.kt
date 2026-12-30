@@ -50,7 +50,7 @@ abstract class SealedVaultChecks {
         assertTrue(database.apply(database.revision(), JSONArray(changes.toList()), null).getBoolean("saved"))
     }
 
-    private fun secret() = Base64.decode(saved.getString("deviceSecret"), Base64.URL_SAFE)
+    protected fun secret(): ByteArray = Base64.decode(saved.getString("deviceSecret"), Base64.URL_SAFE)
     internal fun found() = requireNotNull(FillVault.find(context, "one"))
     protected fun byDevice() = found().let { VaultCore.unlockWithDevice(secret(), it.header, requireNotNull(it.deviceEnvelope)) }
 

@@ -180,13 +180,22 @@ def moves_with_waiting_changes(browser, url):
 # the next list of logins to autofill, a copy of the passkey still waits outside, but nobody has to open that one.
 OUTSIDE = ''';(() => {
     const { nativeCallback, nativePromise } = window.Capacitor;
+    window.Capacitor.PluginHeaders.find(plugin => plugin.name === 'HirzDevice').methods.push({ name: 'autofillAuthorize', rtype: 'promise' });
     window.listeners = {};
     window.Capacitor.nativeCallback = (plugin, method, options, callback) => {
         if (method === 'addListener') listeners[options.eventName] = callback;
         return nativeCallback(plugin, method, options, callback);
     };
     window.Capacitor.nativePromise = async (plugin, method, options) => {
-        if (method === 'autofillAuthorize') throw new Error('Nothing may ask for the fingerprint');
+        if (method === 'autofillAuthorize') {
+            localStorage.setItem('fixture.asked', Number(localStorage.getItem('fixture.asked')) + 1);
+            throw new Error('Nobody touches the phone');
+        }
+        // As NativeVault.pending: only a copy that is not in the vault needs the owner.
+        const copy = localStorage.getItem('fixture.copyWaits');
+        if (method === 'autofillPending' && copy && !Object.keys(storeControl.disk.tables.records).some(key => JSON.parse(key)[1] === copy)) {
+            throw Object.assign(new Error('Locked'), { code: 'AUTH_REQUIRED' });
+        }
         const answer = await nativePromise(plugin, method, options);
         if (method === 'autofillWaiting') return { waiting: !!localStorage.getItem('fixture.copyWaits') };
         if (method === 'autofillSuggestions' && options.records) localStorage.removeItem('fixture.copyWaits');
@@ -198,7 +207,7 @@ OUTSIDE = ''';(() => {
         disk.revision++;
         storeControl.disk = disk;
         localStorage.setItem('fixture.database', JSON.stringify(disk));
-        localStorage.setItem('fixture.copyWaits', '1');
+        localStorage.setItem('fixture.copyWaits', rows[0][2][1]);
     };
 })();'''
 
@@ -256,6 +265,14 @@ def shows_what_android_saved(browser, url):
     page.wait_for_function("() => !Object.keys(storeControl.disk.tables.outbox).length", timeout=25000)
     assert cloud(uid) == records + 2, (cloud(uid), records)
     page.wait_for_function("() => !localStorage.getItem('fixture.copyWaits')")
+    asked = "() => localStorage.getItem('fixture.asked')"
+    assert page.evaluate(asked) is None, 'asked for the fingerprint'
+
+    # The way without the vault still asks, so the check above can fail.
+    page.reload()
+    page.evaluate("localStorage.setItem('fixture.copyWaits', 'f'.repeat(32))")
+    phone.unlock(MASTER)
+    page.wait_for_function("() => localStorage.getItem('fixture.asked') === '1'")
     phone.close()
     print('Native storage: what Android saved shows at once, only once, and syncs without a further question', flush=True)
 

@@ -22,7 +22,7 @@ import java.util.concurrent.Executors
 
 /** What happens with the vault that [FillUnlock] opened. */
 internal interface UnlockUse {
-    /** The fingerprint was right, and the vault opens now. */
+    /** The fingerprint was right, and the vault opens now. Any thread may say so. */
     fun confirmed() = Unit
     /** Takes over the vault, or gives false when it is not wanted any more. [begun] is from [FillVault.begin]. */
     fun opened(core: VaultCore, begun: Long): Boolean
@@ -58,8 +58,11 @@ internal class FillUnlock(private val activity: Activity, private val vault: Sea
 
     /** With the key that the window of Android has just opened. When it is not open after all, HirzPass asks by itself. */
     fun start(key: PasskeyTap.Key) {
-        use.confirmed()
-        unlock({ VaultCore.unlockWithDevice(key.open(activity), vault.header, requireNotNull(vault.deviceEnvelope)) }) { start() }
+        unlock({
+            val secret = key.open(activity) // Only this proves that the owner was there, not the word of that window.
+            if (!gone()) use.confirmed()
+            VaultCore.unlockWithDevice(secret, vault.header, requireNotNull(vault.deviceEnvelope))
+        }) { start() }
     }
 
     fun stop() {

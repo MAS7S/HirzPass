@@ -84,6 +84,59 @@ class PasskeySaveTest {
         assertFalse(gate.save())
     }
 
+    /** Android can end the window without asking it. The website hears nothing then, so nothing may be saved after that. */
+    @Test fun aWindowThatAndroidEndsSavesNothingAnyMore() {
+        val window = Robolectric.buildActivity(SiteCredentialAuth::class.java).create()
+        val gate = window.get().gate
+        window.destroy()
+        assertFalse(gate.save())
+        // The usual changes do not end it at all.
+        fun changes(name: Class<*>) = context.packageManager.getActivityInfo(android.content.ComponentName(context, name), 0).configChanges
+        assertEquals(changes(MainActivity::class.java), changes(SiteCredentialAuth::class.java) and changes(MainActivity::class.java))
+    }
+
+    private fun answerOf(window: org.robolectric.android.controller.ActivityController<SiteCredentialAuth>, meanwhile: () -> Unit): PasskeyFailure? {
+        val answer = java.util.concurrent.FutureTask { window.get().confirmOwner() }
+        Thread(answer).start()
+        repeat(500) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (it == 20) meanwhile()
+            if (answer.isDone) return answer.get()
+            Thread.sleep(10)
+        }
+        throw AssertionError("the thread that saves waits forever")
+    }
+
+    @Test fun theThreadThatSavesGetsAnAnswerInTheEnd() {
+        val window = Robolectric.buildActivity(SiteCredentialAuth::class.java).create()
+        FillMemory.clear()
+        assertNull(answerOf(window) {})
+        assertTrue(FillMemory.isAuthorized("one"))
+        FillMemory.clear()
+        // Now Android has to ask, and ends the window before anybody answers.
+        FakeKeys.locked = true
+        assertEquals(PasskeyFailure.BIOMETRIC_CANCELLED, answerOf(window) { window.destroy() })
+        assertEquals(PasskeyFailure.BIOMETRIC_CANCELLED, answerOf(window) {})
+        assertFalse(FillMemory.isAuthorized("one"))
+    }
+
+    @Test fun theWordOfAndroidAloneConfirmsNobody() {
+        val activity = Robolectric.buildActivity(SiteCredentialAuth::class.java).create().get()
+        val unlock = FillUnlock(activity, SealedVault("one", "v", "{}", name, "{}"), object : UnlockUse {
+            override fun confirmed() = throw AssertionError("nobody was checked")
+            override fun opened(core: VaultCore, begun: Long) = throw AssertionError("opened")
+            override fun locked() = throw AssertionError("locked")
+            override fun cancelled() = throw AssertionError("cancelled")
+        })
+        unlock.start(key())
+        repeat(500) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()?.isShowing == true) return unlock.stop()
+            Thread.sleep(10)
+        }
+        throw AssertionError("HirzPass does not ask by itself")
+    }
+
     @Test fun withoutTheVaultItWaitsAsBefore() {
         val save = PasskeySave(context, vault, SaveGate()) { throw AssertionError("asked") }
         assertEquals(PasskeyFailure.SAVE_FAILED, assertThrows(CredentialFailure::class.java) { save.save("one", account, null) }.reason)

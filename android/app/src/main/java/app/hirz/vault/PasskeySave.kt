@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.security.KeyStoreException
+import android.security.keystore.UserNotAuthenticatedException
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
@@ -49,16 +50,34 @@ internal class PasskeySave(
         if (opened != null) {
             if (intoVault(opened, id, account)) {
                 // Without this copy the passkey signs in only after the app was open once. It is safe in the vault all the same.
-                runCatching { waiting.savePasskey(profile, account, id) }
+                fun copied() = runCatching { waiting.savePasskey(profile, account, id) }.isSuccess
+                if (!copied() && !copied()) passkeyTrace("SAVE", "NO_COPY")
                 return
             }
             opened.core.close()
-            gate.reopen()
-            if (waiting.profile != profile) throw PasskeyFailure.SAVE_FAILED.error()
-            confirmOwner()?.let { throw it.error() }
-            begin()
+            checkAgain(profile)
         }
-        try { waiting.keepPasskey(profile, account, id) } catch (_: Exception) { throw PasskeyFailure.SAVE_FAILED.error() }
+        try {
+            try {
+                waiting.keepPasskey(profile, account, id)
+            } catch (error: UserNotAuthenticatedException) {
+                // What closed the vault, such as a new snapshot of the open app, also ends the check, sometimes only after
+                // the answer. That took a moment, so the second time nothing is in the way.
+                if (opened == null) throw error
+                checkAgain(profile)
+                waiting.keepPasskey(profile, account, id)
+            }
+        } catch (error: Exception) {
+            throw error as? CredentialFailure ?: PasskeyFailure.SAVE_FAILED.error()
+        }
+    }
+
+    /** Nothing is saved yet, so the owner can still cancel here. */
+    private fun checkAgain(profile: String) {
+        gate.reopen()
+        if (waiting.profile != profile) throw PasskeyFailure.SAVE_FAILED.error()
+        confirmOwner()?.let { throw it.error() }
+        begin()
     }
 
     private fun begin() {

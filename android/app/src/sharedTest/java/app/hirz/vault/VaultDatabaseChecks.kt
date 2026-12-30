@@ -104,7 +104,7 @@ abstract class VaultDatabaseChecks {
         val seen = mutableListOf<String>()
         database.addNew(unchanged = { it.getString(0) == "one" }) { seen += it }
         val envelope = "{\"revision\":1}"
-        assertEquals(listOf(envelope), seen)
+        assertEquals("before it is saved for good, and from the file after that", listOf(envelope, envelope), seen)
         assertEquals(row("one", "new", 1, envelope, null, null, null).toString(), database.saved("records", "one", "new").toString())
         assertEquals(listOf(row("one", "new", 1, envelope, null, null)).toString(), database.rows("outbox").toString())
         assertEquals(base + 1, database.revision())
@@ -128,6 +128,21 @@ abstract class VaultDatabaseChecks {
             assertThrows(Exception::class.java) { refused() }
             assertEquals(before, listOf("vaults", "records", "outbox").map { database.rows(it).toString() } + database.revision())
         }
+    }
+
+    /** Nobody was told that it is saved, so it must not turn up later. */
+    @Test fun aRecordThatCannotBeReadFromTheFileGoesAgain() {
+        val database = moved(record("a"))
+        val before = listOf("vaults", "records", "outbox").map { database.rows(it).toString() }
+        val base = database.revision()
+        var reads = 0
+        assertThrows(VaultCoreException::class.java) { database.addNew { if (++reads == 2) throw VaultCoreException("cannot be opened") } }
+        assertEquals(2, reads)
+        assertEquals(before, listOf("vaults", "records", "outbox").map { database.rows(it).toString() })
+        assertFalse("an open page loads its rows again", database.apply(base, changes(record("a", 2)), null).getBoolean("saved"))
+        database.addNew()
+        assertEquals(2, database.rows("records").length())
+        assertEquals(1, database.rows("outbox").length())
     }
 
     @Test fun aRecordFromOutsideTheAppNeedsTheVaultsHere() {

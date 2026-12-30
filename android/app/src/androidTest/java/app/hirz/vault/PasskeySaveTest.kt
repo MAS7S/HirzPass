@@ -9,16 +9,23 @@ import android.os.ParcelFileDescriptor
 import android.service.credentials.CallingAppInfo
 import android.service.credentials.CreateCredentialRequest
 import android.service.credentials.CredentialProviderService
+import android.util.Base64
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
+import androidx.biometric.BiometricPrompt
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.domerrors.InvalidStateError
+import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -57,7 +64,9 @@ class PasskeySaveTest : PasskeySaveChecks() {
         assertTrue("the PIN opens the key", NativeVault(context).ownerConfirmed())
     }
 
-    @After fun noAttempts() { attempts.edit().clear().commit() }
+    @After fun noTraces() {
+        for (name in listOf(VaultAttempts.NAME, "passkey-tap", "device-unlock")) context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+    }
 
     private fun <T : Any> waitFor(what: String, find: () -> T?): T {
         repeat(300) { find()?.let { found -> return found }; Thread.sleep(100) }
@@ -130,14 +139,42 @@ class PasskeySaveTest : PasskeySaveChecks() {
 
         // The website knows this passkey, so it gets no second one.
         val again = result(fromChrome(listOf(key))) { answer(masterPassword) }
-        assertTrue(PendingIntentHandler.retrieveCreateCredentialException(again) != null)
+        val refusal = PendingIntentHandler.retrieveCreateCredentialException(again)
+        assertTrue((refusal as CreatePublicKeyCredentialDomException).domError is InvalidStateError)
         assertEquals(1, rows("outbox").length())
+    }
+
+    /** No emulator has a fingerprint, so a key of the test takes the place of the one that Android opens with it. */
+    @Test fun theFingerprintOfAndroidIsTheOnlyQuestion() {
+        val name = requireNotNull(found().deviceKey)
+        fun prepared(secret: javax.crypto.SecretKey, iv: ByteArray, mode: Int) = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, secret, GCMParameterSpec(128, iv))
+        }
+        val (key, other) = List(2) { KeyGenerator.getInstance("AES").generateKey() }
+        val iv = ByteArray(12) { 7 }
+        val sealed = iv + prepared(key, iv, Cipher.ENCRYPT_MODE).doFinal(secret())
+        context.getSharedPreferences("device-unlock", Context.MODE_PRIVATE).edit()
+            .putString("hirz.unlock.v2.$name", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
+        fun tapped(key: javax.crypto.SecretKey): Intent {
+            PasskeyTap.put("tap", PasskeyTap.Key(name, prepared(key, iv, Cipher.DECRYPT_MODE)))
+            return fromChrome().putExtra("tap", "tap").putExtra("androidx.credentials.provider.BIOMETRIC_AUTH_RESULT",
+                BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC)
+        }
+        created(result(tapped(key)) {}) // Nobody answers anything.
+        assertEquals(1, rows("outbox").length())
+
+        // An Android that does not open the key: HirzPass asks by itself.
+        FillMemory.clear()
+        created(result(tapped(other)) { answer(masterPassword) })
+        assertEquals(2, rows("outbox").length())
     }
 
     @Test fun backDoesNotCloseTheWindowWhileAPasskeyIsBeingSaved() {
         ActivityScenario.launchActivityForResult<SiteCredentialAuth>(fromChrome()).use { screen ->
             waitFor("the field") { node { it.isPassword && it.isEditable && it.isEnabled } }
             screen.onActivity { it.unlock!!.stop(); assertTrue(it.gate.save()) }
+            // Otherwise Back only closes the keyboard, and that proves nothing.
+            waitFor("no keyboard") { if ("mInputShown=true" in shell("dumpsys input_method")) null else true }
             Thread.sleep(500)
             shell("input keyevent KEYCODE_BACK")
             Thread.sleep(1000)

@@ -243,7 +243,7 @@ class SiteCredentialAuth : Activity() {
     private fun askFirst() = ask { if (it == null) confirmed() else fail(it) }
 
     /** Checks the owner for a passkey that the vault could not take. Only for the thread that saves it. */
-    private fun confirmOwner(): PasskeyFailure? {
+    internal fun confirmOwner(): PasskeyFailure? {
         val answer = CompletableFuture<PasskeyFailure?>()
         asked = answer
         runOnUiThread {
@@ -280,7 +280,9 @@ class SiteCredentialAuth : Activity() {
         if (gate.leave()) super.finish()
     }
 
+    /** Android can also end this window without [finish]. Then nobody hears the answer, so nothing may be saved any more. */
     override fun onDestroy() {
+        gate.leave()
         cancel.cancel()
         unlock?.stop()
         asked?.complete(PasskeyFailure.BIOMETRIC_CANCELLED)

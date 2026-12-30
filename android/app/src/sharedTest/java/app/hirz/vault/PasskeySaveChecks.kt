@@ -127,6 +127,27 @@ abstract class PasskeySaveChecks : SealedVaultChecks() {
         assertEquals(1, waiting().size)
     }
 
+    /** The snapshot of the open app can end the check once more, right after the answer. */
+    @Test fun aCheckThatEndsBeforeItIsUsedIsMadeAgain() {
+        val vault = opened()
+        VaultCore.closeAll()
+        save(passkey(), vault) { FillMemory.authorize(context); if (asked == 1) FillMemory.clear(); null }
+        assertEquals(2, asked)
+        assertEquals(emptyList<JSONArray>(), records())
+        assertEquals(1, waiting().size)
+        val name = waiting().single()
+        NativeVault(context).replace("one", JSONArray(), JSONArray().put(JSONObject().put("id", name).put("siteKey", JSONObject())))
+
+        // It is still time to cancel.
+        asked = 0
+        val other = opened()
+        VaultCore.closeAll()
+        fails(PasskeyFailure.BIOMETRIC_CANCELLED) {
+            save(passkey(), other) { if (asked == 1) { FillMemory.clear(); null } else { assertTrue(gate.leave()); PasskeyFailure.BIOMETRIC_CANCELLED } }
+        }
+        nothingIsSaved()
+    }
+
     @Test fun aPhoneThatLocksMeanwhileSavesNothing() {
         val vault = opened()
         FillMemory.clear()
@@ -156,7 +177,7 @@ abstract class PasskeySaveChecks : SealedVaultChecks() {
         nothingIsSaved()
     }
 
-    /** Sealed with the key of before, the app could never open the record. */
+    /** The vault is not the one that was opened any more, so nothing is taken for granted. */
     @Test fun aVaultWithANewMasterPasswordLeavesThePasskeyWaiting() {
         val vault = opened()
         write(vault(JSONObject(saved.getString("header")).put("salt", "changed")))

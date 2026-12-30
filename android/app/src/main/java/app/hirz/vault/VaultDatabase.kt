@@ -260,29 +260,43 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
     /**
      * Saves a new record and its change for the server in one step, by the rules of `commit` in vault-store.js for a record
      * that did not exist. [unchanged] looks at the vault as it is now, and [verify] at the envelope as the database gives it
-     * back. When one of them refuses, nothing changes. A page that is open sees the new revision and loads its rows again.
+     * back: once before the rows are saved for good, and once from the file after that. When one of them refuses, no row
+     * stays behind. A page that is open sees the new revision and loads its rows again.
      */
     @Synchronized fun add(profile: String, id: String, envelope: String, unchanged: (JSONArray) -> Boolean, verify: (String) -> Unit) {
         if (!holdsVaults()) throw VaultDatabaseException("not in use")
         active()
+        val key = JSONArray().put(profile).put(id)
+        val changeKey = JSONArray(listOf(profile, id, 1))
         write { db ->
             val vault = find(db, "vaults", JSONArray().put(profile))
             if (vault == null || !unchanged(vault)) throw VaultDatabaseException("the vault changed")
-            val key = JSONArray().put(profile).put(id)
             val waiting = DatabaseUtils.longForQuery(db, "SELECT EXISTS (SELECT 1 FROM outbox WHERE profile = ? AND id = ?)", arrayOf(profile, id))
             if (find(db, "records", key) != null || waiting != 0L) throw VaultDatabaseException("the record exists")
             val revision = revision(db) + 1
             val change = JSONArray(listOf(profile, id, 1, envelope, JSONObject.NULL, JSONObject.NULL))
             Writer(db, revision).use {
                 it.put("records", key, JSONArray(listOf(profile, id, 1, envelope, JSONObject.NULL, JSONObject.NULL, JSONObject.NULL)))
-                it.put("outbox", JSONArray(listOf(profile, id, 1)), change)
+                it.put("outbox", changeKey, change)
             }
             db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
-            if (!same(change, find(db, "outbox", JSONArray(listOf(profile, id, 1))))) throw VaultDatabaseException("a row differs")
+            if (!same(change, find(db, "outbox", changeKey))) throw VaultDatabaseException("a row differs")
             verify(find(db, "records", key)!!.getString(3))
         }
-        // Once more from the file, now that it is saved.
-        if (saved("records", profile, id)?.getString(3) != envelope) throw VaultDatabaseException("a row differs")
+        try {
+            verify(saved("records", profile, id)!!.getString(3))
+        } catch (error: Exception) {
+            // Nobody else could read the rows yet, so they can still go. Otherwise a cancelled passkey would stay in the vault.
+            write { db ->
+                val revision = revision(db) + 1
+                Writer(db, revision).use {
+                    it.put("records", key, null)
+                    it.put("outbox", changeKey, null)
+                }
+                db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
+            }
+            throw error
+        }
     }
 
     /** One row for autofill, or null when it does not exist or the vaults are not here. */
