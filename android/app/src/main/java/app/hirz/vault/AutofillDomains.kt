@@ -79,8 +79,22 @@ object AutofillDomains {
         return prefs(context).edit().putStringSet(vaultKey(profile), updated).commit()
     }
 
+    private fun appsKey(profile: String) = "confirmed_apps.vault.$profile"
+
+    /**
+     * Whether the owner confirmed this app before its first login. It counts for the [signature] of that app only, so another
+     * app with the same package name is asked about again. An app without one clear signature is never confirmed.
+     */
+    fun isConfirmedApp(context: Context, profile: String, pkg: String, signature: String?): Boolean =
+        !signature.isNullOrEmpty() && "$pkg=$signature" in read(context, appsKey(profile))
+
+    @Synchronized fun confirmApp(context: Context, profile: String, pkg: String, signature: String?) {
+        if (profile.isEmpty() || pkg.isEmpty() || signature.isNullOrEmpty()) return
+        prefs(context).edit().putStringSet(appsKey(profile), read(context, appsKey(profile)) + "$pkg=$signature").commit()
+    }
+
     @Synchronized fun forgetVault(context: Context, profile: String): Boolean =
-        prefs(context).edit().remove(vaultKey(profile)).commit()
+        prefs(context).edit().remove(vaultKey(profile)).remove(appsKey(profile)).commit()
 
     @Synchronized fun forget(context: Context, account: String): Boolean =
         prefs(context).edit().remove(accountKey(account)).commit()

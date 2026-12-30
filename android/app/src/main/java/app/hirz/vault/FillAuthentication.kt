@@ -23,8 +23,9 @@ open class FillAuthentication : Activity() {
      * Opens the vault itself and then the picker. When that is not possible, the owner of the phone opens the copy of the
      * logins in [NativeVault], with a fingerprint or the screen lock.
      */
-    private fun confirm(state: Bundle?) {
+    protected fun confirm(state: Bundle?) {
         val profile = intent.getStringExtra("profile")
+        if (isConfirmed(profile)) return openPicker()
         val vault = try {
             FillVault.find(this, profile)
         } catch (_: Exception) {
@@ -61,6 +62,9 @@ open class FillAuthentication : Activity() {
             ?.createConfirmDeviceCredentialIntent(getString(R.string.app_name), intent.getStringExtra("host") ?: intent.getStringExtra("pkg"))
         if (confirmation == null) finish() else startActivityForResult(confirmation, 1)
     }
+
+    /** Whether the owner was asked a moment ago and need not be asked again. */
+    protected open fun isConfirmed(profile: String?) = false
 
     private val cancel = android.os.CancellationSignal()
     private var unlock: FillUnlock? = null

@@ -34,6 +34,13 @@ class AutofillMatchingTest {
         assertEquals("", resolveWebOrigin("", "https", "parent.example.com", sdkInt = 34))
         assertEquals("parent.example.com", resolveWebOrigin(null, null, "parent.example.com", sdkInt = 34))
 
+        // Without a scheme, only the address bar can say HTTPS, and only about its own website.
+        fun origin(domain: String, address: String?, scheme: String? = null) = resolveWebOrigin(domain, scheme, null, 34, address)
+        assertEquals("login.example.com", origin("login.example.com", "www.example.com"))
+        assertEquals("", origin("bank.com", "evil.com"))
+        assertEquals("", origin("one.github.io", "two.github.io"))
+        assertEquals("", origin("example.com", "example.com", "http"))
+
         assertEquals("example.com", resolveAutofillBrowserHost("example.com", "bar.example.com"))
         assertEquals("bar.example.com", resolveAutofillBrowserHost(null, "bar.example.com"))
         assertNull(resolveAutofillBrowserHost("", "bar.example.com"))

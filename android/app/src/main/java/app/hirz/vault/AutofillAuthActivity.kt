@@ -20,14 +20,36 @@ class AutofillAuthActivity : FillAuthentication() {
         finish()
     }
 
+    private var matches = emptyMap<String, Boolean>()
+    /** What the owner chose just when the vault was locked again: the account, and the value for an unknown field. */
+    private var chosen: Pair<String, String>? = null
+
+    /** The quick tile copies a password for any app, so it always asks. */
+    override fun isConfirmed(profile: String?) = !intent.getBooleanExtra("quick", false) &&
+        NativeVault.activeProfile(this) == profile && FillVault.ready(this, profile)
+
     override fun openPicker() {
         val vault = NativeVault(this)
         if (vault.profile != intent.getStringExtra("profile")) { FillVault.lock(); finish(); return }
         val records = runCatching { FillVault.rows(this, vault) }.getOrElse { return unlockFirst() }
         val pkg = intent.getStringExtra("pkg").orEmpty()
         val host = intent.getStringExtra("host")
+        val page = intent.getStringExtra("page")
+        val subdomainDomains = AutofillDomains.subdomainDomains(this)
+        matches = matchingLogins(runCatching { vault.index() }.getOrElse { org.json.JSONArray() }, !intent.getBooleanExtra("nativeApp", false),
+            pkg, intent.getStringExtra("signature"), host, subdomainDomains, page)
+        val all = (0 until records.length()).map { records.getJSONObject(it) }
+        val before = chosen
+        chosen = null
+        val selectedId = before?.first ?: intent.getStringExtra("recordId")
         val name = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-        val destination = listOfNotNull(name, pkg, host).distinct().joinToString(" · ")
+        // The website of someone else comes first, by the part that says whose it is. A long address could hide that at its end.
+        val site = page?.takeIf { host == null }?.let { registrableAutofillDomain(it) ?: it }
+        val destination = listOfNotNull(site, name, pkg, host, page).distinct().joinToString(" · ")
+        if (selectedId != null) {
+            val record = all.firstOrNull { it.optString("id") == selectedId } ?: return unlockFirst()
+            return if (before != null) deliver(record, before.second) else choose(record, destination) { finish() }
+        }
         val primary = getColor(R.color.fill_primary)
         val secondary = getColor(R.color.fill_secondary)
         val padding = (16 * resources.displayMetrics.density).toInt()
@@ -54,33 +76,14 @@ class AutofillAuthActivity : FillAuthentication() {
         layout.addView(search)
         val list = ListView(this)
         layout.addView(list)
-        val selectedId = intent.getStringExtra("recordId")
-        val all = (0 until records.length()).map { records.getJSONObject(it) }.filter { selectedId == null || it.optString("id") == selectedId }
-        val index = runCatching { vault.index() }.getOrElse { org.json.JSONArray() }
-        val subdomainDomains = AutofillDomains.subdomainDomains(this)
         val exactOnly = host?.let(::registrableAutofillDomain)?.let { it !in subdomainDomains } == true
-        val matches = (0 until index.length()).map { index.getJSONObject(it) }.associate { row ->
-            val hosts = row.optJSONArray("hosts")
-            val bound = pkg.isNotEmpty() && row.optString("pkg") == pkg &&
-                intent.getStringExtra("signature") == row.optString("signature") && row.optString("signature").isNotEmpty()
-            val apps = row.optJSONArray("apps")
-            val signature = intent.getStringExtra("signature")
-            val extraBinding = signature != null && apps != null && (0 until apps.length()).any { position ->
-                val app = apps.optJSONObject(position)
-                app?.optString("pkg") == pkg && app?.optString("signature") == signature
-            }
-            val domain = host != null && hosts != null && (0 until hosts.length()).any {
-                matchesAutofillHost(hosts.optString(it), host, subdomainDomains)
-            }
-            row.getString("id") to if (bound || extraBinding) 0 else if (domain) 1 else 2
-        }
+        fun rank(record: JSONObject) = when (matches[record.getString("id")]) { true -> 0; false -> 1; null -> 2 }
         fun render() {
             val query = search.text.toString().trim()
             val visible = all.filter { record ->
-                val suggested = (matches[record.getString("id")] ?: 2) < 2
-                (!exactOnly || suggested || (selectedId == null && query.isNotEmpty())) &&
+                (!exactOnly || rank(record) < 2 || query.isNotEmpty()) &&
                     (record.optString("title").contains(query, true) || record.optString("username").contains(query, true))
-            }.sortedBy { matches[it.getString("id")] ?: 2 }
+            }.sortedBy(::rank)
             list.adapter = object : ArrayAdapter<JSONObject>(this, android.R.layout.simple_list_item_2, visible) {
                 override fun getView(position: Int, recycled: android.view.View?, parent: android.view.ViewGroup): android.view.View {
                     val record = requireNotNull(getItem(position))
@@ -116,13 +119,7 @@ class AutofillAuthActivity : FillAuthentication() {
                         }.show()
                     return@setOnItemClickListener
                 }
-                val dialog = AlertDialog.Builder(this).setTitle(destination).setMessage(record.optString("title"))
-                    .setNegativeButton(android.R.string.cancel, null)
-                if (intent.hasExtra("unknownId")) {
-                    val fields = listOf("username", "password", "otp")
-                    dialog.setMessage(null).setItems(fields.toTypedArray()) { _, n -> deliver(record, fields[n]) }
-                } else dialog.setPositiveButton(android.R.string.ok) { _, _ -> deliver(record, "") }
-                dialog.show()
+                choose(record, destination) {}
             }
         }
         search.addTextChangedListener(object : TextWatcher {
@@ -136,13 +133,57 @@ class AutofillAuthActivity : FillAuthentication() {
         layout.requestFocus()
     }
 
+    /** An app that HirzPass knows only by its package name, before the owner confirmed it. */
+    private fun isNewApp() = intent.getBooleanExtra("nativeApp", false) && intent.getStringExtra("host") != null &&
+        !AutofillDomains.isConfirmedApp(this, intent.getStringExtra("profile").orEmpty(), intent.getStringExtra("pkg").orEmpty(),
+            intent.getStringExtra("signature"))
+
+    /**
+     * Fills [record], after a question only where one is needed: for an unknown field, for an account of something else, or once
+     * for an app that is known only by its package name. An account that is linked to the signature of the app needs none.
+     */
+    private fun choose(record: JSONObject, destination: String, cancelled: () -> Unit) {
+        val unknown = intent.hasExtra("unknownId")
+        val match = matches[record.getString("id")]
+        if (match != true && isNewApp()) {
+            AlertDialog.Builder(this).setTitle(destination)
+                .setMessage(getString(R.string.fill_new_app, record.optString("title")))
+                .setNegativeButton(android.R.string.cancel) { _, _ -> cancelled() }
+                .setOnCancelListener { cancelled() }
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    AutofillDomains.confirmApp(this, intent.getStringExtra("profile").orEmpty(), intent.getStringExtra("pkg").orEmpty(),
+                        intent.getStringExtra("signature"))
+                    if (unknown) ask(record, destination, cancelled) else deliver(record, "")
+                }.show()
+            return
+        }
+        if (!unknown && match != null) return deliver(record, "")
+        ask(record, destination, cancelled)
+    }
+
+    private fun ask(record: JSONObject, destination: String, cancelled: () -> Unit) {
+        val unknown = intent.hasExtra("unknownId")
+        val dialog = AlertDialog.Builder(this).setTitle(destination)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> cancelled() }
+            .setOnCancelListener { cancelled() }
+        if (unknown) {
+            val fields = listOf("username", "password", "otp")
+            dialog.setItems(fields.toTypedArray()) { _, n -> deliver(record, fields[n]) }
+        } else dialog.setMessage(record.optString("title")).setPositiveButton(android.R.string.ok) { _, _ -> deliver(record, "") }
+        dialog.show()
+    }
+
     private fun deliver(row: JSONObject, unknown: String) {
+        if (chosen != null) return // A second tap while the first one already asks to unlock.
         val vault = NativeVault(this)
         val profile = intent.getStringExtra("profile")
-        val authorized = FillVault.isOpen(profile) || FillMemory.isAuthorized(profile)
-        if (profile == null || vault.profile != profile || !authorized) { finish(); return }
+        if (profile == null || vault.profile != profile) { finish(); return }
+        if (!FillVault.isOpen(profile) && !FillMemory.isAuthorized(profile)) {
+            chosen = row.getString("id") to unknown
+            return confirm(null)
+        }
         val record = FillVault.complete(this, profile, row) ?: return unlockFirst()
-        val dataset = Dataset.Builder(presentation())
+        val dataset = Dataset.Builder(presentation(record.badge()).apply { setTextViewText(android.R.id.text1, record.optString("title")) })
         var count = 0
         for ((extra, field) in listOf("usernameId" to "username", "passwordId" to "password", "otpId" to "otp", "unknownId" to unknown)) {
             val id = intent.getParcelableExtra<AutofillId>(extra) ?: continue
@@ -153,16 +194,18 @@ class AutofillAuthActivity : FillAuthentication() {
             } else record.optString(field)
             if (!value.isNullOrEmpty()) { dataset.setValue(id, AutofillValue.forText(value)); count++ }
         }
-        if (count > 0 && intent.getBooleanExtra("nativeApp", false) && intent.getStringExtra("signature") != null) {
+        // A login for another website inside an app must not be offered in the app itself later.
+        val ofTheApp = intent.getStringExtra("page") == null || intent.getStringExtra("host") != null
+        if (count > 0 && ofTheApp && matches[record.getString("id")] != true && intent.getBooleanExtra("nativeApp", false) && intent.getStringExtra("signature") != null) {
             vault.stage(profile, JSONObject().put("recordId", record.getString("id")).put("pkg", intent.getStringExtra("pkg"))
                 .put("signature", intent.getStringExtra("signature")))
         }
         if (count > 0) {
-            val finalDataset = dataset.build()
-            val result: android.os.Parcelable = if (intent.getBooleanExtra("responseAuthentication", false))
-                android.service.autofill.FillResponse.Builder().addDataset(finalDataset).build() else finalDataset
-            setResult(Activity.RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, result))
-        }
+            val result = Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset.build())
+            // Android must not keep the login for a second tap.
+            if (android.os.Build.VERSION.SDK_INT >= 31) result.putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true)
+            setResult(Activity.RESULT_OK, result)
+        } else Toast.makeText(this, R.string.fill_nothing, Toast.LENGTH_LONG).show()
         finish()
     }
 }
