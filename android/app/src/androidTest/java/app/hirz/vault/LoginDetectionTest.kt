@@ -65,6 +65,8 @@ class LoginDetectionTest {
     @Before fun startChrome() {
         assertTrue("Chrome is signed by ${context.signer(chrome)}", isVerifiedBrowser(chrome, context.signer(chrome)))
         screen.serviceInfo = screen.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        // Without the permission, Chrome soon asks for it in a window over the address bar.
+        shell("pm grant $chrome android.permission.POST_NOTIFICATIONS")
         shell("am set-debug-app --persistent $chrome; echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line; am force-stop $chrome")
     }
 
