@@ -43,7 +43,9 @@ class KeyboardUnlockActivity : FillAuthentication() {
         val token = intent.getStringExtra("token")
         val profile = intent.getStringExtra("profile")
         if (isFinishing || isDestroyed || token == null || token != KeyboardUnlock.token || profile == null) {
-            FillVault.lock()
+            // The HirzPass keyboard has no letters, so the owner changes the keyboard to type the master password. That ends
+            // the request of ours. The vault that they just opened stays open as usual, and our keyboard finds it when it is back.
+            if (isFinishing || isDestroyed || !FillVault.isOpen(profile) || NativeVault.activeProfile(this) != profile) FillVault.lock()
             finish()
             return
         }

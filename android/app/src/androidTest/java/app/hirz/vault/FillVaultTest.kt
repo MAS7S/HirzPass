@@ -67,6 +67,37 @@ class FillVaultTest : FillVaultChecks() {
         assertFalse(FillVault.isOpen("one"))
     }
 
+    private fun openForTheKeyboard(profile: String = "one", meanwhile: () -> Unit) {
+        copy.edit().putString("profile", "one").commit()
+        KeyboardUnlock.token = "request"
+        KeyboardUnlock.approved = false
+        try {
+            val screen = Intent(context, KeyboardUnlockActivity::class.java).putExtra("token", "request").putExtra("profile", "one")
+            ActivityScenario.launch<KeyboardUnlockActivity>(screen).use {
+                waitFor("the field") { node { it.isPassword && it.isEditable && it.isEnabled } }
+                meanwhile()
+                copy.edit().putString("profile", profile).commit()
+                answer(masterPassword)
+                waitFor("the end of the window") { true.takeIf { _ -> it.state == Lifecycle.State.DESTROYED } }
+            }
+        } finally {
+            KeyboardUnlock.clear()
+        }
+    }
+
+    /** The HirzPass keyboard has no letters. Whoever types the password uses another one, and Android ends ours. */
+    @Test fun theMasterPasswordAlsoCountsAfterTheKeyboardChanged() {
+        openForTheKeyboard { KeyboardUnlock.clear() }
+        assertTrue(FillVault.isOpen("one"))
+        FillVault.rows(context, NativeVault(context)) // What our keyboard asks when it is back. It fails when the vault is locked.
+        FillVault.lock()
+        openForTheKeyboard {}
+        assertTrue(FillVault.isOpen("one"))
+        FillVault.lock()
+        openForTheKeyboard("two") { KeyboardUnlock.clear() }
+        assertFalse(FillVault.isOpen("one"))
+    }
+
     /** The phone of this test has no fingerprint, so the window must ask for the master password. */
     @Test fun theWindowOpensTheVaultWithTheMasterPassword() {
         val attempts = context.getSharedPreferences(VaultAttempts.NAME, Context.MODE_PRIVATE)

@@ -19,6 +19,11 @@ folder=/data/local/tmp/hirz-core
 
 # The check is compiled against the classes from before R8 and then runs against what R8 left of them.
 classes=android/app/build/tmp/kotlin-classes/release
+# The app must use the core when the build says so, and not at all after a way back.
+switch="$(sed -n 's/.* NATIVE_CORE = \(true\|false\);.*/\1/p' \
+  android/app/build/generated/source/buildConfig/release/app/hirz/vault/BuildConfig.java)"
+[ -n "$switch" ] || { echo '::error::NATIVE_CORE of the release build is unknown'; exit 1; }
+echo "NATIVE_CORE of this build: $switch"
 mkdir "$work/classes" "$work/none" "$work/text" "$work/half"
 javac --release 11 -classpath "$classes:$android" -d "$work/classes" tests/release-core/ReleaseCoreCheck.java
 "$tools/d8" --min-api 24 --lib "$android" --classpath "$classes" --output "$work/check.jar" "$work"/classes/*.class
@@ -45,7 +50,7 @@ fail() {
 check() {
   local output status=0
   output="$(adb shell "CLASSPATH=$folder/check.jar:$installed app_process -Djava.library.path=$1 / ReleaseCoreCheck \
-    $folder/native-core-web.json $2" 2>&1)" || status=$?
+    $folder/native-core-web.json $2 $switch" 2>&1)" || status=$?
   echo "$output"
   # A crash while the process ends comes after the word.
   if [ "$status" != 0 ] || ! grep -qE '^PASSED\s*$' <<< "$output"; then
