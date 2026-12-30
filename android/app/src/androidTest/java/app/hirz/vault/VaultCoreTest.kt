@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,9 @@ class VaultCoreTest {
         JSONArray(it.readText()).objects()
     }
     private val today = vaults.first()
+
+    /** Some tests leave vaults to Java, which cleans them up at any time. The next test needs the places. */
+    @After fun closeForgottenVaults() = VaultCore.closeAll()
 
     private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
     private fun decode(text: String) = Base64.decode(text, Base64.URL_SAFE)

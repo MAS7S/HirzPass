@@ -23,6 +23,17 @@ class LoginLabelTest {
         assertTrue(detector.loginLabel("كلمة المرور"))
     }
 
+    @Test fun namesOfFieldsHaveWords() {
+        for (name in listOf("user_name", "user-name", "email_address", "sign-in", "login_field", "e-mail", "otp_code"))
+            assertTrue(name, detector.loginLabel(name))
+    }
+
+    @Test fun otherCodesAreNoLogin() {
+        for (name in listOf("postal_code", "zip code", "country-code", "promo_code", "gift code", "رمز بريدي", "الرمز البريدي"))
+            assertFalse(name, detector.loginLabel(name))
+        assertTrue(detector.loginLabel("country code phone number"))
+    }
+
     @Test fun emailAddressIsNotBrowserToolbar() {
         val field = android.view.accessibility.AccessibilityNodeInfo.obtain()
         try {

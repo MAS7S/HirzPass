@@ -486,6 +486,7 @@
   "keyboard.select": "اختيار الكيبورد",
   "keyboard.detection": "اكتشاف حقول تسجيل الدخول",
   "keyboard.detectionNotice": "لاكتشاف حقول تسجيل الدخول، سيتمكن حرز من قراءة محتوى الشاشة والكتابة في حقولها. ما يقرؤه لا يُحفظ ولا يُرسل.",
+  "keyboard.detectionStopped": "أوقفه أندرويد. فعّله مرة أخرى.",
   "keyboard.permission": "صلاحية التبديل التلقائي",
   "keyboard.granted": "مفعّلة",
   "keyboard.required": "الصلاحية مطلوبة",

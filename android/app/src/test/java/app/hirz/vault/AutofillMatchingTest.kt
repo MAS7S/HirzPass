@@ -5,9 +5,9 @@ import org.junit.Test
 
 class AutofillMatchingTest {
     @Test fun compatibilityBrowsersAndAddressParsing() {
-        assertTrue("com.sec.android.app.sbrowser.beta" in autofillBrowsers)
-        assertTrue("com.microsoft.bing" in autofillBrowsers)
-        assertFalse("com.microsoft.bing.evil" in autofillBrowsers)
+        assertTrue("com.sec.android.app.sbrowser.beta" in browsers)
+        assertFalse("com.microsoft.bing" in browsers)
+        assertFalse("com.microsoft.bing.evil" in browsers)
         assertEquals("login.amazon.com", compatibilityHost("https://login.amazon.com/ap/signin"))
         assertEquals("amazon.com", compatibilityHost("amazon.com/login"))
         assertNull(compatibilityHost("Search or enter URL"))

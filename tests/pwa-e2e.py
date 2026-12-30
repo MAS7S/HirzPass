@@ -2726,7 +2726,7 @@ def android_autofill_test(browser, url):
                 }
                 if (method === 'openAutofillSettings') window.openedSettings = true;
                 window.keyboard ??= { granted: false, automatic: true, detection: false, shizukuInstalled: false, returnAfterFill: false };
-                if (method === 'keyboardSettings') return window.keyboard;
+                if (method === 'keyboardSettings') return { detectionRunning: window.keyboard.detection, ...window.keyboard };
                 if (method === 'setKeyboardSetting') {
                     if (window.failKeyboard) throw Error('fixture');
                     window.keyboard[options.name] = options.enabled;
@@ -2805,6 +2805,15 @@ def android_autofill_test(browser, url):
     detection.click()
     agreement.get_by_role("button", name="Turn on", exact=True).click()
     expect(agreement).to_be_hidden()
+    expect(detection).to_be_checked()
+    # Android can stop the service and still list it as on. Then the switch is off and says why.
+    stopped = page.locator("#keyboard-detection-stopped")
+    expect(stopped).to_be_hidden()
+    page.evaluate("keyboard.detectionRunning = false; window.dispatchEvent(new Event('focus'))")
+    expect(stopped).to_have_text(EN["keyboard.detectionStopped"])
+    expect(detection).not_to_be_checked()
+    page.evaluate("delete keyboard.detectionRunning; window.dispatchEvent(new Event('focus'))")
+    expect(stopped).to_be_hidden()
     expect(detection).to_be_checked()
     detection.click()
     expect(detection).not_to_be_checked()

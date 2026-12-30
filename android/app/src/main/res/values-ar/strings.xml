@@ -8,5 +8,6 @@
     <string name="fill_master_wrong">كلمة المرور الرئيسية غير صحيحة. حاول مرة أخرى.</string>
     <string name="fill_master_later">محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.</string>
     <string name="fill_master_failed">تعذّر فتح الخزنة. افتح HirzPass وحاول من هناك.</string>
+    <string name="keyboard_detection_off">اكتشاف المواقع متوقف. اضغط لتفعيله.</string>
     <string name="file_not_saved">تعذّر حفظ الملف. حاول مرة أخرى.</string>
 </resources>
