@@ -137,6 +137,8 @@ class HirzKeyboardService : InputMethodService() {
     private class SearchFill(val id: String, val target: Target, val password: Boolean, val page: BrowserPage?, val deadline: Long) {
         var closed = 0L // When the search closed.
         var connection: InputConnection? = null // The field that was in use right after that.
+        var web = false // On a web page inside an app: goes into the field in use, and is not kept.
+        var field: String? = null // The value that the owner asked for. Null: what the field takes.
     }
     /** An account from the search, and the page that it may be filled into. */
     private class Picked(val id: String, val page: BrowserPage?)
@@ -145,6 +147,11 @@ class HirzKeyboardService : InputMethodService() {
     private var sessionHost: String? = null
     private var sessionPage: BrowserPage? = null // Null in an app.
     private var matching = emptySet<String>() // The accounts of the website or app in use.
+    private var linked = emptySet<String>() // Those of them that are linked to the signature of the app.
+    private var newApp = false // Known only by its package name, and not confirmed yet.
+    /** The field that is, or can be, on a web page inside an app. Android does not tell this keyboard which website that is. */
+    private var webTarget: Target? = null
+    private var unsure = 0 // How often in a row the detection could not see the field, for example under another window.
 
     private fun completeSearchSelection() {
         val pending = searchFill ?: return
@@ -175,7 +182,24 @@ class HirzKeyboardService : InputMethodService() {
             searchFill = null
             choice.clear()
             // Another connection can be another window with the same field.
-            if (connection === pending.connection) fillOnce(pending.id, password) else fillError("Input field changed. Tap Search again.")
+            if (connection === pending.connection) fillOnce(pending.id, if (password) "password" else "username")
+            else fillError("Input field changed. Tap Search again.")
+            return
+        }
+        if (pending.web) { // The owner was asked, so this field gets it at once or never.
+            searchFill = null
+            if (sameField) fillOnce(pending.id, pending.field ?: if (password) "password" else "username")
+            else fillError("Input field changed. Tap Search again.")
+            return
+        }
+        if (unsure > 0) { // The detection can need a moment to see the app again. Until then this can be a page.
+            expiry.removeCallbacks(resumeSearchFill)
+            expiry.postDelayed(resumeSearchFill, 50)
+            return
+        }
+        if (webTarget != null) { // The app opened a page meanwhile, and the owner was not asked about that.
+            searchFill = null
+            fillError("Input field changed. Tap Search again.")
             return
         }
         if (choice.id != pending.id) {
@@ -195,7 +219,7 @@ class HirzKeyboardService : InputMethodService() {
             fillError("Input field changed. Tap User or Pass to fill it.")
             return
         }
-        fill(searchFillField(password, pending.id in matching), Picked(pending.id, sessionPage))
+        fill(pending.field ?: searchFillField(password, pending.id in matching), Picked(pending.id, sessionPage))
     }
     private var searching = false
     private var query = ""
@@ -420,7 +444,17 @@ class HirzKeyboardService : InputMethodService() {
         }
         val vault = NativeVault(this)
         if (!FillVault.isUnlocked(this, vault.profile)) { fillError("Vault is locked. Tap Unlock first."); return }
+        // Nothing is chosen on a web page inside an app, so each button starts with the search.
+        if (webTarget != null) { showAccountPicker(field.takeIf { it != "all" }); return }
         val chosen = selected ?: run { fillError("No account selected. Tap Search."); return }
+        val question = if (picked == null) question(chosen) else null // The search asks before it closes.
+        if (question != null) {
+            val from = target ?: return
+            val password = passwordEditor(currentInputEditorInfo)
+            accountDialogOpen = true
+            ask(question, from) { pick(chosen, from, password); searchFill?.field = field }.setOnDismissListener { searchClosed() }
+            return
+        }
         val record = FillVault.complete(this, vault.profile, chosen) ?: run { fillError("This account could not be opened."); return }
         val active = vault.profile?.let { editorTarget(it, currentInputEditorInfo) }
             ?: run { fillError("No active input editor. Tap the website field again."); return }
@@ -459,7 +493,8 @@ class HirzKeyboardService : InputMethodService() {
                 val sameHost = !verifiedBrowser || (initialHost != null &&
                     LoginFocusService.active?.browserHost(active.pkg)?.equals(initialHost, ignoreCase = true) == true)
                 if (next?.packageName == active.pkg &&
-                    currentInputBinding?.uid == active.uid && sameHost && keyboardPasswordField(next.inputType)) {
+                    currentInputBinding?.uid == active.uid && sameHost && keyboardPasswordField(next.inputType) &&
+                    (verifiedBrowser || !webInput(next.inputType) && LoginFocusService.active?.let { it.inWebPage(active.pkg) == false } != false)) {
                     val nextTarget = active.copy(field = next.fieldId, type = next.inputType)
                     insertText(nextTarget, password) { returnAfterFill() }
                 }
@@ -469,15 +504,15 @@ class HirzKeyboardService : InputMethodService() {
         }
     }
 
-    /** Writes one value where the owner just picked it, and keeps nothing: nobody knows which window of the browser this is. */
-    private fun fillOnce(id: String, password: Boolean) {
+    /** Writes one value where the owner just picked it, and keeps nothing: nobody knows which window or website this is. */
+    private fun fillOnce(id: String, field: String) {
         val vault = NativeVault(this)
         val record = accounts.firstOrNull { it.optString("id") == id }?.let { FillVault.complete(this, vault.profile, it) }
             ?: run { fillError("This account could not be opened."); return }
         val active = vault.profile?.let { editorTarget(it, currentInputEditorInfo) } ?: return
-        val value = record.optString(if (password) "password" else "username")
-        if (value.isEmpty()) { fillError("The selected account has no value for this field."); return }
-        insertText(active, value, passwordField = password) { returnAfterFill() }
+        val value = if (field == "otp") totp(record.optString("totp")) else record.optString(field)
+        if (value.isNullOrEmpty()) { fillError("The selected account has no value for this field."); return }
+        insertText(active, value, passwordField = field == "password") { returnAfterFill() }
     }
 
     private fun fillError(message: String) {
@@ -682,12 +717,18 @@ class HirzKeyboardService : InputMethodService() {
         val page = if (detection?.verifiedBrowserPackage(active.pkg) ?: isVerifiedBrowser(active.pkg, signature))
             detection?.readPage(active.pkg) ?: BrowserPage.OFF else null
         val pageHost = page?.host
-        val host = pageHost ?: packageDomain(active.pkg, resources.getStringArray(R.array.autofill_package_domains)
+        val onPage = if (page != null || detection == null) false else detection.inWebPage(active.pkg)
+        // Without an answer it counts as a web page: better one question too many than a password for an unknown website.
+        val seen = page == null && (webInput(active.type) || onPage != false)
+        unsure = if (seen && onPage == null) unsure + 1 else 0
+        if (unsure in 1..5) expiry.postDelayed(refreshVisibleVault, 600)
+        webTarget = active.takeIf { seen }
+        val host = pageHost ?: if (seen) null else packageDomain(active.pkg, resources.getStringArray(R.array.autofill_package_domains)
             .associate { it.substringBefore('=') to it.substringAfter('=') })
         val ranks = vault.index().objects().associate { row ->
             val hosts = row.optJSONArray("hosts")
             // A browser shows every website, so an account that was once saved for the browser itself must not match them all.
-            val linked = page == null && signature != null && (row.optString("pkg") == active.pkg && row.optString("signature") == signature ||
+            val linked = page == null && !seen && signature != null && (row.optString("pkg") == active.pkg && row.optString("signature") == signature ||
                 row.optJSONArray("apps")?.objects()?.any { it.optString("pkg") == active.pkg && it.optString("signature") == signature } == true)
             val matched = host != null && hosts != null && (0 until hosts.length()).any { sameSite(host, hosts.optString(it)) }
             row.getString("id") to if (linked) 0 else if (matched) 1 else 2
@@ -701,6 +742,8 @@ class HirzKeyboardService : InputMethodService() {
         }.map { it.getString("id") }.toSet()
         accounts = rankedKeyboardAccounts(records, ranks, withoutPassword)
         matching = ranks.filterValues { it < 2 }.keys
+        linked = ranks.filterValues { it == 0 }.keys
+        newApp = page == null && host != null && !AutofillDomains.isConfirmedApp(this, active.profile, active.pkg, signature)
         // Another window, such as the search of this keyboard, hides the website for a moment. Then this looks once more.
         if (pageHost == null && sessionHost != null) expiry.postDelayed(refreshVisibleVault, 600)
         val preferredId = when {
@@ -710,7 +753,7 @@ class HirzKeyboardService : InputMethodService() {
         }
         sessionHost = pageHost
         sessionPage = page
-        selected = accounts.firstOrNull { it.getString("id") == preferredId }
+        selected = if (seen) null else accounts.firstOrNull { it.getString("id") == preferredId }
             ?: accounts.firstOrNull { (ranks[it.getString("id")] ?: 2) < 2 }
         target = active
         expiry.removeCallbacks(clearFill)
@@ -858,11 +901,42 @@ class HirzKeyboardService : InputMethodService() {
 
     private fun pick(account: org.json.JSONObject, from: Target, password: Boolean) {
         val id = account.optString("id")
+        searchFill = SearchFill(id, from, password, sessionPage, SystemClock.uptimeMillis() + 1800).apply { web = webTarget != null }
+        if (webTarget != null) return
         pendingAccountId = id
         pendingAccountTarget = from
         selected = account
         choice.make(id, from.profile, from.pkg, sessionPage, SystemClock.elapsedRealtime())
-        searchFill = SearchFill(id, from, password, sessionPage, SystemClock.uptimeMillis() + 1800)
+    }
+
+    /**
+     * What the owner has to confirm before [account] is filled here: every time on a web page inside an app, and once in an app
+     * that is known only by its package name. That answer is the one of autofill. A linked account needs none.
+     */
+    private fun question(account: org.json.JSONObject): String? = when {
+        webTarget != null -> R.string.keyboard_web_page
+        newApp && account.optString("id") !in linked -> R.string.fill_new_app
+        else -> null
+    }?.let { getString(it, account.optString("title")) }
+
+    private fun ask(question: String, from: Target, confirmed: () -> Unit): android.app.AlertDialog {
+        val name = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(from.pkg, 0)).toString() }.getOrNull()
+        val web = webTarget != null
+        return android.app.AlertDialog.Builder(this, R.style.HirzAutofillAlert)
+            .setTitle(listOfNotNull(name, from.pkg).distinct().joinToString(" · ")).setMessage(question)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (!web) AutofillDomains.confirmApp(this, from.profile, from.pkg, signer(from.pkg))
+                confirmed()
+            }.create().also { overKeyboard(it); it.show() }
+    }
+
+    private fun overKeyboard(dialog: android.app.AlertDialog) {
+        dialog.window?.apply {
+            setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
+            attributes = attributes.apply { token = window.window?.decorView?.windowToken }
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     private fun searchClosed() {
@@ -872,7 +946,7 @@ class HirzKeyboardService : InputMethodService() {
         expiry.post { refreshVaultUi(); completeSearchSelection() }
     }
 
-    private fun showAccountPicker() {
+    private fun showAccountPicker(field: String? = null) {
         refreshVaultUi()
         if (accounts.isEmpty()) return
         val originalTarget = target ?: return
@@ -902,8 +976,9 @@ class HirzKeyboardService : InputMethodService() {
                     withBadge(super.getView(position, null, parent).apply { (this as TextView).setTextColor(Color.WHITE) }, visible[position].badge())
             }
             list.setOnItemClickListener { _, _, position, _ ->
-                pick(visible[position], originalTarget, originalPassword)
-                dialog.dismiss()
+                val account = visible[position]
+                fun take() { pick(account, originalTarget, originalPassword); searchFill?.field = field; dialog.dismiss() }
+                question(account)?.let { ask(it, originalTarget, ::take) } ?: take()
             }
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
@@ -911,16 +986,18 @@ class HirzKeyboardService : InputMethodService() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { update() }
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
-        dialog.window?.apply {
-            setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
-            attributes = attributes.apply { token = window.window?.decorView?.windowToken }
-            addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        overKeyboard(dialog)
         dialog.setOnDismissListener { searchClosed() }
         update()
         dialog.show()
     }
 }
+
+/** A field of a web page, as a WebView gives it. Phone and number fields do not say it; for them the detection has to be on. */
+internal fun webInput(inputType: Int): Boolean = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+    inputType and InputType.TYPE_MASK_VARIATION in listOf(InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,
+        InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_URI) // A page chooses this one with type=url. No login of an app has it.
 
 private val keyboardPasswordLabel = Regex("""\b(?:password|passwd)\b|كلمة\s*(?:المرور|السر)""", RegexOption.IGNORE_CASE)
 

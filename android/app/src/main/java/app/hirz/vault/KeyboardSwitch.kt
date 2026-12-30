@@ -183,7 +183,9 @@ open class LoginFocusService : AccessibilityService() {
         val entries = fields(root)
         val pass = entries.firstOrNull { password(it) }
         val user = pass?.let { entries.take(entries.indexOf(it)).lastOrNull { node -> !password(node) } }
-        if (user == null || pass == null || !pass.isVisibleToUser || !pass.isEditable || !password(pass)) {
+        // In an app the keyboard only knows that the field in use is no web page. The others can still be on one.
+        if (user == null || pass == null || !pass.isVisibleToUser || !pass.isEditable || !password(pass) ||
+            !verifiedBrowser && (inWebContent(user, 200) || inWebContent(pass, 200))) {
             entries.forEach { it.recycle() }
             return false
         }
@@ -225,6 +227,31 @@ open class LoginFocusService : AccessibilityService() {
                 return action(field)
             } finally { field.recycle() }
         } finally { root.recycle() }
+    }
+
+    /** Whether the field in use of an app is on a web page. Null while nobody knows, for example under a window that hides it. */
+    fun inWebPage(pkg: String): Boolean? {
+        val root = windowsOf(pkg).run { others.forEach { it.recycle() }; typed } ?: return null
+        try {
+            // Some apps draw their fields themselves and name none. Without any page in the window it is the app.
+            val field = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: return if (mayShowPage(root)) null else false
+            // Apps can nest their own views deeper than any toolbar of a browser.
+            try { return inWebContent(field, 200) } finally { field.recycle() }
+        } finally { root.recycle() }
+    }
+
+    private fun mayShowPage(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+        var visited = 0
+        fun search(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int): Boolean {
+            if (isWebContent(node) || ++visited > 500 || depth > 200) return true
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                try { if (search(child, depth + 1)) return true } finally { child.recycle() }
+            }
+            return false
+        }
+        return search(root, 0)
     }
 
     fun focusedPasswordField(pkg: String): Boolean = withFocusedEditor(pkg) { focusedPassword(it) } == true
@@ -417,10 +444,10 @@ open class LoginFocusService : AccessibilityService() {
         KeyboardSwitch.onBrowserPage(pkg, browserPage(pkg), reload)
     }
 
-    private fun inWebContent(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+    private fun inWebContent(node: android.view.accessibility.AccessibilityNodeInfo, toolbar: Int = 40): Boolean {
         if (isWebContent(node)) return true
         var parent = node.parent
-        repeat(40) {
+        repeat(toolbar) {
             val current = parent ?: return false
             try {
                 if (isWebContent(current)) return true
