@@ -7,5 +7,12 @@
     <string name="autofill_search">Search HirzPass vault</string>
     <string name="quick_fill_tile">HirzPass</string>
     <string name="fill_unlock_first">Open your vault to synchronize accounts for autofill.</string>
+    <string name="fill_master">Master Password</string>
+    <string name="fill_master_use">Use Master Password</string>
+    <string name="fill_master_open">Unlock</string>
+    <string name="fill_master_opening">Unlocking…</string>
+    <string name="fill_master_wrong">Wrong Master Password. Try again.</string>
+    <string name="fill_master_later">Too many attempts. Wait a moment, then try again.</string>
+    <string name="fill_master_failed">The vault could not be opened. Open HirzPass and try there.</string>
     <string name="file_not_saved">The file could not be saved. Try again.</string>
 </resources>

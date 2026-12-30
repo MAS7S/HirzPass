@@ -43,14 +43,15 @@ class KeyboardUnlockActivity : FillAuthentication() {
         val token = intent.getStringExtra("token")
         val profile = intent.getStringExtra("profile")
         if (isFinishing || isDestroyed || token == null || token != KeyboardUnlock.token || profile == null) {
+            FillVault.lock()
             finish()
             return
         }
         try {
             val vault = NativeVault(this)
             check(vault.profile == profile)
-            vault.records()
-            check(vault.profile == profile && FillMemory.read(profile) != null)
+            FillVault.rows(this, vault)
+            check(vault.profile == profile && FillVault.isUnlocked(this, profile))
         } catch (error: Exception) {
             // Some devices need a moment before Keystore accepts the biometric authorization.
             val waitingForKeystore = generateSequence<Throwable>(error) { it.cause }
@@ -59,6 +60,7 @@ class KeyboardUnlockActivity : FillAuthentication() {
                 unlockHandler.postDelayed({ completeUnlock(deadline) }, 100)
                 return
             }
+            FillVault.lock()
             android.widget.Toast.makeText(this, R.string.fill_unlock_first, android.widget.Toast.LENGTH_SHORT).show()
             finish()
             return
@@ -127,7 +129,7 @@ class HirzKeyboardService : InputMethodService() {
             expiry.postDelayed(resumeSearchFill, 50)
             return
         }
-        if (FillMemory.read(pending.target.profile) == null || NativeVault(this).profile != pending.target.profile) {
+        if (!FillVault.isUnlocked(this, pending.target.profile) || NativeVault(this).profile != pending.target.profile) {
             searchFill = null
             fillError("Vault is locked.")
             return
@@ -303,7 +305,7 @@ class HirzKeyboardService : InputMethodService() {
             accounts = emptyList()
             selected = null
         } else {
-            val records = runCatching { vault.records() }.getOrNull()
+            val records = runCatching { FillVault.rows(this, vault) }.getOrNull()
             if (records != null && vault.profile == active.profile) {
                 val pending = pendingAccountTarget
                 val restoredId = pendingAccountId?.takeIf { pending != null && pending.pkg == active.pkg &&
@@ -347,8 +349,9 @@ class HirzKeyboardService : InputMethodService() {
     private fun fill(field: String) {
         refreshVaultUi()
         val vault = NativeVault(this)
-        if (FillMemory.read(vault.profile) == null) { fillError("Vault is locked. Tap Unlock first."); return }
-        val record = selected ?: run { fillError("No account selected. Tap Search."); return }
+        if (!FillVault.isUnlocked(this, vault.profile)) { fillError("Vault is locked. Tap Unlock first."); return }
+        val chosen = selected ?: run { fillError("No account selected. Tap Search."); return }
+        val record = FillVault.complete(this, vault.profile, chosen) ?: run { fillError("This account could not be opened."); return }
         val active = vault.profile?.let { editorTarget(it, currentInputEditorInfo) }
             ?: run { fillError("No active input editor. Tap the website field again."); return }
         target = active
@@ -357,7 +360,7 @@ class HirzKeyboardService : InputMethodService() {
             "otp" -> totp(record.optString("totp"))
             else -> record.optString(field)
         }
-        if (FillMemory.read(active.profile) == null) { openVault(); return }
+        if (!FillVault.isUnlocked(this, active.profile)) { openVault(); return }
         if (value.isNullOrEmpty()) { fillError("The selected account has no value for this field."); return }
         if (field == "username" &&
             LoginFocusService.active?.fillFocused(active.pkg, value) == true) {
@@ -401,7 +404,7 @@ class HirzKeyboardService : InputMethodService() {
     private fun insertText(active: Target, value: String, passwordField: Boolean = false, complete: () -> Unit) {
         val generation = ++insertionGeneration
         fun valid() = generation == insertionGeneration && atTarget(active) &&
-            NativeVault(this).profile == active.profile && FillMemory.read(active.profile) != null && !accountDialogOpen
+            NativeVault(this).profile == active.profile && FillVault.isUnlocked(this, active.profile) && !accountDialogOpen
         if (!valid()) { fillError("Input focus changed. Tap the website field again."); return }
         val connection = currentInputConnection
         if (connection == null) {
@@ -570,7 +573,7 @@ class HirzKeyboardService : InputMethodService() {
         target = active
         expiry.postDelayed(clearFill, 60000)
         try {
-            updateAccounts(vault, active, vault.records())
+            updateAccounts(vault, active, FillVault.rows(this, vault))
             render()
         } catch (error: Exception) {
             val locked = generateSequence<Throwable>(error) { it.cause }.any { it is android.security.keystore.UserNotAuthenticatedException }
@@ -597,7 +600,12 @@ class HirzKeyboardService : InputMethodService() {
         }
         // A site can have both a password account and a separate passkey-only record.
         // Prefer the record that can fill a password within the same match rank.
-        accounts = rankedKeyboardAccounts(records, ranks)
+        val withoutPassword = records.filter { row ->
+            // Only a record with a passkey may have no password, and only for this site does it matter.
+            val whole = if (row.has("siteKey") && (ranks[row.getString("id")] ?: 2) < 2) FillVault.complete(this, active.profile, row) else row
+            whole == null || whole.has("password") && whole.optString("password").isEmpty()
+        }.map { it.getString("id") }.toSet()
+        accounts = rankedKeyboardAccounts(records, ranks, withoutPassword)
         if (pageHost != sessionHost) {
             sessionAccountId = null
             sessionProfile = null
@@ -674,7 +682,7 @@ class HirzKeyboardService : InputMethodService() {
         panel.removeAllViews()
         val top = row(66).apply { setBackgroundColor(Color.rgb(26, 26, 26)) }
         val active = target
-        if (selected != null && FillMemory.read(active?.profile) == null) {
+        if (selected != null && !FillVault.isUnlocked(this, active?.profile)) {
             selected = null
             accounts = emptyList()
             sessionAccountId = null
@@ -707,10 +715,10 @@ class HirzKeyboardService : InputMethodService() {
         compactButton(controls, "Keyboard", R.drawable.keyboard_switch) {
             leaveKeyboard(true)
         }
-        val unlocked = FillMemory.read(NativeVault(this).profile) != null
+        val unlocked = FillVault.isUnlocked(this, NativeVault(this).profile)
         compactButton(controls, if (unlocked) "Search" else "Unlock",
             if (unlocked) android.R.drawable.ic_menu_search else android.R.drawable.ic_lock_lock) {
-            if (FillMemory.read(NativeVault(this).profile) == null) openVault()
+            if (!FillVault.isUnlocked(this, NativeVault(this).profile)) openVault()
             else showAccountPicker()
         }.apply {
             isLongClickable = unlocked
@@ -824,8 +832,9 @@ internal fun keyboardPasswordField(inputType: Int, label: String = ""): Boolean 
 
 internal fun rankedKeyboardAccounts(
     records: List<org.json.JSONObject>,
-    ranks: Map<String, Int>
+    ranks: Map<String, Int>,
+    withoutPassword: Set<String> = records.filter { it.optString("password").isEmpty() }.map { it.getString("id") }.toSet()
 ): List<org.json.JSONObject> = records.sortedWith(
     compareBy<org.json.JSONObject> { ranks[it.getString("id")] ?: 2 }
-        .thenBy { it.optString("password").isEmpty() }
+        .thenBy { it.getString("id") in withoutPassword }
 )

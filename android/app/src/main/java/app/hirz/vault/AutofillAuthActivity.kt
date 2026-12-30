@@ -15,14 +15,15 @@ import android.widget.*
 import org.json.JSONObject
 
 class AutofillAuthActivity : FillAuthentication() {
+    private fun unlockFirst() {
+        Toast.makeText(this, R.string.fill_unlock_first, Toast.LENGTH_LONG).show()
+        finish()
+    }
+
     override fun openPicker() {
         val vault = NativeVault(this)
-        if (vault.profile != intent.getStringExtra("profile")) { finish(); return }
-        val records = runCatching { NativeVault(this).records() }.getOrElse {
-            Toast.makeText(this, R.string.fill_unlock_first, Toast.LENGTH_LONG).show()
-            finish()
-            return
-        }
+        if (vault.profile != intent.getStringExtra("profile")) { FillVault.lock(); finish(); return }
+        val records = runCatching { FillVault.rows(this, vault) }.getOrElse { return unlockFirst() }
         val pkg = intent.getStringExtra("pkg").orEmpty()
         val host = intent.getStringExtra("host")
         val name = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
@@ -102,7 +103,8 @@ class AutofillAuthActivity : FillAuthentication() {
                 if (intent.getBooleanExtra("quick", false)) {
                     AlertDialog.Builder(this).setTitle(record.optString("title"))
                         .setItems(arrayOf(getString(android.R.string.copy) + " · Username", getString(android.R.string.copy) + " · Password")) { _, choice ->
-                            val value = record.optString(if (choice == 0) "username" else "password")
+                            val chosen = FillVault.complete(this, vault.profile, record) ?: return@setItems unlockFirst()
+                            val value = chosen.optString(if (choice == 0) "username" else "password")
                             if (choice == 1) {
                                 runCatching { SensitiveClipboard.copy(this, value, 15_000L) }
                             } else {
@@ -134,10 +136,12 @@ class AutofillAuthActivity : FillAuthentication() {
         layout.requestFocus()
     }
 
-    private fun deliver(record: JSONObject, unknown: String) {
+    private fun deliver(row: JSONObject, unknown: String) {
         val vault = NativeVault(this)
         val profile = intent.getStringExtra("profile")
-        if (profile == null || vault.profile != profile || !FillMemory.isAuthorized(profile)) { finish(); return }
+        val authorized = FillVault.isOpen(profile) || FillMemory.isAuthorized(profile)
+        if (profile == null || vault.profile != profile || !authorized) { finish(); return }
+        val record = FillVault.complete(this, profile, row) ?: return unlockFirst()
         val dataset = Dataset.Builder(presentation())
         var count = 0
         for ((extra, field) in listOf("usernameId" to "username", "passwordId" to "password", "otpId" to "otp", "unknownId" to unknown)) {

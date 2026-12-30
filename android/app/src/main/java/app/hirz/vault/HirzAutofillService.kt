@@ -218,7 +218,9 @@ class HirzAutofillService : AutofillService() {
         val authorized = FillMemory.isAuthorized(profileId)
         val cached = if (authorized) FillMemory.read(profileId) else null
         val unlockedRows = cached?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.optString("id") } }
-        val locked = !authorized || cached == null
+        val vaultOpen = FillVault.isOpen(profileId) && FillMemory.interactive(this)
+        // While the vault itself can be opened, an unlocked copy is not enough.
+        val locked = !vaultOpen && (!authorized || cached == null || FillVault.replacesCopy(this, profileId))
         var currentWindow = 0
         fun visit(node: AssistStructure.ViewNode, inherited: String?, parentScheme: String?, insideWeb: Boolean, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return
@@ -290,7 +292,7 @@ class HirzAutofillService : AutofillService() {
                 val dataset = if (Build.VERSION.SDK_INT >= 33) Dataset.Builder(Presentations.Builder().apply {
                     setMenuPresentation(menu); inline?.let { setInlinePresentation(it) }
                 }.build()) else Dataset.Builder(menu).apply { if (Build.VERSION.SDK_INT >= 30 && inline != null) setInlinePresentation(inline) }
-                val record = recordId?.takeIf { user != null || password != null || otp != null }?.let { unlockedRows?.get(it) }
+                val record = recordId?.takeIf { user != null || password != null || otp != null }?.let { if (vaultOpen) FillVault.login(this, profileId, it) else unlockedRows?.get(it) }
                 user?.let { dataset.setValue(it, record?.optString("username")?.let(android.view.autofill.AutofillValue::forText)) }
                 password?.let { dataset.setValue(it, record?.optString("password")?.let(android.view.autofill.AutofillValue::forText)) }
                 otp?.let { dataset.setValue(it, null) }
@@ -300,7 +302,7 @@ class HirzAutofillService : AutofillService() {
             }
             addOption(getString(R.string.autofill_search), null, 0)
             if (searchOnly || locked) return response.build()
-            val index = runCatching { NativeVault(this).index() }.getOrElse { org.json.JSONArray() }
+            val index = runCatching { NativeVault(this).index(waiting = !vaultOpen) }.getOrElse { org.json.JSONArray() }
             val subdomainDomains = AutofillDomains.subdomainDomains(this)
             val matched = mutableListOf<Pair<Boolean, org.json.JSONObject>>()
             for (i in 0 until index.length()) {

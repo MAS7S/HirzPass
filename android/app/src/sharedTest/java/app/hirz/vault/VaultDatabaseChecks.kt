@@ -61,6 +61,39 @@ abstract class VaultDatabaseChecks {
         it.finishMove(token, counts(1, more.count { row -> row.getString(0) == "records" }, more.count { row -> row.getString(0) == "outbox" }))
     }
 
+    /** Autofill can start before the app, with whatever it finds. */
+    @Test fun readingForAutofillChangesNothing() {
+        val sign = File(moved(record("a")).file.path + ".place")
+        fun files() = start().file.parentFile!!.listFiles { found -> found.name.startsWith(start().file.name) && !found.name.endsWith("-journal") }!!
+            .associate { it.name to it.readBytes().toList() } to notes.all.toMap()
+        fun unchanged(work: (VaultDatabase) -> Unit) {
+            val before = files()
+            work(start())
+            assertEquals(before, files())
+        }
+        unchanged {
+            assertEquals("{}", it.saved("records", "one", "a")!!.getString(3))
+            assertEquals(null, it.saved("records", "one", "b"))
+            assertTrue(it.holdsVaults())
+        }
+        // Lost notes: the app writes them again, autofill does not.
+        notes.edit().clear().commit()
+        assertTrue(sign.delete())
+        unchanged { assertTrue(it.holdsVaults()) }
+        // A damaged or empty file, before the app has moved and after.
+        for (content in listOf(ByteArray(0), ByteArray(8192) { 7 })) {
+            start().file.writeBytes(content)
+            notes.edit().clear().commit()
+            unchanged { assertFalse(it.holdsVaults()) }
+            notes.edit().putString("state", "active").commit()
+            unchanged { assertThrows(Exception::class.java) { it.saved("records", "one", "a") } }
+        }
+        assertTrue(start().file.delete())
+        unchanged { assertThrows(VaultDatabaseException::class.java) { it.holdsVaults() } }
+        notes.edit().clear().commit()
+        unchanged { assertFalse(it.holdsVaults()) }
+    }
+
     @Test fun androidNeverBacksItUp() {
         assertEquals(0, context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
         val file = moved().file

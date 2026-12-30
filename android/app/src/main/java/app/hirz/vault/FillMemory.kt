@@ -23,13 +23,13 @@ internal object FillMemory {
     private var generation = 0L
     private var watchedApplication = WeakReference<Context>(null)
     private val handler = Handler(Looper.getMainLooper())
-    private val timeout = Runnable { clear() }
+    private val timeout = Runnable { forget() }
 
-    private fun interactive(context: Context) =
+    internal fun interactive(context: Context) =
         context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
             context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
 
-    private fun watchScreen(context: Context) {
+    @Synchronized internal fun watchScreen(context: Context) {
         val application = context.applicationContext
         if (watchedApplication.get() === application) return
         ContextCompat.registerReceiver(application, object : BroadcastReceiver() {
@@ -56,7 +56,7 @@ internal object FillMemory {
 
     @Synchronized fun isAuthorized(id: String? = null): Boolean {
         if (deadline != 0L && SystemClock.elapsedRealtime() >= deadline) {
-            clear()
+            forget()
             return false
         }
         if (!authorized || deadline == 0L) return false
@@ -66,13 +66,19 @@ internal object FillMemory {
 
     @Synchronized fun requireAuthorization(id: String? = null): Long {
         if (!isAuthorized(id)) {
-            clear()
+            forget()
             throw android.security.keystore.UserNotAuthenticatedException()
         }
         return generation
     }
 
-    @Synchronized fun clear() {
+    /** For every lock. The open vault of autofill closes too. */
+    fun clear() {
+        forget()
+        FillVault.lock()
+    }
+
+    @Synchronized private fun forget() {
         bytes?.fill(0)
         bytes = null
         profile = null
@@ -85,7 +91,7 @@ internal object FillMemory {
 
     @Synchronized fun read(id: String?): JSONArray? {
         if (bytes == null) return null
-        if (SystemClock.elapsedRealtime() >= deadline || id != profile) { clear(); return null }
+        if (SystemClock.elapsedRealtime() >= deadline || id != profile) { forget(); return null }
         return bytes?.let { JSONArray(String(it, Charsets.UTF_8)) }
     }
 
@@ -97,7 +103,7 @@ internal object FillMemory {
 
     @Synchronized fun put(context: Context, id: String?, rows: JSONArray, expected: Long): Boolean {
         if (generation != expected || id == null || !interactive(context)) return false
-        if (deadline != 0L && SystemClock.elapsedRealtime() >= deadline) { clear(); return false }
+        if (deadline != 0L && SystemClock.elapsedRealtime() >= deadline) { forget(); return false }
         bytes?.fill(0)
         profile = id
         bytes = rows.toString().toByteArray(Charsets.UTF_8)

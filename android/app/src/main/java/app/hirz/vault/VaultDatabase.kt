@@ -257,6 +257,37 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         return JSONObject().put("saved", saved).put("revision", revision)
     }
 
+    /** One row for autofill, or null when it does not exist or the vaults are not here. */
+    fun saved(name: String, vararg key: String): JSONArray? = read { find(it, name, JSONArray(key)) }
+
+    /** The same answer as [isNative], for autofill. */
+    fun holdsVaults(): Boolean = read { true } == true
+
+    /**
+     * For autofill, which changes nothing at all: no file, no note, no sign. What needs a repair waits for the app. Null means
+     * that the vaults are not here, and it throws when they should be but cannot be read.
+     */
+    @Synchronized private fun <T> read(work: (SQLiteDatabase) -> T): T? {
+        val note = notes.getString("state", null)
+        val sign = readSign()
+        val here = note == ACTIVE || note == RETURNING || (sign != null && sign != RETURNED_HERE)
+        val problem = try {
+            if (file.exists()) {
+                val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                SQLiteDatabase.openDatabase(file.path, null, flags, KeepDamagedFile).use { db ->
+                    val state = state(db)
+                    if (state == ACTIVE) return work(db)
+                    if (state == RETURNED_HERE && note != ACTIVE) return null
+                }
+            }
+            VaultDatabaseException("lost")
+        } catch (error: Exception) {
+            error
+        }
+        if (here) throw problem
+        return null
+    }
+
     fun close() = helper.close()
 
     /**
