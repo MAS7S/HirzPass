@@ -21,7 +21,7 @@ start_emulator() {
     -no-snapshot -gpu swiftshader "${size[@]}" > "$RUNNER_TEMP/hirz-emulator.log" 2>&1 &
   emulator_pid=$!
   for ((i=0; i<150; i++)); do
-    if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then return; fi
+    if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then settle; return; fi
     if ! kill -0 "$emulator_pid" 2>/dev/null; then break; fi
     sleep 2
   done
@@ -29,6 +29,21 @@ start_emulator() {
     adb logcat -d '*:E' | tail -40; } 2>&1 | cut -c1-300 || true
   tail -12 "$RUNNER_TEMP/hirz-emulator.log" | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
   exit 1
+}
+
+# New Android versions may start their system again right after the first boot, and an install then breaks off.
+settle() {
+  local before='' now steady=0 i
+  for ((i=0; i<60 && steady<5; i++)); do
+    now="$(adb shell pidof system_server 2>/dev/null | tr -d '\r')" || now=''
+    if [ -n "$now" ] && [ "$now" = "$before" ] && adb shell pm path android > /dev/null 2>&1; then
+      steady=$((steady + 1))
+    else
+      steady=0
+    fi
+    before="$now"
+    sleep 3
+  done
 }
 
 stop_emulator() {

@@ -37,8 +37,20 @@ zip -q -d "$work/without.zip" 'lib/*/libhirz_android.so'
 
 fail() {
   echo "::error::$1"
-  adb logcat -d -b main,crash | grep -E 'FATAL|AndroidRuntime|Fatal signal|DEBUG  *:' | tail -40 || true
+  adb logcat -d -b main,crash | grep -E 'FATAL|AndroidRuntime|Fatal signal|DEBUG  *:|Watchdog|lowmemorykiller' | tail -60 || true
   exit 1
+}
+
+# Only a system that breaks off is asked again. An APK that Android refuses fails at once.
+install() {
+  local output i
+  for i in 1 2 3; do
+    if output="$(adb install -r "$1" 2>&1)"; then return; fi
+    echo "$output"
+    grep -qE 'Broken pipe|find service|device offline|DeadObject' <<< "$output" || break
+    settle
+  done
+  fail "$platform: $(basename -- "$1") cannot be installed"
 }
 
 # Usage: check LIBRARY_FOLDER works|missing
@@ -64,14 +76,14 @@ starts() {
 for platform in "$@"; do
   echo "== $platform"
   start_emulator "$platform"
-  adb install "$apk" > /dev/null
+  install "$apk"
   installed="$(adb shell pm path "$app" | tr -d '\r' | sed -n 's/^package://p' | head -1)"
   adb shell mkdir -p "$folder"
   adb push "$work/check.jar" "$work/none" "$work/text" "$work/half" tests/fixtures/native-core-web.json "$folder" > /dev/null
   check "$installed!/lib/x86_64" works
   for broken in none text half; do check "$folder/$broken" missing; done
   starts 'with the library'
-  adb install -r "$work/without.apk" > /dev/null
+  install "$work/without.apk"
   starts 'without the library'
   stop_emulator
 done
