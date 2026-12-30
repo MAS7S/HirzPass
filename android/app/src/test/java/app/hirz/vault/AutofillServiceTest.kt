@@ -1,0 +1,462 @@
+package app.hirz.vault
+
+import android.app.Activity
+import android.app.assist.AssistStructure
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
+import android.content.pm.PackageInfo
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.service.autofill.Dataset
+import android.service.autofill.FillCallback
+import android.service.autofill.FillContext
+import android.service.autofill.FillRequest
+import android.service.autofill.FillResponse
+import android.util.Size
+import android.view.View
+import android.view.ViewStructure
+import android.view.autofill.AutofillId
+import android.view.autofill.AutofillManager
+import android.view.autofill.AutofillValue
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.widget.FrameLayout
+import android.widget.ListView
+import android.widget.RemoteViews
+import android.widget.TextView
+import android.widget.inline.InlinePresentationSpec
+import androidx.autofill.inline.UiVersions
+import androidx.autofill.inline.v1.InlineSuggestionUi
+import java.security.Security
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowAutofillManager
+import org.robolectric.shadows.ShadowDialog
+
+/** HirzPass is the autofill service that the owner chose. */
+@Implements(AutofillManager::class)
+class ChosenAutofill : ShadowAutofillManager() {
+    @Implementation fun hasEnabledAutofillServices() = true
+}
+
+/** What Android asks the service, with pages as browsers describe them, and what a tap on an option then fills. Made-up accounts. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], shadows = [ChosenAutofill::class])
+class AutofillServiceTest {
+    private val browser = "org.example.browser"
+    private val app = "org.example.app"
+    private val context = RuntimeEnvironment.getApplication()
+    private val service by lazy { Robolectric.buildService(HirzAutofillService::class.java).create().get() }
+
+    /** One view of a page or an app. A [domain] with https:// has a scheme for Android, and one without has none. */
+    private class Node(
+        val name: String, val type: Int = 0, val hint: String? = null, val focused: Boolean = false, val domain: String? = null,
+        val visibility: Int = View.VISIBLE, val text: String? = null, val tag: String? = "input", val attributes: Map<String, String> = emptyMap(),
+        vararg val children: Node,
+    )
+
+    private class Page(context: Context, val nodes: List<Node>, val ids: MutableMap<String, AutofillId>) : View(context) {
+        init { importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES }
+
+        override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) = fill(structure, nodes)
+
+        private fun fill(parent: ViewStructure, nodes: List<Node>) {
+            parent.childCount = nodes.size
+            nodes.forEachIndexed { at, node ->
+                val child = parent.newChild(at)
+                child.setAutofillId(autofillId, ids.size + 1)
+                ids[node.name] = requireNotNull(child.autofillId)
+                child.setId(ids.size, null, null, node.name)
+                child.setVisibility(node.visibility)
+                child.setFocused(node.focused)
+                node.domain?.let(child::setWebDomain)
+                node.text?.let(child::setText)
+                node.hint?.let { child.setAutofillHints(arrayOf(it)) }
+                if (node.type != 0) {
+                    child.setInputType(node.type)
+                    child.setAutofillType(AUTOFILL_TYPE_TEXT)
+                }
+                node.tag?.let { tag ->
+                    child.setHtmlInfo(child.newHtmlInfoBuilder(tag).apply { node.attributes.forEach { (name, value) -> addAttribute(name, value) } }.build())
+                }
+                fill(child, node.children.toList())
+            }
+        }
+    }
+
+    private class Option(val title: String, val values: Map<String, String?>, val sender: IntentSender?, val inline: Boolean)
+
+    private val ids = mutableMapOf<String, AutofillId>()
+
+    private fun hidden(on: Any, name: String): Any? = on.javaClass.getMethod(name).invoke(on)
+
+    /** A browser gives [address] in the view of its address bar. */
+    private fun page(vararg nodes: Node, address: String? = "github.com/login", domain: String? = "https://github.com") = listOfNotNull(
+        address?.let { Node("url_bar", tag = null, text = it) }, Node("page", tag = null, domain = domain, children = nodes))
+
+    private fun ask(nodes: List<Node>, pkg: String = browser, inline: Int = 0, manual: Boolean = false): FillResponse? {
+        ids.clear()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setContentView(FrameLayout(activity).apply { addView(Page(activity, nodes, ids)) })
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val structure = AssistStructure::class.java.getDeclaredConstructor(Activity::class.java, Boolean::class.java, Int::class.java)
+            .apply { isAccessible = true }.newInstance(activity, true, 0)
+        AssistStructure::class.java.getDeclaredField("mActivityComponent").apply { isAccessible = true }.set(structure, ComponentName(pkg, "$pkg.Main"))
+        val fill = FillContext::class.java.getConstructor(Int::class.java, AssistStructure::class.java, AutofillId::class.java)
+            .newInstance(1, structure, requireNotNull(ids.values.first()))
+        val style = UiVersions.newStylesBuilder().addStyle(InlineSuggestionUi.newStyleBuilder().build()).build()
+        val suggestions = if (inline == 0) null else InlineSuggestionsRequest.Builder(
+            listOf(InlinePresentationSpec.Builder(Size(1, 1), Size(500, 100)).setStyle(style).build())).setMaxSuggestionCount(inline).build()
+        val request = FillRequest::class.java.declaredConstructors.single { it.parameterCount == 7 }.apply { isAccessible = true }
+            .newInstance(1, listOf(fill), emptyList<String>(), null, if (manual) FillRequest.FLAG_MANUAL_REQUEST else 0, suggestions, null) as FillRequest
+        var response: FillResponse? = null
+        val type = Class.forName("android.service.autofill.IFillCallback")
+        val answer = java.lang.reflect.Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, values ->
+            if (method.name == "onSuccess") response = values[0] as FillResponse?
+            null
+        }
+        val callback = FillCallback::class.java.declaredConstructors.single { it.parameterCount == 2 }.apply { isAccessible = true }
+            .newInstance(answer, 1) as FillCallback
+        service.onFillRequest(request, CancellationSignal(), callback)
+        activity.finish()
+        return response
+    }
+
+    private fun options(response: FillResponse?): List<Option> {
+        val names = ids.entries.associate { (name, id) -> id to name }
+        return (response?.let { hidden(it, "getDatasets") } as List<*>?).orEmpty().map { dataset ->
+            val fields = (hidden(dataset!!, "getFieldIds") as List<*>).map { names.getValue(it as AutofillId) }
+            val menu = Dataset::class.java.getMethod("getFieldPresentation", Int::class.java).invoke(dataset, 0) as RemoteViews
+            val inline = Dataset::class.java.getMethod("getFieldInlinePresentation", Int::class.java).invoke(dataset, 0)
+            Option(menu.apply(context, FrameLayout(context)).findViewById<TextView>(android.R.id.text1).text.toString(),
+                fields.zip((hidden(dataset, "getFieldValues") as List<*>).map { (it as AutofillValue?)?.textValue?.toString() }).toMap(),
+                hidden(dataset, "getAuthentication") as IntentSender?, inline != null)
+        }
+    }
+
+    private fun options(vararg nodes: Node, address: String? = "github.com/login", domain: String? = "https://github.com") =
+        options(ask(page(*nodes, address = address, domain = domain)))
+
+    private val search get() = context.getString(R.string.autofill_search)
+    private fun List<Option>.titles() = map { it.title }
+    private fun List<Option>.account(title: String) = single { it.title == title }
+
+    private val text = 1 or 0xa0 // As a website has it.
+    private val secret = 1 or 0xe0
+    private fun user(name: String = "user", focused: Boolean = false, visibility: Int = View.VISIBLE) =
+        Node(name, text, focused = focused, visibility = visibility, attributes = mapOf("autocomplete" to "username"))
+    private fun password(name: String = "password", focused: Boolean = false, visibility: Int = View.VISIBLE, new: Boolean = false) =
+        Node(name, secret, focused = focused, visibility = visibility, attributes = mapOf("autocomplete" to if (new) "new-password" else "current-password"))
+    private fun code(focused: Boolean = false) = Node("code", text, focused = focused, attributes = mapOf("autocomplete" to "one-time-code"))
+
+    private fun account(id: String, host: String, more: JSONObject.() -> Unit = {}) = JSONObject().put("id", id).put("title", id)
+        .put("username", "$id-name").put("password", "$id-secret").put("hosts", JSONArray().put(host)).apply(more)
+
+    @Suppress("UNCHECKED_CAST")
+    private val table get() = browsers as MutableMap<String, Browser>
+
+    private fun install(name: String, key: String): String {
+        shadowOf(context.packageManager).installPackage(PackageInfo().apply {
+            packageName = name
+            signingInfo = SigningInfo().also { shadowOf(it).setSignatures(arrayOf(Signature(key))) }
+        })
+        return requireNotNull(context.signer(name))
+    }
+
+    @Before fun lockedVault() {
+        newPhone()
+        FakeKeys.entries.clear()
+        FakeKeys.locked = false
+        Security.addProvider(FakeKeys())
+        val signed = install(browser, "0102")
+        table[browser] = Browser(setOf(signed), listOf("url_bar"))
+        val owner = install(app, "0304")
+        val accounts = JSONArray().put(account("github1", "github.com")).put(account("github2", "github.com") { put("totp", "JBSWY3DPEHPK3PXP") })
+            .put(account("bank", "bank.example")).put(account("inapp", "app.example") { put("pkg", app).put("signature", owner) })
+            .put(account("browser", "old.example") { put("pkg", browser).put("signature", signed) })
+        NativeVault(context).replace("one", accounts, accounts)
+    }
+
+    private fun unlock() {
+        FillMemory.authorize(context, "one")
+        assertEquals(5, NativeVault(context).records().length())
+    }
+
+    @After fun forget() {
+        table.remove(browser)
+        FillMemory.clear()
+        context.getSharedPreferences(NativeVault.PREFS_NAME, 0).edit().clear().commit()
+        VaultDatabase.of(context).forget(context)
+        Security.removeProvider("AndroidKeyStore")
+    }
+
+    // While the vault is locked.
+
+    @Test fun aLockedVaultOffersTheAccountsOfTheWebsiteOneByOne() {
+        val response = ask(page(user(focused = true), password()))
+        assertNull("one entry for everything needs another tap after unlocking", hidden(response!!, "getAuthentication"))
+        val options = options(response)
+        assertEquals(listOf("github1", "github2", search), options.titles())
+        for (option in options) {
+            assertNotNull(option.sender)
+            assertEquals("nothing but the name leaves the locked vault", mapOf("user" to null, "password" to null), option.values)
+        }
+    }
+
+    /** Android hides an option without a value once the field has text, for example the name from the last visit. */
+    @Test fun aLockedVaultStaysOfferedOverAFieldWithText() {
+        for (dataset in hidden(ask(page(user(focused = true), password()))!!, "getDatasets") as List<*>) {
+            val filter = Dataset::class.java.getMethod("getFilter", Int::class.java).invoke(dataset, 0)
+            val pattern = filter.javaClass.getField("pattern").get(filter) as java.util.regex.Pattern
+            assertTrue(pattern.matcher("typed\nbefore").matches())
+        }
+    }
+
+    @Test fun accountsComeBeforeTheSearchOnTheKeyboard() {
+        fun shown(places: Int) = options(ask(page(user(focused = true), password()), inline = places)).filter { it.inline }.titles()
+        assertEquals(listOf("github1", "github2", search), shown(5))
+        assertEquals("the search keeps its place", listOf("github1", search), shown(2))
+        unlock()
+        assertEquals(listOf("github1", "github2", search), shown(5))
+    }
+
+    // What a tap does.
+
+    private fun open(sender: IntentSender?, before: () -> Unit = {}): AutofillAuthActivity {
+        val controller = Robolectric.buildActivity(AutofillAuthActivity::class.java, intent(sender))
+        before()
+        return controller.setup().get()
+    }
+
+    /** What happens after the fingerprint, which no test can give. */
+    private fun open(window: AutofillAuthActivity) {
+        AutofillAuthActivity::class.java.getDeclaredMethod("openPicker").apply { isAccessible = true }.invoke(window)
+    }
+
+    private fun intent(sender: IntentSender?): Intent {
+        requireNotNull(sender).sendIntent(context, 0, null, null, null)
+        return shadowOf(context).nextStartedActivity
+    }
+
+    private fun filled(activity: Activity): Map<String, String?>? {
+        val result = shadowOf(activity).resultIntent?.getParcelableExtra<android.os.Parcelable>(AutofillManager.EXTRA_AUTHENTICATION_RESULT) ?: return null
+        assertTrue("anything but one account needs another tap", result is Dataset)
+        assertNull(hidden(result, "getAuthentication"))
+        val names = ids.entries.associate { (name, id) -> id to name }
+        return (hidden(result, "getFieldIds") as List<*>).map { names.getValue(it as AutofillId) }
+            .zip((hidden(result, "getFieldValues") as List<*>).map { (it as AutofillValue).textValue.toString() }).toMap()
+    }
+
+    private fun list(activity: Activity): ListView? {
+        fun find(view: View): ListView? = view as? ListView
+            ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        return find(activity.window.decorView)
+    }
+
+    private fun choose(activity: Activity, title: String) {
+        val list = requireNotNull(list(activity))
+        val at = (0 until list.adapter.count).first { (list.adapter.getItem(it) as JSONObject).getString("title") == title }
+        list.onItemClickListener!!.onItemClick(list, null, at, at.toLong())
+    }
+
+    private fun searchFor(activity: Activity, words: String) {
+        fun find(view: View): android.widget.EditText? = view as? android.widget.EditText
+            ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        requireNotNull(find(activity.window.decorView)).setText(words)
+    }
+
+    private fun ok(which: Int = android.content.DialogInterface.BUTTON_POSITIVE) {
+        (ShadowDialog.getLatestDialog() as android.app.AlertDialog).getButton(which).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+
+    @Test fun anAccountThatWasTappedFillsWithoutAnotherTap() {
+        val tapped = options(user(focused = true), password()).account("github2")
+        val activity = open(tapped.sender, ::unlock)
+        assertEquals(mapOf("user" to "github2-name", "password" to "github2-secret"), filled(activity))
+        assertTrue(activity.isFinishing)
+        assertNull("no question for an account of this website", ShadowDialog.getLatestDialog())
+        assertTrue(shadowOf(activity).resultIntent.getBooleanExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, false))
+    }
+
+    @Test fun aLockedVaultGivesNothingToTheWindow() {
+        val activity = open(options(user(focused = true), password()).account("github2").sender)
+        assertNull(filled(activity))
+        assertNull(list(activity))
+    }
+
+    @Test fun theSearchFillsAtOnceForThisWebsiteAndAsksForAnother() {
+        unlock()
+        val sender = options(user(focused = true), password()).account(search).sender
+        val own = open(sender)
+        choose(own, "github2")
+        assertEquals(mapOf("user" to "github2-name", "password" to "github2-secret"), filled(own))
+        val other = open(sender)
+        searchFor(other, "bank")
+        choose(other, "bank")
+        assertNull("the owner did not confirm yet", filled(other))
+        ok(android.content.DialogInterface.BUTTON_NEGATIVE)
+        assertNull(filled(other))
+        assertFalse(other.isFinishing)
+        choose(other, "bank")
+        ok()
+        assertEquals(mapOf("user" to "bank-name", "password" to "bank-secret"), filled(other))
+    }
+
+    /** Its login leaves the page when the vault is locked in between. */
+    @Test fun aVaultThatWasLockedMeanwhileFillsNothing() {
+        unlock()
+        val window = open(options(user(focused = true), password()).account(search).sender)
+        FillMemory.clear()
+        choose(window, "github2")
+        assertNull(filled(window))
+        assertFalse("it asks again", window.isFinishing)
+        unlock()
+        open(window)
+        assertEquals("the choice still counts", mapOf("user" to "github2-name", "password" to "github2-secret"), filled(window))
+    }
+
+    @Test fun aCodeFieldNeedsNoOtherUnlock() {
+        unlock()
+        val options = options(user(focused = true), password(), code())
+        assertNull("this account has no code", options.account("github1").sender)
+        val values = filled(open(options.account("github2").sender))!!
+        assertEquals("github2-secret", values["password"])
+        assertEquals(6, values.getValue("code")!!.length)
+    }
+
+    @Test fun anAccountWithoutACodeIsNotOfferedForOneAlone() {
+        unlock()
+        assertEquals(listOf("github2", search), options(code(focused = true)).titles())
+    }
+
+    /** The link is in the vault already, and each new one would wait for the app to be opened. */
+    @Test fun onlyANewLinkToAnAppIsSaved() {
+        unlock()
+        val fields = listOf(Node("user", text, hint = "username", focused = true, tag = null), Node("password", secret, hint = "password", tag = null))
+        val sender = options(ask(fields, app)).account(search).sender
+        choose(open(sender), "inapp")
+        assertFalse(NativeVault.isWaiting(context, "one"))
+        val other = open(sender)
+        choose(other, "bank")
+        ok()
+        assertEquals(mapOf("user" to "bank-name", "password" to "bank-secret"), filled(other))
+        assertTrue(NativeVault.isWaiting(context, "one"))
+    }
+
+    @Test fun theQuickTileAlwaysAsks() {
+        unlock()
+        val quick = Robolectric.buildActivity(AutofillAuthActivity::class.java,
+            Intent(context, AutofillAuthActivity::class.java).putExtra("quick", true).putExtra("profile", "one")).setup().get()
+        assertNull(list(quick))
+    }
+
+    // Which fields.
+
+    @Test fun hiddenCopiesOfAFieldDoNotStopTheLogin() {
+        unlock()
+        for (visibility in listOf(View.GONE, View.INVISIBLE)) {
+            val options = options(user("old", visibility = visibility), password("trap", visibility = visibility), user(focused = true), password(),
+                Node("box", tag = "div", visibility = visibility, children = arrayOf(password("inside"))))
+            assertEquals(mapOf("user" to "github1-name", "password" to "github1-secret"), options.account("github1").values)
+        }
+    }
+
+    @Test fun theNearestFieldsBelongToTheOneInUse() {
+        unlock()
+        fun form(focus: String) = options(user("user1", focus == "user1"), password("password1", focus == "password1"),
+            user("user2", focus == "user2"), password("password2", focus == "password2")).account("github1").values
+        val unnamed = options(user("other"), password("first"), Node("x1", text), password(focused = true)).account("github1")
+        assertEquals("a field with a name wins", setOf("other", "password"), unnamed.values.keys)
+        assertEquals(setOf("x1", "password"), options(Node("x1", text), password(focused = true)).account("github1").values.keys)
+        assertEquals(setOf("user1", "password1"), form("user1").keys)
+        assertEquals(setOf("user1", "password1"), form("password1").keys)
+        assertEquals(setOf("user2", "password2"), form("user2").keys)
+        assertEquals(setOf("user2", "password2"), form("password2").keys)
+    }
+
+    @Test fun aNewPasswordIsFilledOnlyWhereTheOwnerIs() {
+        unlock()
+        fun change(focus: String) = options(user(), password("current", focus == "current"), password("new", focus == "new", new = true),
+            password("again", new = true)).account("github1").values
+        assertEquals(setOf("user", "current"), change("current").keys)
+        assertEquals(setOf("user", "new"), change("new").keys)
+        val sign = ask(page(user(focused = true), password("new", new = true), password("again", new = true)))
+        assertEquals(setOf("user"), options(sign).account("github1").values.keys)
+        val save = hidden(sign!!, "getSaveInfo")!!
+        assertEquals("a new account can still be saved", listOf(ids["new"]), (hidden(save, "getRequiredIds") as Array<*>).toList())
+    }
+
+    @Test fun whatTheWebsiteSaysCountsMoreThanTheName() {
+        unlock()
+        for (field in listOf(
+            Node("search_user", text, focused = true, attributes = mapOf("autocomplete" to "section-a username webauthn")),
+            Node("message", text, hint = "emailAddress", focused = true),
+        )) assertEquals(field.name, listOf("github1", "github2", search), options(field).titles())
+        assertEquals(emptyList<Option>(), options(Node("search_email", text, focused = true)))
+        assertEquals(emptyList<Option>(), options(Node("search_box", text, focused = true, attributes = mapOf("autocomplete" to "off"))))
+    }
+
+    // Which website.
+
+    @Test fun aWebsiteWithoutASchemeNeedsTheAddressBar() {
+        fun titles(address: String?, domain: String?) = options(user(focused = true), password(), address = address, domain = domain).titles()
+        assertEquals(listOf("github1", "github2", search), titles("https://github.com/login", "github.com"))
+        assertEquals("the page of another website in a frame", listOf(search), titles("bank.example", "github.com"))
+        assertEquals(listOf(search), titles(null, "github.com"))
+        assertEquals(listOf(search), titles("http://github.com", "github.com"))
+        assertEquals("http stays blocked", listOf(search), titles("github.com", "http://github.com"))
+    }
+
+    @Test fun aFrameGetsOnlyTheAccountsOfItsOwnWebsite() {
+        fun frame(vararg children: Node, domain: String? = null) = Node("frame", tag = "iframe", domain = domain, children = children)
+        val named = arrayOf(user(focused = true), password())
+        assertEquals("with its own website", listOf("bank", search), options(frame(*named, domain = "https://bank.example")).titles())
+        assertEquals("inside one without", listOf("bank", search),
+            options(frame(Node("inner", tag = "form", domain = "https://bank.example", children = named))).titles())
+        assertEquals("without a website", listOf(search), options(frame(*named)).titles())
+        val mixed = options(user(focused = true), password(), Node("frame", tag = "iframe", children = arrayOf(password("inside")))).account("github1")
+        assertEquals(setOf("user", "password"), mixed.values.keys)
+        val two = options(Node("one", tag = "iframe", children = arrayOf(user(focused = true))), Node("two", tag = "iframe", children = arrayOf(password())))
+        assertEquals("two frames without a website are not one", setOf("user"), two.account(search).values.keys)
+    }
+
+    @Test fun aLinkToAnAppCountsOnlyInThatApp() {
+        val fields = listOf(Node("user", text, hint = "username", focused = true, tag = null), Node("password", secret, hint = "password", tag = null))
+        assertEquals(listOf("inapp", search), options(ask(fields, app)).titles())
+        unlock()
+        assertEquals(listOf("inapp", search), options(ask(fields, app)).titles())
+        // Older versions could save a login for a browser that they did not know, as if it was an app.
+        val window = open(options(user(focused = true), password()).account(search).sender)
+        assertEquals("github1", (list(window)!!.adapter.getItem(0) as JSONObject).getString("title"))
+    }
+
+    @Test fun anUnknownFieldAsksWhichValueItWants() {
+        val field = Node("field", text, focused = true, attributes = mapOf("name" to "x1"))
+        val tapped = options(field).account("github1")
+        val activity = open(tapped.sender, ::unlock)
+        assertNull(filled(activity))
+        val dialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        dialog.listView.performItemClick(null, 1, 1)
+        assertEquals(mapOf("field" to "github1-secret"), filled(activity))
+    }
+}

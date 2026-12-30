@@ -7,6 +7,7 @@
     <string name="autofill_search">Search HirzPass vault</string>
     <string name="quick_fill_tile">HirzPass</string>
     <string name="fill_unlock_first">Open your vault to synchronize accounts for autofill.</string>
+    <string name="fill_nothing">This account has nothing for this field.</string>
     <string name="fill_master">Master Password</string>
     <string name="fill_master_use">Use Master Password</string>
     <string name="fill_master_open">Unlock</string>

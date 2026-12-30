@@ -1,6 +1,7 @@
 <resources>
     <string name="autofill_search">بحث في خزنة حرز</string>
     <string name="quick_fill_tile">حرز</string>
+    <string name="fill_nothing">ليس في هذا الحساب ما يناسب هذا الحقل.</string>
     <string name="fill_master">كلمة المرور الرئيسية</string>
     <string name="fill_master_use">استخدام كلمة المرور الرئيسية</string>
     <string name="fill_master_open">فتح</string>

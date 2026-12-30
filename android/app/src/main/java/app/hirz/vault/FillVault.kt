@@ -104,6 +104,11 @@ internal object FillVault {
     fun isUnlocked(context: Context, profile: String?): Boolean =
         isOpen(profile) || FillMemory.read(profile) != null && !replacesCopy(context, profile)
 
+    /** Whether a login can be filled in at once. Otherwise the owner has to unlock first. */
+    fun ready(context: Context, profile: String?): Boolean = FillMemory.interactive(context) && (isOpen(profile) ||
+        // While the vault itself can be opened, an unlocked copy is not enough.
+        FillMemory.isAuthorized(profile) && FillMemory.read(profile) != null && !replacesCopy(context, profile))
+
     /** What a list shows: names only from the vault, or whole logins from the copy. [complete] gives the login of a row. */
     @Throws(UserNotAuthenticatedException::class)
     fun rows(context: Context, vault: NativeVault): JSONArray {

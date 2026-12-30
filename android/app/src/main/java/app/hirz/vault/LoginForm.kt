@@ -1,0 +1,74 @@
+package app.hirz.vault
+
+import android.view.autofill.AutofillId
+import org.json.JSONArray
+
+/**
+ * A field that a login can go into. [origin] is the website that asks for it: null when the page names none, and empty when
+ * it must get no account by itself. [frame] tells apart the frames that name no website.
+ */
+internal data class AutofillField(val id: AutofillId, val kind: FieldKind, val focused: Boolean, val origin: String?, val window: Int,
+    val webInput: Boolean, val frame: Int, val newPassword: Boolean)
+
+/** The fields that belong together: the one in use, and the nearest others of the same website. */
+internal class LoginForm(val focus: AutofillField, val fields: List<AutofillField>) {
+    /** A field for a new password gets the old one only when the owner is in it. */
+    val password = if (focus.kind == FieldKind.PASSWORD && (focus.focused || !focus.newPassword)) focus
+        else nearest(focus, FieldKind.PASSWORD, before = false) { !it.newPassword }
+    /** What the owner types there can be saved, also a new password. */
+    val savedPassword = password ?: nearest(focus, FieldKind.PASSWORD, before = false) ?: focus.takeIf { it.kind == FieldKind.PASSWORD }
+    val user = if (focus.kind == FieldKind.USERNAME) focus
+        else nearest(password ?: focus, FieldKind.USERNAME, before = true) ?: unknownBefore(password ?: savedPassword)
+    val otp = if (focus.kind == FieldKind.OTP) focus else nearest(focus, FieldKind.OTP, before = false)
+
+    /** The first one on the side where it usually is, else the nearest one on the other side. */
+    private fun nearest(from: AutofillField, kind: FieldKind, before: Boolean, use: (AutofillField) -> Boolean = { true }): AutofillField? {
+        val at = fields.indexOf(from)
+        fun fits(field: AutofillField) = field.kind == kind && use(field)
+        val above = fields.take(at).lastOrNull(::fits)
+        val below = fields.drop(at + 1).firstOrNull(::fits)
+        return if (before) above ?: below else below ?: above
+    }
+
+    private fun unknownBefore(password: AutofillField?) =
+        password?.let { fields.getOrNull(fields.indexOf(it) - 1) }?.takeIf { it.kind == FieldKind.UNKNOWN }
+}
+
+internal fun loginForm(fields: List<AutofillField>, manual: Boolean): LoginForm? {
+    val focus = fields.firstOrNull { it.focused } ?: fields.firstOrNull { !manual && it.kind != FieldKind.UNKNOWN }
+        ?: fields.firstOrNull() ?: return null
+    return LoginForm(focus, fields.filter {
+        it.window == focus.window && it.origin == focus.origin && (it.origin != "" || it.frame == focus.frame)
+    })
+}
+
+/** Whether the website itself says that this field takes the name of an account. */
+internal fun namedForUser(hints: List<String>, html: Map<String, String>): Boolean =
+    (hints + html["autocomplete"].orEmpty().split(' ')).any { it.lowercase(java.util.Locale.ROOT) in USER_HINTS }
+
+private val USER_HINTS = setOf("username", "newusername", "email", "emailaddress")
+
+internal fun namedForNewPassword(hints: List<String>, html: Map<String, String>): Boolean =
+    (hints + html["autocomplete"].orEmpty().split(' ')).any { it.equals("new-password", true) || it.equals("newPassword", true) }
+
+/**
+ * The logins of [index] that belong to an app or a website, by their id: true for a link to this very app, false for the same
+ * website. A link never counts in a [browser]: older versions could save a login for a browser that they did not know, as if
+ * it was an app, and it would match every website.
+ */
+internal fun matchingLogins(index: JSONArray, browser: Boolean, pkg: String?, signature: String?, host: String?,
+    subdomainDomains: Set<String>): Map<String, Boolean> {
+    val matches = mutableMapOf<String, Boolean>()
+    for (at in 0 until index.length()) {
+        val row = index.optJSONObject(at) ?: continue
+        val apps = row.optJSONArray("apps")
+        val linked = !browser && !pkg.isNullOrEmpty() && !signature.isNullOrEmpty() &&
+            (listOf(row) + (0 until (apps?.length() ?: 0)).mapNotNull { apps?.optJSONObject(it) })
+                .any { it.optString("pkg") == pkg && it.optString("signature") == signature }
+        val hosts = row.optJSONArray("hosts")
+        val site = host != null && hosts != null &&
+            (0 until hosts.length()).any { matchesAutofillHost(hosts.optString(it), host, subdomainDomains) }
+        if (linked || site) matches[row.optString("id")] = linked
+    }
+    return matches
+}

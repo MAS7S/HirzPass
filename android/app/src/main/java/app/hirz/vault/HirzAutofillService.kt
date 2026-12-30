@@ -35,11 +35,14 @@ internal fun resolveWebOrigin(
     scheme: String?,
     inherited: String?,
     sdkInt: Int = Build.VERSION.SDK_INT,
+    address: String? = null,
 ): String? {
     if (!scheme.isNullOrBlank() && !scheme.equals("https", ignoreCase = true)) return ""
     if (domain == null) return inherited
     if (domain.isBlank()) return ""
-    if (sdkInt >= 28 && !scheme.equals("https", ignoreCase = true)) return ""
+    // Without a scheme only the address bar can say that it is HTTPS, and only about its own website. A frame of another one
+    // must not pass for it.
+    if (sdkInt >= 28 && !scheme.equals("https", ignoreCase = true) && (address == null || !sameSite(domain, address))) return ""
     return domain.lowercase(java.util.Locale.ROOT)
 }
 
@@ -49,7 +52,6 @@ internal fun resolveAutofillBrowserHost(origin: String?, compatibilityDomain: St
 internal fun packageDomain(pkg: String, mappings: Map<String, String>): String? = mappings[pkg]
 
 internal enum class FieldKind { USERNAME, PASSWORD, OTP, UNKNOWN }
-private data class AutofillField(val id: AutofillId, val kind: FieldKind, val focused: Boolean, val origin: String?, val window: Int, val webInput: Boolean)
 
 internal fun Context.signer(pkg: String): String? {
     val certBytes = try {
@@ -182,64 +184,66 @@ class HirzAutofillService : AutofillService() {
             for (i in 0 until node.childCount) findAddress(node.getChildAt(i), web, depth + 1)
         }
         if (browser) for (i in 0 until structure.windowNodeCount) findAddress(structure.getWindowNodeAt(i).rootViewNode, false, 0)
-        val authorized = FillMemory.isAuthorized(profileId)
-        val cached = if (authorized) FillMemory.read(profileId) else null
+        val cached = if (FillMemory.isAuthorized(profileId)) FillMemory.read(profileId) else null
         val unlockedRows = cached?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.optString("id") } }
         val vaultOpen = FillVault.isOpen(profileId) && FillMemory.interactive(this)
-        // While the vault itself can be opened, an unlocked copy is not enough.
-        val locked = !vaultOpen && (!authorized || cached == null || FillVault.replacesCopy(this, profileId))
+        val locked = !FillVault.ready(this, profileId)
         var currentWindow = 0
-        fun visit(node: AssistStructure.ViewNode, inherited: String?, parentScheme: String?, insideWeb: Boolean, depth: Int) {
+        var frames = 0
+        fun visit(node: AssistStructure.ViewNode, inherited: String?, parentScheme: String?, insideWeb: Boolean, insideHidden: Boolean,
+            parentFrame: Int, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return
             val html = node.htmlInfo
+            val hidden = insideHidden || node.visibility != android.view.View.VISIBLE
             val webInput = insideWeb || node.webDomain != null || html != null || node.className?.contains("WebView", true) == true
-            val scheme = if (Build.VERSION.SDK_INT >= 28) node.webScheme ?: parentScheme else parentScheme
             val domain = node.webDomain
-            val origin = resolveWebOrigin(domain, scheme, inherited)
-            if (html?.tag.equals("iframe", true) && domain.isNullOrBlank()) return
+            // A frame that does not say whose it is gets nothing from the page around it. What is inside can still name itself.
+            val nameless = html?.tag.equals("iframe", true) && domain.isNullOrBlank()
+            val frame = if (nameless) ++frames else parentFrame
+            val outerScheme = parentScheme.takeUnless { nameless }
+            val scheme = if (Build.VERSION.SDK_INT >= 28) node.webScheme ?: outerScheme else outerScheme
+            val origin = if (nameless) "" else resolveWebOrigin(domain, scheme, inherited, address = compatibilityDomain)
             val attrs = html?.attributes.orEmpty().associate { it.first.lowercase() to it.second.lowercase() }
             val id = node.autofillId
             val description = listOfNotNull(node.idEntry, node.hint, node.contentDescription).joinToString(" ")
-            val kind = classifyField(node.autofillHints.orEmpty().toList(), attrs, node.inputType,
-                description, true)
-            if (id != null && kind != null &&
-                (kind == FieldKind.PASSWORD || !excludedInput(node.inputType, attrs, description)) &&
+            val hints = node.autofillHints.orEmpty().toList()
+            val kind = classifyField(hints, attrs, node.inputType, description, true)
+            if (id != null && kind != null && (!hidden || node.isFocused) &&
+                (kind == FieldKind.PASSWORD || namedForUser(hints, attrs) || !excludedInput(node.inputType, attrs, description)) &&
                 (node.autofillType == android.view.View.AUTOFILL_TYPE_TEXT ||
                     (html?.tag.equals("input", true) && "readonly" !in attrs && "disabled" !in attrs &&
                         attrs["type"] !in setOf("hidden", "submit", "button", "checkbox", "radio", "file")) ||
                     (node.inputType and InputType.TYPE_MASK_CLASS != 0))) {
-                fields.add(AutofillField(id, kind, node.isFocused, origin, currentWindow, webInput))
+                fields.add(AutofillField(id, kind, node.isFocused, origin, currentWindow, webInput, frame,
+                    kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs)))
             }
-            for (i in 0 until node.childCount) visit(node.getChildAt(i), origin, scheme, webInput, depth + 1)
+            for (i in 0 until node.childCount) visit(node.getChildAt(i), origin, scheme, webInput, hidden, frame, depth + 1)
         }
         for (i in 0 until structure.windowNodeCount) {
             currentWindow = i
-            visit(structure.getWindowNodeAt(i).rootViewNode, null, null, false, 0)
+            visit(structure.getWindowNodeAt(i).rootViewNode, null, null, insideWeb = false, insideHidden = false, parentFrame = 0, depth = 0)
         }
-        if (fields.isNotEmpty()) {
+        loginForm(fields, manual)?.let { form ->
             if (fields.any { it.focused && it.kind in listOf(FieldKind.USERNAME, FieldKind.PASSWORD) })
                 KeyboardSwitch.activate(this, pkg)
-            val focus = fields.firstOrNull { it.focused } ?: fields.firstOrNull { !manual && it.kind != FieldKind.UNKNOWN } ?: fields.first()
-            val eligible = fields.filter { it.origin == focus.origin && it.window == focus.window }
-            val passwordIndex = eligible.indexOfFirst { it.kind == FieldKind.PASSWORD }
-            val previousText = if (passwordIndex > 0) eligible[passwordIndex - 1].takeIf { it.kind == FieldKind.UNKNOWN } else null
+            val focus = form.focus
+            val eligible = form.fields
             val focusedWebFallback = browser && focus.focused && (focus.webInput || compatibilityDomain != null)
             if (!hasLoginEvidence(eligible.map { it.kind }, focus.kind, manual) && !focusedWebFallback) return null
-            val user = (if (focus.kind == FieldKind.USERNAME) focus else
-                eligible.singleOrNull { it.kind == FieldKind.USERNAME } ?: previousText)?.id
-            val password = (if (focus.kind == FieldKind.PASSWORD) focus else eligible.singleOrNull { it.kind == FieldKind.PASSWORD })?.id
-            val otp = (if (focus.kind == FieldKind.OTP) focus else eligible.singleOrNull { it.kind == FieldKind.OTP })?.id
+            val user = form.user?.id
+            val password = form.password?.id
+            val otp = form.otp?.id
             audit.put("users", eligible.count { it.kind == FieldKind.USERNAME }).put("passwords", eligible.count { it.kind == FieldKind.PASSWORD })
             val candidate = packageDomain(pkg, packageDomains)
             val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain) else candidate
             val response = FillResponse.Builder()
-            fun addOption(label: String, recordId: String?, index: Int, image: Int = R.mipmap.ic_launcher) {
+            // [place] is the one above the keyboard, or null when there is none for it.
+            fun addOption(label: String, recordId: String?, place: Int?, image: Int = R.mipmap.ic_launcher): Boolean {
                 val intent = Intent(this, AutofillAuthActivity::class.java).apply {
                     action = UUID.randomUUID().toString()
                     putExtra("nativeApp", !browser)
                     putExtra("profile", NativeVault(this@HirzAutofillService).profile)
                     putExtra("recordId", recordId)
-                    putExtra("responseAuthentication", locked)
                     putExtra("pkg", pkg); putExtra("signature", signature); putExtra("host", host)
                     if (focus.kind == FieldKind.UNKNOWN && user == null && password == null && otp == null) putExtra("unknownId", focus.id)
                     putExtra("usernameId", user); putExtra("passwordId", password); putExtra("otpId", otp)
@@ -247,57 +251,50 @@ class HirzAutofillService : AutofillService() {
                 val auth = PendingIntent.getActivity(this, actionCode.incrementAndGet(), intent, PendingIntent.FLAG_UPDATE_CURRENT or
                     (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
                 val menu = presentation(image).apply { setTextViewText(android.R.id.text1, label) }
-                val inline = if (Build.VERSION.SDK_INT >= 30 && inlineRequest != null && index < inlineRequest.maxSuggestionCount)
-                    runCatching { inlinePresentation(inlineRequest, label, index, recordId == null, image) }.getOrNull() else null
-                if (locked) {
-                    val ids = listOfNotNull(user, password, otp).ifEmpty { listOf(focus.id) }.toTypedArray()
-                    if (Build.VERSION.SDK_INT >= 30 && inline != null)
-                        response.setAuthentication(ids, auth.intentSender, menu, inline)
-                    else response.setAuthentication(ids, auth.intentSender, menu)
-                    return
-                }
+                val inline = if (Build.VERSION.SDK_INT >= 30 && inlineRequest != null && place != null)
+                    runCatching { inlinePresentation(inlineRequest, label, place, recordId == null, image) }.getOrNull() else null
                 val dataset = if (Build.VERSION.SDK_INT >= 33) Dataset.Builder(Presentations.Builder().apply {
                     setMenuPresentation(menu); inline?.let { setInlinePresentation(it) }
                 }.build()) else Dataset.Builder(menu).apply { if (Build.VERSION.SDK_INT >= 30 && inline != null) setInlinePresentation(inline) }
                 val record = recordId?.takeIf { user != null || password != null || otp != null }?.let { if (vaultOpen) FillVault.login(this, profileId, it) else unlockedRows?.get(it) }
-                user?.let { dataset.setValue(it, record?.optString("username")?.let(android.view.autofill.AutofillValue::forText)) }
-                password?.let { dataset.setValue(it, record?.optString("password")?.let(android.view.autofill.AutofillValue::forText)) }
-                otp?.let { dataset.setValue(it, null) }
-                if (focus.kind == FieldKind.UNKNOWN && user == null && password == null && otp == null) dataset.setValue(focus.id, null)
-                if (record == null || otp != null) dataset.setAuthentication(auth.intentSender)
-                response.addDataset(dataset.build())
-            }
-            addOption(getString(R.string.autofill_search), null, 0)
-            if (searchOnly || locked) return response.build()
-            val index = runCatching { NativeVault(this).index(waiting = !vaultOpen) }.getOrElse { org.json.JSONArray() }
-            val subdomainDomains = AutofillDomains.subdomainDomains(this)
-            val matched = mutableListOf<Pair<Boolean, org.json.JSONObject>>()
-            for (i in 0 until index.length()) {
-                val row = index.optJSONObject(i) ?: continue
-                val domains = row.optJSONArray("hosts")
-                val domainMatch = host != null && domains != null && (0 until domains.length()).any {
-                    matchesAutofillHost(domains.optString(it), host, subdomainDomains)
+                // A code is made at the tap, so that it is never an old one. That needs the window, but no unlocking.
+                val code = otp != null && (record == null || totp(record.optString("totp")) != null)
+                if (record != null && !code && user == null && password == null) return false
+                fun set(id: AutofillId, value: String?) {
+                    val text = value?.let(android.view.autofill.AutofillValue::forText)
+                    // Android hides an option without a value as soon as the field has some text. A locked vault stays offered.
+                    if (locked && Build.VERSION.SDK_INT >= 28) dataset.setValue(id, text, ANY_TEXT) else dataset.setValue(id, text)
                 }
-                val apps = row.optJSONArray("apps")
-                val linked = !browser && signature != null && (
-                    (row.optString("pkg") == pkg && row.optString("signature") == signature) ||
-                    (apps != null && (0 until apps.length()).any { i ->
-                        val app = apps.optJSONObject(i)
-                        app?.optString("pkg") == pkg && app?.optString("signature") == signature
-                    }))
-                if (domainMatch || linked) matched.add(linked to row)
+                user?.let { set(it, record?.optString("username")) }
+                password?.let { set(it, record?.optString("password")) }
+                otp?.takeIf { code }?.let { set(it, null) }
+                if (focus.kind == FieldKind.UNKNOWN && user == null && password == null && otp == null) set(focus.id, null)
+                if (record == null || code) dataset.setAuthentication(auth.intentSender)
+                response.addDataset(dataset.build())
+                return true
             }
-            var position = 1
-            for ((_, row) in matched.sortedByDescending { it.first }.take(19)) {
-                addOption(row.optString("title"), row.optString("id"), position++, row.badge())
+            // The names can be read while the vault is locked. Once the vault itself is asked, only what it has can be filled.
+            val index = if (searchOnly) org.json.JSONArray() else
+                runCatching { vault.index(waiting = !vaultOpen && !FillVault.replacesCopy(this, profileId)) }.getOrElse { org.json.JSONArray() }
+            val matches = matchingLogins(index, browser, pkg, signature, host, AutofillDomains.subdomainDomains(this))
+            val rows = (0 until index.length()).mapNotNull { index.optJSONObject(it) }.filter { it.optString("id") in matches }
+                .sortedByDescending { matches[it.optString("id")] }
+            // The search comes last and always has its place above the keyboard.
+            val last = if (Build.VERSION.SDK_INT >= 30 && inlineRequest != null) inlineRequest.maxSuggestionCount - 1 else -1
+            var offered = 0
+            for (row in rows) {
+                if (offered == 19) break
+                if (addOption(row.optString("title"), row.optString("id"), offered.takeIf { it < last }, row.badge())) offered++
             }
+            addOption(getString(R.string.autofill_search), null, minOf(offered, last).takeIf { it >= 0 })
             val profile = NativeVault(this).profile
-            if (profile != null && (password != null || user != null) && pkg != packageName) {
+            val saved = form.savedPassword?.id
+            if (!searchOnly && !locked && profile != null && (saved != null || user != null) && pkg != packageName) {
                 val previousUser = user ?: priorState?.takeIf {
                     it.getString("pkg") == pkg && it.getString("host") == host && it.getString("profile") == profile
                 }?.getParcelable<AutofillId>("user")
-                val info = if (password != null) SaveInfo.Builder(
-                    SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(password)
+                val info = if (saved != null) SaveInfo.Builder(
+                    SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(saved)
                 ).apply {
                     previousUser?.let { setOptionalIds(arrayOf(it)) }
                     setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
@@ -306,10 +303,10 @@ class HirzAutofillService : AutofillService() {
                 }
                 response.setSaveInfo(info.build()).setClientState(android.os.Bundle().apply {
                     putString("profile", profile); putString("pkg", pkg); putString("signature", signature)
-                    putString("host", host); putParcelable("pass", password); putParcelable("user", previousUser)
+                    putString("host", host); putParcelable("pass", saved); putParcelable("user", previousUser)
                 })
             }
-            audit.put("host", host?.let { runCatching { com.google.common.net.InternetDomainName.from(it).topPrivateDomain().toString() }.getOrNull() }).put("matches", position - 1).put("result", if (position == 1) "Search available" else "Accounts and search available")
+            audit.put("host", host?.let { runCatching { com.google.common.net.InternetDomainName.from(it).topPrivateDomain().toString() }.getOrNull() }).put("matches", offered).put("result", if (offered == 0) "Search available" else "Accounts and search available")
             return response.build()
         }
         return null
@@ -331,6 +328,8 @@ class HirzAutofillService : AutofillService() {
 }
 
 private fun String.containsAny(vararg values: String) = values.any(::contains)
+
+private val ANY_TEXT = java.util.regex.Pattern.compile("(?s).*")
 
 private val actionCode = java.util.concurrent.atomic.AtomicInteger()
 
