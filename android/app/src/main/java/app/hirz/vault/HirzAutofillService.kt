@@ -16,38 +16,6 @@ import android.widget.inline.InlinePresentationSpec
 import java.security.MessageDigest
 import java.util.UUID
 
-// Release signing fingerprints from Google's privileged-browser registry.
-internal val browsers: Map<String, Set<String>> = mapOf(
-    "com.duckduckgo.mobile.android" to setOf("BB7BB31C573C46A1DA7FC5C528A6ACF432108456FEEC50810C7F33694EB3D2D4"),
-    "com.sec.android.app.sbrowser" to setOf("34DF0E7A9F1CF1892E45C056B4973CD81CCF148A4050D11AEA4AC5A65F900A42"),
-    "com.sec.android.app.sbrowser.beta" to setOf("34DF0E7A9F1CF1892E45C056B4973CD81CCF148A4050D11AEA4AC5A65F900A42"),
-    "com.brave.browser" to setOf("9C2DB70513515FDBFBBC585B3EDF3D7123D4DC67C94FFD306361C1D79BBF18AC"),
-    "org.mozilla.firefox" to setOf("A78B62A5165B4494B2FEAD9E76A280D22D937FEE6251AECE599446B2EA319B04"),
-    "org.mozilla.firefox_beta" to setOf("A78B62A5165B4494B2FEAD9E76A280D22D937FEE6251AECE599446B2EA319B04"),
-    "org.mozilla.fenix" to setOf("5004779088E7F988D5BC5CC5F8798FEBF4F8CD084A1B2A46EFD4C8EE4AEAF211"),
-    "com.android.chrome" to setOf("F0FD6C5B410F25CB25C3B53346C8972FAE30F8EE7411DF910480AD6B2D60DB83"),
-    "com.chrome.beta" to setOf(
-        "DA633D34B69E63AE2103B49D53CE052FC5F7F3C53AB94FDC2A208BDFD14249C",
-        "3D7A1223019AA39D9EA0E3436AB7C0896BFB4FB679F4DE5FE7C23F326C8F994A",
-    ),
-    "com.chrome.dev" to setOf(
-        "9044EE5FEE4BBC5E21DD44665431C4EB1F1F71A32716A0BC927BCBB39233CABF",
-        "3D7A1223019AA39D9EA0E3436AB7C0896BFB4FB679F4DE5FE7C23F326C8F994A",
-    ),
-    "com.chrome.canary" to setOf("2019DFA1FB23EFBF70C5BCD1443C5BEAB04F3F2FF4366E9AC1E3457639A24CFC"),
-    "com.microsoft.emmx" to setOf("01E1999710A82C2749B4D50C445DC85D670B6136089D0A766A73827C82A1EAC9"),
-    "com.opera.browser" to setOf("5D6AFBF87F652AF04647ADA0DF634CF22370900B164B09D50BD23AA2CB5285B8"),
-    "com.opera.mini.native" to setOf("57ACBC525F1B2EBD19196CD6F014397CC910FD18841E0AE850FEBC3E1E593FF2"),
-)
-
-internal val autofillBrowsers = browsers.keys + setOf("com.microsoft.bing")
-
-internal fun isVerifiedBrowser(pkg: String?, signature: String?): Boolean {
-    if (pkg.isNullOrEmpty() || signature.isNullOrEmpty()) return false
-    val expected = browsers[pkg] ?: return false
-    return expected.any { it.equals(signature, ignoreCase = true) }
-}
-
 // Compatibility-mode URL bars are browser chrome, never arbitrary website links.
 internal fun parseHttpsUri(value: String?): java.net.URI? = runCatching {
     val text = value?.trim()?.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) } ?: return null
@@ -208,8 +176,7 @@ class HirzAutofillService : AutofillService() {
             if (depth > 100 || cancellation.isCanceled) return
             val web = insideWeb || node.className?.contains("WebView", true) == true || node.htmlInfo != null || node.webDomain != null
             if (!web && !node.isFocused && node.visibility == android.view.View.VISIBLE &&
-                node.idEntry in setOf("url_bar", "location_bar", "location_bar_edit_text", "location_bar_text",
-                    "mozac_browser_toolbar_url_view", "mozac_browser_toolbar_edit_url_view", "search_box")) {
+                node.idEntry in browsers[pkg]?.addressBars.orEmpty()) {
                 compatibilityHost(node.text?.toString().orEmpty())?.let { compatibilityDomain = it }
             }
             for (i in 0 until node.childCount) findAddress(node.getChildAt(i), web, depth + 1)

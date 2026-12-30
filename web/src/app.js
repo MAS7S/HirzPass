@@ -6180,12 +6180,14 @@ async function refreshFillSettings() {
 el('keyboard-automation').hidden = !android;
 let detectionPermission = false;
 async function refreshKeyboardSettings() {
-  const { granted, automatic, detection, shizukuInstalled, returnAfterFill } = await devicePlugin.keyboardSettings();
+  const { granted, automatic, detection, detectionRunning, shizukuInstalled, returnAfterFill } = await devicePlugin.keyboardSettings();
   el('keyboard-automatic').checked = automatic;
   el('keyboard-return').checked = returnAfterFill;
   // Android lists the detection service only while automatic switching is on.
   el('keyboard-detection').disabled = !automatic;
-  el('keyboard-detection').checked = detection;
+  // Android can stop the service and still list it as on. Turning the switch on then starts it again.
+  el('keyboard-detection').checked = detection && detectionRunning;
+  el('keyboard-detection-stopped').hidden = !detection || detectionRunning;
   detectionPermission = granted;
   el('keyboard-permission-state').textContent = t(granted ? 'keyboard.granted' : 'keyboard.required');
   // Both rows only get the permission, so they are needed again only if it is lost.

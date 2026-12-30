@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +23,7 @@ final class LoginDetectionSettings {
 
     private static final int CHECKS = 12;
     private static final long CHECK_MS = 250;
+    private static final long RESTART_MS = 500;
 
     private LoginDetectionSettings() {}
 
@@ -31,9 +33,16 @@ final class LoginDetectionSettings {
      */
     static void set(Context context, boolean enabled, Consumer<Boolean> done) {
         LoginFocusService running = LoginFocusService.Companion.getActive();
+        Handler handler = new Handler(Looper.getMainLooper());
+        if (enabled && stopped(context)) {
+            // Android starts a service that it stopped only after the setting was off for a moment.
+            if (!write(context, false)) { done.accept(false); return; }
+            handler.postDelayed(() -> set(context, true, done), RESTART_MS);
+            return;
+        }
         if (!enabled && running != null) running.disableSelf();
         else if (!write(context, enabled)) { done.accept(false); return; }
-        check(context, enabled, CHECKS, new Handler(Looper.getMainLooper()), done);
+        check(context, enabled, CHECKS, handler, done);
     }
 
     private static void check(Context context, boolean enabled, int left, Handler handler, Consumer<Boolean> done) {
@@ -75,6 +84,25 @@ final class LoginDetectionSettings {
         return false;
     }
 
+    static boolean running() {
+        return LoginFocusService.Companion.getActive() != null;
+    }
+
+    /** The owner turned it on, but Android does not run it. */
+    static boolean stopped(Context context) {
+        return enabled(context) && !running();
+    }
+
+    /** From the message of the HirzPass keyboard: starts what the owner had turned on, or opens the page where they can. */
+    static void resume(Context context) {
+        if (!KeyboardSwitch.INSTANCE.automaticEnabled(context)) {
+            // Android does not list the service then. The switch for it is in HirzPass.
+            context.startActivity(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } else if (stopped(context) && KeyboardSwitch.INSTANCE.granted(context)) {
+            set(context, true, started -> { if (!started) open(context, Build.MANUFACTURER); });
+        } else open(context, Build.MANUFACTURER);
+    }
+
     static List<Intent> candidates(Context context, String manufacturer) {
         // Android's own Settings app scrolls to this entry and highlights it. Other versions ignore the extras.
         String entry = new ComponentName(context, LoginFocusService.class).flattenToString();
@@ -86,10 +114,11 @@ final class LoginDetectionSettings {
             ? Arrays.asList(new Intent(SAMSUNG_INSTALLED_APPS), general) : Collections.singletonList(general);
     }
 
-    static boolean open(Activity activity, String manufacturer) {
-        for (Intent intent : candidates(activity, manufacturer)) {
+    static boolean open(Context context, String manufacturer) {
+        for (Intent intent : candidates(context, manufacturer)) {
+            if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
-                activity.startActivity(intent);
+                context.startActivity(intent);
                 return true;
             } catch (ActivityNotFoundException | SecurityException ignored) { /* Try the general page. */ }
         }

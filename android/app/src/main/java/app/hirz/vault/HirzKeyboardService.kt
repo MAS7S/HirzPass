@@ -270,7 +270,7 @@ class HirzKeyboardService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
-        LoginFocusService.onSamsungPageChanged = {
+        LoginFocusService.onPageChanged = {
             expiry.post { if (isInputViewShown) refreshVaultUi() }
         }
         KeyboardUnlock.onApproved = {
@@ -471,7 +471,7 @@ class HirzKeyboardService : InputMethodService() {
         expiry.removeCallbacks(clearFill)
         expiry.removeCallbacks(refreshVisibleVault)
         KeyboardUnlock.onApproved = null
-        LoginFocusService.onSamsungPageChanged = null
+        LoginFocusService.onPageChanged = null
         delayedFill?.let(expiry::removeCallbacks)
         KeyboardUnlock.clear()
         super.onDestroy()
@@ -682,6 +682,9 @@ class HirzKeyboardService : InputMethodService() {
     private fun render() {
         (inlineStrip?.parent as? android.view.ViewGroup)?.removeView(inlineStrip)
         panel.removeAllViews()
+        // Without the detection the keyboard cannot know the website, and no account would match.
+        if (!LoginDetectionSettings.running() && currentInputEditorInfo?.packageName?.let { it in browsers && isVerifiedBrowser(it, signer(it)) } == true)
+            key(row(44), getString(R.string.keyboard_detection_off)) { LoginDetectionSettings.resume(this) }
         val top = row(66).apply { setBackgroundColor(Color.rgb(26, 26, 26)) }
         val active = target
         if (selected != null && !FillVault.isUnlocked(this, active?.profile)) {

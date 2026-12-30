@@ -280,6 +280,7 @@ public final class HirzDevicePlugin extends Plugin {
         call.resolve(new JSObject().put("granted", KeyboardSwitch.INSTANCE.granted(getContext()))
             .put("automatic", KeyboardSwitch.INSTANCE.automaticEnabled(getContext()))
             .put("detection", LoginDetectionSettings.enabled(getContext()))
+            .put("detectionRunning", LoginDetectionSettings.running())
             .put("shizukuInstalled", KeyboardPermission.installed(getContext()))
             .put("returnAfterFill", KeyboardSwitch.INSTANCE.returnsAfterFill(getContext())));
     }

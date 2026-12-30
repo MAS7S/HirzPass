@@ -14,5 +14,6 @@
     <string name="fill_master_wrong">Wrong Master Password. Try again.</string>
     <string name="fill_master_later">Too many attempts. Wait a moment, then try again.</string>
     <string name="fill_master_failed">The vault could not be opened. Open HirzPass and try there.</string>
+    <string name="keyboard_detection_off">Site detection is off. Tap to turn on.</string>
     <string name="file_not_saved">The file could not be saved. Try again.</string>
 </resources>

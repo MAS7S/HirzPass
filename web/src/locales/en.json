@@ -486,6 +486,7 @@
   "keyboard.select": "Select keyboard",
   "keyboard.detection": "Login field detection",
   "keyboard.detectionNotice": "To find login fields, HirzPass will be able to read what is on the screen and type into its fields. What it reads is not saved or sent.",
+  "keyboard.detectionStopped": "Android stopped it. Turn it on again.",
   "keyboard.permission": "Automatic switching permission",
   "keyboard.granted": "Enabled",
   "keyboard.required": "Permission required",
