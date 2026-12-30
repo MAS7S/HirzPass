@@ -133,14 +133,13 @@ class HirzKeyboardService : InputMethodService() {
     private var pendingAccountId: String? = null
     private var pendingAccountTarget: Target? = null
     private var insertionGeneration = 0
-    private data class SearchFill(val id: String, val target: Target, val password: Boolean, val deadline: Long)
+    private data class SearchFill(val id: String, val target: Target, val password: Boolean, val page: BrowserPage?, val deadline: Long, var back: Long = 0)
     /** An account from the search, and the page that it may be filled into. */
     private class Picked(val id: String, val page: BrowserPage?)
     private var searchFill: SearchFill? = null
     private val resumeSearchFill = Runnable { completeSearchSelection() }
     private var sessionHost: String? = null
     private var sessionPage: BrowserPage? = null // Null in an app.
-    private var knownPage: Pair<String, BrowserPage>? = null // The last window that was known, with its browser.
     private var matching = emptySet<String>() // The accounts of the website or app in use.
 
     private fun completeSearchSelection() {
@@ -164,6 +163,15 @@ class HirzKeyboardService : InputMethodService() {
             return
         }
         refreshVaultUi()
+        val password = passwordEditor(editor)
+        val sameField = password == pending.password && (password || editor.inputType == pending.target.type)
+        if (pending.back == 0L) pending.back = SystemClock.uptimeMillis()
+        if (sameField && blindFill(pending.page, sessionPage, SystemClock.uptimeMillis() - pending.back)) {
+            searchFill = null
+            choice.clear()
+            fillOnce(pending.id, password)
+            return
+        }
         if (choice.id != pending.id) {
             searchFill = null
             fillError("Another page is open. Tap Search again.")
@@ -177,8 +185,7 @@ class HirzKeyboardService : InputMethodService() {
             return
         }
         searchFill = null // consume before filling: lifecycle callbacks must not repeat insertion
-        val password = passwordEditor(editor)
-        if (password != pending.password || !password && editor.inputType != pending.target.type) {
+        if (!sameField) {
             fillError("Input field changed. Tap User or Pass to fill it.")
             return
         }
@@ -456,6 +463,17 @@ class HirzKeyboardService : InputMethodService() {
         }
     }
 
+    /** Writes one value where the owner just picked it, and keeps nothing: nobody knows which window of the browser this is. */
+    private fun fillOnce(id: String, password: Boolean) {
+        val vault = NativeVault(this)
+        val record = accounts.firstOrNull { it.optString("id") == id }?.let { FillVault.complete(this, vault.profile, it) }
+            ?: run { fillError("This account could not be opened."); return }
+        val active = vault.profile?.let { editorTarget(it, currentInputEditorInfo) } ?: return
+        val value = record.optString(if (password) "password" else "username")
+        if (value.isEmpty()) { fillError("The selected account has no value for this field."); return }
+        insertText(active, value, passwordField = password) { returnAfterFill() }
+    }
+
     private fun fillError(message: String) {
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -686,7 +704,6 @@ class HirzKeyboardService : InputMethodService() {
         }
         sessionHost = pageHost
         sessionPage = page
-        if (page?.window != null) knownPage = active.pkg to page
         selected = accounts.firstOrNull { it.getString("id") == preferredId }
             ?: accounts.firstOrNull { (ranks[it.getString("id")] ?: 2) < 2 }
         target = active
@@ -838,12 +855,8 @@ class HirzKeyboardService : InputMethodService() {
         pendingAccountId = id
         pendingAccountTarget = from
         selected = account
-        // Under the autofill list, two windows cannot be told apart. The account then belongs to the last window that was known.
-        val page = sessionPage?.let { now ->
-            if (now.detected && now.window == null) knownPage?.takeIf { it.first == from.pkg }?.second ?: now else now
-        }
-        choice.make(id, from.profile, from.pkg, page, SystemClock.elapsedRealtime())
-        searchFill = SearchFill(id, from, password, SystemClock.uptimeMillis() + 1800)
+        choice.make(id, from.profile, from.pkg, sessionPage, SystemClock.elapsedRealtime())
+        searchFill = SearchFill(id, from, password, sessionPage, SystemClock.uptimeMillis() + 1800)
     }
 
     private fun showAccountPicker() {
@@ -920,6 +933,16 @@ internal fun keyboardPasswordField(inputType: Int, label: String = ""): Boolean 
  */
 internal fun searchFillField(passwordField: Boolean, matches: Boolean) =
     if (passwordField) "password" else if (matches) "both" else "username"
+
+/**
+ * True when a pick goes into the field in use although the window of the browser is unknown. The search of the keyboard lies over
+ * everything, so right after it closed the owner is still in the field where they picked. [since] is the time since then, in
+ * milliseconds. A page that was known gets a moment to be known again. Later the owner can be in another window.
+ */
+internal fun blindFill(picked: BrowserPage?, now: BrowserPage?, since: Long): Boolean {
+    if (picked?.detected != true || now?.detected != true || since > 800) return false
+    return if (picked.window == null) true else now.window == null && since >= 300
+}
 
 /** The account that the owner picked, and where they did: the app, the website and the window. It never counts on another website. */
 internal class AccountChoice {

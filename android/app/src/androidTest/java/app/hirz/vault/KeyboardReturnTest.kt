@@ -6,16 +6,31 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.ParcelFileDescriptor
+import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.PopupWindow
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
+
+/** Android can still be busy with the reset after an earlier test, and then choose its own keyboard again. */
+internal fun useKeyboard(keyboard: String, shell: (String) -> String) {
+    repeat(20) {
+        shell("ime enable $keyboard")
+        shell("ime set $keyboard")
+        Thread.sleep(500)
+        if (ComponentName.unflattenFromString(shell("settings get secure default_input_method").trim()) == ComponentName.unflattenFromString(keyboard)) return
+    }
+    throw AssertionError("Android does not keep the keyboard")
+}
 
 /** The real keyboard, over a field that keeps the focus while the window that unlocks opens and closes. */
 @RunWith(AndroidJUnit4::class)
@@ -41,10 +56,27 @@ class KeyboardReturnTest {
         shell("ime reset")
     }
 
+    /** The detection relies on this where a browser has two windows. The autofill list of Android is such a window. */
+    @Test fun androidTellsWhichWindowAListBelongsTo() {
+        screen.serviceInfo = screen.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        val opened = instrumentation.startActivitySync(Intent(context, AutofillTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        app = opened
+        waitFor("the focus") { opened.hasWindowFocus() }
+        val content = opened.findViewById<ViewGroup>(android.R.id.content)
+        var below = -1
+        waitFor("the window") { screen.windows.singleOrNull { it.isFocused }?.let { below = it.id } != null }
+        val list = PopupWindow(TextView(context).apply { text = "List" }, 400, 200, true).apply {
+            windowLayoutType = WindowManager.LayoutParams.FIRST_SUB_WINDOW + 5 // TYPE_APPLICATION_ABOVE_SUB_PANEL, as in AutofillPopupWindow
+        }
+        try {
+            instrumentation.runOnMainSync { list.showAtLocation(content, Gravity.CENTER, 0, 0) }
+            waitFor("the list over its window") { screen.windows.singleOrNull { it.isFocused }?.let { it.id != below && it.parent?.id == below } == true }
+        } finally { instrumentation.runOnMainSync { list.dismiss() } }
+    }
+
     @Test fun theKeyboardIsBackAfterTheUnlockWindowCloses() {
         screen.serviceInfo = screen.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
-        shell("ime enable $keyboard")
-        shell("ime set $keyboard")
+        useKeyboard(keyboard, ::shell)
         val opened = instrumentation.startActivitySync(Intent(context, AutofillTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         app = opened
         val field = (opened.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup).getChildAt(1) as EditText

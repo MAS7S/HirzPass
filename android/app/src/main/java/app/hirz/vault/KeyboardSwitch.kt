@@ -315,7 +315,8 @@ open class LoginFocusService : AccessibilityService() {
      * The windows of the browser [pkg] on every screen. The keyboard, or a window on top of the browser, can be the active
      * window, so the window with the input focus comes first. Where the two name different windows of the browser, nobody knows
      * where the owner types. A window on top can also take the focus while the owner still types in the browser: the autofill
-     * list of Android does. Then the browser is only known when it has a single window.
+     * list of Android does. Android hangs that list on the window it belongs to, so that one counts. Where a window on top
+     * belongs to none, the browser is only known when it has a single window.
      */
     private fun windowsOf(pkg: String): AppWindows {
         val open = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
@@ -328,15 +329,27 @@ open class LoginFocusService : AccessibilityService() {
         // Before Android 11 only the windows of the main screen are listed.
         var unknownWindow = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R &&
             getSystemService(android.hardware.display.DisplayManager::class.java).displays.size > 1
+        // The window under a list, or the list itself where it hangs on none.
+        fun under(list: android.view.accessibility.AccessibilityWindowInfo): Int {
+            var id = list.id
+            var parent = list.parent
+            while (parent != null) {
+                id = parent.id
+                parent = parent.parent.also { _ -> parent?.recycle() }
+            }
+            return id
+        }
         try {
-            for (window in open) {
-                val root = window.root
+            val roots = open.map { it to it.root }
+            val inUse = roots.filter { it.first.isFocused }
+                .map { (window, root) -> if (root?.packageName?.toString() == pkg) window.id else under(window) }.toSet()
+            for ((window, root) in roots) {
                 if (root == null) {
-                    if (window.isFocused) unknownFocus = true
+                    if (window.id in inUse) unknownFocus = true
                     if (window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) unknownWindow = true
                     continue
                 }
-                own(root)?.let { (if (window.isFocused) focused else others) += it }
+                own(root)?.let { (if (window.id in inUse) focused else others) += it }
             }
         } finally { open.forEach { it.recycle() } }
         val active = own(rootInActiveWindow)

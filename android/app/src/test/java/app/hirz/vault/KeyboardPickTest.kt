@@ -103,8 +103,8 @@ class KeyboardPickTest {
     private fun page(address: String?) = node(chrome, null, null, node(chrome, "$chrome:id/url_bar", address),
         node(chrome, "page/user").apply { isEditable = true; isFocused = true }, node(chrome, "page/password").apply { isEditable = true; isPassword = true })
 
-    /** The windows on the screen, of which the one at [use] has the focus. */
-    private fun show(vararg roots: AccessibilityNodeInfo, use: Int = 0) {
+    /** The windows on the screen, of which the one at [use] has the focus. That can be a list over the window at [listOver]. */
+    private fun show(vararg roots: AccessibilityNodeInfo, use: Int = 0, listOver: Int? = null) {
         val windows = roots.mapIndexed { at, root ->
             AccessibilityWindowInfo.obtain().also {
                 shadowOf(it).apply { setId(at + 1); setActive(at == use); setFocused(at == use) }
@@ -112,6 +112,7 @@ class KeyboardPickTest {
                 shadowOf(it).setRoot(root)
             }
         }
+        listOver?.let { shadowOf(windows[it]).addChild(windows[use]) }
         shadowOf(detection as AccessibilityService).setWindows(windows)
         shadowOf(detection as AccessibilityService).setRootInActiveWindow(roots[use])
         call("refreshVaultUi", keyboard.currentInputEditorInfo)
@@ -191,23 +192,56 @@ class KeyboardPickTest {
         assertEquals("github1", header())
     }
 
-    /** With two windows under the autofill list, the pick waits for the window that was known before. */
-    @Test fun aPickUnderTheAutofillListWaitsForItsWindow() {
-        fun split(use: Int) = show(page("github.com"), page("auth.wikimedia.org"), node("android", null), use = use)
-        split(use = 0)
-        split(use = 2)
+    private fun split(use: Int, listOver: Int? = null) =
+        show(page("github.com"), page("auth.wikimedia.org"), node("android", null), use = use, listOver = listOver)
+
+    /** Android hangs its autofill list on the window that it belongs to. */
+    @Test fun aPickUnderTheAutofillListStaysInItsWindow() {
+        split(use = 2, listOver = 0)
         pick("github2")
-        call("completeSearchSelection")
-        pass(500)
-        assertEquals(emptyList<String>(), arrived())
-        split(use = 0)
-        pass()
-        assertEquals(listOf("user=github2-name"), arrived())
-        split(use = 2)
-        pick("github2")
-        split(use = 1)
         searchCloses()
         assertEquals(listOf("user=github2-name"), arrived())
+        split(use = 2, listOver = 0)
+        assertEquals("github2", header())
+        for (use in listOf(1, 2)) {
+            split(use, listOver = 1)
+            assertEquals(null, header())
+            for (field in listOf("username", "password", "all")) call("fill", field, null)
+            pass()
+        }
+        assertEquals(listOf("user=github2-name"), arrived())
+        pick("router")
+        searchCloses()
+        assertEquals(listOf("user=github2-name", "user=router-name"), arrived())
+    }
+
+    /** Nobody knows the window under this list. The field in use is still filled, and nothing is kept for later. */
+    @Test fun aPickUnderAnUnknownListFillsOnlyTheFieldInUse() {
+        for (before in listOf(0, 2)) for (password in listOf(false, true)) {
+            typed.clear()
+            focus(password)
+            split(use = before)
+            pick("github2", password)
+            split(use = 2)
+            searchCloses()
+            assertEquals(listOf(if (password) "github2-secret" else "github2-name"), arrived())
+            for (use in 0..2) {
+                split(use)
+                assertEquals(null, header())
+                for (field in listOf("username", "password", "all")) call("fill", field, null)
+                pass()
+            }
+            assertEquals(1, arrived().size)
+        }
+    }
+
+    /** Later, the owner can already be in the other window. */
+    @Test fun aPickUnderAnUnknownListIsNotFilledLater() {
+        assertEquals(listOf(false, true, true, false), listOf(0L, 300, 800, 801).map { blindFill(BrowserPage("a.com", "a.com", 1), BrowserPage(null, null, null), it) })
+        assertEquals(listOf(true, true, false), listOf(0L, 800, 801).map { blindFill(BrowserPage(null, null, null), BrowserPage(null, null, null), it) })
+        assertEquals(false, blindFill(BrowserPage("a.com", "a.com", 1), BrowserPage("b.com", "b.com", 2), 500))
+        assertEquals(false, blindFill(BrowserPage(null, null, 1), BrowserPage(null, null, 1), 500))
+        for (off in listOf(null, BrowserPage.OFF)) assertEquals(false, blindFill(off, BrowserPage(null, null, null), 500))
     }
 
     /** Older versions could save a login for a browser that they did not know, as if it was an app. */

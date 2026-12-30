@@ -113,7 +113,7 @@ class LoginDetectionTest {
     }
 
     @Test fun theKeyboardSaysThatTheDetectionIsOff() {
-        shell("ime enable $keyboard; ime set $keyboard")
+        useKeyboard(keyboard, ::shell)
         open("https://example.com/")
         val message = context.getString(R.string.keyboard_detection_off)
         // Chrome takes the focus out of the address bar when a page arrives, and the keyboard goes with it. Without a network,
