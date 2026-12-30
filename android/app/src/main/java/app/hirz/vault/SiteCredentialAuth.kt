@@ -1,14 +1,17 @@
 package app.hirz.vault
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.view.WindowManager
-import android.widget.Toast
 import android.content.Intent
 import android.util.Base64
 import androidx.annotation.RequiresApi
@@ -48,7 +51,7 @@ internal fun passkeyRpId(value: String): String {
 internal fun requestRpId(options: JSONObject, create: Boolean, origin: () -> String?): String {
     val container = if (create) options.getJSONObject("rp") else options
     val field = if (create) "id" else "rpId"
-    if (container.has(field)) return passkeyRpId(container.getString(field))
+    if (!container.isNull(field)) return passkeyRpId(container.getString(field))
     val web = origin() ?: throw PasskeyFailure.RPID_INVALID.error()
     val uri = runCatching { URI(web) }.getOrNull()
     if (uri?.host == null || !uri.scheme.equals("https", ignoreCase = true)) {
@@ -61,17 +64,19 @@ internal fun requestRpId(options: JSONObject, create: Boolean, origin: () -> Str
 internal fun passkeyOrigin(
     delegated: String?, rp: String, apkOrigin: () -> String,
     verifyAppLink: () -> Unit,
+    related: (origin: String) -> Unit = { throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.WEB_ORIGIN_MISMATCH) },
 ): String {
     if (delegated != null && !delegated.startsWith("android:apk-key-hash:")) {
         val uri = runCatching { URI(delegated) }.getOrNull()
         val host = uri?.host?.lowercase()
         if (uri == null || !uri.scheme.equals("https", ignoreCase = true) || uri.userInfo != null ||
-            uri.port > 65535 ||
+            uri.port > 65535 || host == null ||
             uri.query != null || uri.fragment != null ||
-            (!uri.path.isNullOrEmpty() && uri.path != "/") ||
-            (host != rp && host?.endsWith(".$rp") != true)) {
+            (!uri.path.isNullOrEmpty() && uri.path != "/")) {
             throw PasskeyFailure.ORIGIN_NOT_ALLOWED.error(PasskeyFailureDetail.WEB_ORIGIN_MISMATCH)
         }
+        // Another website may use this RP only when the RP itself says so.
+        if (host != rp && !host.endsWith(".$rp")) related(delegated)
         return delegated
     }
     val expected = apkOrigin()
@@ -81,6 +86,16 @@ internal fun passkeyOrigin(
     verifyAppLink()
     return delegated ?: expected
 }
+
+/** Android's org.json gives the text "null" for a field that is null. */
+internal fun JSONObject.text(field: String): String = if (isNull(field)) "" else optString(field)
+
+/** The new account. A website may leave out both names, and then the account is called after the website. */
+internal fun passkeyAccount(rp: String, user: JSONObject, key: JSONObject, now: Long): JSONObject =
+    JSONObject().put("type", "password")
+        .put("title", user.text("displayName").ifBlank { user.text("name").ifBlank { rp } })
+        .put("username", user.text("name")).put("password", "").put("url", "https://$rp")
+        .put("modifiedAt", now).put("siteKey", key)
 
 internal fun passkeyClientData(create: Boolean, challenge: String, origin: String): ByteArray =
     JSONObject().put("type", if (create) "webauthn.create" else "webauthn.get")
@@ -174,6 +189,7 @@ class SiteCredentialAuth : Activity() {
     private var started = false
     private var completed = false
     internal var unlock: FillUnlock? = null
+    internal var explanation: AlertDialog? = null
     internal val gate = SaveGate()
     /** A thread that waits for the answer of [confirmOwner]. */
     @Volatile private var asked: CompletableFuture<PasskeyFailure?>? = null
@@ -285,6 +301,7 @@ class SiteCredentialAuth : Activity() {
         gate.leave()
         cancel.cancel()
         unlock?.stop()
+        explanation?.dismiss()
         asked?.complete(PasskeyFailure.BIOMETRIC_CANCELLED)
         super.onDestroy()
     }
@@ -302,10 +319,24 @@ class SiteCredentialAuth : Activity() {
             else -> reason.name
         }
         passkeyTrace("FAIL", code)
-        if (create && !isFinishing && !isDestroyed) {
-            Toast.makeText(this, "Passkey creation failed: $code", Toast.LENGTH_SHORT).show()
-        }
-        complete(failureResult(reason))
+        // Whoever cancelled knows why there is no passkey.
+        if (create && reason != PasskeyFailure.BIOMETRIC_CANCELLED) explain(reason, detail, code)
+        else complete(failureResult(reason))
+    }
+
+    /** A toast ends after two lines, which is too short for the reason and the code. */
+    private fun explain(reason: PasskeyFailure, detail: PasskeyFailureDetail?, code: String) {
+        if (completed || isFinishing || isDestroyed) return
+        completed = true
+        gate.end()
+        setResult(RESULT_OK, failureResult(reason)) // Whatever closes this window, the website gets this answer.
+        val text = SpannableStringBuilder(getString(reason.message(detail), intent.getStringExtra("host").orEmpty())).append("\n\n")
+        val start = text.length
+        text.append(code).setSpan(RelativeSizeSpan(0.75f), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        explanation = AlertDialog.Builder(this, R.style.HirzAutofillAlert).setTitle(R.string.passkey_not_created).setMessage(text)
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener { finish() }
+            .show()
     }
 
     private fun complete(result: Intent) {
@@ -370,7 +401,8 @@ class SiteCredentialAuth : Activity() {
                 val signerHash by lazy { passkeyCallerSigningHash(caller) }
                 val origin = passkeyOrigin(delegatedOrigin, rp,
                     { "android:apk-key-hash:" + b64(signerHash) },
-                    { verifyAppLink(caller, rp, signerHash) })
+                    { verifyAppLink(caller, rp, signerHash) },
+                    { verifyRelatedOrigin(rp, it) })
                 val client = ceremonyClient(create, options.getString("challenge"), origin, suppliedHash)
                 stage = "VAULT"
                 val vault = NativeVault(this)
@@ -391,11 +423,7 @@ class SiteCredentialAuth : Activity() {
                     key.put("createdAt", System.currentTimeMillis())
                     id = key.getString("id")
                     response = registration
-                    val user = options.getJSONObject("user")
-                    val title = user.optString("displayName").ifBlank { user.getString("name").ifBlank { rp } }
-                    account = JSONObject().put("type", "password").put("title", title)
-                        .put("username", user.getString("name")).put("password", "").put("url", "https://$rp")
-                        .put("modifiedAt", System.currentTimeMillis()).put("siteKey", key)
+                    account = passkeyAccount(rp, options.getJSONObject("user"), key, System.currentTimeMillis())
                 } else {
                     val key = vault.passkey(requireNotNull(intent.getStringExtra("record")), profile)
                     id = key.getString("id")

@@ -18,7 +18,7 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-internal enum class DalSource { ROOT, INCLUDE, API }
+internal enum class DalSource { ROOT, INCLUDE, API, RELATED }
 internal enum class DalProblem {
     REDIRECT, CROSS_HOST_REDIRECT, UNSAFE_REDIRECT, HTTP, MIME, SIZE, JSON, BAD_URL, LIMIT,
     DNS, PRIVATE_ADDRESS, PROXY, PERMISSION, CONNECT, TIMEOUT, TLS, IO,
@@ -86,7 +86,8 @@ internal class DalHttp(
     private val directEnd = start + TimeUnit.SECONDS.toNanos(8)
     private val end = start + TimeUnit.SECONDS.toNanos(15)
 
-    fun read(url: HttpUrl, source: DalSource): String? {
+    /** [redirects] counts only for the list of related websites. No other document may move. */
+    fun read(url: HttpUrl, source: DalSource, redirects: Int = 3): String? {
         fun failed(problem: DalProblem, status: Int? = null): String? {
             diagnostics.report(DalIssue(source, problem, status))
             return null
@@ -108,6 +109,11 @@ internal class DalHttp(
                 // DAL requires HTTP 200 at the declared URL. Even a same-host
                 // redirect is not an include statement or proof of delegation.
                 if (response.isRedirect) {
+                    if (source == DalSource.RELATED && redirects > 0) {
+                        // WebAuthn follows redirects here, but only over HTTPS. The next address passes every check again.
+                        val next = response.header("Location")?.let(url::resolve)
+                        if (next != null && isStatementUrl(next)) return read(next, source, redirects - 1)
+                    }
                     failed(redirectProblem(url, response.header("Location")), response.code)
                     if (source == DalSource.ROOT) throw CredentialFailure(PasskeyFailure.ORIGIN_NOT_ALLOWED,
                         PasskeyFailureDetail.APP_LINK_REDIRECT, diagnostics)
@@ -123,7 +129,7 @@ internal class DalHttp(
                 }
                 val text = stream.readByteArray().decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
                 // Android org.json alone accepts trailing content and non-JSON syntax.
-                if (!isDalJson(text, api)) return failed(DalProblem.JSON)
+                if (!isDalJson(text, api || source == DalSource.RELATED)) return failed(DalProblem.JSON)
                 text
             }
         } catch (_: SecurityException) {
@@ -142,9 +148,9 @@ internal class DalHttp(
     }
 }
 
-private fun isDalJson(text: String, api: Boolean): Boolean = try {
+private fun isDalJson(text: String, isObject: Boolean): Boolean = try {
     JsonReader(StringReader(text)).use { reader ->
-        val expected = if (api) JsonToken.BEGIN_OBJECT else JsonToken.BEGIN_ARRAY
+        val expected = if (isObject) JsonToken.BEGIN_OBJECT else JsonToken.BEGIN_ARRAY
         if (reader.peek() != expected) return false
         // Bound nesting before handing untrusted input to the recursive org.json parser.
         var depth = 0

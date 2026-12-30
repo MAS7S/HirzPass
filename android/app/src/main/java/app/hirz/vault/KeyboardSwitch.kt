@@ -246,7 +246,7 @@ open class LoginFocusService : AccessibilityService() {
         fun search(node: android.view.accessibility.AccessibilityNodeInfo, depth: Int): Boolean {
             if (isWebContent(node) || ++visited > 500 || depth > 200) return true
             for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: continue
+                val child = node.getChild(i) ?: return true // Android could not read it, so it may be a page.
                 try { if (search(child, depth + 1)) return true } finally { child.recycle() }
             }
             return false
