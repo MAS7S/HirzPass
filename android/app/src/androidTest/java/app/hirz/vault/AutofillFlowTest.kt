@@ -59,7 +59,8 @@ class AutofillFlowTest : SealedVaultChecks() {
     }
 
     @Before fun chooseHirzPass() {
-        screen.serviceInfo = screen.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        screen.serviceInfo = screen.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
         // This keyboard has no place for suggestions, so Android shows them in a list.
         useKeyboard(ComponentName(context, HirzKeyboardService::class.java).flattenToShortString(), ::shell)
         shell("settings put secure autofill_service ${ComponentName(context, HirzAutofillService::class.java).flattenToString()}")
@@ -98,9 +99,9 @@ class AutofillFlowTest : SealedVaultChecks() {
             }
             assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
                 Bundle().apply { putCharSequence(ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, masterPassword) }))
-            assertTrue(waitFor("the button") {
-                nodes().firstOrNull { it.isClickable && it.isEnabled && it.text?.toString().equals(context.getString(R.string.fill_master_open), true) }
-            }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            // The HirzPass keyboard has a button with the same name, so this one goes by its place in the dialog.
+            assertTrue(waitFor("the button") { nodes().firstOrNull { it.isEnabled && it.viewIdResourceName == "android:id/button1" } }
+                .performAction(AccessibilityNodeInfo.ACTION_CLICK))
             val login = JSONObject(login.getString("text"))
             val expected = listOf(login.getString("username"), login.getString("password"))
             fun typed(): List<String> {
