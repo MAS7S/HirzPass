@@ -36,9 +36,9 @@ internal fun Context.singleTapPrompt(): BiometricPromptData? =
 @RequiresApi(34)
 class SiteCredentialService : CredentialProviderService() {
     private val requestIds = java.util.concurrent.atomic.AtomicInteger()
-    private fun launch(profile: String, rp: String, record: String = "", password: Boolean = false): PendingIntent {
+    private fun launch(profile: String, rp: String, record: String = "", password: Boolean = false, tap: String? = null): PendingIntent {
         val intent = Intent(this, SiteCredentialAuth::class.java).setAction(UUID.randomUUID().toString())
-            .putExtra("profile", profile).putExtra("host", rp).putExtra("record", record).putExtra("password", password)
+            .putExtra("profile", profile).putExtra("host", rp).putExtra("record", record).putExtra("password", password).putExtra("tap", tap)
         return PendingIntent.getActivity(this, requestIds.incrementAndGet(), intent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -92,7 +92,11 @@ class SiteCredentialService : CredentialProviderService() {
                 val options = JSONObject(request.requestJson)
                 if (NativePasskeys.algorithm(options) != null) {
                     val rp = requestRpId(options, true) { request.callingAppInfo?.let { browserOrigin(it) } }
-                    listOf(CreateEntry(getString(R.string.app_name), launch(profile, rp), biometricPromptData = singleTapPrompt()))
+                    // The new passkey goes into the vault itself, so the fingerprint must open that. Otherwise as before.
+                    val vault = runCatching { FillVault.find(this, profile) }.getOrNull()
+                    val tap = UUID.randomUUID().toString()
+                    listOf(CreateEntry(getString(R.string.app_name), launch(profile, rp, tap = tap),
+                        biometricPromptData = if (vault == null) singleTapPrompt() else PasskeyTap.prompt(this, vault, tap)))
                 } else emptyList()
             } else emptyList()
             callback.onResult(BeginCreateCredentialResponse(entries))

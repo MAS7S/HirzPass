@@ -2,7 +2,7 @@
 and what every platform shows when the saved vaults cannot be read, and while a large change is on its way to the server.
 
 The database is the stand-in of tests/vault-store; VaultStoreTest.kt checks the real one. Run with the Firebase emulators,
-after `npm run build:emulator`: python3 web/tests/native-storage.py [sync] [web] [android] [windows] [progress]
+after `npm run build:emulator`: python3 web/tests/native-storage.py [sync] [outside] [web] [android] [windows] [progress]
 """
 import json
 import os
@@ -176,6 +176,107 @@ def moves_with_waiting_changes(browser, url):
     print('Native storage: waiting changes, a conflict, a file and a new master password sync after the move', flush=True)
 
 
+# Android saves a new passkey into the database by itself, and then tells the page (PasskeySave.kt). Until the page has given
+# the next list of logins to autofill, a copy of the passkey still waits outside, but nobody has to open that one.
+OUTSIDE = ''';(() => {
+    const { nativeCallback, nativePromise } = window.Capacitor;
+    window.Capacitor.PluginHeaders.find(plugin => plugin.name === 'HirzDevice').methods.push({ name: 'autofillAuthorize', rtype: 'promise' });
+    window.listeners = {};
+    window.Capacitor.nativeCallback = (plugin, method, options, callback) => {
+        if (method === 'addListener') listeners[options.eventName] = callback;
+        return nativeCallback(plugin, method, options, callback);
+    };
+    window.Capacitor.nativePromise = async (plugin, method, options) => {
+        if (method === 'autofillAuthorize') {
+            localStorage.setItem('fixture.asked', Number(localStorage.getItem('fixture.asked')) + 1);
+            throw new Error('Nobody touches the phone');
+        }
+        // As NativeVault.pending: only a copy that is not in the vault needs the owner.
+        const copy = localStorage.getItem('fixture.copyWaits');
+        if (method === 'autofillPending' && copy && !Object.keys(storeControl.disk.tables.records).some(key => JSON.parse(key)[1] === copy)) {
+            throw Object.assign(new Error('Locked'), { code: 'AUTH_REQUIRED' });
+        }
+        const answer = await nativePromise(plugin, method, options);
+        if (method === 'autofillWaiting') return { waiting: !!localStorage.getItem('fixture.copyWaits') };
+        if (method === 'autofillSuggestions' && options.records) localStorage.removeItem('fixture.copyWaits');
+        return answer;
+    };
+    window.saveOutside = rows => {
+        const disk = storeControl.disk;
+        for (const [table, key, row] of rows) disk.tables[table][key] = row;
+        disk.revision++;
+        storeControl.disk = disk;
+        localStorage.setItem('fixture.database', JSON.stringify(disk));
+        localStorage.setItem('fixture.copyWaits', rows[0][2][1]);
+    };
+})();'''
+
+
+def shows_what_android_saved(browser, url):
+    email = f'outside-{uuid.uuid4().hex[:8]}@example.test'
+    uid = create_user(email)
+    phone = Device(browser, url, 'android')
+    phone.context.add_init_script(DATABASE + OUTSIDE)
+    page = phone.page
+    phone.sign_in_first(email)
+    phone.create_vault(MASTER)
+    phone.save('Old login')
+    phone.sync('Link current vault')
+    page.evaluate("localStorage.setItem('fixture.vaultStore', 'move')")
+    page.reload()
+    phone.unlock(MASTER)
+
+    # Two records of this vault, taken out of the database again before the server hears of them.
+    phone.context.route(SERVER, lambda route: route.abort())
+    before = json.loads(page.evaluate("localStorage.getItem('fixture.database')"))
+    phone.save('While open')
+    phone.save('While locked')
+    after = json.loads(page.evaluate("localStorage.getItem('fixture.database')"))
+    new = [[(table, key, row) for table in ('records', 'outbox') for key, row in after['tables'][table].items()
+            if key not in before['tables'][table] and json.loads(key)[1] == record]
+           for record in dict.fromkeys(json.loads(key)[1] for key in after['tables']['records'] if key not in before['tables']['records'])]
+    assert [len(rows) for rows in new] == [2, 2], new
+    # The app and Android must agree on every column of a new record.
+    for _, key, row in sum(new, []):
+        assert row == (json.loads(key) + [1, row[3], None, None, None])[:7] if len(row) == 7 else row == json.loads(key) + [row[3], None, None], row
+    page.evaluate("disk => localStorage.setItem('fixture.database', JSON.stringify(disk))", before)
+    phone.context.unroute_all(behavior='ignoreErrors')
+    page.reload()
+    phone.unlock(MASTER)
+    titles = page.locator('#records .record-open')
+    expect(titles).to_have_count(1)
+    records = cloud(uid)
+
+    # The vault is open behind the browser: the passkey shows once and goes to the server, and nobody touches the app.
+    page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, value: true })")
+    # Its copy could not be kept, so only the message of Android can tell.
+    page.evaluate("rows => { saveOutside(rows); localStorage.removeItem('fixture.copyWaits'); listeners.passkeySaved({}); }", new[0])
+    expect(titles.filter(has_text='While open')).to_have_count(1)
+    expect(titles).to_have_count(2)
+    page.wait_for_function("() => !Object.keys(storeControl.disk.tables.outbox).length", timeout=25000)
+    assert cloud(uid) == records + 1, (cloud(uid), records)
+
+    # The app was closed: the Master Password alone opens the vault with the passkey in it.
+    page.reload()
+    page.evaluate('rows => saveOutside(rows)', new[1])
+    phone.unlock(MASTER)
+    expect(titles.filter(has_text='While locked')).to_have_count(1)
+    expect(titles).to_have_count(3)
+    page.wait_for_function("() => !Object.keys(storeControl.disk.tables.outbox).length", timeout=25000)
+    assert cloud(uid) == records + 2, (cloud(uid), records)
+    page.wait_for_function("() => !localStorage.getItem('fixture.copyWaits')")
+    asked = "() => localStorage.getItem('fixture.asked')"
+    assert page.evaluate(asked) is None, 'asked for the fingerprint'
+
+    # The way without the vault still asks, so the check above can fail.
+    page.reload()
+    page.evaluate("localStorage.setItem('fixture.copyWaits', 'f'.repeat(32))")
+    phone.unlock(MASTER)
+    page.wait_for_function("() => localStorage.getItem('fixture.asked') === '1'")
+    phone.close()
+    print('Native storage: what Android saved shows at once, only once, and syncs without a further question', flush=True)
+
+
 def says_what_is_wrong(browser, url, platform):
     email = f'broken-{uuid.uuid4().hex[:8]}@example.test'
     create_user(email)
@@ -262,7 +363,7 @@ def says_how_much_is_left(browser, url, platform):
 
 
 if __name__ == '__main__':
-    checks = {'sync': moves_with_waiting_changes, **{name: lambda *at, name=name: says_what_is_wrong(*at, name) for name in PLATFORMS},
+    checks = {'sync': moves_with_waiting_changes, 'outside': shows_what_android_saved, **{name: lambda *at, name=name: says_what_is_wrong(*at, name) for name in PLATFORMS},
               'progress': lambda *at: [says_how_much_is_left(*at, name) for name in PLATFORMS]}
     with serve('dist-emulator') as address, sync_playwright() as runner:
         chromium = runner.chromium.launch(executable_path=os.getenv('HIRZ_CHROMIUM'))

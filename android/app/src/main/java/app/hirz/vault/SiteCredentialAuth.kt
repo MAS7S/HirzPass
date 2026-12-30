@@ -19,6 +19,7 @@ import com.google.common.net.InternetDomainName
 import java.net.IDN
 import java.net.URI
 import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
 import org.json.JSONObject
 
 private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -172,6 +173,10 @@ class SiteCredentialAuth : Activity() {
     private val create by lazy { intent.getStringExtra("record").isNullOrEmpty() }
     private var started = false
     private var completed = false
+    internal var unlock: FillUnlock? = null
+    internal val gate = SaveGate()
+    /** A thread that waits for the answer of [confirmOwner]. */
+    @Volatile private var asked: CompletableFuture<PasskeyFailure?>? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -188,12 +193,37 @@ class SiteCredentialAuth : Activity() {
         super.onPostResume()
         if (started) return
         started = true
-        when (singleTap(promptResult())) {
-            SingleTap.CANCELLED -> fail(PasskeyFailure.BIOMETRIC_CANCELLED)
+        val tap = singleTap(promptResult())
+        if (tap == SingleTap.CANCELLED) return fail(PasskeyFailure.BIOMETRIC_CANCELLED)
+        // When the vault cannot be read, the passkey waits outside, as before.
+        val vault = if (create) runCatching { FillVault.find(this, intent.getStringExtra("profile")) }.getOrNull() else null
+        when {
+            vault != null -> openVault(vault, PasskeyTap.take(intent.getStringExtra("tap")).takeIf { tap == SingleTap.CONFIRMED })
             // The word of the window alone is not enough. The protected key must open too, and it does so only after a real check.
-            SingleTap.CONFIRMED -> if (NativeVault(this).ownerConfirmed()) confirmed() else ask()
-            SingleTap.NONE -> ask()
+            tap == SingleTap.CONFIRMED -> confirmAgain()
+            else -> askFirst()
         }
+    }
+
+    /** Opens the vault only for the new passkey: autofill stays locked. */
+    private fun openVault(vault: SealedVault, key: PasskeyTap.Key?) {
+        val opening = FillUnlock(this, vault, object : UnlockUse {
+            override fun confirmed() {
+                passkeyTrace("AUTH", "VERIFIED")
+                FillMemory.authorize(this@SiteCredentialAuth)
+            }
+            override fun opened(core: VaultCore, begun: Long): Boolean {
+                FillMemory.watchScreen(this@SiteCredentialAuth)
+                if (!FillMemory.interactive(this@SiteCredentialAuth)) { core.close(); return false }
+                openPicker(OpenedVault(vault, core))
+                return true
+            }
+            override fun locked() =
+                if (FillMemory.interactive(this@SiteCredentialAuth)) confirmAgain() else fail(PasskeyFailure.UNLOCK_FAILED)
+            override fun cancelled() = fail(PasskeyFailure.BIOMETRIC_CANCELLED)
+        })
+        unlock = opening
+        if (key != null && key.name == vault.deviceKey) opening.start(key) else opening.start()
     }
 
     /** What the window of Android 15 found out when the entry was chosen there. */
@@ -208,7 +238,24 @@ class SiteCredentialAuth : Activity() {
         openPicker()
     }
 
-    private fun ask() {
+    private fun confirmAgain() = if (NativeVault(this).ownerConfirmed()) confirmed() else askFirst()
+
+    private fun askFirst() = ask { if (it == null) confirmed() else fail(it) }
+
+    /** Checks the owner for a passkey that the vault could not take. Only for the thread that saves it. */
+    internal fun confirmOwner(): PasskeyFailure? {
+        val answer = CompletableFuture<PasskeyFailure?>()
+        asked = answer
+        runOnUiThread {
+            if (isFinishing || isDestroyed) answer.complete(PasskeyFailure.BIOMETRIC_CANCELLED)
+            else if (NativeVault(this).ownerConfirmed()) { FillMemory.authorize(this); answer.complete(null) }
+            else ask { if (it == null) FillMemory.authorize(this); answer.complete(it) }
+        }
+        return answer.get()
+    }
+
+    /** Asks for the fingerprint or the screen lock. [done] gets null when the owner was there. */
+    private fun ask(done: (PasskeyFailure?) -> Unit) {
         passkeyTrace("AUTH", "START")
         try {
             BiometricPrompt.Builder(this)
@@ -217,19 +264,28 @@ class SiteCredentialAuth : Activity() {
                 .build().authenticate(cancel, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         if (completed || isFinishing || isDestroyed) return
-                        confirmed()
+                        done(null)
                     }
                     override fun onAuthenticationError(code: Int, message: CharSequence) {
-                        fail(if (code in setOf(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+                        done(if (code in setOf(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
                             BiometricPrompt.BIOMETRIC_ERROR_CANCELED))
                             PasskeyFailure.BIOMETRIC_CANCELLED else PasskeyFailure.UNLOCK_FAILED)
                     }
                 })
-        } catch (_: Exception) { fail(PasskeyFailure.UNLOCK_FAILED) }
+        } catch (_: Exception) { done(PasskeyFailure.UNLOCK_FAILED) }
     }
 
+    /** Back and a touch beside the window end here too. While the passkey is being saved it is too late to cancel. */
+    override fun finish() {
+        if (gate.leave()) super.finish()
+    }
+
+    /** Android can also end this window without [finish]. Then nobody hears the answer, so nothing may be saved any more. */
     override fun onDestroy() {
+        gate.leave()
         cancel.cancel()
+        unlock?.stop()
+        asked?.complete(PasskeyFailure.BIOMETRIC_CANCELLED)
         super.onDestroy()
     }
 
@@ -255,6 +311,7 @@ class SiteCredentialAuth : Activity() {
     private fun complete(result: Intent) {
         if (completed || isFinishing || isDestroyed) return
         completed = true
+        gate.end()
         setResult(RESULT_OK, result)
         finish()
     }
@@ -264,7 +321,8 @@ class SiteCredentialAuth : Activity() {
         verifyPasskeyAppLink(rp, caller.packageName, fingerprint)
     }
 
-    private fun openPicker() {
+    /** Closes [opened] in the end. */
+    private fun openPicker(opened: OpenedVault? = null) {
         Thread {
             var stage = "REQUEST"
             try {
@@ -320,6 +378,7 @@ class SiteCredentialAuth : Activity() {
                 require(vault.profile == profile)
                 val id: String
                 val response: JSONObject
+                var account: JSONObject? = null
                 if (create) {
                     val algorithm = NativePasskeys.algorithm(options) ?: throw PasskeyFailure.ALG_UNSUPPORTED.error()
                     for (row in vault.index().objects()) {
@@ -334,12 +393,9 @@ class SiteCredentialAuth : Activity() {
                     response = registration
                     val user = options.getJSONObject("user")
                     val title = user.optString("displayName").ifBlank { user.getString("name").ifBlank { rp } }
-                    val account = JSONObject().put("type", "password").put("title", title)
+                    account = JSONObject().put("type", "password").put("title", title)
                         .put("username", user.getString("name")).put("password", "").put("url", "https://$rp")
                         .put("modifiedAt", System.currentTimeMillis()).put("siteKey", key)
-                    stage = "SAVE"
-                    // Sealed on this phone and read back, before the website or app hears anything. It works for signing in from now on.
-                    try { vault.keepPasskey(profile, account) } catch (_: Exception) { throw PasskeyFailure.SAVE_FAILED.error() }
                 } else {
                     val key = vault.passkey(requireNotNull(intent.getStringExtra("record")), profile)
                     id = key.getString("id")
@@ -352,6 +408,11 @@ class SiteCredentialAuth : Activity() {
                 val result = Intent()
                 if (create) PendingIntentHandler.setCreateCredentialResponse(result, CreatePublicKeyCredentialResponse(json))
                 else PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PublicKeyCredential(json)))
+                if (account != null) {
+                    // The last step that can fail. It is stored and read back before the website or app hears anything.
+                    stage = "SAVE"
+                    PasskeySave(this, vault, gate, ::confirmOwner).save(profile, account, opened)
+                }
                 runOnUiThread { passkeyTrace("RESULT", "SUCCESS"); complete(result); if (create) HirzDevicePlugin.passkeySaved() }
             } catch (e: Exception) {
                 passkeyTrace("ERROR_AT", stage)
@@ -363,6 +424,8 @@ class SiteCredentialAuth : Activity() {
                 }
                 val failure = e as? CredentialFailure
                 runOnUiThread { fail(reason, failure?.detail, failure?.diagnostics) }
+            } finally {
+                opened?.core?.close()
             }
         }.start()
     }

@@ -128,6 +128,11 @@ internal class NativeVault(private val context: Context) {
         // The snapshot may be gone or belong to another vault. What waits names its own vault, so it does not depend on that.
         if (!isWaiting(context, expectedProfile)) return@synchronized changes
         val snapshot = prefs.all
+        // PasskeySave put these into the vault already. Only the next snapshot takes their copies away, and nobody has to ask for them.
+        val stored = snapshot.keys.filter { it.startsWith("passkey.") && owner(snapshot[it]) == expectedProfile }.filter {
+            runCatching { VaultDatabase.of(context).saved("records", expectedProfile, it.removePrefix("passkey.")) }.getOrNull() != null
+        }.toSet()
+        if (!waits(snapshot - stored, expectedProfile)) return@synchronized changes
         FillMemory.requireAuthorization(expectedProfile)
         val privateKey = store.getKey(WRAP_ALIAS, null)
             ?: throw UserNotAuthenticatedException()
@@ -161,16 +166,15 @@ internal class NativeVault(private val context: Context) {
                 changes.put(data.getJSONObject(1).put("token", key))
             }
         }
-        for (row in nativePasskeys(expectedProfile).objects()) changes.put(row)
+        for (row in nativePasskeys(expectedProfile, stored).objects()) changes.put(row)
         changes
     }
 
-    // Native-created passkeys remain durable until the normal vault bridge commits them.
-    fun savePasskey(expectedProfile: String, account: JSONObject): String = synchronized(queueLock) {
+    // Native-created passkeys remain durable until the normal vault bridge commits them. [id] is also the id of the record.
+    fun savePasskey(expectedProfile: String, account: JSONObject, id: String = newId()): String = synchronized(queueLock) {
         check(profile == expectedProfile)
         ensureIndexKey()
         ensureWrapKey()
-        val id = java.util.UUID.randomUUID().toString().replace("-", "")
         val (wrapped, sealed) = wrapAndSealWithPublicKey(wrapPublicKey(), JSONArray().put(account))
         val data = JSONObject()
             .put("profile", expectedProfile)
@@ -208,8 +212,8 @@ internal class NativeVault(private val context: Context) {
     }.isSuccess
 
     /** Saves a new passkey and proves that it can be read again. If not, nothing stays behind. */
-    fun keepPasskey(expectedProfile: String, account: JSONObject): String = synchronized(queueLock) {
-        val id = savePasskey(expectedProfile, account)
+    fun keepPasskey(expectedProfile: String, account: JSONObject, id: String = newId()): String = synchronized(queueLock) {
+        savePasskey(expectedProfile, account, id)
         try {
             check(passkey(id, expectedProfile).getString("id") == account.getJSONObject("siteKey").getString("id"))
         } catch (error: Exception) {
@@ -220,8 +224,8 @@ internal class NativeVault(private val context: Context) {
     }
 
     @Throws(UserNotAuthenticatedException::class)
-    fun nativePasskeys(expectedProfile: String): JSONArray = synchronized(queueLock) {
-        val snapshot = prefs.all
+    fun nativePasskeys(expectedProfile: String, except: Set<String> = emptySet()): JSONArray = synchronized(queueLock) {
+        val snapshot = prefs.all - except
         if (snapshot.none { (name, value) -> name.startsWith("passkey.") && owner(value) == expectedProfile }) return@synchronized JSONArray()
         FillMemory.requireAuthorization(expectedProfile)
         val result = JSONArray()
@@ -317,6 +321,8 @@ internal class NativeVault(private val context: Context) {
         private const val INDEX_ALIAS = "hirz.fill.index.v1"
         private const val WRAP_ALIAS = "hirz.fill.unwrap.v1"
         private val queueLock = Any()
+
+        fun newId() = java.util.UUID.randomUUID().toString().replace("-", "")
         private val oaep = javax.crypto.spec.OAEPParameterSpec(
             "SHA-256",
             "MGF1",
@@ -396,9 +402,11 @@ internal class NativeVault(private val context: Context) {
 
         /** Whether logins or passkeys saved outside the app still wait for this vault to be unlocked. */
         fun isWaiting(context: Context, profile: String): Boolean =
-            profile.isNotEmpty() && context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).all.any { (name, value) ->
-                (name.startsWith("pending.") || name.startsWith("passkey.")) && owner(value) == profile
-            }
+            profile.isNotEmpty() && waits(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).all, profile)
+
+        private fun waits(saved: Map<String, *>, profile: String) = saved.any { (name, value) ->
+            (name.startsWith("pending.") || name.startsWith("passkey.")) && owner(value) == profile
+        }
 
         /**
          * Forget the snapshot, so autofill offers nothing. Logins and passkeys that still wait for a vault stay:
