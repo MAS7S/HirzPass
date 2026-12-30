@@ -257,6 +257,10 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         return JSONObject().put("saved", saved).put("revision", revision)
     }
 
+    /** One row for autofill, which only reads, or null when it does not exist or the vaults are not here. */
+    @Synchronized fun saved(name: String, vararg key: String): JSONArray? =
+        if (isNative()) find(db(), name, JSONArray(key)) else null
+
     fun close() = helper.close()
 
     /**

@@ -1,5 +1,12 @@
 <resources>
     <string name="autofill_search">بحث في خزنة حرز</string>
     <string name="quick_fill_tile">حرز</string>
+    <string name="fill_master">كلمة المرور الرئيسية</string>
+    <string name="fill_master_use">استخدام كلمة المرور الرئيسية</string>
+    <string name="fill_master_open">فتح</string>
+    <string name="fill_master_opening">جارٍ الفتح…</string>
+    <string name="fill_master_wrong">كلمة المرور الرئيسية غير صحيحة. حاول مرة أخرى.</string>
+    <string name="fill_master_later">محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.</string>
+    <string name="fill_master_failed">تعذّر فتح الخزنة. افتح HirzPass وحاول من هناك.</string>
     <string name="file_not_saved">تعذّر حفظ الملف. حاول مرة أخرى.</string>
 </resources>

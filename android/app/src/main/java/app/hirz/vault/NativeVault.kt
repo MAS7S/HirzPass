@@ -264,10 +264,12 @@ internal class NativeVault(private val context: Context) {
         if (token.startsWith("pending.")) check(prefs.edit().remove(token).commit())
     }
 
-    fun index(): JSONArray {
+    /** Names and sites of the logins, and with [waiting] also the passkeys that the vault has not taken over yet. */
+    @JvmOverloads fun index(waiting: Boolean = true): JSONArray {
         val rows = prefs.getString("keys", null)?.let {
             openWithKey(store.getKey(INDEX_ALIAS, null) as SecretKey, it)
         } ?: JSONArray()
+        if (!waiting) return rows
         val ids = rows.objects().map { it.getString("id") }.toSet()
         for ((name, value) in prefs.all) if (name.startsWith("passkey-index.")) {
             val row = openWithKey(store.getKey(INDEX_ALIAS, null) as SecretKey, value as String)

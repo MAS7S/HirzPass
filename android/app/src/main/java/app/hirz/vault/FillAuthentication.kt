@@ -16,6 +16,18 @@ open class FillAuthentication : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        confirm(state)
+    }
+
+    /**
+     * Opens the vault itself and then the picker. When that is not possible, the owner of the phone opens the copy of the
+     * logins in [NativeVault], with a fingerprint or the screen lock.
+     */
+    private fun confirm(state: Bundle?) {
+        FillVault.find(this, intent.getStringExtra("profile"))?.let { vault ->
+            unlock = FillUnlock(this, vault) { openPicker() }.also { it.start() }
+            return
+        }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this)
                 .setTitle(getString(R.string.app_name))
@@ -41,8 +53,10 @@ open class FillAuthentication : Activity() {
     }
 
     private val cancel = android.os.CancellationSignal()
+    private var unlock: FillUnlock? = null
 
     override fun onDestroy() {
+        unlock?.stop()
         cancel.cancel()
         super.onDestroy()
     }
