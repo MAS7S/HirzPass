@@ -72,6 +72,7 @@ class KeyboardPickTest {
         KeyboardUnlock.onApproved = null
         KeyboardUnlock.onClosed = null
         SearchableNode.written.clear()
+        AutofillDomains.forgetVault(context, "one")
         FillMemory.clear()
         context.getSharedPreferences(NativeVault.PREFS_NAME, 0).edit().clear().commit()
         VaultDatabase.of(context).forget(context)
@@ -271,5 +272,170 @@ class KeyboardPickTest {
         assertEquals(null, header())
         show(page("github.com"))
         assertEquals("github1", header())
+    }
+
+    // Inside apps.
+
+    private val app = "org.example.app"
+    private val named = "com.whatsapp" // Known only by its package name.
+    private val webText = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+    private val webSecret = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+    private val appText = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+    private val appSecret = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+
+    /** An app with this field in use. With [web], the detection sees it on a web page. With null, the detection is off. */
+    private fun inApp(pkg: String, type: Int, web: Boolean? = null) {
+        focus(password = false)
+        keyboard.currentInputEditorInfo.apply { packageName = pkg; inputType = type; fieldId = type }
+        set(LoginFocusService::class.java, "active", null, if (web == null) null else detection)
+        if (web != null) {
+            val field = node(pkg, "app/field").apply { isEditable = true; isFocused = true }
+            shadowOf(detection as AccessibilityService).setRootInActiveWindow(
+                node(pkg, null, null, if (web) node(pkg, null, null, field).apply { className = "android.webkit.WebView" } else field))
+        }
+        call("refreshVaultUi", keyboard.currentInputEditorInfo)
+    }
+
+    private fun installApps() {
+        for ((name, key) in listOf(app to "0304", named to "0506")) shadowOf(context.packageManager).installPackage(PackageInfo().apply {
+            packageName = name
+            signingInfo = SigningInfo().also { shadowOf(it).setSignatures(arrayOf(Signature(key))) }
+        })
+        val accounts = JSONArray().put(account("inapp", "app.example") { put("pkg", app).put("signature", requireNotNull(context.signer(app))) })
+            .put(account("chat1", "whatsapp.com") { put("totp", "JBSWY3DPEHPK3PXP") }).put(account("bank", "bank.example"))
+        NativeVault(context).replace("one", accounts, accounts)
+        FillMemory.authorize(context, "one")
+        assertEquals(3, NativeVault(context).records().length())
+    }
+
+    private fun dialog() = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog?
+    private fun message() = dialog()?.takeIf { it.isShowing }?.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString()
+    private fun press(button: Int) { dialog()!!.getButton(button).performClick(); pass() }
+    private fun question(id: String) = context.getString(R.string.keyboard_web_page, id)
+
+    /** Taps an account in the search that is open. */
+    private fun tap(title: String) {
+        fun lists(view: View): List<android.widget.ListView> = if (view is android.widget.ListView) listOf(view)
+            else if (view is android.view.ViewGroup) (0 until view.childCount).flatMap { lists(view.getChildAt(it)) } else emptyList()
+        val list = org.robolectric.shadows.ShadowDialog.getShownDialogs().filter { it.isShowing }
+            .flatMap { lists(it.window!!.decorView) }.single { it.adapter != null }
+        val at = (0 until list.adapter.count).single { (list.adapter.getItem(it) as String).startsWith("$title ·") }
+        list.performItemClick(null, at, at.toLong())
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun aWebPageInsideAnAppGetsNoAccountByItself() {
+        installApps()
+        AutofillDomains.confirmApp(context, "one", named, context.signer(named))
+        for ((pkg, own) in listOf(app to "inapp", named to "chat1")) {
+            inApp(pkg, appText)
+            assertEquals(own, header())
+            for (type in listOf(webText, webSecret, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) {
+                inApp(pkg, type)
+                assertEquals(null, header())
+                assertEquals(emptySet<String>(), get("matching"))
+            }
+            // Only the detection knows a phone field of a page.
+            inApp(pkg, InputType.TYPE_CLASS_PHONE, web = true)
+            assertEquals(null, header())
+            shadowOf(detection as AccessibilityService).setRootInActiveWindow(node("com.other", null))
+            call("refreshVaultUi", keyboard.currentInputEditorInfo)
+            assertEquals("while another window hides it", null, header())
+            inApp(pkg, InputType.TYPE_CLASS_PHONE, web = false)
+            assertEquals(own, header())
+        }
+        assertEquals(emptyList<String>(), arrived())
+    }
+
+    @Test fun aWebPageInsideAnAppIsAskedAboutEveryTime() {
+        installApps()
+        for (round in 1..2) {
+            typed.clear()
+            inApp(app, webText)
+            call("fill", "all", null)
+            assertEquals("the button opens the search", emptyList<String>(), arrived())
+            tap("inapp")
+            assertEquals(question("inapp"), message())
+            press(android.content.DialogInterface.BUTTON_NEGATIVE)
+            assertEquals(emptyList<String>(), arrived())
+            tap("inapp")
+            press(android.content.DialogInterface.BUTTON_POSITIVE)
+            assertEquals("only the field in use", listOf("inapp-name"), arrived())
+            assertEquals("and it is not kept", null, header())
+            inApp(app, webSecret)
+            assertEquals(null, header())
+            call("fill", "password", null)
+            assertEquals(listOf("inapp-name"), arrived())
+            tap("inapp")
+            assertEquals(question("inapp"), message())
+            press(android.content.DialogInterface.BUTTON_POSITIVE)
+            assertEquals(listOf("inapp-name", "inapp-secret"), arrived())
+        }
+        assertEquals(false, NativeVault.isWaiting(context, "one"))
+    }
+
+    @Test fun aCodeGoesIntoAWebPageToo() {
+        installApps()
+        inApp(app, webText)
+        call("fill", "otp", null)
+        tap("chat1")
+        press(android.content.DialogInterface.BUTTON_POSITIVE)
+        assertEquals(true, arrived().single().matches(Regex("[0-9]{6}")))
+    }
+
+    /** The app opened a page while the search was open, so nobody was asked about it. */
+    @Test fun aPickForTheAppIsNotFilledIntoAPage() {
+        installApps()
+        inApp(app, InputType.TYPE_CLASS_PHONE, web = false)
+        pick("inapp")
+        shadowOf(detection as AccessibilityService).setRootInActiveWindow(node(app, null, null,
+            node(app, "app/field").apply { isEditable = true; isFocused = true; className = "android.webkit.WebView" }))
+        searchCloses()
+        assertEquals(emptyList<String>(), arrived())
+    }
+
+    @Test fun anAppKnownByItsNameIsAskedAboutOnceTogetherWithAutofill() {
+        installApps()
+        val signature = context.signer(named)
+        inApp(named, appText)
+        assertEquals("chat1", header())
+        call("fill", "username", null)
+        assertEquals(context.getString(R.string.fill_new_app, "chat1"), message())
+        press(android.content.DialogInterface.BUTTON_NEGATIVE)
+        assertEquals(emptyList<String>(), arrived())
+        assertEquals(false, AutofillDomains.isConfirmedApp(context, "one", named, signature))
+        call("fill", "username", null)
+        press(android.content.DialogInterface.BUTTON_POSITIVE)
+        assertEquals(listOf("chat1-name"), arrived())
+        assertEquals("autofill does not ask again", true, AutofillDomains.isConfirmedApp(context, "one", named, signature))
+        inApp(named, appSecret)
+        call("fill", "password", null)
+        pass()
+        assertEquals(listOf("chat1-name", "chat1-secret"), arrived())
+    }
+
+    @Test fun theSearchAsksAboutANewAppToo() {
+        installApps()
+        inApp(named, appSecret)
+        call("showAccountPicker", null)
+        tap("bank")
+        assertEquals(context.getString(R.string.fill_new_app, "bank"), message())
+        assertEquals(emptyList<String>(), arrived())
+        press(android.content.DialogInterface.BUTTON_POSITIVE)
+        assertEquals(listOf("bank-secret"), arrived())
+    }
+
+    @Test fun aLinkedAccountAndAConfirmedAppAreNotAskedAbout() {
+        installApps()
+        inApp(app, appText)
+        call("fill", "username", null)
+        pass()
+        assertEquals(listOf("inapp-name"), arrived())
+        AutofillDomains.confirmApp(context, "one", named, context.signer(named))
+        inApp(named, appText)
+        call("fill", "username", null)
+        pass()
+        assertEquals(listOf("inapp-name", "chat1-name"), arrived())
+        assertEquals(null, message())
     }
 }

@@ -3,6 +3,7 @@
     <string name="quick_fill_tile">حرز</string>
     <string name="fill_nothing">ليس في هذا الحساب ما يناسب هذا الحقل.</string>
     <string name="fill_new_app">يعرف HirzPass هذا التطبيق من اسم حزمته فقط، وقد يستخدم تطبيق مزيف الاسم نفسه. املأ «%1$s» فقط إذا ثبّت التطبيق من متجر تثق به.\n\nيسأل HirzPass هذا السؤال مرة واحدة لكل تطبيق.</string>
+    <string name="keyboard_web_page">هذه صفحة ويب داخل التطبيق، ولا تستطيع لوحة مفاتيح HirzPass معرفة موقعها. املأ «%1$s» فقط إذا كنت تثق بهذه الصفحة.\n\nيسأل HirzPass هذا السؤال في كل مرة.</string>
     <string name="fill_master">كلمة المرور الرئيسية</string>
     <string name="fill_master_use">استخدام كلمة المرور الرئيسية</string>
     <string name="fill_master_open">فتح</string>

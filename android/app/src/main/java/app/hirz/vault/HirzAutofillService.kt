@@ -132,10 +132,12 @@ class HirzAutofillService : AutofillService() {
             val expectedProfile = requireNotNull(state.getString("profile"))
             require(vault.profile == expectedProfile)
             val recordId = matchingSavedAccount(vault.index(), username, host,
-                target, state.getString("signature"), browser)
+                target, state.getString("signature"), browser, state.getString("page"))
             vault.stage(expectedProfile, org.json.JSONObject()
                 .put("username", username).put("password", password).put("pkg", target)
-                .put("host", host).put("signature", state.getString("signature"))
+                .put("host", host).put("page", state.getString("page"))
+                // A login of another website is saved on its own: no link to the app.
+                .put("signature", state.getString("signature").takeIf { state.getString("page") == null || host != null })
                 .put("browser", browser).apply { if (recordId != null) put("recordId", recordId) })
             callback.onSuccess()
         } catch (_: Exception) { callback.onFailure(getString(R.string.fill_unlock_first)) }
@@ -316,7 +318,8 @@ class HirzAutofillService : AutofillService() {
             val otherSite = !browser && candidate != null && host == null
             if (!searchOnly && !locked && !otherSite && profile != null && (password != null || user != null) && pkg != packageName) {
                 val previousUser = user ?: priorState?.takeIf {
-                    it.getString("pkg") == pkg && it.getString("host") == host && it.getString("page") == page && it.getString("profile") == profile
+                    it.getString("pkg") == pkg && it.getString("profile") == profile &&
+                        sameStep(it.getString("host"), host) && (host != null || sameStep(it.getString("page"), page))
                 }?.getParcelable<AutofillId>("user")
                 val info = if (password != null) SaveInfo.Builder(
                     SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(password)
@@ -328,8 +331,7 @@ class HirzAutofillService : AutofillService() {
                 }
                 response.setSaveInfo(info.build()).setClientState(android.os.Bundle().apply {
                     putString("profile", profile); putString("pkg", pkg)
-                    // A login of another website is saved on its own: no link to the app, and never over an account of the app.
-                    putString("signature", app.takeIf { page == null || host != null })
+                    putString("signature", app)
                     putString("host", host); putString("page", page); putParcelable("pass", password); putParcelable("user", previousUser)
                 })
             }
@@ -420,9 +422,13 @@ internal fun excludedInput(input: Int, html: Map<String, String>, description: S
         words.containsAny("بحث", "دردشة", "رسالة")
 }
 
-// Updating a saved account requires one unambiguous username and site or signed-app match.
+/** Whether two steps of a login are in the same place. Many websites ask for the password on another subdomain. */
+private fun sameStep(before: String?, now: String?) = if (before == null || now == null) before == now else sameSite(before, now)
+
+// Updating a saved account requires one unambiguous username and site or signed-app match. On a [page] that is not known to
+// belong to the app (no [host]), the account must be of that website too: another website never changes an account of the app.
 internal fun matchingSavedAccount(index: org.json.JSONArray, username: String, host: String?,
-                                  pkg: String?, signature: String?, browser: Boolean): String? {
+                                  pkg: String?, signature: String?, browser: Boolean, page: String? = null): String? {
     if (username.isBlank()) return null
     val matches = (0 until index.length()).mapNotNull { index.optJSONObject(it) }.filter { row ->
         if (!row.optString("login").equals(username.trim(), ignoreCase = true)) return@filter false
@@ -431,6 +437,9 @@ internal fun matchingSavedAccount(index: org.json.JSONArray, username: String, h
             host != null && (0 until hosts.length()).any { sameSite(hosts.optString(it), host) }
         } else {
             val apps = row.optJSONArray("apps") ?: return@filter false
+            val hosts = row.optJSONArray("hosts")
+            if (page != null && host == null && (hosts == null || (0 until hosts.length()).none { sameSite(hosts.optString(it), page) }))
+                return@filter false
             signature != null && (0 until apps.length()).any { i ->
                 val app = apps.optJSONObject(i)
                 app != null && app.optString("pkg") == pkg && app.optString("signature") == signature

@@ -3192,8 +3192,10 @@ async function takeAutofillChanges(worker, item, ticket) {
     if (existing?.conflict) continue;
     const previous = existing && await worker.call('open', id, existing.envelope);
     if (change.account ? !existing : change.recordId ? previous?.type === 'password' && !previous.trashed : !existing) {
-      const data = previous ?? change.account ?? { type: 'password', title: change.host || change.pkg,
-        username: change.username, password: change.password, url: change.browser && change.host ? 'https://' + change.host : '' };
+      // Inside an app, the host is only the usual website of the app. The page is what the owner saw.
+      const site = change.browser ? change.host : change.page;
+      const data = previous ?? change.account ?? { type: 'password', title: change.host || change.page || change.pkg,
+        username: change.username, password: change.password, url: site ? 'https://' + site : '' };
       if (change.recordId && previous && typeof change.password === 'string') {
         const editorEmail = user?.email || '';
         data.username = change.username || previous.username;

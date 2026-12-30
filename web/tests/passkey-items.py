@@ -25,7 +25,8 @@ ANDROID = '''window.androidBridge = {};
     window.phone = phone;
     const answers = {
         autofillWaiting: () => ({ waiting: phone(state => state.waiting.length > 0) }),
-        autofillPending: () => phone(state => {
+        autofillPending: ({ token }) => phone(state => {
+            if (token) state.waiting = state.waiting.filter(change => change.token !== token);
             if (!state.waiting.length) return { changes: [] };
             if (!state.authorized) throw Object.assign(new Error('Pending changes unavailable'), { code: 'AUTH_REQUIRED' });
             return { changes: state.waiting };
@@ -190,6 +191,23 @@ def run(browser, url, width):
     section(page, 'passkey', everything)
     section(page, 'password', ['Late'])
     wait_for(page, everything)
+
+    # Logins that Android saved on a web page inside an app: they know the website, and only the one of the app itself is linked.
+    lock(page)
+    phone(page, """state => {
+        state.authorized = false;
+        const login = (id, more) => ({ token: `pending.${id}`, username: 'me', password: 'made-up', pkg: 'org.example.app', browser: false, ...more });
+        state.waiting = [login('0c9d1c8e-4c5f-4a75-9d0c-111111111111', { page: 'shop.example' }),
+            login('0c9d1c8e-4c5f-4a75-9d0c-222222222222', { host: 'app.example', page: 'login.app.example', signature: 'signed' }),
+            login('0c9d1c8e-4c5f-4a75-9d0c-333333333333', { signature: 'signed' })];
+    }""")
+    unlock(page)
+    wait_for(page, everything + ['shop.example', 'app.example', 'org.example.app'])
+    saved = {row['title']: (row['hosts'], row['apps']) for row in phone(page)['rows']}
+    app = [{'pkg': 'org.example.app', 'signature': 'signed'}]
+    assert saved['shop.example'] == (['shop.example'], []), saved
+    assert saved['app.example'] == (['login.app.example'], app), saved
+    assert saved['org.example.app'] == ([], app), saved
     context.close()
 
 

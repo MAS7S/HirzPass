@@ -4,10 +4,15 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.ParcelFileDescriptor
+import android.text.InputType
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
+import android.webkit.WebView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -132,5 +137,41 @@ class LoginDetectionTest {
         }
         detect(false)
         waitFor("the message again") { node { it.text?.toString() == message } }
+    }
+
+    /** What the keyboard goes by inside an app: the kind of field that a WebView names, and the detection for the kinds that say nothing. */
+    @Test fun aWebPageInsideAnAppIsRecognized() {
+        detect(true)
+        val opened = instrumentation.startActivitySync(Intent(context, AutofillTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            val layout = opened.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
+            lateinit var web: WebView
+            instrumentation.runOnMainSync {
+                web = WebView(opened)
+                web.settings.javaScriptEnabled = true
+                layout.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 800))
+                web.loadDataWithBaseURL("https://login.example/", listOf("text", "email", "password", "tel", "number").joinToString("") {
+                    "<p><input id=$it type=$it></p>"
+                }, "text/html", "utf-8", null)
+            }
+            waitFor("the window") { true.takeIf { opened.hasWindowFocus() } }
+            fun kind(): Int {
+                val editor = EditorInfo()
+                instrumentation.runOnMainSync { web.onCreateInputConnection(editor) }
+                return editor.inputType
+            }
+            val service = LoginFocusService.active!!
+            for ((field, named) in mapOf("text" to true, "email" to true, "password" to true, "tel" to false, "number" to false)) {
+                val expected = if (field == "tel") InputType.TYPE_CLASS_PHONE else if (field == "number") InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
+                waitFor("the $field field") {
+                    instrumentation.runOnMainSync { web.requestFocus(); web.evaluateJavascript("document.getElementById('$field')?.focus()", null) }
+                    true.takeIf { kind().let { it and InputType.TYPE_MASK_CLASS == expected && webInput(it) == named &&
+                        keyboardPasswordField(it) == (field == "password") } }
+                }
+                waitFor("the page around the $field field") { true.takeIf { service.inWebPage(context.packageName) == true } }
+            }
+            instrumentation.runOnMainSync { layout.getChildAt(0).requestFocus() }
+            waitFor("the field of the app itself") { true.takeIf { service.inWebPage(context.packageName) == false } }
+        } finally { instrumentation.runOnMainSync(opened::finish) }
     }
 }

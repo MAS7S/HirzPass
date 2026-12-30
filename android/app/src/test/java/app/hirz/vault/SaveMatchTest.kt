@@ -25,4 +25,14 @@ class SaveMatchTest {
             {"id":"b","login":"same","hosts":["amazon.com"]}]"""), "same", "amazon.com", "com.android.chrome", null, true))
         assertNull(matchingSavedAccount(index, "buyer@example.org", null, "com.android.chrome", null, true))
     }
+
+    /** On a website inside an app, the account has to be of that website too. */
+    @Test fun aWebsiteInsideAnAppMustBeTheOneOfTheAccount() {
+        val linked = JSONArray("""[{"id":"a","login":"me","hosts":["example.com"],"apps":[{"pkg":"app","signature":"s"}]}]""")
+        fun match(page: String?, host: String? = null) = matchingSavedAccount(linked, "me", host, "app", "s", false, page)
+        assertEquals("a", match(null))
+        assertEquals("a", match("login.example.com"))
+        assertNull(match("evil.example"))
+        assertEquals("the website of a known app", "a", match("app.example", "app.example"))
+    }
 }

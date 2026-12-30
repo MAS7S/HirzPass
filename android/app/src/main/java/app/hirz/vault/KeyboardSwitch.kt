@@ -183,7 +183,9 @@ open class LoginFocusService : AccessibilityService() {
         val entries = fields(root)
         val pass = entries.firstOrNull { password(it) }
         val user = pass?.let { entries.take(entries.indexOf(it)).lastOrNull { node -> !password(node) } }
-        if (user == null || pass == null || !pass.isVisibleToUser || !pass.isEditable || !password(pass)) {
+        // In an app the keyboard only knows that the field in use is no web page. The others can still be on one.
+        if (user == null || pass == null || !pass.isVisibleToUser || !pass.isEditable || !password(pass) ||
+            !verifiedBrowser && (inWebContent(user, 200) || inWebContent(pass, 200))) {
             entries.forEach { it.recycle() }
             return false
         }
@@ -224,6 +226,16 @@ open class LoginFocusService : AccessibilityService() {
                 if (!field.isFocused || !field.isVisibleToUser || !field.isEditable || field.packageName?.toString() != pkg) return null
                 return action(field)
             } finally { field.recycle() }
+        } finally { root.recycle() }
+    }
+
+    /** Whether the field in use of an app is on a web page. Null while another window hides it. */
+    fun inWebPage(pkg: String): Boolean? {
+        val root = typedWindow(pkg) ?: return null
+        try {
+            val field = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+            // Apps can nest their own views deeper than any toolbar of a browser.
+            try { return inWebContent(field, 200) } finally { field.recycle() }
         } finally { root.recycle() }
     }
 
@@ -417,10 +429,10 @@ open class LoginFocusService : AccessibilityService() {
         KeyboardSwitch.onBrowserPage(pkg, browserPage(pkg), reload)
     }
 
-    private fun inWebContent(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+    private fun inWebContent(node: android.view.accessibility.AccessibilityNodeInfo, toolbar: Int = 40): Boolean {
         if (isWebContent(node)) return true
         var parent = node.parent
-        repeat(40) {
+        repeat(toolbar) {
             val current = parent ?: return false
             try {
                 if (isWebContent(current)) return true

@@ -16,6 +16,8 @@ import android.service.autofill.FillCallback
 import android.service.autofill.FillContext
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.service.autofill.SaveCallback
+import android.service.autofill.SaveRequest
 import android.util.Size
 import android.view.View
 import android.view.ViewStructure
@@ -72,10 +74,12 @@ class AutofillServiceTest {
     private class Node(
         val name: String, val type: Int = 0, val hint: String? = null, val focused: Boolean = false, val domain: String? = null,
         val visibility: Int = View.VISIBLE, val text: String? = null, val tag: String? = "input", val attributes: Map<String, String> = emptyMap(),
-        vararg val children: Node,
+        vararg val children: Node, val value: String? = null,
     )
 
     private class Page(context: Context, val nodes: List<Node>, val ids: MutableMap<String, AutofillId>) : View(context) {
+        private companion object { var lastId = 0 } // Two pages of one login never share an id.
+
         init { importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES }
 
         override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) = fill(structure, nodes)
@@ -84,13 +88,14 @@ class AutofillServiceTest {
             parent.childCount = nodes.size
             nodes.forEachIndexed { at, node ->
                 val child = parent.newChild(at)
-                child.setAutofillId(autofillId, ids.size + 1)
+                child.setAutofillId(autofillId, ++lastId)
                 ids[node.name] = requireNotNull(child.autofillId)
                 child.setId(ids.size, null, null, node.name)
                 child.setVisibility(node.visibility)
                 child.setFocused(node.focused)
                 node.domain?.let(child::setWebDomain)
                 node.text?.let(child::setText)
+                node.value?.let { child.setAutofillValue(AutofillValue.forText(it)) }
                 node.hint?.let { child.setAutofillHints(arrayOf(it)) }
                 if (node.type != 0) {
                     child.setInputType(node.type)
@@ -107,6 +112,7 @@ class AutofillServiceTest {
     private class Option(val title: String, val values: Map<String, String?>, val sender: IntentSender?, val inline: Boolean)
 
     private val ids = mutableMapOf<String, AutofillId>()
+    private var asked: FillContext? = null
 
     private fun hidden(on: Any, name: String): Any? = on.javaClass.getMethod(name).invoke(on)
 
@@ -114,7 +120,7 @@ class AutofillServiceTest {
     private fun page(vararg nodes: Node, address: String? = "github.com/login", domain: String? = "https://github.com") = listOfNotNull(
         address?.let { Node("url_bar", tag = null, text = it) }, Node("page", tag = null, domain = domain, children = nodes))
 
-    private fun ask(nodes: List<Node>, pkg: String = browser, inline: Int = 0, manual: Boolean = false): FillResponse? {
+    private fun ask(nodes: List<Node>, pkg: String = browser, inline: Int = 0, manual: Boolean = false, state: Bundle? = null): FillResponse? {
         ids.clear()
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.setContentView(FrameLayout(activity).apply { addView(Page(activity, nodes, ids)) })
@@ -123,12 +129,13 @@ class AutofillServiceTest {
             .apply { isAccessible = true }.newInstance(activity, true, 0)
         AssistStructure::class.java.getDeclaredField("mActivityComponent").apply { isAccessible = true }.set(structure, ComponentName(pkg, "$pkg.Main"))
         val fill = FillContext::class.java.getConstructor(Int::class.java, AssistStructure::class.java, AutofillId::class.java)
-            .newInstance(1, structure, requireNotNull(ids.values.first()))
+            .newInstance(1, structure, requireNotNull(ids.values.first())) as FillContext
+        asked = fill
         val style = UiVersions.newStylesBuilder().addStyle(InlineSuggestionUi.newStyleBuilder().build()).build()
         val suggestions = if (inline == 0) null else InlineSuggestionsRequest.Builder(
             listOf(InlinePresentationSpec.Builder(Size(1, 1), Size(500, 100)).setStyle(style).build())).setMaxSuggestionCount(inline).build()
         val request = FillRequest::class.java.declaredConstructors.single { it.parameterCount == 7 }.apply { isAccessible = true }
-            .newInstance(1, listOf(fill), emptyList<String>(), null, if (manual) FillRequest.FLAG_MANUAL_REQUEST else 0, suggestions, null) as FillRequest
+            .newInstance(1, listOf(fill), emptyList<String>(), state, if (manual) FillRequest.FLAG_MANUAL_REQUEST else 0, suggestions, null) as FillRequest
         var response: FillResponse? = null
         val type = Class.forName("android.service.autofill.IFillCallback")
         val answer = java.lang.reflect.Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, values ->
@@ -513,18 +520,74 @@ class AutofillServiceTest {
 
     private fun state(response: FillResponse?) = hidden(response!!, "getClientState") as Bundle
 
-    /** Without the signature, a saved login gets no link to the app and replaces no account of it. */
-    @Test fun aLoginOfAnotherWebsiteIsNotSavedForTheAppAroundIt() {
-        unlock()
-        for (domain in listOf("https://shop.example", "http://shop.example")) {
-            val outside = state(ask(pageInside(domain), app))
-            assertEquals(app, outside.getString("pkg"))
-            assertNull(domain, outside.getString("signature"))
+    /** Fills in the steps of a login, one page after the other, lets Android save it, and returns what waits for the app. */
+    private fun saved(pkg: String, vararg steps: Pair<String, List<Node>>, password: String = "changed"): JSONObject {
+        fun typed(nodes: List<Node>): List<Node> = nodes.map { node ->
+            Node(node.name, node.type, node.hint, node.focused, node.domain, node.visibility, node.text, node.tag, node.attributes,
+                *typed(node.children.toList()).toTypedArray(),
+                value = when (node.name) { "user" -> "owner"; "password" -> password; else -> null })
         }
-        assertEquals("shop.example", state(ask(pageInside("https://shop.example"), app)).getString("page"))
-        assertEquals(context.signer(app), state(ask(appFields, app)).getString("signature"))
+        var before: Bundle? = null
+        val contexts = steps.map { (_, nodes) -> ask(typed(nodes), pkg, state = before).let { before = state(it) }; requireNotNull(asked) }
+        val request = SaveRequest::class.java.declaredConstructors.single { it.parameterCount == 3 }.apply { isAccessible = true }
+            .newInstance(ArrayList(contexts), before, ArrayList<String>()) as SaveRequest
+        val type = Class.forName("android.service.autofill.ISaveCallback")
+        var kept = false
+        val answer = java.lang.reflect.Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+            if (method.name == "onSuccess") kept = true
+            null
+        }
+        service.onSaveRequest(request, SaveCallback::class.java.declaredConstructors.single { it.parameterCount == 1 }
+            .apply { isAccessible = true }.newInstance(answer) as SaveCallback)
+        assertTrue("saved", kept)
+        FillMemory.authorize(context, "one")
+        val waiting = NativeVault(context).pending("one")
+        val change = waiting.getJSONObject(waiting.length() - 1)
+        NativeVault(context).acknowledge(change.getString("token"))
+        return change
+    }
+
+    private fun step(domain: String, vararg fields: Node) = domain to listOf(Node("page", tag = null, domain = domain, children = fields))
+    private fun whole(domain: String) = step(domain, user(focused = true), password())
+
+    /** An account as the app writes it into the index: with its user name and its apps. */
+    private fun ownersAccount(host: String, pkg: String) {
+        val rows = JSONArray().put(account("mine", host) {
+            put("login", "owner").put("pkg", pkg).put("signature", context.signer(pkg))
+            put("apps", JSONArray().put(JSONObject().put("pkg", pkg).put("signature", context.signer(pkg))))
+        })
+        NativeVault(context).replace("one", rows, rows)
+        FillMemory.authorize(context, "one")
+        assertEquals(1, NativeVault(context).records().length())
+    }
+
+    @Test fun aNewPasswordOnTheWebsiteOfAnAppChangesItsAccount() {
+        ownersAccount("example.com", app)
+        val change = saved(app, whole("https://login.example.com"))
+        assertEquals("mine", change.optString("recordId"))
+        assertEquals("changed", change.getString("password"))
+        assertFalse("the page does not say whose app this is", change.has("signature"))
+    }
+
+    @Test fun anotherWebsiteNeverChangesTheAccountOfTheApp() {
+        ownersAccount("example.com", app)
+        val change = saved(app, whole("https://shop.example"))
+        assertFalse(change.has("recordId"))
+        assertFalse(change.has("signature"))
+        assertEquals("the new account knows its website", "shop.example", change.getString("page"))
+        ownersAccount("whatsapp.com", named)
         AutofillDomains.confirmApp(context, "one", named, context.signer(named))
-        assertEquals(context.signer(named), state(ask(pageInside("https://whatsapp.com"), named)).getString("signature"))
+        val own = saved(named, whole("https://www.whatsapp.com"))
+        assertEquals("mine", own.optString("recordId"))
+        assertEquals(context.signer(named), own.getString("signature"))
+    }
+
+    @Test fun theUserNameOfTheStepBeforeIsKeptOnTheSameWebsite() {
+        val fields = arrayOf(user(focused = true)) to arrayOf(password(focused = true))
+        fun login(first: String, second: String) = ownersAccount("example.com", app).let { saved(app, step(first, *fields.first), step(second, *fields.second)) }
+        assertEquals("owner", login("https://login.example.com", "https://auth.example.com").getString("username"))
+        assertEquals("", login("https://login.example.com", "https://shop.example").getString("username"))
+        assertEquals("", login("https://one.co.uk", "https://two.co.uk").getString("username"))
     }
 
     @Test fun aPageThatSaysNothingAboutItselfIsNotTheApp() {
