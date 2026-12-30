@@ -268,13 +268,12 @@ class BrowsersTest {
         }
         val above = split(typeBelow = false)
         assertEquals(BrowserPage(null, "github.com", 0), above)
-        val choice = AccountChoice().apply { make("github2", "me", chrome, above, 0, last = "github.com") }
+        val choice = AccountChoice().apply { make("github2", "me", chrome, above, 0) }
         assertTrue(choice.countsOn(chrome, split(typeBelow = false), 1))
         var heard = 0
         LoginFocusService.onPageChanged = { heard++ }
         val below = split(typeBelow = true)
         assertEquals(BrowserPage(null, "auth.wikimedia.org", 1), below)
-        assertFalse(above.sameAs(below))
         assertFalse(choice.countsOn(chrome, below, 1))
         assertNull(choice.id)
         split(typeBelow = false)
@@ -305,6 +304,14 @@ class BrowsersTest {
             assertEquals(own, keyboardUnder(node("android")))
             assertEquals("com.other/.Keyboard", keyboardUnder(node("com.example")))
         } finally { before.set(KeyboardSwitch, null) }
+    }
+
+    @Test fun aWindowThatDoesNotAnswerCouldBeTheOneInUse() {
+        val list = node("android")
+        show(bar(chrome, "url_bar", "bank.example"), list, active = list, focused = list)
+        val silent = AccessibilityWindowInfo.obtain().also { shadowOf(it).apply { setId(9); setType(AccessibilityWindowInfo.TYPE_APPLICATION) } }
+        shadowOf(service as AccessibilityService).setWindows(service.windows + silent)
+        assertNull(service.browserHost(chrome))
     }
 
     @Test fun bothFieldsAreFilledUnderAList() {

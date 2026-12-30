@@ -133,13 +133,14 @@ class HirzKeyboardService : InputMethodService() {
     private var pendingAccountId: String? = null
     private var pendingAccountTarget: Target? = null
     private var insertionGeneration = 0
-    private data class SearchFill(val id: String, val target: Target, val password: Boolean, val page: BrowserPage?, val deadline: Long)
+    private data class SearchFill(val id: String, val target: Target, val password: Boolean, val deadline: Long)
+    /** An account from the search, and the page that it may be filled into. */
+    private class Picked(val id: String, val page: BrowserPage?)
     private var searchFill: SearchFill? = null
     private val resumeSearchFill = Runnable { completeSearchSelection() }
     private var sessionHost: String? = null
     private var sessionPage: BrowserPage? = null // Null in an app.
-    private var fillingPick = false // The account that was just picked is being filled.
-    private var knownHost: Pair<String, String>? = null // The last website that was known, with its browser.
+    private var knownPage: Pair<String, BrowserPage>? = null // The last window that was known, with its browser.
     private var matching = emptySet<String>() // The accounts of the website or app in use.
 
     private fun completeSearchSelection() {
@@ -163,27 +164,25 @@ class HirzKeyboardService : InputMethodService() {
             return
         }
         refreshVaultUi()
-        // The search has just closed, or the autofill list is open: the website is often back in a moment, and only then are
-        // both fields filled.
-        val page = sessionPage
-        val waits = pending.page?.window != null && page?.window == null || page != null && page.site == null &&
-            knownHost?.first == pending.target.pkg && SystemClock.uptimeMillis() < pending.deadline - 1000
-        if (selected?.optString("id") != pending.id || waits) {
+        if (choice.id != pending.id) {
+            searchFill = null
+            fillError("Another page is open. Tap Search again.")
+            return
+        }
+        // The search has just closed, or the autofill list is open: the page where the owner picked is often back in a moment.
+        // Until it surely is, nothing is filled.
+        if (selected?.optString("id") != pending.id) {
             expiry.removeCallbacks(resumeSearchFill)
             expiry.postDelayed(resumeSearchFill, 50)
             return
         }
         searchFill = null // consume before filling: lifecycle callbacks must not repeat insertion
         val password = passwordEditor(editor)
-        if (password != pending.password || !password && editor.inputType != pending.target.type ||
-            page != null && pending.page?.sameAs(page) == false) {
-            choice.clear()
-            refreshVaultUi()
+        if (password != pending.password || !password && editor.inputType != pending.target.type) {
             fillError("Input field changed. Tap User or Pass to fill it.")
             return
         }
-        fillingPick = true
-        try { fill(searchFillField(password, pending.id in matching)) } finally { fillingPick = false }
+        fill(searchFillField(password, pending.id in matching), Picked(pending.id, sessionPage))
     }
     private var searching = false
     private var query = ""
@@ -192,7 +191,9 @@ class HirzKeyboardService : InputMethodService() {
     private var unlockedOver: String? = null
     private val comeBack = KeyboardReturn(expiry, { isInputViewShown }) {
         val editor = currentInputEditorInfo
-        if (editor != null && editor.packageName == unlockedOver && editor.inputType != InputType.TYPE_NULL) showAgain()
+        // The editor stays here after the owner left it, for example to the home screen. Its connection does not.
+        if (editor != null && editor.packageName == unlockedOver && editor.inputType != InputType.TYPE_NULL &&
+            currentInputStarted && currentInputBinding != null && currentInputConnection != null) showAgain()
     }
 
     private fun showAgain() {
@@ -398,8 +399,12 @@ class HirzKeyboardService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
 
-    private fun fill(field: String) {
+    private fun fill(field: String, picked: Picked? = null) {
         refreshVaultUi()
+        if (picked != null && (selected?.optString("id") != picked.id || sessionPage != picked.page)) {
+            fillError("Another page is open. Tap Search again.")
+            return
+        }
         val vault = NativeVault(this)
         if (!FillVault.isUnlocked(this, vault.profile)) { fillError("Vault is locked. Tap Unlock first."); return }
         val chosen = selected ?: run { fillError("No account selected. Tap Search."); return }
@@ -425,7 +430,7 @@ class HirzKeyboardService : InputMethodService() {
             closePicker()
             return
         }
-        if (field == "both") { fill("username"); return } // The page shows only one of them.
+        if (field == "both") { fill("username", picked); return } // The page shows only one of them.
         if (field == "all" && keyboardPasswordField(active.type)) { fillError("Tap the username field first, or use Pass."); return }
         val password = if (field == "all") record.optString("password") else null
         val verifiedBrowser = isVerifiedBrowser(active.pkg, signer(active.pkg))
@@ -459,13 +464,17 @@ class HirzKeyboardService : InputMethodService() {
         val generation = ++insertionGeneration
         fun valid() = generation == insertionGeneration && atTarget(active) &&
             NativeVault(this).profile == active.profile && FillVault.isUnlocked(this, active.profile) && !accountDialogOpen
+        // Two windows of a browser can have the same field, so a later step looks at the page again.
+        val page = sessionPage
+        fun samePage() = page?.detected != true ||
+            LoginFocusService.active?.pageInUse(active.pkg)?.let { it.window == page.window && it.site == page.site } == true
         if (!valid()) { fillError("Input focus changed. Tap the website field again."); return }
         val connection = currentInputConnection
         if (connection == null) {
             val deadline = SystemClock.uptimeMillis() + 600
             val retry = object : Runnable {
                 override fun run() {
-                    if (!valid()) { fillError("Input focus changed during filling."); return }
+                    if (!valid() || !samePage()) { fillError("Input focus changed during filling."); return }
                     if (SystemClock.uptimeMillis() >= deadline) { fillError("No InputConnection. Tap the website field again."); return }
                     if (currentInputConnection != null) insertText(active, value, passwordField, complete)
                     else expiry.postDelayed(this, 30)
@@ -490,7 +499,7 @@ class HirzKeyboardService : InputMethodService() {
         var offset = 0
         val fallback = object : Runnable {
             override fun run() {
-                if (!valid()) { fillError("Input focus changed during filling."); return }
+                if (!valid() || !samePage()) { fillError("Input focus changed during filling."); return }
                 val input = currentInputConnection ?: run { fillError("No InputConnection."); return }
                 if (offset >= value.length) { complete(); return }
                 val end = offset + Character.charCount(value.codePointAt(offset))
@@ -595,6 +604,7 @@ class HirzKeyboardService : InputMethodService() {
     }
 
     private fun leaveKeyboard(showPicker: Boolean) {
+        comeBack.stop()
         insertionGeneration++
         delayedFill?.let(expiry::removeCallbacks)
         delayedFill = null
@@ -617,6 +627,7 @@ class HirzKeyboardService : InputMethodService() {
 
     private fun openVault(prompt: Boolean = true) {
         if (KeyboardUnlock.token != null) return
+        comeBack.stop()
         val vault = NativeVault(this)
         val profile = vault.profile
         if (profile == null) {
@@ -643,13 +654,16 @@ class HirzKeyboardService : InputMethodService() {
     private fun updateAccounts(vault: NativeVault, active: Target, rows: org.json.JSONArray, selectedId: String? = null) {
         val records = rows.objects()
         val signature = signer(active.pkg)
-        val page = if (isVerifiedBrowser(active.pkg, signature)) LoginFocusService.active?.readPage(active.pkg) ?: BrowserPage.OFF else null
+        val detection = LoginFocusService.active
+        val page = if (detection?.verifiedBrowserPackage(active.pkg) ?: isVerifiedBrowser(active.pkg, signature))
+            detection?.readPage(active.pkg) ?: BrowserPage.OFF else null
         val pageHost = page?.host
         val host = pageHost ?: packageDomain(active.pkg, resources.getStringArray(R.array.autofill_package_domains)
             .associate { it.substringBefore('=') to it.substringAfter('=') })
         val ranks = vault.index().objects().associate { row ->
             val hosts = row.optJSONArray("hosts")
-            val linked = signature != null && (row.optString("pkg") == active.pkg && row.optString("signature") == signature ||
+            // A browser shows every website, so an account that was once saved for the browser itself must not match them all.
+            val linked = page == null && signature != null && (row.optString("pkg") == active.pkg && row.optString("signature") == signature ||
                 row.optJSONArray("apps")?.objects()?.any { it.optString("pkg") == active.pkg && it.optString("signature") == signature } == true)
             val matched = host != null && hosts != null && (0 until hosts.length()).any { sameSite(host, hosts.optString(it)) }
             row.getString("id") to if (linked) 0 else if (matched) 1 else 2
@@ -666,14 +680,13 @@ class HirzKeyboardService : InputMethodService() {
         // Another window, such as the search of this keyboard, hides the website for a moment. Then this looks once more.
         if (pageHost == null && sessionHost != null) expiry.postDelayed(refreshVisibleVault, 600)
         val preferredId = when {
-            searchFill != null || fillingPick -> selectedId
             choice.id != null -> if (choice.countsOn(active.pkg, page, SystemClock.elapsedRealtime())) selectedId else null
             // In a browser without a known website, only a picked account counts.
             else -> selectedId.takeIf { pageHost == sessionHost && (page == null || pageHost != null) }
         }
         sessionHost = pageHost
         sessionPage = page
-        if (pageHost != null) knownHost = active.pkg to pageHost
+        if (page?.window != null) knownPage = active.pkg to page
         selected = accounts.firstOrNull { it.getString("id") == preferredId }
             ?: accounts.firstOrNull { (ranks[it.getString("id")] ?: 2) < 2 }
         target = active
@@ -820,6 +833,19 @@ class HirzKeyboardService : InputMethodService() {
         }
     }
 
+    private fun pick(account: org.json.JSONObject, from: Target, password: Boolean) {
+        val id = account.optString("id")
+        pendingAccountId = id
+        pendingAccountTarget = from
+        selected = account
+        // Under the autofill list, two windows cannot be told apart. The account then belongs to the last window that was known.
+        val page = sessionPage?.let { now ->
+            if (now.detected && now.window == null) knownPage?.takeIf { it.first == from.pkg }?.second ?: now else now
+        }
+        choice.make(id, from.profile, from.pkg, page, SystemClock.elapsedRealtime())
+        searchFill = SearchFill(id, from, password, SystemClock.uptimeMillis() + 1800)
+    }
+
     private fun showAccountPicker() {
         refreshVaultUi()
         if (accounts.isEmpty()) return
@@ -850,13 +876,7 @@ class HirzKeyboardService : InputMethodService() {
                     withBadge(super.getView(position, null, parent).apply { (this as TextView).setTextColor(Color.WHITE) }, visible[position].badge())
             }
             list.setOnItemClickListener { _, _, position, _ ->
-                pendingAccountId = visible[position].optString("id")
-                pendingAccountTarget = originalTarget
-                selected = visible[position]
-                choice.make(visible[position].optString("id"), originalTarget.profile, originalTarget.pkg, sessionPage,
-                    SystemClock.elapsedRealtime(), knownHost?.takeIf { it.first == originalTarget.pkg }?.second)
-                searchFill = SearchFill(visible[position].optString("id"), originalTarget, originalPassword, sessionPage,
-                    SystemClock.uptimeMillis() + 1800)
+                pick(visible[position], originalTarget, originalPassword)
                 dialog.dismiss()
             }
         }
@@ -908,20 +928,18 @@ internal class AccountChoice {
     var profile: String? = null
         private set
     private var app: String? = null
-    private var host: String? = null
     private var page: BrowserPage? = null
     private var time = 0L
 
-    /** [page] is null in an app. Where the website is not known, the choice belongs to the [last] one that was. */
-    fun make(id: String, profile: String, app: String, page: BrowserPage?, now: Long, last: String? = null) {
+    /** [page] is null in an app. */
+    fun make(id: String, profile: String, app: String, page: BrowserPage?, now: Long) {
         this.id = id
         this.profile = profile
         this.app = app
         this.page = page
-        host = page?.site ?: last
         time = now
     }
-    fun clear() { id = null; profile = null; app = null; host = null; page = null }
+    fun clear() { id = null; profile = null; app = null; page = null }
 
     /**
      * Another website ends the choice. Where two windows show different websites, it counts only in the window where the owner
@@ -933,7 +951,7 @@ internal class AccountChoice {
         if (id == null || app != this.app) return false
         if (page == null || picked == null) return page == null && picked == null
         val site = page.site
-        if (site != null && site != host) { clear(); return false }
+        if (site != null && site != picked.site) { clear(); return false }
         val counts = when {
             page.host != null -> true
             site != null -> page.window == picked.window

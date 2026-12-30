@@ -124,10 +124,6 @@ internal fun Browser.agree(pkg: String, host: String?, others: List<Accessibilit
 internal data class BrowserPage(val host: String?, val shown: String?, val window: Int?, val detected: Boolean = true) {
     val site get() = host ?: shown
 
-    /** False when [now] is surely another window or another website. */
-    fun sameAs(now: BrowserPage) = (window == null || now.window == null || window == now.window) &&
-        (site == null || now.site == null || site == now.site)
-
     companion object { val OFF = BrowserPage(null, null, null, detected = false) }
 }
 

@@ -67,8 +67,7 @@ class KeyboardAccountTest {
     private fun website(host: String, window: Int = 1) = BrowserPage(host, host, window)
     /** Another window shows a different website. */
     private fun beside(host: String, window: Int) = BrowserPage(null, host, window)
-    private fun picked(page: BrowserPage?, last: String? = null, app: String = chrome) =
-        AccountChoice().apply { make("B", "me", app, page, 0, last) }
+    private fun picked(page: BrowserPage?, app: String = chrome) = AccountChoice().apply { make("B", "me", app, page, 0) }
 
     @Test fun theChosenAccountWaitsWhileTheWebsiteIsNotKnown() {
         val choice = picked(website("bank.example"))
@@ -91,7 +90,7 @@ class KeyboardAccountTest {
 
     /** Two windows of Chrome side by side: the password of GitHub was filled into the other website. */
     @Test fun inASplitScreenTheAccountStaysInItsWindow() {
-        val choice = picked(beside("github.com", 1), last = "github.com")
+        val choice = picked(beside("github.com", 1))
         assertTrue(choice.countsOn(chrome, beside("github.com", 1), 1))
         assertFalse(choice.countsOn(chrome, beside("github.com", 2), 1)) // The same website, but it was not picked there.
         assertTrue(choice.countsOn(chrome, beside("github.com", 1), 1))
@@ -102,16 +101,13 @@ class KeyboardAccountTest {
         assertFalse(choice.countsOn(chrome, beside("github.com", 1), 1))
     }
 
-    /** The owner picks again while the autofill list of Android hides the website. */
-    @Test fun anAccountPickedWhileTheWebsiteIsHiddenStays() {
-        val choice = picked(unknown, last = "github.com")
-        assertFalse(choice.countsOn(chrome, unknown, 1))
-        assertTrue(choice.countsOn(chrome, website("github.com"), 1))
-        assertFalse(choice.countsOn(chrome, unknown, 1))
-        assertTrue(choice.countsOn(chrome, website("github.com"), 1))
-        val moved = picked(unknown, last = "github.com")
-        assertFalse(moved.countsOn(chrome, website("evil.example"), 1))
-        assertNull(moved.id)
+    /** Nobody knows where this was, so no website may claim the account later. */
+    @Test fun anAccountPickedOnAnUnknownPageNeverCountsOnAWebsite() {
+        for (page in listOf(unknown, BrowserPage(null, null, 1), BrowserPage.OFF)) {
+            val choice = picked(page)
+            assertFalse(choice.countsOn(chrome, website("github.com"), 1))
+            assertNull(choice.id)
+        }
     }
 
     @Test fun aWindowWithoutAnAddressKeepsTheAccountForAMinute() {
@@ -168,14 +164,6 @@ class KeyboardAccountTest {
         refused.start()
         looper.idleFor(java.time.Duration.ofSeconds(10))
         assertEquals(30, asked)
-    }
-
-    @Test fun anotherWindowOrWebsiteStopsTheSearchFromFilling() {
-        assertFalse(website("github.com", 1).sameAs(website("github.com", 2)))
-        assertFalse(website("github.com").sameAs(website("evil.example")))
-        assertFalse(beside("github.com", 1).sameAs(beside("evil.example", 1)))
-        assertTrue(website("github.com").sameAs(beside("github.com", 1)))
-        assertTrue(unknown.sameAs(website("github.com")))
     }
 
     @Test fun theSearchFillsBothFieldsOnlyForThisWebsite() {

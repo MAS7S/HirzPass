@@ -325,16 +325,23 @@ open class LoginFocusService : AccessibilityService() {
         val focused = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
         val others = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
         var unknownFocus = false
+        // Before Android 11 only the windows of the main screen are listed.
+        var unknownWindow = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R &&
+            getSystemService(android.hardware.display.DisplayManager::class.java).displays.size > 1
         try {
             for (window in open) {
                 val root = window.root
-                if (root == null) { if (window.isFocused) unknownFocus = true; continue }
+                if (root == null) {
+                    if (window.isFocused) unknownFocus = true
+                    if (window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) unknownWindow = true
+                    continue
+                }
                 own(root)?.let { (if (window.isFocused) focused else others) += it }
             }
         } finally { open.forEach { it.recycle() } }
         val active = own(rootInActiveWindow)
         if (active == null && focused.isEmpty())
-            return if (!unknownFocus && others.size == 1) AppWindows(others.single(), emptyList()) else AppWindows(null, others)
+            return if (!unknownFocus && !unknownWindow && others.size == 1) AppWindows(others.single(), emptyList()) else AppWindows(null, others)
         if (unknownFocus && active == null) return AppWindows(null, focused + others)
         // With several screens, each can have its own window with the focus.
         val only = focused.singleOrNull() ?: return AppWindows(active, (focused + others).filter { root ->
@@ -366,7 +373,7 @@ open class LoginFocusService : AccessibilityService() {
     /** For the keyboard. A page, or a window, that differs from what it read here is news for it. */
     internal fun readPage(pkg: String): BrowserPage = pageInUse(pkg).also { lastPage = pkg to it }
 
-    private fun pageInUse(pkg: String): BrowserPage {
+    internal fun pageInUse(pkg: String): BrowserPage {
         if (!verifiedBrowserPackage(pkg)) return BrowserPage(null, null, null)
         val browser = browsers.getValue(pkg)
         val windows = windowsOf(pkg)
