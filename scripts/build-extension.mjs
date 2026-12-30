@@ -201,7 +201,8 @@ try {
   await cp('extension/unlock-bridge.html', join(staging, 'unlock-bridge.html'));
 
   // The background worker reads which websites share their passkeys. A policy cannot limit that to one address when the
-  // server redirects it, so the pages, which never need it, may not do it at all.
+  // server redirects it, so the pages, which never need it, cannot ask for it themselves. Files that are no page, such as
+  // the icons, still have the policy of the manifest.
   const { content_security_policy: policy } = JSON.parse(await readFile(join(staging, 'manifest.json'), 'utf8'));
   const allowed = /connect-src [^;]*/.exec(policy.extension_pages)[0];
   const forPages = replaceOnce(allowed, ' https://*/.well-known/webauthn', '', 'extension/manifest.json');
