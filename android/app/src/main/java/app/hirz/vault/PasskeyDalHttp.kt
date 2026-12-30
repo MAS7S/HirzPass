@@ -41,6 +41,11 @@ internal class DalDiagnostics {
         passkeyTrace("DAL", issue.code)
     }
 
+    /** Whether another try can help, because the answer never arrived. */
+    val offline get() = listOfNotNull(first, api).any {
+        it.problem in setOf(DalProblem.DNS, DalProblem.CONNECT, DalProblem.TIMEOUT, DalProblem.TLS, DalProblem.IO)
+    }
+
     fun summary() = listOfNotNull(first, api).distinct().joinToString(" / ") { it.code }
 }
 

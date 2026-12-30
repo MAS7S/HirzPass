@@ -320,17 +320,19 @@ class SiteCredentialAuth : Activity() {
         }
         passkeyTrace("FAIL", code)
         // Whoever cancelled knows why there is no passkey.
-        if (create && reason != PasskeyFailure.BIOMETRIC_CANCELLED) explain(reason, detail, code)
+        if (create && reason != PasskeyFailure.BIOMETRIC_CANCELLED) explain(reason, detail, code, diagnostics?.offline == true)
         else complete(failureResult(reason))
     }
 
     /** A toast ends after two lines, which is too short for the reason and the code. */
-    private fun explain(reason: PasskeyFailure, detail: PasskeyFailureDetail?, code: String) {
+    private fun explain(reason: PasskeyFailure, detail: PasskeyFailureDetail?, code: String, offline: Boolean) {
         if (completed || isFinishing || isDestroyed) return
         completed = true
         gate.end()
-        setResult(RESULT_OK, failureResult(reason)) // Whatever closes this window, the website gets this answer.
-        val text = SpannableStringBuilder(getString(reason.message(detail), intent.getStringExtra("host").orEmpty())).append("\n\n")
+        setResult(RESULT_OK, failureResult(reason)) // The website gets this answer when the window closes, in any way.
+        val text = SpannableStringBuilder(getString(reason.message(detail), intent.getStringExtra("host").orEmpty()))
+        if (offline) text.append(" ").append(getString(R.string.passkey_check_connection))
+        text.append("\n\n")
         val start = text.length
         text.append(code).setSpan(RelativeSizeSpan(0.75f), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         explanation = AlertDialog.Builder(this, R.style.HirzAutofillAlert).setTitle(R.string.passkey_not_created).setMessage(text)

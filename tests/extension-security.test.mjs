@@ -10,6 +10,7 @@ import { runInNewContext } from 'node:vm';
 import { verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { dispatchCommand, installMenus } from '../extension/src/background/commands.js';
 import { relyingParty } from '../extension/src/background/passkeys.js';
+import { isRelatedOrigin } from '../extension/src/background/related-origins.js';
 import { sendRuntimeMessage } from '../extension/src/content/index.js';
 import { publicCredential } from '../extension/src/content/passkey-main.js';
 import { VaultSession, newRecordId } from '../web/wasm/vault.js';
@@ -153,7 +154,11 @@ test('manifest.json enforces MV3, minimal Phase 2 permissions, commands, and str
     csp,
     /connect-src 'self' https:\/\/identitytoolkit\.googleapis\.com https:\/\/securetoken\.googleapis\.com https:\/\/firestore\.googleapis\.com/,
   );
-  assert.doesNotMatch(csp, /'unsafe-inline'|'unsafe-eval'|\*/);
+  // Of other websites the extension may read this one address only, over HTTPS.
+  const lists = ' https://*/.well-known/webauthn;';
+  assert.ok(csp.endsWith(lists));
+  assert.doesNotMatch(csp.slice(0, -lists.length), /'unsafe-inline'|'unsafe-eval'|\*/);
+  assert.equal(manifest.host_permissions, undefined);
 });
 
 test('extension source files contain no XSS sinks, inline scripts, console logging, or network calls in content scripts', async () => {
@@ -169,6 +174,7 @@ test('extension source files contain no XSS sinks, inline scripts, console loggi
     'extension/src/background/commands.js',
     'extension/src/background/passkeys.js',
     'extension/src/background/passkey-ports.js',
+    'extension/src/background/related-origins.js',
     'extension/src/content/passkey-main.js',
     'extension/src/content/passkey-bridge.js',
     'extension/src/content/passkey-prompt.js',
@@ -3253,13 +3259,16 @@ test('settings persist interception across worker restarts and a website cannot 
 });
 
 test('WebAuthn scopes rely on Chrome metadata, full suffix rules, private tenants and secure contexts', () => {
-  assert.deepEqual(relyingParty(sender), { origin, rp: 'login.example.org' });
-  assert.deepEqual(relyingParty(sender, 'EXAMPLE.org'), { origin, rp: 'example.org' });
+  assert.deepEqual(relyingParty(sender), { origin, rp: 'login.example.org', related: false });
+  assert.deepEqual(relyingParty(sender, 'EXAMPLE.org'), { origin, rp: 'example.org', related: false });
+  for (const rp of ['notexample.org', 'ample.org', 'example.de', 'sub.login.example.org']) {
+    assert.deepEqual(relyingParty(sender, rp), { origin, rp, related: true });
+  }
   const check = (url, rp) => relyingParty({ tab: { id: 1, url }, frameId: 0 }, rp);
   assert.equal(check('http://localhost:3000').rp, 'localhost');
   assert.equal(check('https://a.b.co.uk', 'b.co.uk').rp, 'b.co.uk');
   assert.equal(check('https://www.bücher.de', 'bücher.de').rp, 'xn--bcher-kva.de');
-  for (const rp of ['org', 'notexample.org', 'ample.org', 'example.org:8443', 'example.org/',
+  for (const rp of ['org', 'de', 'co.uk', 'localhost', '127.0.0.1', 'example.org:8443', 'example.org/',
     'example.org.', ' example.org', 'https://example.org', '@example.org', '', null]) {
     assert.throws(() => relyingParty(sender, rp), { name: 'SecurityError' });
   }
@@ -3271,6 +3280,38 @@ test('WebAuthn scopes rely on Chrome metadata, full suffix rules, private tenant
   for (const patch of [{ frameId: 1 }, { origin: 'null' }, { url: 'https://other.test' }, { tab: {} }]) {
     assert.throws(() => relyingParty({ ...sender, ...patch }), { name: 'SecurityError' });
   }
+});
+
+test('the list of related websites gives the same answers as on Android', async t => {
+  const rows = JSON.parse(await readFile(new URL('android/app/src/test/resources/related-origins.json', ROOT), 'utf8'));
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  let request;
+  const answer = make => { globalThis.fetch = async (...args) => { request = args; return make(); }; };
+  for (const { case: name, origin, body, status = 200, type = 'application/json', allowed } of rows) {
+    answer(() => new Response(body, { status, headers: { 'Content-Type': type } }));
+    assert.equal(await isRelatedOrigin('example.com', origin), allowed, name);
+  }
+  const [url, { credentials, referrerPolicy, headers }] = request;
+  assert.equal(url, 'https://example.com/.well-known/webauthn');
+  assert.deepEqual({ credentials, referrerPolicy, headers },
+    { credentials: 'omit', referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' } });
+
+  const web = 'https://example.de';
+  const list = JSON.stringify({ origins: [web] });
+  const long = size => new Response(list + ' '.repeat(size - list.length), { headers: { 'Content-Type': 'application/json' } });
+  answer(() => long(256 * 1024));
+  assert.equal(await isRelatedOrigin('example.com', web), true);
+  answer(() => long(256 * 1024 + 1));
+  assert.equal(await isRelatedOrigin('example.com', web), false);
+  answer(() => { throw new TypeError('Failed to fetch'); });
+  assert.equal(await isRelatedOrigin('example.com', web), false);
+  // A server that never answers, when the page is left.
+  globalThis.fetch = (_url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  const lifetime = new AbortController();
+  const waiting = isRelatedOrigin('example.com', web, lifetime.signal);
+  lifetime.abort();
+  assert.equal(await waiting, false);
 });
 
 function fakePort(name, sender) {
@@ -3458,7 +3499,42 @@ test('real extension registration, fresh native UV, encrypted outbox and cross-p
 
   assert.ok((await bg.handleMessage({ action: 'hirz:unlockVault', masterPassword })).ok);
   assert.deepEqual((await start('get', { ...get, allowCredentials: ['Yg'] })).result, { fallback: true });
-  assert.deepEqual((await start('get', { ...get, rpId: 'evil.test' })).result, { error: 'SecurityError' });
+  const related = 'example.de';
+  const listed = { origins: [origin] };
+  const asked = [];
+  let list = null;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    asked.push(url);
+    if (!list) throw new TypeError('offline');
+    return Response.json(list);
+  };
+  t.after(() => { globalThis.fetch = previousFetch; });
+  // Without a passkey for it, or without a list that names this website, HirzPass stays out of it.
+  assert.deepEqual((await start('get', { ...get, rpId: related })).result, { fallback: true });
+  assert.deepEqual(asked, [], 'nobody is asked about a passkey that is not here');
+  const elsewhere = { ...create, rp: { id: related, name: 'Fixture' } };
+  for (list of [null, {}, { origins: ['https://example.org'] }]) {
+    assert.deepEqual((await start('create', elsewhere)).result, { fallback: true });
+  }
+  assert.deepEqual(new Set(asked), new Set(['https://example.de/.well-known/webauthn']));
+  assert.deepEqual((await start('create', { ...create, rp: { id: 'de', name: 'Fixture' } })).result, { error: 'SecurityError' });
+  list = listed;
+  const shared = await start('create', elsewhere);
+  assert.equal(shared.prompt.rp, related);
+  assert.equal(shared.prompt.origin, origin);
+  const made = await shared.confirm();
+  const relatedChecks = { expectedOrigin: origin, expectedRPID: related, requireUserVerification: true };
+  const relatedRegistration = await verifyRegistrationResponse({ ...relatedChecks, response: made.credential, expectedChallenge: challenge });
+  assert.ok(relatedRegistration.verified);
+  const signing = await start('get', { ...get, rpId: related });
+  const relatedSigned = await signing.confirm({ id: made.credential.id });
+  assert.ok((await verifyAuthenticationResponse({ ...relatedChecks, expectedChallenge: get.challenge,
+    response: relatedSigned.credential, credential: relatedRegistration.registrationInfo.credential })).verified);
+  list = {};
+  assert.deepEqual((await start('get', { ...get, rpId: related })).result, { fallback: true }, 'signing in needs the list too');
+  await storage.saveVaultCache({ ...await storage.loadVaultCache(), records: [row], outbox: [] });
+  prompts = 1;
   const excluded = { ...create, excludeCredentials: [credential.id] };
   assert.deepEqual(await (await start('create', excluded)).confirm(), { error: 'InvalidStateError' });
   const auth = await start('get', { ...get, allowCredentials: [credential.id] });

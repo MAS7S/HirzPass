@@ -3164,6 +3164,7 @@ CHECKS = {
     "account safety windows": ["account-safety.py", "windows"],
     # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
     "extension unlock": ["extension-unlock.py"],
+    "extension passkeys": ["extension-passkeys.py"],
 }
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
@@ -3173,7 +3174,7 @@ PARTS = [
     ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
      "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
-    ["extension unlock", "switch account update", "theme windows",
+    ["extension unlock", "extension passkeys", "switch account update", "theme windows",
      "latest pages web", "latest pages android", "latest pages windows"],
     ["switch account web", "account safety web", "vault settings web"],
     ["switch account android", "account safety android", "vault settings android"],

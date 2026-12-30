@@ -1,12 +1,14 @@
 import { getDomain } from 'tldts';
 import { signSiteKey, siteAlgorithm, siteClient, siteResponse } from '../../../web/src/crypto/site-passkey.js';
 import { sameHeader } from '../../../web/src/storage/vault-store.js';
+import { isRelatedOrigin } from './related-origins.js';
 import { generateNewRecordId, openSiteAccount, sealPasswordRecord } from '../core/crypto.js';
 
 const fail = (name = 'NotAllowedError') => { throw new DOMException('', name); };
 const native = { fallback: true };
 const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
+/** `related` means that this website is not one of the RP, so only the RP itself can allow it. */
 export function relyingParty(sender, requested) {
   if (sender?.frameId !== 0 || !Number.isInteger(sender.tab?.id)) fail('SecurityError');
   let url;
@@ -22,9 +24,9 @@ export function relyingParty(sender, requested) {
   if (typeof input !== 'string' || !input || /[^\p{L}\p{N}\p{M}.-]/u.test(input)) fail('SecurityError');
   let rp;
   try { rp = new URL('https://' + input).hostname; } catch { fail('SecurityError'); }
-  if (rp.length > 253 || !domain.test(rp) || (hostname !== rp &&
-      (!hostname.endsWith('.' + rp) || !getDomain(rp, { allowPrivateDomains: true })))) fail('SecurityError');
-  return { rp, origin };
+  if (rp.length > 253 || !domain.test(rp) ||
+      (hostname !== rp && !getDomain(rp, { allowPrivateDomains: true }))) fail('SecurityError');
+  return { rp, origin, related: hostname !== rp && !hostname.endsWith('.' + rp) };
 }
 
 function validBytes(value, max) {
@@ -49,7 +51,7 @@ export async function beginPasskey(request, sender, services) {
   const { method, options } = request;
   const create = method === 'create';
   if ((!create && method !== 'get') || !options) fail();
-  const { rp, origin } = relyingParty(sender, create ? options.rp?.id : options.rpId);
+  const { rp, origin, related } = relyingParty(sender, create ? options.rp?.id : options.rpId);
   const { user, challenge } = options;
   const ids = (create ? options.excludeCredentials : options.allowCredentials) ?? [];
   if (!validBytes(challenge, 65536) || !Array.isArray(ids) || ids.length > 256 ||
@@ -87,6 +89,8 @@ export async function beginPasskey(request, sender, services) {
     matches = find(cache);
     if (!matches.length) return native;
   }
+  // The browser makes its own check then, and other passkeys of this computer still work.
+  if (related && !await isRelatedOrigin(rp, origin, services.signal)) return native;
   const hello = cache.biometric?.provider === 'native' && await available();
   const view = {
     language: prefs.language, theme: prefs.theme, rp, origin, create, hello, locked,
