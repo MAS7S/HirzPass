@@ -43,7 +43,9 @@ class AutofillAuthActivity : FillAuthentication() {
         chosen = null
         val selectedId = before?.first ?: intent.getStringExtra("recordId")
         val name = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-        val destination = listOfNotNull(name, pkg, host, page).distinct().joinToString(" · ")
+        // The website of someone else comes first, by the part that says whose it is. A long address could hide that at its end.
+        val site = page?.takeIf { host == null }?.let { registrableAutofillDomain(it) ?: it }
+        val destination = listOfNotNull(site, name, pkg, host, page).distinct().joinToString(" · ")
         if (selectedId != null) {
             val record = all.firstOrNull { it.optString("id") == selectedId } ?: return unlockFirst()
             return if (before != null) deliver(record, before.second) else choose(record, destination) { finish() }

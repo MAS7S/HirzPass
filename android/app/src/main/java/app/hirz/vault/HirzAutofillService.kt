@@ -192,7 +192,7 @@ class HirzAutofillService : AutofillService() {
         var currentWindow = 0
         val frames = mutableMapOf<String, Int>()
         fun visit(node: AssistStructure.ViewNode, inherited: String?, parentScheme: String?, insideWeb: Boolean, insideHidden: Boolean,
-            parentFrame: Int, depth: Int) {
+            parentFrame: Int, insideOwn: Boolean, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return
             val html = node.htmlInfo
             val hidden = insideHidden || node.visibility != android.view.View.VISIBLE
@@ -207,6 +207,9 @@ class HirzAutofillService : AutofillService() {
                 (named.equals("file", true) || domain?.lowercase(java.util.Locale.ROOT) in setOf("localhost", "127.0.0.1"))
             val scheme = named.takeUnless { ownPage }
             val origin = if (nameless) "" else if (ownPage) null else resolveWebOrigin(domain, scheme, inherited, address = compatibilityDomain)
+            val own = ownPage || insideOwn && origin == null
+            // A page inside an app that says nothing about itself, not even that the app brought it, can be anything.
+            val unnamed = !browser && html != null && origin == null && !own && Build.VERSION.SDK_INT >= 28
             // What gets no account still belongs together only within one website. A frame without a name is always its own.
             val frame = if (nameless) frames.getOrPut("#${frames.size}") { frames.size + 1 }
                 else if (origin == "" && !domain.isNullOrBlank()) frames.getOrPut("$scheme://$domain") { frames.size + 1 }
@@ -222,14 +225,14 @@ class HirzAutofillService : AutofillService() {
                     (html?.tag.equals("input", true) && "readonly" !in attrs && "disabled" !in attrs &&
                         attrs["type"] !in setOf("hidden", "submit", "button", "checkbox", "radio", "file")) ||
                     (node.inputType and InputType.TYPE_MASK_CLASS != 0))) {
-                fields.add(AutofillField(id, kind, node.isFocused, origin, currentWindow, webInput, frame,
+                fields.add(AutofillField(id, kind, node.isFocused, if (unnamed) "" else origin, currentWindow, webInput, frame,
                     kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs)))
             }
-            for (i in 0 until node.childCount) visit(node.getChildAt(i), origin, scheme, webInput, hidden, frame, depth + 1)
+            for (i in 0 until node.childCount) visit(node.getChildAt(i), origin, scheme, webInput, hidden, frame, own, depth + 1)
         }
         for (i in 0 until structure.windowNodeCount) {
             currentWindow = i
-            visit(structure.getWindowNodeAt(i).rootViewNode, null, null, insideWeb = false, insideHidden = false, parentFrame = 0, depth = 0)
+            visit(structure.getWindowNodeAt(i).rootViewNode, null, null, insideWeb = false, insideHidden = false, parentFrame = 0, insideOwn = false, depth = 0)
         }
         loginForm(fields, manual)?.let { form ->
             if (fields.any { it.focused && it.kind in listOf(FieldKind.USERNAME, FieldKind.PASSWORD) })
@@ -313,7 +316,7 @@ class HirzAutofillService : AutofillService() {
             val otherSite = !browser && candidate != null && host == null
             if (!searchOnly && !locked && !otherSite && profile != null && (password != null || user != null) && pkg != packageName) {
                 val previousUser = user ?: priorState?.takeIf {
-                    it.getString("pkg") == pkg && it.getString("host") == host && it.getString("profile") == profile
+                    it.getString("pkg") == pkg && it.getString("host") == host && it.getString("page") == page && it.getString("profile") == profile
                 }?.getParcelable<AutofillId>("user")
                 val info = if (password != null) SaveInfo.Builder(
                     SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(password)
@@ -324,8 +327,10 @@ class HirzAutofillService : AutofillService() {
                     if (Build.VERSION.SDK_INT >= 29) setFlags(SaveInfo.FLAG_DELAY_SAVE)
                 }
                 response.setSaveInfo(info.build()).setClientState(android.os.Bundle().apply {
-                    putString("profile", profile); putString("pkg", pkg); putString("signature", signature)
-                    putString("host", host); putParcelable("pass", password); putParcelable("user", previousUser)
+                    putString("profile", profile); putString("pkg", pkg)
+                    // A login of another website is saved on its own: no link to the app, and never over an account of the app.
+                    putString("signature", app.takeIf { page == null || host != null })
+                    putString("host", host); putString("page", page); putParcelable("pass", password); putParcelable("user", previousUser)
                 })
             }
             audit.put("host", host?.let { runCatching { com.google.common.net.InternetDomainName.from(it).topPrivateDomain().toString() }.getOrNull() }).put("matches", offered).put("result", if (offered == 0) "Search available" else "Accounts and search available")

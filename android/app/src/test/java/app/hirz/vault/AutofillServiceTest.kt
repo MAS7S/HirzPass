@@ -511,6 +511,36 @@ class AutofillServiceTest {
         assertEquals(listOf(search), options(ask(pageInside("https://evil.example"), app)).titles())
     }
 
+    private fun state(response: FillResponse?) = hidden(response!!, "getClientState") as Bundle
+
+    /** Without the signature, a saved login gets no link to the app and replaces no account of it. */
+    @Test fun aLoginOfAnotherWebsiteIsNotSavedForTheAppAroundIt() {
+        unlock()
+        for (domain in listOf("https://shop.example", "http://shop.example")) {
+            val outside = state(ask(pageInside(domain), app))
+            assertEquals(app, outside.getString("pkg"))
+            assertNull(domain, outside.getString("signature"))
+        }
+        assertEquals("shop.example", state(ask(pageInside("https://shop.example"), app)).getString("page"))
+        assertEquals(context.signer(app), state(ask(appFields, app)).getString("signature"))
+        AutofillDomains.confirmApp(context, "one", named, context.signer(named))
+        assertEquals(context.signer(named), state(ask(pageInside("https://whatsapp.com"), named)).getString("signature"))
+    }
+
+    @Test fun aPageThatSaysNothingAboutItselfIsNotTheApp() {
+        fun titles(domain: String?) = options(ask(listOf(Node("page", tag = null, domain = domain, children = arrayOf(user(focused = true), password()))), app)).titles()
+        assertEquals(listOf(search), titles(null))
+        assertEquals("a page that the app brought", listOf("inapp", search), titles("file:///android_asset/login.html"))
+    }
+
+    @Test fun theQuestionStartsWithTheWebsiteThatIsAsking() {
+        unlock()
+        val window = open(options(ask(pageInside("https://whatsapp.com.login.evil.com"), named)).single().sender)
+        searchFor(window, "bank")
+        choose(window, "bank")
+        assertTrue(shadowOf(ShadowDialog.getLatestDialog()).title.startsWith("evil.com · "))
+    }
+
     /** Only one question, also for an account of something else. */
     @Test fun theSearchConfirmsANewAppToo() {
         unlock()
