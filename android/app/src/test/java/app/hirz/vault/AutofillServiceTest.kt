@@ -439,10 +439,31 @@ class AutofillServiceTest {
         assertNotNull(option.sender)
         assertEquals(nothing, option.values)
         assertNull(filled(open(option.sender)))
-        assertFalse("not for another vault", AutofillDomains.isConfirmedApp(context, "two", named, "any"))
-        assertTrue(AutofillDomains.forgetVault(context, "one"))
         install(named, "0506")
+        assertTrue(AutofillDomains.isConfirmedApp(context, "one", named, context.signer(named)))
+        assertFalse("not for another vault", AutofillDomains.isConfirmedApp(context, "two", named, context.signer(named)))
+        assertTrue(AutofillDomains.forgetVault(context, "one"))
         assertNotNull("a deleted vault takes its answers along", named().account("chat1").sender)
+    }
+
+    @Test fun anAccountLinkedToTheSignatureOfTheAppNeedsNoQuestion() {
+        val accounts = JSONArray().put(account("linked", "whatsapp.com") { put("pkg", named).put("signature", context.signer(named)) })
+            .put(account("chat1", "whatsapp.com"))
+        NativeVault(context).replace("one", accounts, accounts)
+        val locked = named().account("linked").sender
+        val unlocked = { FillMemory.authorize(context, "one"); assertEquals(2, NativeVault(context).records().length()) }
+        assertEquals("linked-secret", filled(open(locked, unlocked))!!["password"])
+        assertNull(ShadowDialog.getLatestDialog())
+        val options = named()
+        assertNull(options.account("linked").sender)
+        assertEquals("linked-secret", options.account("linked").values["password"])
+        assertNotNull("another account of this app is still asked about", options.account("chat1").sender)
+    }
+
+    @Test fun anAppWithoutASignatureIsNeverConfirmed() {
+        AutofillDomains.confirmApp(context, "one", named, null)
+        assertFalse(AutofillDomains.isConfirmedApp(context, "one", named, null))
+        assertFalse(AutofillDomains.isConfirmedApp(context, "one", named, ""))
     }
 
     /** Only one question, also for an account of something else. */
