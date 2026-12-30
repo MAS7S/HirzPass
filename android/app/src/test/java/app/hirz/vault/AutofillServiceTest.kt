@@ -466,6 +466,51 @@ class AutofillServiceTest {
         assertFalse(AutofillDomains.isConfirmedApp(context, "one", named, ""))
     }
 
+    private fun pageInside(domain: String) =
+        listOf(Node("page", tag = null, domain = domain, children = arrayOf(user(focused = true), password())))
+
+    /** An app can open the website of anyone, and the owner confirmed only the app. */
+    @Test fun anotherWebsiteInsideAnAppNeverGetsTheAccountsOfTheApp() {
+        val accounts = JSONArray().put(account("chat1", "whatsapp.com")).put(account("bank", "bank.example"))
+            .put(account("linked", "whatsapp.com") { put("pkg", named).put("signature", context.signer(named)) })
+            .put(account("nowhere", "") { put("hosts", JSONArray()).put("pkg", named).put("signature", context.signer(named)) })
+        NativeVault(context).replace("one", accounts, accounts)
+        AutofillDomains.confirmApp(context, "one", named, context.signer(named))
+        val unlocked = { FillMemory.authorize(context, "one"); assertEquals(4, NativeVault(context).records().length()) }
+        for (domain in listOf("https://evil.example", "https://bank.example", "https://whatsapp.com.evil.example")) {
+            FillMemory.clear()
+            assertEquals(domain, listOf(search), options(ask(pageInside(domain), named)).titles())
+            unlocked()
+            val response = ask(pageInside(domain), named)
+            assertNull("nothing to save for the app", hidden(response!!, "getSaveInfo"))
+            val window = open(options(response).single().sender)
+            for (title in listOf("chat1", "linked", "nowhere", "bank")) {
+                searchFor(window, title)
+                choose(window, title)
+                assertNull("$domain asks for $title", filled(window))
+                assertTrue(shadowOf(ShadowDialog.getLatestDialog()).title.contains(domain.removePrefix("https://")))
+            }
+            ok()
+            assertEquals("bank-secret", filled(window)!!["password"])
+            assertFalse("it does not become a login of the app", NativeVault.isWaiting(context, "one"))
+        }
+        // The website of the app itself, also on a subdomain, and the app without any website.
+        for (fields in listOf(pageInside("https://whatsapp.com"), pageInside("https://www.whatsapp.com"), appFields)) {
+            val response = ask(fields, named)
+            assertEquals(setOf("chat1", "linked", "nowhere", search), options(response).titles().toSet())
+            assertEquals("chat1-secret", options(response).account("chat1").values["password"])
+            assertNotNull(hidden(response!!, "getSaveInfo"))
+        }
+    }
+
+    @Test fun aLinkedAppGetsItsAccountsOnlyOnTheirOwnWebsite() {
+        val accounts = JSONArray().put(account("inapp", "example.com") { put("pkg", app).put("signature", context.signer(app)) })
+        NativeVault(context).replace("one", accounts, accounts)
+        assertEquals(listOf("inapp", search), options(ask(pageInside("https://login.example.com"), app)).titles())
+        assertEquals(listOf("inapp", search), options(ask(appFields, app)).titles())
+        assertEquals(listOf(search), options(ask(pageInside("https://evil.example"), app)).titles())
+    }
+
     /** Only one question, also for an account of something else. */
     @Test fun theSearchConfirmsANewAppToo() {
         unlock()

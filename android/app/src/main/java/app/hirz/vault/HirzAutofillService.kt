@@ -247,7 +247,10 @@ class HirzAutofillService : AutofillService() {
             val candidate = packageDomain(pkg, packageDomains)
             // A page without HTTPS, or a frame that does not say whose it is, is not the app around it either.
             val unknownSite = focus.origin == ""
-            val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain) else candidate.takeUnless { unknownSite }
+            // The website that an app shows. It gets the accounts of the app only when it is the website of the app.
+            val page = focus.origin.takeUnless { browser || unknownSite }
+            val host = if (browser) resolveAutofillBrowserHost(focus.origin, compatibilityDomain)
+                else candidate?.takeUnless { unknownSite || page != null && !sameSite(page, it) }
             val app = signature.takeUnless { unknownSite }
             // Known only by its package name, which another app could use too. The owner confirms it once, in the window.
             val newApp = !browser && host != null && !AutofillDomains.isConfirmedApp(this, profileId, pkg, app)
@@ -259,7 +262,7 @@ class HirzAutofillService : AutofillService() {
                     putExtra("nativeApp", !browser)
                     putExtra("profile", NativeVault(this@HirzAutofillService).profile)
                     putExtra("recordId", recordId)
-                    putExtra("pkg", pkg); putExtra("signature", app); putExtra("host", host)
+                    putExtra("pkg", pkg); putExtra("signature", app); putExtra("host", host); putExtra("page", page)
                     if (asksValue) putExtra("unknownId", focus.id)
                     putExtra("usernameId", user); putExtra("passwordId", password); putExtra("otpId", otp)
                 }
@@ -292,7 +295,7 @@ class HirzAutofillService : AutofillService() {
             // The names can be read while the vault is locked. Once the vault itself is asked, only what it has can be filled.
             val index = if (searchOnly) org.json.JSONArray() else
                 runCatching { vault.index(waiting = !vaultOpen && !FillVault.replacesCopy(this, profileId)) }.getOrElse { org.json.JSONArray() }
-            val matches = matchingLogins(index, browser, pkg, app, host, AutofillDomains.subdomainDomains(this))
+            val matches = matchingLogins(index, browser, pkg, app, host, AutofillDomains.subdomainDomains(this), page)
             val rows = (0 until index.length()).mapNotNull { index.optJSONObject(it) }.filter { it.optString("id") in matches }
                 .sortedByDescending { matches[it.optString("id")] }
             // The search comes last and always has its place above the keyboard.
@@ -306,7 +309,9 @@ class HirzAutofillService : AutofillService() {
             addOption(getString(R.string.autofill_search), null, minOf(offered, last).takeIf { it >= 0 })
             val profile = NativeVault(this).profile
             // A field for a new password is not named before the owner is in it: Android would not ask again for it, and offer nothing there.
-            if (!searchOnly && !locked && profile != null && (password != null || user != null) && pkg != packageName) {
+            // What the owner types on another website inside an app is no login of that app.
+            val otherSite = !browser && candidate != null && host == null
+            if (!searchOnly && !locked && !otherSite && profile != null && (password != null || user != null) && pkg != packageName) {
                 val previousUser = user ?: priorState?.takeIf {
                     it.getString("pkg") == pkg && it.getString("host") == host && it.getString("profile") == profile
                 }?.getParcelable<AutofillId>("user")

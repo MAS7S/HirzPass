@@ -34,15 +34,16 @@ class AutofillAuthActivity : FillAuthentication() {
         val records = runCatching { FillVault.rows(this, vault) }.getOrElse { return unlockFirst() }
         val pkg = intent.getStringExtra("pkg").orEmpty()
         val host = intent.getStringExtra("host")
+        val page = intent.getStringExtra("page")
         val subdomainDomains = AutofillDomains.subdomainDomains(this)
         matches = matchingLogins(runCatching { vault.index() }.getOrElse { org.json.JSONArray() }, !intent.getBooleanExtra("nativeApp", false),
-            pkg, intent.getStringExtra("signature"), host, subdomainDomains)
+            pkg, intent.getStringExtra("signature"), host, subdomainDomains, page)
         val all = (0 until records.length()).map { records.getJSONObject(it) }
         val before = chosen
         chosen = null
         val selectedId = before?.first ?: intent.getStringExtra("recordId")
         val name = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-        val destination = listOfNotNull(name, pkg, host).distinct().joinToString(" · ")
+        val destination = listOfNotNull(name, pkg, host, page).distinct().joinToString(" · ")
         if (selectedId != null) {
             val record = all.firstOrNull { it.optString("id") == selectedId } ?: return unlockFirst()
             return if (before != null) deliver(record, before.second) else choose(record, destination) { finish() }
@@ -191,7 +192,9 @@ class AutofillAuthActivity : FillAuthentication() {
             } else record.optString(field)
             if (!value.isNullOrEmpty()) { dataset.setValue(id, AutofillValue.forText(value)); count++ }
         }
-        if (count > 0 && matches[record.getString("id")] != true && intent.getBooleanExtra("nativeApp", false) && intent.getStringExtra("signature") != null) {
+        // A login for another website inside an app must not be offered in the app itself later.
+        val ofTheApp = intent.getStringExtra("page") == null || intent.getStringExtra("host") != null
+        if (count > 0 && ofTheApp && matches[record.getString("id")] != true && intent.getBooleanExtra("nativeApp", false) && intent.getStringExtra("signature") != null) {
             vault.stage(profile, JSONObject().put("recordId", record.getString("id")).put("pkg", intent.getStringExtra("pkg"))
                 .put("signature", intent.getStringExtra("signature")))
         }

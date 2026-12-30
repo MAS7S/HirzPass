@@ -52,18 +52,20 @@ internal fun namedForNewPassword(hints: List<String>, html: Map<String, String>)
 /**
  * The logins of [index] that belong to an app or a website, by their id: true for a link to this very app, false for the same
  * website. A link never counts in a [browser]: older versions could save a login for a browser that they did not know, as if
- * it was an app, and it would match every website.
+ * it was an app, and it would match every website. On a website that an app shows, [page], a link counts only when the website
+ * belongs to the app, which [host] then says, or to the account. Apps also open links of others.
  */
 internal fun matchingLogins(index: JSONArray, browser: Boolean, pkg: String?, signature: String?, host: String?,
-    subdomainDomains: Set<String>): Map<String, Boolean> {
+    subdomainDomains: Set<String>, page: String? = null): Map<String, Boolean> {
     val matches = mutableMapOf<String, Boolean>()
     for (at in 0 until index.length()) {
         val row = index.optJSONObject(at) ?: continue
         val apps = row.optJSONArray("apps")
-        val linked = !browser && !pkg.isNullOrEmpty() && !signature.isNullOrEmpty() &&
+        val hosts = row.optJSONArray("hosts")
+        val ownPage = page == null || host != null || hosts != null && (0 until hosts.length()).any { sameSite(hosts.optString(it), page) }
+        val linked = !browser && ownPage && !pkg.isNullOrEmpty() && !signature.isNullOrEmpty() &&
             (listOf(row) + (0 until (apps?.length() ?: 0)).mapNotNull { apps?.optJSONObject(it) })
                 .any { it.optString("pkg") == pkg && it.optString("signature") == signature }
-        val hosts = row.optJSONArray("hosts")
         val site = host != null && hosts != null &&
             (0 until hosts.length()).any { matchesAutofillHost(hosts.optString(it), host, subdomainDomains) }
         if (linked || site) matches[row.optString("id")] = linked
