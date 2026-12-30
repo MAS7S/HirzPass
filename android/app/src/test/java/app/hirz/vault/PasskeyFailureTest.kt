@@ -31,8 +31,17 @@ class PasskeyFailureTest {
         for (reason in PasskeyFailure.values()) {
             val activity = Robolectric.buildActivity(SiteCredentialAuth::class.java).create().get()
             activity.fail(reason)
-            assertTrue(activity.isFinishing)
             val shadow = shadowOf(activity)
+            // Nobody has to press anything before the answer is there. Only the window waits.
+            val dialog = activity.explanation
+            assertEquals(reason == PasskeyFailure.BIOMETRIC_CANCELLED, dialog == null)
+            if (dialog != null) {
+                assertFalse(activity.isFinishing)
+                assertTrue(PendingIntentHandler.retrieveCreateCredentialException(shadow.resultIntent) != null)
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+            assertTrue(activity.isFinishing)
             assertEquals(Activity.RESULT_OK, shadow.resultCode)
             val error = PendingIntentHandler.retrieveCreateCredentialException(shadow.resultIntent)
             when (reason) {
@@ -41,6 +50,29 @@ class PasskeyFailureTest {
                 else -> assertEquals(expected.getValue(reason), (error as CreatePublicKeyCredentialDomException).domError.javaClass)
             }
         }
+    }
+
+    private fun explained(reason: PasskeyFailure, detail: PasskeyFailureDetail? = null, diagnostics: DalDiagnostics? = null): String {
+        val intent = android.content.Intent().putExtra("host", "example.org")
+        val activity = Robolectric.buildActivity(SiteCredentialAuth::class.java, intent).create().get()
+        activity.fail(reason, detail, diagnostics)
+        return activity.explanation!!.findViewById<android.widget.TextView>(android.R.id.message).text.toString()
+    }
+
+    @Test fun theOwnerReadsWhyThereIsNoPasskeyAndTheCodeBelow() {
+        assertEquals("You already have a passkey for this account in HirzPass.\n\nCREDENTIAL_EXISTS", explained(PasskeyFailure.CREDENTIAL_EXISTS))
+        val other = explained(PasskeyFailure.ORIGIN_NOT_ALLOWED, PasskeyFailureDetail.WEB_ORIGIN_MISMATCH,
+            DalDiagnostics().apply { report(DalIssue(DalSource.RELATED, DalProblem.HTTP, 404)) })
+        assertTrue(other, "this website may use passkeys of example.org" in other)
+        assertTrue(other, other.endsWith("\n\nWEB_ORIGIN_MISMATCH (RELATED_HTTP_404)"))
+        for (reason in PasskeyFailure.values().filter { it != PasskeyFailure.BIOMETRIC_CANCELLED }) {
+            for (detail in PasskeyFailureDetail.values().toList() + null) assertFalse("%" in explained(reason, detail))
+        }
+    }
+
+    @Test @Config(qualifiers = "ar") fun theReasonIsInTheLanguageOfThePhone() {
+        val text = explained(PasskeyFailure.CREDENTIAL_EXISTS)
+        assertTrue(text, text.startsWith("لديك مفتاح مرور"))
     }
 
     @Test fun preservesExactDelegatedOriginInClientData() {

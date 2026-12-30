@@ -33,9 +33,9 @@ class PasskeyAssetStatementsTest {
 
     @Test fun clientDataKeepsTheNativeApkOriginAfterVerification() {
         val apkOrigin = "android:apk-key-hash:" + NativePasskeys.encode(ByteArray(32) { 0xfc.toByte() })
-        val origin = passkeyOrigin(null, "example.org", { apkOrigin }) {
+        val origin = passkeyOrigin(null, "example.org", { apkOrigin }, {
             requirePasskeyAppLink({ AppLinkStatus.LINKED }) { error("unexpected Google request") }
-        }
+        })
         val data = org.json.JSONObject(passkeyClientData(true, "YQ", origin).decodeToString())
         assertEquals(apkOrigin, data.getString("origin"))
     }

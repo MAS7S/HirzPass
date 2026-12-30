@@ -138,7 +138,11 @@ class PasskeySaveTest : PasskeySaveChecks() {
             .put("id", name).put("envelope", change.getString(3)).put("key", key).toString())
 
         // The website knows this passkey, so it gets no second one.
-        val again = result(fromChrome(listOf(key))) { answer(masterPassword) }
+        val again = result(fromChrome(listOf(key))) {
+            answer(masterPassword)
+            waitFor("the reason") { node { it.text?.toString()?.startsWith(context.getString(R.string.passkey_exists)) == true } }
+            press(android.R.string.ok)
+        }
         val refusal = PendingIntentHandler.retrieveCreateCredentialException(again)
         assertTrue((refusal as CreatePublicKeyCredentialDomException).domError is InvalidStateError)
         assertEquals(1, rows("outbox").length())

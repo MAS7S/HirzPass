@@ -480,6 +480,10 @@ class KeyboardPickTest {
         }
         window(node(app, "app/drawn"))
         assertEquals("inapp", header())
+        window(node(app, "app/drawn"), node(app, "unreadable"))
+        assertEquals("what Android cannot read can be a page", null, header())
+        window(node(app, "app/drawn"))
+        assertEquals("inapp", header())
         window(node(app, "app/drawn"), node(app, null).apply { className = "android.webkit.WebView" })
         assertEquals(null, header())
     }

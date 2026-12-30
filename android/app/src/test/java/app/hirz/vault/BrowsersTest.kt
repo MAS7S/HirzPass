@@ -42,7 +42,7 @@ class SearchableNode : ShadowAccessibilityNodeInfo() {
     @Implementation
     fun findFocus(focus: Int): AccessibilityNodeInfo? {
         fun search(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
-            if (node.isFocused) node else (0 until node.childCount).firstNotNullOfOrNull { search(node.getChild(it)) }
+            if (node.isFocused) node else (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::search) }
         return search(self)
     }
 
@@ -52,6 +52,14 @@ class SearchableNode : ShadowAccessibilityNodeInfo() {
         if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) written += "${self.viewIdResourceName.substringAfter("/")}=$text"
         return true
     }
+
+    /** Android names a child that it then cannot read. */
+    @Implementation
+    public override fun getChildCount(): Int = if (self.viewIdResourceName == "unreadable") 1 else super.getChildCount()
+
+    @Implementation
+    public override fun getChild(index: Int): AccessibilityNodeInfo? =
+        if (self.viewIdResourceName == "unreadable") null else super.getChild(index)
 
     /** A copy of a node loses its window here, so the tests keep the window in the name of its root. */
     @Implementation

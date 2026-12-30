@@ -13,4 +13,14 @@
     <string name="fill_master_failed">تعذّر فتح الخزنة. افتح HirzPass وحاول من هناك.</string>
     <string name="keyboard_detection_off">اكتشاف المواقع متوقف. اضغط لتفعيله.</string>
     <string name="file_not_saved">تعذّر حفظ الملف. حاول مرة أخرى.</string>
+    <string name="passkey_not_created">لم يتم إنشاء مفتاح المرور</string>
+    <string name="passkey_exists">لديك مفتاح مرور لهذا الحساب في HirzPass بالفعل.</string>
+    <string name="passkey_unsupported">يتطلب %1$s نوعًا من مفاتيح المرور لا يستطيع HirzPass إنشاءه.</string>
+    <string name="passkey_bad_request">أرسل الموقع أو التطبيق طلبًا لا يستطيع HirzPass استخدامه.</string>
+    <string name="passkey_other_website">تعذّر على HirzPass التأكد من أن هذا الموقع يحق له استخدام مفاتيح المرور الخاصة بـ %1$s. تحقق من اتصالك ثم حاول مرة أخرى.</string>
+    <string name="passkey_other_app">تعذّر على HirzPass التأكد من أن هذا التطبيق تابع لـ %1$s. تحقق من اتصالك ثم حاول مرة أخرى.</string>
+    <string name="passkey_unknown_browser">لا يعرف HirzPass هذا المتصفح، لذلك لا يستطيع التأكد من الموقع المفتوح.</string>
+    <string name="passkey_not_confirmed">تعذّر على HirzPass التأكد من هويتك. حاول مرة أخرى.</string>
+    <string name="passkey_not_saved">تعذّر حفظ مفتاح المرور. حاول مرة أخرى.</string>
+    <string name="passkey_failed">حدث خطأ ما. حاول مرة أخرى.</string>
 </resources>

@@ -166,6 +166,17 @@ class PasskeyCeremonyTest {
         assertEquals(PasskeyFailureDetail.APP_SIGNER_MISMATCH, error.detail)
     }
 
+    /** Some websites and apps write null where WebAuthn lets them leave a field out. */
+    @Test fun aFieldThatIsNullCountsAsLeftOut() {
+        val options = JSONObject("""{"rp":{"id":null},"rpId":null}""")
+        for (create in listOf(true, false)) assertEquals("login.example.org", requestRpId(options, create) { browser })
+        fun account(user: String) = passkeyAccount(rp, JSONObject(user), JSONObject(), 1).let { it.getString("title") to it.getString("username") }
+        assertEquals("Person" to "me", account("""{"name":"me","displayName":"Person"}"""))
+        for (none in listOf(""""displayName":null""", """"displayName":" """", """"id":"YQ"""")) assertEquals("me" to "me", account("""{"name":"me",$none}"""))
+        for (none in listOf("{}", """{"name":null,"displayName":null}""")) assertEquals(rp to "", account(none))
+        assertEquals("Person" to "", account("""{"name":null,"displayName":"Person"}"""))
+    }
+
     @Test fun exactAppBindingAndRpChecks() {
         assertEquals(rp, passkeyRpId("EXAMPLE.ORG"))
         val noId = JSONObject().put("rp", JSONObject())
