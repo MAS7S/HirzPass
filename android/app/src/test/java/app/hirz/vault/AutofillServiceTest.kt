@@ -886,7 +886,7 @@ class AutofillServiceTest {
 
     @Test fun aFieldThatOnlyMentionsAPasswordGetsNoneByItself() {
         unlock()
-        val names = listOf("search_passwords", "searchPasswords", "Search passwords", "message_password", "messages_password", "searchpassword", "password_hint",
+        val names = listOf("search_passwords", "searchPasswords", "Search passwords", "message_password", "messages_password", "searchpassword", "Filter passwords", "password_hint",
             "passwordHint", "Password hints", "forgotPassword", "forgot_password", "Hint for your password", "ابحث عن كلمة المرور", "رسالة مع كلمة المرور", "تلميح كلمة المرور")
         for (name in names) for ((nodes, pkg) in labelled(name)) {
             assertEquals("$name in $pkg", emptyList<String>(), options(ask(nodes, pkg)).titles())
@@ -903,7 +903,8 @@ class AutofillServiceTest {
         unlock()
         for (name in listOf("forgot-password-email", "forgotPasswordEmail", "Email to reset your password", "retrieve-password-email",
             "forgotpasswordemail", "reset_password_mobile", "Mobile number to reset your password", "البريد لاستعادة كلمة المرور",
-            "البريد الإلكتروني لاسترجاع كلمة المرور", "البريد لاعادة تعيين كلمة المرور", "رقم الجوال لاسترداد كلمة المرور"))
+            "البريد الإلكتروني لاسترجاع كلمة المرور", "البريد لاعادة تعيين كلمة المرور", "رقم الجوال لاسترداد كلمة المرور",
+            "الايميل لاستعادة كلمة المرور"))
             for ((nodes, pkg) in labelled(name)) {
                 val options = options(ask(nodes, pkg))
                 val account = if (pkg == app) "inapp" else "github1"
@@ -943,11 +944,19 @@ class AutofillServiceTest {
         unlock()
         fun shown(id: String, label: String) = Node(id, text, focused = true, attributes = mapOf("type" to "text", "id" to id, "placeholder" to label))
         for (first in listOf(shown("resetByEmail_newPassword", "New password"), shown("resetPasswordByPhone_password", "Password"),
-            shown("reset_email_new_password", "Your new password"))) {
+            shown("reset_email_new_password", "Your new password"), shown("resetPasswordByEmail_new", "كلمة المرور الجديدة"),
+            shown("resetPasswordByEmail_confirm", "تأكيد كلمة المرور"), shown("resetPasswordByEmail_confirm", "Re-enter password"),
+            shown("reset_password_by_phone_pwd", "أدخل كلمة المرور الجديدة"), shown("resetPasswordByEmail_2", "Create a password"),
+            shown("resetPasswordByEmail_2", "Please enter new password"), shown("resetPasswordByEmail_2", "New password (min 8 characters)"),
+            shown("reset-password-phone-confirm", "Retype password"), shown("resetPasswordByEmail_pwd", ""),
+            shown("reset_password", "Must not contain your username"), shown("reset_new_password", "Must differ from your email"))) {
             val response = requireNotNull(ask(page(first, Node("confirm", secret, attributes = mapOf("type" to "password")))))
             assertEquals("github1-secret", options(response).account("github1").values[first.name])
             assertNull(first.name, (hidden(response, "getClientState") as Bundle).getParcelable<AutofillId>("user"))
         }
+        // Even labels that mislead completely only offer the wrong thing.
+        val misleading = ask(page(shown("reset", "Email to reset your password"), Node("confirm", secret, attributes = mapOf("type" to "password"))))
+        assertNull((hidden(misleading!!, "getClientState") as Bundle).getParcelable<AutofillId>("user"))
     }
 
     /** A plain field of Android has many lines unless the app says otherwise, and an app can hide its text without telling. */
@@ -969,5 +978,13 @@ class AutofillServiceTest {
         }
         val address = Node("f", text, focused = true, attributes = mapOf("type" to "text", "id" to "forgot-password-form", "placeholder" to "Email"))
         assertEquals("github1-name", options(ask(page(address))).account("github1").values["f"])
+    }
+
+    /** A website chooses its labels. The regular expressions of Android can take forever where those of this test do not. */
+    @Test(timeout = 20_000) fun aVeryLongLabelTakesNoTime() {
+        for (part in listOf("email to reset ", "email for reset ", "password new ", "a ", "1", "aA", "|", " ")) {
+            val label = part.repeat(20_000)
+            ask(page(Node("f", text, focused = true, attributes = mapOf("type" to "text", "name" to "some password", "id" to label, "placeholder" to "password${label}x"))))
+        }
     }
 }
