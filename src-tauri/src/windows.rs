@@ -214,7 +214,10 @@ async fn hello_assert(
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_session_unlocked()?;
-        crate::windows_hello::open(&store, hwnd, &profile_id, &credential_id, arabic)
+        crate::windows_hello::open(&store, hwnd, &profile_id, &credential_id, arabic, || {
+            // From now on the page may read the items. Before, its long turn could hold back the prompt.
+            let _ = window.emit_to("main", "hirz-hello-asks", &profile_id);
+        })
     })
     .await
     .map_err(|_| "passkey.failed")?
@@ -1081,8 +1084,13 @@ pub fn run() {
             write_device_backup,
             save_backup,
         ])
-        .run(tauri::generate_context!())
-        .expect("could not start Hirz");
+        .build(tauri::generate_context!())
+        .expect("could not start Hirz")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<SharedStore>().finish();
+            }
+        });
 }
 
 #[cfg(test)]

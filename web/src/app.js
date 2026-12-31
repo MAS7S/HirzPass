@@ -1460,10 +1460,7 @@ const unlockWithDevice = ({ automatic = false, earlyItem = null } = {}) => actio
       || early && !user && !approved();
     let secret;
     try {
-      const asking = readVaultPasskey(item.passkey, controller.signal, item.id);
-      // Windows reads the sealed items while its prompt is open. The other platforms have a database, which is fast.
-      if (desktop) void store.list(item.id).catch(() => {});
-      secret = await asking;
+      secret = await readVaultPasskey(item.passkey, controller.signal, item.id);
       if (stopped()) return;
       await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
       if (stopped()) return;
@@ -2192,6 +2189,7 @@ function renderRows() {
     previous = letter;
   }
   el('records').replaceChildren(list);
+  reserveRows();
   if (wide) renderCollectionSelection(shown);
   markOpenRecord();
 }
@@ -5513,6 +5511,9 @@ async function start() {
       else showSplash(false);
     });
     await listen('hirz-left', lockOnLeaving);
+    // Windows Hello has read what it needs, so the page reads the sealed items while the prompt is open. The other
+    // platforms have a database, which is fast.
+    await listen('hirz-hello-asks', ({ payload }) => void store?.list(payload).catch(() => {}));
     await listen('hirz-session-unlock', () => {
       windowsSessionLocked = false;
     });
@@ -5758,7 +5759,7 @@ function showPage(page) {
 
 /**
  * Rows off the screen keep a place of their usual height. With large text a row is taller, so there all of them are laid
- * out before the list returns to where it was.
+ * out. Otherwise the list would move to other items whenever it is made again.
  */
 function reserveRows() {
   const list = el('records');

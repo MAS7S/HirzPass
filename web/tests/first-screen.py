@@ -42,13 +42,17 @@ WINDOWS = '''globalThis.isTauri = true;
     const empty = { revision: 0, data: { vaults: [], records: [], outbox: [] } };
     const file = () => JSON.parse(localStorage.getItem('fixture.store')) ?? empty;
     const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const callbacks = [], listeners = [];
     let using = 0;
-    globalThis.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
+    globalThis.__TAURI_INTERNALS__ = { transformCallback: callback => callbacks.push(callback) - 1, async invoke(command, args) {
+        if (command === 'plugin:event|listen') return listeners.push(args);
         if (command === 'legacy_available') return false;
         if (command === 'sign_in_google') return TOKEN;
         if (command === 'hello_enroll') return { credentialId: 'C'.repeat(43), protected: [8, 0, 2], secret: Array(32).fill(7) };
         if (command === 'hello_assert') {
+            await pause(60); // Windows Hello reads the file itself first, in the same turns as the page.
             calls.push('prompt');
+            for (const { event, handler } of listeners) if (event === 'hirz-hello-asks') callbacks[handler]({ event, payload: args.profileId });
             await pause(600);
             calls.push('accepted');
             return Array(32).fill(7);
@@ -129,20 +133,39 @@ def long_list(page, wide):
         row.hover()
         assert row.evaluate("""row => parseFloat(getComputedStyle(row).overflowClipMargin)
             >= -parseFloat(getComputedStyle(row, '::before').insetInlineEnd)""")
-        return
     top = """() => { const row = [...document.querySelectorAll('#records .record')].find(row => row.getBoundingClientRect().bottom > 200);
         return [row.textContent, Math.round(row.getBoundingClientRect().top)]; }"""
-    for text in ('100%', '200%'):
-        page.evaluate('text => { document.documentElement.style.fontSize = text; }', text)
-        page.locator('[data-tab=browse]:visible').click()
-        page.locator('#browse-panel').get_by_role('button', name='Passwords').first.click()
-        page.mouse.move(200, 400)
+    def scroll():
+        page.mouse.move(300, 500)
         for _ in range(6):
             page.mouse.wheel(0, 600)
             page.wait_for_timeout(80)
         page.wait_for_timeout(200)
         before = page.evaluate(top)
         assert 'Site 000' not in before[0], before
+        return before
+
+    # The list is made again after every change and every sync, and stays where it is.
+    for text in ('100%', '130%', '200%'):
+        page.evaluate('text => { document.documentElement.style.fontSize = text; }', text)
+        before = scroll()
+        page.evaluate("""() => [...document.querySelectorAll('#records .record')]
+            .find(row => row.getBoundingClientRect().top > 400).querySelector('.more-item').click()""")
+        page.get_by_role('button', name='Move to Trash', exact=True).click()
+        page.locator('#remove').get_by_role('button', name='Move to Trash').click()
+        expect(page.locator('#remove')).to_be_hidden()
+        page.wait_for_timeout(400)
+        after = page.evaluate(top)
+        assert after[0] == before[0] and abs(after[1] - before[1]) < 3, (text, before, after)
+        page.evaluate("() => { document.scrollingElement.scrollTo(0, 0); document.getElementById('main').scrollTo(0, 0); }")
+    if wide:
+        page.evaluate("document.documentElement.style.fontSize = ''")
+        return
+    for text in ('100%', '200%'):
+        page.evaluate('text => { document.documentElement.style.fontSize = text; }', text)
+        page.locator('[data-tab=browse]:visible').click()
+        page.locator('#browse-panel').get_by_role('button', name='Passwords').first.click()
+        before = scroll()
         page.evaluate("""() => [...document.querySelectorAll('#records .record-open')]
             .find(row => row.getBoundingClientRect().top > 300).click()""")
         expect(page.locator('#note-view')).to_be_visible()

@@ -80,13 +80,14 @@ impl SharedStore {
     /// The vaults, or nothing when the page already has this state. Without `whole` only the entries of the vaults
     /// come, without their records, which can be large.
     pub fn view(&self, known: Option<&str>, whole: bool) -> Result<Option<StoreView>, StoreError> {
-        let _turn = self.0.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = self.0.turn.lock().unwrap_or_else(PoisonError::into_inner);
         // The stamp comes first. If another process changes the file now, the next call sees another stamp.
         let stamp = self.stamp()?;
         if known == Some(stamp.as_str()) {
             return Ok(None);
         }
         let snapshot = self.wait_for_others(ClientStore::read)?;
+        drop(turn);
         let mut data = serde_json::to_value(&snapshot.data)?;
         if !whole && let Some(tables) = data.as_object_mut() {
             tables.retain(|name, _| name == "vaults");
@@ -110,6 +111,11 @@ impl SharedStore {
             stamp: self.stamp()?,
             revision: revision + 1,
         }))
+    }
+
+    /// Waits for the access that has its turn. The app calls this before it ends, so a save is not cut off.
+    pub fn finish(&self) {
+        drop(self.0.turn.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
     fn stamp(&self) -> Result<String, StoreError> {

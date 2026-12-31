@@ -515,10 +515,12 @@ pub fn open(
     profile_id: &str,
     credential_id: &str,
     arabic: bool,
+    has_read: impl FnOnce(),
 ) -> Result<Zeroizing<[u8; 32]>, &'static str> {
     let protected = store
         .with(|file| file.read_hello_protected(profile_id, credential_id))
         .map_err(|_| "passkey.failed")?;
+    has_read();
 
     if protected.starts_with(HELLO_DPAPI_MAGIC) {
         crate::windows_consent::verify(hwnd, arabic)?;
