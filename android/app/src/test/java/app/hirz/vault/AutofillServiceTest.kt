@@ -74,7 +74,7 @@ class AutofillServiceTest {
     private class Node(
         val name: String, val type: Int = 0, val hint: String? = null, val focused: Boolean = false, val domain: String? = null,
         val visibility: Int = View.VISIBLE, val text: String? = null, val tag: String? = "input", val attributes: Map<String, String> = emptyMap(),
-        vararg val children: Node, val value: String? = null,
+        vararg val children: Node, val value: String? = null, val hints: List<String> = listOfNotNull(hint),
     )
 
     private class Page(context: Context, val nodes: List<Node>, val ids: MutableMap<String, AutofillId>) : View(context) {
@@ -96,7 +96,7 @@ class AutofillServiceTest {
                 node.domain?.let(child::setWebDomain)
                 node.text?.let(child::setText)
                 node.value?.let { child.setAutofillValue(AutofillValue.forText(it)) }
-                node.hint?.let { child.setAutofillHints(arrayOf(it)) }
+                node.hints.ifEmpty { null }?.let { child.setAutofillHints(it.toTypedArray()) }
                 if (node.type != 0) {
                     child.setInputType(node.type)
                     child.setAutofillType(AUTOFILL_TYPE_TEXT)
@@ -945,6 +945,36 @@ class AutofillServiceTest {
             chrome("x1", "Username or first name", focused = true), chrome("x1", "Email", autocomplete = "email", focused = true)))
             assertEquals(field.attributes.toString(), listOf("github1", "github2", search), options(field).titles())
     }
+
+    /** The same forms as for the browser extension. A login is never lost: in doubt the accounts are offered. */
+    private fun forms(offered: Boolean) {
+        val forms = JSONArray(java.io.File(System.getProperty("hirz.repo"), "tests/fixtures/address-forms.json").readText()).objects().filter { it.getBoolean("offers") == offered }
+        assertTrue(forms.size > 10)
+        for (form in forms) for (open in listOf(false, true)) {
+            if (open) unlock() else FillMemory.clear()
+            val at = form.getString("at")
+            fun nodes(inUse: String) = form.getJSONArray("fields").objects().map { field ->
+                val name = field.getString("name")
+                val type = field.optString("type", "text")
+                Node(name, if (type == "password") secret else 0, focused = name == inUse,
+                    hints = field.optString("autocomplete").split(' ').filter { it.isNotEmpty() },
+                    visibility = if (field.optBoolean("hidden")) View.INVISIBLE else View.VISIBLE,
+                    attributes = mapOf("name" to name, "id" to name, "type" to type, "label" to field.optString("label")))
+            }.toTypedArray()
+            // Android can keep the answer that another field of the form got first, so that must not have the accounts either.
+            for (inUse in nodes(at).filter { it.visibility == View.VISIBLE }.map { it.name }.filter { !offered || it == at }) {
+                val titles = options(ask(page(*nodes(inUse)))).filter { at in it.values }.titles()
+                assertEquals("${form.getString("name")}: $at, asked in $inUse, open $open",
+                    if (offered) listOf("github1", "github2", search) else emptyList<String>(), titles)
+            }
+            assertEquals(form.getString("name"), setOf("github1", "github2", search),
+                options(ask(page(*nodes(at)), manual = true)).filter { at in it.values }.titles().toSet())
+        }
+    }
+
+    @Test fun everyLoginKeepsItsAccounts() = forms(offered = true)
+
+    @Test fun theEmailAndPhoneOfAnAddressGetNoLogin() = forms(offered = false)
 
     @Test fun aNewAccountKeepsNamesApart() {
         unlock()

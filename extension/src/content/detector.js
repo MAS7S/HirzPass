@@ -1,3 +1,5 @@
+import { hasLoginSign, isAddress } from './address-form.js';
+
 const SKIP_INPUT_TYPES = new Set([
   'hidden', 'submit', 'button', 'reset', 'image', 'file',
   'checkbox', 'radio', 'range', 'color', 'date', 'datetime-local',
@@ -185,6 +187,42 @@ function relatedInputs(anchor) {
     ancestor = ancestor.parentNode;
   }
   return nearest;
+}
+
+// In doubt it is a login, so everything around is read for a sign of one, also beyond the nearest address.
+function inAddressForm(anchor, known) {
+  const read = (scope, inputs) => {
+    if (!known.has(scope)) {
+      const all = inputs();
+      const shown = all.filter(isVisibleInput);
+      const login = hasLoginSign(all, shown) || shown.some(input => classifyInput(input) === 'totp');
+      known.set(scope, { login, address: !login && isAddress(shown) });
+    }
+    return known.get(scope);
+  };
+  if (anchor.form) {
+    return read(anchor.form, () => Array.from(anchor.form.elements || anchor.form.querySelectorAll('input'))
+      .filter(input => input instanceof HTMLInputElement)).address;
+  }
+  let address = false;
+  let ancestor = anchor.parentNode;
+  for (let depth = 0; depth < MAX_WRAPPER_DEPTH && !isBoundary(ancestor); depth++) {
+    const around = ancestor;
+    const found = read(around, () => Array.from(around.querySelectorAll('input')).filter(input => input instanceof HTMLInputElement && !input.form));
+    if (found.login) return false;
+    address ||= found.address;
+    ancestor = ancestor.parentNode;
+  }
+  return address;
+}
+
+/**
+ * Whether HirzPass shows itself at a field without being asked. The menu, the shortcut and the popup work in every field.
+ * [known] remembers what was read, for all fields of one scan.
+ */
+export function offersLogin(input, known = new Map()) {
+  const kind = classifyInput(input);
+  return Boolean(kind) && !(kind === 'username' && inAddressForm(input, known));
 }
 
 export function generationFields(anchor) {
