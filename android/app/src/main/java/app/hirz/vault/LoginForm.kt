@@ -5,10 +5,11 @@ import org.json.JSONArray
 
 /**
  * A field that a login can go into. [origin] is the website that asks for it: null when the page names none, and empty when
- * it must get no account by itself. Then [frame] tells apart what is not the same website.
+ * it must get no account by itself. Then [frame] tells apart what is not the same website. [onlyAsked] is a field for something
+ * else, such as a search: it is here only because the owner asks in it, and is never part of a login.
  */
 internal data class AutofillField(val id: AutofillId, val kind: FieldKind, val focused: Boolean, val origin: String?, val window: Int,
-    val webInput: Boolean, val frame: Int, val newPassword: Boolean)
+    val webInput: Boolean, val frame: Int, val newPassword: Boolean, val onlyAsked: Boolean = false)
 
 /** The fields that belong together: the one in use, and the nearest others of the same website. */
 internal class LoginForm(val focus: AutofillField, val fields: List<AutofillField>) {
@@ -29,7 +30,7 @@ internal class LoginForm(val focus: AutofillField, val fields: List<AutofillFiel
     }
 
     private fun unknownBefore(password: AutofillField?) =
-        password?.let { fields.getOrNull(fields.indexOf(it) - 1) }?.takeIf { it.kind == FieldKind.UNKNOWN }
+        password?.let { fields.take(fields.indexOf(it)).lastOrNull { field -> !field.onlyAsked } }?.takeIf { it.kind == FieldKind.UNKNOWN }
 }
 
 internal fun loginForm(fields: List<AutofillField>, manual: Boolean): LoginForm? {

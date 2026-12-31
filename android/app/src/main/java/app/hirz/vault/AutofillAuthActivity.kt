@@ -168,7 +168,7 @@ class AutofillAuthActivity : FillAuthentication() {
             .setOnCancelListener { cancelled() }
         if (unknown) {
             val fields = listOf("username", "password", "otp")
-            dialog.setItems(fields.toTypedArray()) { _, n -> deliver(record, fields[n]) }
+            dialog.setItems(arrayOf(getString(R.string.fill_username), getString(R.string.fill_password), getString(R.string.fill_code))) { _, n -> deliver(record, fields[n]) }
         } else dialog.setMessage(record.optString("title")).setPositiveButton(android.R.string.ok) { _, _ -> deliver(record, "") }
         dialog.show()
     }

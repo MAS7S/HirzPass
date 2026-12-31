@@ -1542,7 +1542,7 @@ dialog.feature-settings-dialog { width: min(580px, calc(100% - 24px)); backgroun
 #autofill-domain-list label { justify-content: space-between; min-height: 56px; }
 .feature-guide { margin: 0; padding: 0; list-style: none; }
 .feature-guide .setting-row { font-weight: 400; line-height: 1.6; }
-.feature-guide:empty, #autofill-guide-status:empty, #autofill-domain-status:empty, #autofill-domain-list:empty { display: none; }
+.feature-guide:empty, #autofill-guide-status:empty, #autofill-request-status:empty, #autofill-domain-status:empty, #autofill-domain-list:empty { display: none; }
 #editor-totp-section { display: grid; gap: 6px; }
 #totp-camera { display: block; width: 100%; max-height: 52dvh; border-radius: 12px; background: #111; object-fit: contain; }
 .totp-code { font-variant-numeric: tabular-nums; letter-spacing: .15em; font-weight: 700; }

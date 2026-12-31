@@ -145,27 +145,31 @@ class HirzAutofillService : AutofillService() {
 
     override fun onFillRequest(request: FillRequest, cancellation: CancellationSignal, callback: FillCallback) {
         val audit = org.json.JSONObject().put("time", System.currentTimeMillis())
-            .put("users", 0).put("passwords", 0).put("matches", 0).put("result", "No eligible field")
+            .put("matches", 0).put("result", "none")
         val response = try {
             val structure = request.fillContexts.lastOrNull()?.structure
             audit.put("pkg", structure?.activityComponent?.packageName)
             val inline = if (Build.VERSION.SDK_INT >= 30) request.inlineSuggestionsRequest else null
             audit.put("inline", inline != null)
             val manual = request.flags and FillRequest.FLAG_MANUAL_REQUEST != 0
+            audit.put("manual", manual)
+            // An app that draws its own fields may not say which one is in use. Android knows.
+            val inUse = if (Build.VERSION.SDK_INT >= 29) request.fillContexts.lastOrNull()?.focusedId else null
             structure?.let {
-                try { buildResponse(it, audit, cancellation, manual, inline, request.clientState) }
-                catch (_: Exception) { buildResponse(it, audit, cancellation, manual, inline, request.clientState, searchOnly = true) }
+                try { buildResponse(it, audit, cancellation, manual, inUse, inline, request.clientState) }
+                catch (_: Exception) { buildResponse(it, audit, cancellation, manual, inUse, inline, request.clientState, searchOnly = true) }
             }
         } catch (_: Exception) {
-            audit.put("result", "Unable to read autofill request")
+            audit.put("result", "error")
             null
         }
-        FillDiagnostics.add(audit)
+        // Fields of HirzPass itself get no answer, and would push out what the owner looks for.
+        if (!cancellation.isCanceled && (audit.optString("pkg") != packageName || audit.optString("result") != "none")) FillDiagnostics.add(audit)
         if (!cancellation.isCanceled) callback.onSuccess(response)
     }
 
     private fun buildResponse(structure: AssistStructure, audit: org.json.JSONObject, cancellation: CancellationSignal,
-        manual: Boolean, inlineRequest: InlineSuggestionsRequest?, priorState: android.os.Bundle?, searchOnly: Boolean = false): FillResponse? {
+        manual: Boolean, inUse: AutofillId?, inlineRequest: InlineSuggestionsRequest?, priorState: android.os.Bundle?, searchOnly: Boolean = false): FillResponse? {
         val autofill = getSystemService(android.view.autofill.AutofillManager::class.java)
         if (autofill != null && !autofill.hasEnabledAutofillServices()) return null
         val pkg = structure.activityComponent?.packageName ?: return null
@@ -173,8 +177,13 @@ class HirzAutofillService : AutofillService() {
         val browser = isVerifiedBrowser(pkg, signature)
         if (pkg == packageName && structure.activityComponent?.className != AutofillTestActivity::class.java.name) return null
         val vault = NativeVault(this)
-        val profileId = vault.profile ?: return null
+        val profileId = vault.profile ?: run {
+            audit.put("result", "vault")
+            return null
+        }
+        val pressed = inUse.takeIf { manual }
         val fields = mutableListOf<AutofillField>()
+        var leftOut = 0
         var compatibilityDomain: String? = null
         fun findAddress(node: AssistStructure.ViewNode, insideWeb: Boolean, depth: Int) {
             if (depth > 100 || cancellation.isCanceled) return
@@ -221,14 +230,18 @@ class HirzAutofillService : AutofillService() {
             val description = listOfNotNull(node.idEntry, node.hint, node.contentDescription).joinToString(" ")
             val hints = node.autofillHints.orEmpty().toList()
             val kind = classifyField(hints, attrs, node.inputType, description, true)
-            if (id != null && kind != null && (!hidden || node.isFocused) &&
-                (kind == FieldKind.PASSWORD || namedForUser(hints, attrs) || !excludedInput(node.inputType, attrs, description)) &&
+            val focused = node.isFocused || pressed != null && id == pressed
+            // The owner asks for this very field. The address bar of a browser stays out: what goes in there is searched for.
+            val asked = manual && focused && (!browser || webInput)
+            val other = kind != FieldKind.PASSWORD && !namedForUser(hints, attrs) && excludedInput(node.inputType, attrs, description)
+            if (id != null && kind != null && (!hidden || focused) &&
                 (node.autofillType == android.view.View.AUTOFILL_TYPE_TEXT ||
                     (html?.tag.equals("input", true) && "readonly" !in attrs && "disabled" !in attrs &&
                         attrs["type"] !in setOf("hidden", "submit", "button", "checkbox", "radio", "file")) ||
                     (node.inputType and InputType.TYPE_MASK_CLASS != 0))) {
-                fields.add(AutofillField(id, kind, node.isFocused, if (unnamed) "" else origin, currentWindow, webInput, frame,
-                    kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs)))
+                if (other && !asked) leftOut++
+                else fields.add(AutofillField(id, if (other) FieldKind.UNKNOWN else kind, focused, if (unnamed) "" else origin, currentWindow,
+                    webInput, frame, kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs), onlyAsked = other))
             }
             for (i in 0 until node.childCount) visit(node.getChildAt(i), origin, scheme, webInput, hidden, frame, own, depth + 1)
         }
@@ -236,19 +249,24 @@ class HirzAutofillService : AutofillService() {
             currentWindow = i
             visit(structure.getWindowNodeAt(i).rootViewNode, null, null, insideWeb = false, insideHidden = false, parentFrame = 0, insideOwn = false, depth = 0)
         }
+        // The app can still call another field focused.
+        if (pressed != null && fields.any { it.id == pressed }) fields.replaceAll { it.copy(focused = it.id == pressed) }
+        fun count(kind: FieldKind) = fields.count { it.kind == kind }
+        audit.put("users", count(FieldKind.USERNAME)).put("passwords", count(FieldKind.PASSWORD)).put("codes", count(FieldKind.OTP))
+            .put("unclear", count(FieldKind.UNKNOWN) + leftOut).put("result", if (fields.isEmpty() && leftOut == 0) "none" else "unclear")
         loginForm(fields, manual)?.let { form ->
             if (fields.any { it.focused && it.kind in listOf(FieldKind.USERNAME, FieldKind.PASSWORD) })
                 KeyboardSwitch.activate(this, pkg)
             val focus = form.focus
             val eligible = form.fields
             val focusedWebFallback = browser && focus.focused && (focus.webInput || compatibilityDomain != null)
-            if (!hasLoginEvidence(eligible.map { it.kind }, focus.kind, manual) && !focusedWebFallback) return null
+            val asked = manual && focus.focused && (!browser || focus.webInput)
+            if (!asked && !hasLoginEvidence(eligible.map { it.kind }, focus.kind, manual) && !focusedWebFallback) return null
             val user = form.user?.id
             val password = form.password?.id
             val otp = form.otp?.id
             // Then the owner says which value goes into the field.
-            val asksValue = user == null && password == null && otp == null
-            audit.put("users", eligible.count { it.kind == FieldKind.USERNAME }).put("passwords", eligible.count { it.kind == FieldKind.PASSWORD })
+            val asksValue = user == null && password == null && otp == null || asked && focus.id !in listOf(user, password, otp)
             val candidate = packageDomain(pkg, packageDomains)
             // A page without HTTPS, or a frame that does not say whose it is, is not the app around it either.
             val unknownSite = focus.origin == ""
@@ -269,7 +287,7 @@ class HirzAutofillService : AutofillService() {
                     putExtra("recordId", recordId)
                     putExtra("pkg", pkg); putExtra("signature", app); putExtra("host", host); putExtra("page", page)
                     if (asksValue) putExtra("unknownId", focus.id)
-                    putExtra("usernameId", user); putExtra("passwordId", password); putExtra("otpId", otp)
+                    else { putExtra("usernameId", user); putExtra("passwordId", password); putExtra("otpId", otp) }
                 }
                 val auth = PendingIntent.getActivity(this, actionCode.incrementAndGet(), intent, PendingIntent.FLAG_UPDATE_CURRENT or
                     (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
@@ -281,7 +299,7 @@ class HirzAutofillService : AutofillService() {
                 }.build()) else Dataset.Builder(menu).apply { if (Build.VERSION.SDK_INT >= 30 && inline != null) setInlinePresentation(inline) }
                 val record = recordId?.takeUnless { asksValue }?.let { if (vaultOpen) FillVault.login(this, profileId, it) else unlockedRows?.get(it) }
                 // A code is made at the tap, so that it is never an old one. That needs the window, but no unlocking.
-                val code = otp != null && (record == null || totp(record.optString("totp")) != null)
+                val code = !asksValue && otp != null && (record == null || totp(record.optString("totp")) != null)
                 if (record != null && !code && user == null && password == null) return false
                 val given = record.takeUnless { asks }
                 fun set(id: AutofillId, value: String?) {
@@ -289,10 +307,11 @@ class HirzAutofillService : AutofillService() {
                     // Android hides an option without a value as soon as the field has some text. A locked vault and a new app stay offered.
                     if ((locked || asks) && Build.VERSION.SDK_INT >= 28) dataset.setValue(id, text, ANY_TEXT) else dataset.setValue(id, text)
                 }
-                user?.let { set(it, given?.optString("username")) }
-                password?.let { set(it, given?.optString("password")) }
-                otp?.takeIf { code }?.let { set(it, null) }
-                if (asksValue) set(focus.id, null)
+                if (asksValue) set(focus.id, null) else {
+                    user?.let { set(it, given?.optString("username")) }
+                    password?.let { set(it, given?.optString("password")) }
+                    otp?.takeIf { code }?.let { set(it, null) }
+                }
                 if (locked || given == null || code) dataset.setAuthentication(auth.intentSender)
                 response.addDataset(dataset.build())
                 return true
@@ -335,7 +354,12 @@ class HirzAutofillService : AutofillService() {
                     putString("host", host); putString("page", page); putParcelable("pass", password); putParcelable("user", previousUser)
                 })
             }
-            audit.put("host", host?.let { runCatching { com.google.common.net.InternetDomainName.from(it).topPrivateDomain().toString() }.getOrNull() }).put("matches", offered).put("result", if (offered == 0) "Search available" else "Accounts and search available")
+            audit.put("host", host?.let { runCatching { com.google.common.net.InternetDomainName.from(it).topPrivateDomain().toString() }.getOrNull() }).put("matches", offered).put("result", when {
+                // Android shows an option only at the fields that it is for.
+                inUse != null && inUse !in (if (asksValue) listOf(focus.id) else listOf(user, password, otp)) -> "elsewhere"
+                offered == 0 -> "search"
+                else -> "accounts"
+            })
             return response.build()
         }
         return null
@@ -371,6 +395,7 @@ internal fun sameSite(first: String, second: String): Boolean {
 }
 
 
+/** The last requests of Android, only in memory: which app asked, the kinds of its fields and the answer, never what a field holds. */
 internal object FillDiagnostics {
     private val recent = java.util.ArrayDeque<org.json.JSONObject>()
     @Synchronized fun add(request: org.json.JSONObject) {

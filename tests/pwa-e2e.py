@@ -2696,7 +2696,7 @@ def android_autofill_test(browser, url):
         window.androidBridge = {};
         const methods = ['autofillStatus', 'installedAutofillApps', 'autofillSigner', 'autofillTarget', 'completeAutofill',
             'openAutofillSettings', 'keyboardSettings', 'setKeyboardSetting', 'configureKeyboard', 'openLoginFieldDetection',
-            'copyKeyboardCommand', 'setLoginFieldDetection', 'disableAutofill', 'grantKeyboardPermission', 'openShizuku', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill',
+            'copyKeyboardCommand', 'setLoginFieldDetection', 'disableAutofill', 'grantKeyboardPermission', 'openShizuku', 'configureSiteCredentials', 'autofillPending', 'setCaptureAllowed', 'clearClipboard', 'cancelAutofill', 'autofillRequests',
             'autofillDomains', 'setAutofillDomain', 'openAutofillBrowser', 'cardNfcStatus', 'openCardNfcSettings', 'readCardNfc', 'stopCardReader'];
         window.Capacitor = {
             PluginHeaders: [{ name: 'HirzDevice', methods: methods.map(name => ({ name, rtype: 'promise' })) }],
@@ -2705,6 +2705,7 @@ def android_autofill_test(browser, url):
                 if (method === 'openCardNfcSettings') { window.nfcEnabled = true; return {}; }
                 if (method === 'readCardNfc') return { number: '4111111111111111', expiry: '11/29' };
                 if (method === 'autofillStatus') return { supported: true, enabled: true, siteCredentials: true, ...window.fillExtras };
+                if (method === 'autofillRequests') return { requests: window.fillRequests ?? [] };
                 if (method === 'installedAutofillApps') return { apps: [
                     { pkg: 'app.example', signature: 'fixture-signature', label: 'Example App' },
                     { pkg: 'app.second', signature: 'second-signature', label: 'Second App' },
@@ -2920,6 +2921,25 @@ def android_autofill_test(browser, url):
     expect(page.locator("#autofill-guide-open")).to_be_hidden()
     page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
     expect(guide).to_be_hidden()
+    expect(page.locator("#autofill-settings")).to_be_visible()
+    # The last requests of Android say what HirzPass saw and offered.
+    recent = page.locator("#autofill-requests")
+    page.locator("#open-autofill-requests").click()
+    expect(page.locator("#autofill-request-status")).to_have_text(EN["autofill.requestsNone"])
+    recent.locator("[data-close]").click()
+    page.evaluate("""window.fillRequests = [
+        { app: '<b>Example</b>', time: 1767139200000, manual: true, users: 0, passwords: 0, codes: 0, unclear: 1, matches: 2, result: 'accounts' },
+        { app: 'com.example.gone', time: 1767139100000, manual: false, matches: 0, result: 'error' }]""")
+    page.locator("#open-autofill-requests").click()
+    expect(recent.locator("li bdi")).to_have_text(["<b>Example</b>", "com.example.gone"])
+    first = recent.locator("li").first
+    for text in (EN["autofill.requestManual"], EN["autofill.request.accounts"].replace("{matches}", "2"), "unclear fields: 1"):
+        expect(first).to_contain_text(text)
+    expect(recent.locator("li").last).to_contain_text(EN["autofill.request.error"])
+    expect(recent.locator("li").last).not_to_contain_text(EN["autofill.requestManual"])
+    expect(page.locator("#autofill-request-status")).to_have_text("")
+    page.evaluate("document.activeElement.blur(); window.dispatchEvent(new Event('hirz-android-back'))")
+    expect(recent).to_be_hidden()
     expect(page.locator("#autofill-settings")).to_be_visible()
     page.locator("#open-autofill-domains").click()
     expect(page.locator("#autofill-domain-status")).to_contain_text("Add a website")

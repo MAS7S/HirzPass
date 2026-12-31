@@ -979,6 +979,7 @@
         </button>
       </section>
       <section class="setting-group feature-settings-group">
+        <button id="open-autofill-requests" type="button"><span class="icon icon-clock-history" aria-hidden="true"></span><span data-i18n="autofill.requests"></span></button>
         <button id="open-autofill-help" type="button"><span class="icon icon-help" aria-hidden="true"></span><span data-i18n="autofill.trouble"></span></button>
       </section>
     </div>
@@ -993,6 +994,18 @@
       </div>
       <section class="setting-group" id="autofill-domain-list"></section>
       <p id="autofill-domain-status" class="muted" role="status"></p>
+    </div>
+  </dialog>
+
+  <dialog id="autofill-requests" class="feature-settings-dialog" aria-labelledby="autofill-requests-title">
+    <div class="dialog-content settings-content">
+      <div class="dialog-title settings-title">
+        <button class="close" type="button" data-close data-i18n-label="action.back"><span aria-hidden="true">‹</span></button>
+        <h2 id="autofill-requests-title" data-i18n="autofill.requests"></h2>
+      </div>
+      <ol id="autofill-request-list" class="setting-group feature-guide"></ol>
+      <p id="autofill-request-status" class="muted" role="status"></p>
+      <p class="muted" data-i18n="autofill.requestsHelp"></p>
     </div>
   </dialog>
 
