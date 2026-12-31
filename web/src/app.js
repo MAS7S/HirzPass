@@ -46,6 +46,7 @@ import {
   backupLock, chooseBackupDirectory, requestBackupPermission, exportEncryptedSnapshot, saveDeviceBackup,
   supportsDeviceBackup,
 } from './storage/device-backup.js';
+import { endBackgroundSync, keepBackgroundSync } from './sync/background.js';
 import { synchronize } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
@@ -498,6 +499,7 @@ async function checkAccess(account) {
       admin = access.admin;
       if (ticket !== accessCheck || account !== authUser) return false;
       cachedApproval(account, allowed);
+      if (allowed) void keepBackgroundSync(firebaseOptions.projectId, account);
     } else {
       allowed = Boolean(cachedApproval(account));
     }
@@ -506,6 +508,7 @@ async function checkAccess(account) {
     if (isRevokedSession(error.code)) {
       cachedApproval(account, false);
       updateAuth(null, false);
+      await endBackgroundSync(account.uid).catch(() => {}); // The server refuses this sign-in there too.
       await connection.signOut(account).catch(() => {});
       return false;
     }
@@ -4753,6 +4756,7 @@ async function signOutAccount() {
 async function endAccountSession(uid, unsure) {
   const own = uid === (currentAccount() ?? authUser)?.uid;
   const scope = own ? currentScope() : accountScope(uid);
+  await endBackgroundSync(uid).catch(() => { throw new VaultUiError(unsure); });
   if (own && connection) {
     // On slow storage this can fail, or leave the session behind. What counts is the check below.
     await connection.signOut().catch(() => {});
@@ -5528,8 +5532,10 @@ async function noteSignedOut() {
     openSignIn(); // A second start did not find it either.
     return true;
   }
-  if (account && !account.out) await withAccountsLock(() => {
-    if (!authUser && currentAccount()?.uid === account.uid) markLoggedOut(account.uid);
+  if (account && !account.out) await withAccountsLock(async () => {
+    if (authUser || currentAccount()?.uid !== account.uid) return;
+    markLoggedOut(account.uid);
+    await endBackgroundSync(account.uid).catch(() => {}); // The next start tries again.
   });
   const now = currentAccount();
   if (activeAccount() && isOtherAccountActive()) return false; // This page is about to open that account.
@@ -5689,6 +5695,7 @@ async function endUnlistedSessions() {
     for (const scope of await savedScopes(firebaseOptions.apiKey)) {
       if (!expectsSession(scope)) await endSession(firebaseOptions.apiKey, scope);
     }
+    for (const account of savedAccounts()) if (account.out) await endBackgroundSync(account.uid).catch(() => {});
   });
 }
 

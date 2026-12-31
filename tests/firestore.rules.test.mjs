@@ -410,3 +410,64 @@ test('only the vault owner can rewrap and delete a marked cloud vault', async ()
   await assertSucceeds(deleteDoc(record(owner)));
   await assertSucceeds(deleteDoc(head));
 });
+
+test('the uploads of the Android app in the background follow the same rules', async () => {
+  // The requests come from BackgroundSyncTest.kt, which checks that CloudPush.kt sends exactly these.
+  const { header: saved, ...requests } = JSON.parse(await readFile(new URL('fixtures/background-sync.json', import.meta.url), 'utf8'));
+  const db = as('alice');
+  const id = requests['create read'].body.documents[1].split('/').at(-1);
+  const stored = async () => (await getDoc(doc(records(db), id))).data();
+  const decode = text => Bytes.fromBase64String(text.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(text.length / 4) * 4, '='));
+  const { vaultId, salt, nonce, ciphertext } = saved;
+  await setDoc(header(db), { version: 1, vaultId, salt: decode(salt), nonce: decode(nonce), ciphertext: decode(ciphertext), createdAt: serverTimestamp() });
+
+  const encode = part => Buffer.from(JSON.stringify(part)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const tokenOf = uid => `${encode({ alg: 'none' })}.${encode({ iss: 'https://securetoken.google.com/demo-password-vault',
+    aud: 'demo-password-vault', sub: uid, user_id: uid, iat: now, exp: now + 3600, ...googleClaims(`${uid}@example.test`) })}.`;
+  const { host, port } = environment.emulators.firestore;
+  let times;
+  const send = async (name, uid = 'alice') => {
+    const { method, body } = requests[name];
+    const text = JSON.stringify(body).replaceAll('projects/hirz-bd58e/', 'projects/demo-password-vault/')
+      .replaceAll('"HEADER_TIME"', () => JSON.stringify(times.header)).replaceAll('"RECORD_TIME"', () => JSON.stringify(times.record));
+    const response = await fetch(`http://${host}:${port}/v1/projects/demo-password-vault/databases/(default)/documents:${method}`,
+      { method: 'POST', headers: { Authorization: `Bearer ${tokenOf(uid)}` }, body: text });
+    const answer = await response.json();
+    if (method === 'batchGet' && response.ok) {
+      const time = name => answer.find(row => row.found?.name.endsWith(name))?.found.updateTime;
+      times = { header: time('/vault/header'), record: time(id) };
+    }
+    return response.status;
+  };
+
+  assert.equal(await send('create read', 'bob'), 403);
+  assert.equal(await send('create read'), 200);
+  assert.equal(await send('create end'), 200);
+  const first = await stored();
+  assert.equal(first.revision, 1);
+  assert.ok(first.createdAt.isEqual(first.updatedAt));
+  assert.equal(await send('update read'), 200);
+  assert.equal(await send('update end'), 200);
+  const second = await stored();
+  assert.equal(second.revision, 2);
+  assert.ok(second.createdAt.isEqual(first.createdAt) && second.updatedAt.valueOf() > first.updatedAt.valueOf());
+
+  // What has changed since the look is never written: the record, one that exists already, and the header.
+  assert.notEqual(await send('update end'), 200);
+  assert.notEqual(await send('create end'), 200);
+  // The rules refuse an older version too.
+  await send('update read');
+  assert.equal(await send('update end'), 403);
+  assert.deepEqual(await stored(), second);
+  await environment.withSecurityRulesDisabled(context => deleteDoc(record(context.firestore())));
+  await send('create read');
+  await environment.withSecurityRulesDisabled(context => updateDoc(header(context.firestore()), { salt: decode('A'.repeat(22)) }));
+  assert.equal(await send('create end'), 400);
+  assert.equal(await stored(), undefined);
+
+  // Nothing is written while the vault is being deleted.
+  await updateDoc(header(db), { deleting: true });
+  await send('create read');
+  assert.equal(await send('create end'), 403);
+});

@@ -167,6 +167,14 @@ class Device:
                 'protocol': 'ctap2', 'ctap2Version': 'ctap2_1', 'transport': 'internal', 'hasResidentKey': True,
                 'hasUserVerification': True, 'hasPrf': True, 'isUserVerified': True, 'automaticPresenceSimulation': True}})
 
+    def uploads_for(self, uid):
+        """Android can upload for this account in the background, or for nobody. The other platforms never keep a sign-in for it."""
+        wanted = [PROJECT, uid] if uid and self.platform == 'android' else None
+        self.page.wait_for_function("""wanted => {
+            const saved = JSON.parse(localStorage.getItem('fixture.sync'));
+            return JSON.stringify(saved && [saved.project, saved.uid]) === JSON.stringify(wanted) && (!saved || saved.refreshToken.length > 20);
+        }""", arg=wanted, timeout=20000)
+
     def open(self):
         page = self.context.new_page()
         page.set_default_timeout(10000)
@@ -502,6 +510,7 @@ def switching_keeps_accounts_apart(device, first, second, ids):
         assert ['autofillSuggestions', {'clear': True}] in calls, calls
         filled = [options for name, options in calls if name == 'autofillSuggestions' and not options.get('clear')]
         assert filled and all(item['profile'] == owners[f'{PROJECT}:{ids[first]}'] and item['account'] == '' for item in filled), filled
+    device.uploads_for(ids[first])
     device.save('Ahmed second login')
     device.sync()
     assert cloud(ids[first]) == counts[first] + 1 and cloud(ids[second]) == counts[second]
@@ -520,6 +529,7 @@ def switching_keeps_accounts_apart(device, first, second, ids):
     device.unlock(SECOND_MASTER)
     assert 'Sami login' in device.titles() and 'Ahmed' not in page.content()
     assert device.current_settings() == ['light', '30', False], device.current_settings()
+    device.uploads_for(ids[second])
     device.sync()
     assert cloud(ids[first]) == counts[first] + 1 and cloud(ids[second]) == counts[second]
     assert not leaked, leaked
@@ -552,12 +562,24 @@ def log_out_and_remove(device, first, second, ids):
     device.switch_page()
     page.locator('#accounts-manage').click()
     assert device.rows() == [[first, '', False], [second, '', False]]
+    if device.platform == 'android':  # Nobody counts as logged out while Android may still upload for the account.
+        page.evaluate("localStorage.setItem('fixture.fail', 'forget')")
+        device.sheet(second)
+        page.locator('#account-log-out').click()
+        expect(page.locator('#notice')).to_contain_text('could not confirm', timeout=20000)
+        assert device.rows() == [[first, '', False], [second, '', False]] and set(device.sessions()) == {first, second}
+        page.evaluate("localStorage.removeItem('fixture.fail')")
+        page.reload()
+        device.unlocked()
+        device.switch_page()
+        page.locator('#accounts-manage').click()
     device.sheet(second)
     expect(page.locator('#account-log-out')).to_be_visible()
     page.locator('#account-log-out').click()
     expect(device.row(second)).to_contain_text('Logged out')
     assert set(device.sessions()) == {first} and device.vaults() == vaults
     device.unlocked()
+    device.uploads_for(ids[first])
     device.sheet(second)
     expect(page.locator('#account-log-out')).to_be_hidden()
     android_back(page)
@@ -574,9 +596,11 @@ def log_out_and_remove(device, first, second, ids):
     assert set(device.sessions()) == {first, second}
 
     # Log out on the Profile page: this account only. The sign-in page opens, and its Back leads to the other account.
+    device.uploads_for(ids[second])
     page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-logout').click()
     expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    device.uploads_for(None)
     page.locator('#sign-in-back').click()
     expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
     expect(page.locator('#shell')).to_have_attribute('data-view', 'locked')
@@ -716,6 +740,7 @@ def the_last_log_out(device, first, third):
     page.locator('#profile-logout').click()
     expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
     assert device.sessions() == {} and len(device.vaults()) == 1
+    device.uploads_for(None)
     device.password(first)
     expect(page).to_have_url(device.url, timeout=20000)
     device.unlocked()

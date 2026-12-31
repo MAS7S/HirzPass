@@ -830,11 +830,15 @@ def sessions_end_one_by_one(device):
     page.wait_for_timeout(1500)
     device.ready()
     assert device.sessions().keys() == {device.second}, device.sessions()
+    device.uploads_for(device.ids[device.second])
+    device.set('fail', 'forget')
     page.evaluate(end, True)
     expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
+    device.set('fail', None)
     page.locator('#sign-in-back').click()
     expect(page.locator('#accounts-title')).to_have_text('Switch account', timeout=20000)
     assert device.rows() == [[device.first, '', False], [device.second, 'Logged out', False]]
+    device.uploads_for(None)  # The next page takes the sign-in away that this phone could not end before.
 
 
 def nothing_saved(device, where):

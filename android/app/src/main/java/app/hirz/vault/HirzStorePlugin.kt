@@ -1,5 +1,6 @@
 package app.hirz.vault
 
+import androidx.lifecycle.Lifecycle
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -36,7 +37,10 @@ class HirzStorePlugin : Plugin() {
         it.load(call.text("table"), call.getString("profile"), call.data.getInt("from"))
     }
 
-    @PluginMethod fun apply(call: PluginCall) = answer(call) {
+    @PluginMethod fun apply(call: PluginCall) = answer(call, {
+        // The app has just left the screen, and Android can stop the page before it uploads this change.
+        if (activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != true) BackgroundSync.request(context)
+    }) {
         it.apply(call.data.getLong("base"), call.getArray("changes", null), call.getString("token"))
     }
 

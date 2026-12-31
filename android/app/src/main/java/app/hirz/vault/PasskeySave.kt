@@ -97,6 +97,7 @@ internal class PasskeySave(
             try { check(content.contentEquals(text.toByteArray())) } finally { content.fill(0) }
         }
         passkeyTrace("SAVE", "VAULT")
+        BackgroundSync.request(context)
         true
     } catch (_: Exception) {
         passkeyTrace("SAVE", "WAITING")
