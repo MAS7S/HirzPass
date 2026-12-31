@@ -43,9 +43,13 @@ internal fun addressPart(hints: List<String>, html: Map<String, String>, labels:
 internal fun asksForEmail(html: Map<String, String>, labels: List<String>) = html["type"] == "email" ||
     labels.map(::words).any { it.has(EMAILS) }
 
-/** Two different parts are needed, and a last name with a ZIP code is not enough: some logins ask for these. */
-internal fun isAddress(parts: Set<AddressPart>) = parts.size > 1 && (AddressPart.STREET in parts || AddressPart.CITY in parts ||
-    AddressPart.FIRST_NAME in parts && AddressPart.LAST_NAME in parts)
+/** The website speaks of a username, a password or a code, in `autocomplete` or in a label. Unlike an email, no address asks for that. */
+internal fun asksForLogin(hints: List<String>, html: Map<String, String>, labels: List<String>) =
+    (hints + html["autocomplete"].orEmpty().split(' ')).any { it.equals("username", true) || it.equals("newUsername", true) } ||
+        labels.map(::words).any { it.has(LOGINS) }
+
+/** A street or a city, and one more part. Names are not enough: a new account often asks for them before its password. */
+internal fun isAddress(parts: Set<AddressPart>) = parts.size > 1 && (AddressPart.STREET in parts || AddressPart.CITY in parts)
 
 /** From the standard of websites, and from Android and its library. */
 private val PERSONAL_HINTS = setOf("given-name", "additional-name", "family-name", "honorific-prefix", "honorific-suffix", "organization",
@@ -70,6 +74,8 @@ private val ONLY_A_NAME = setOf(" name ", " your name ", " الاسم ", " اس�
 
 // Also in extension/src/content/address-form.js: change both, and tests/fixtures/address-forms.json.
 private val EMAILS = listOf("email", " e mail", "البريد ", "بريد الكتروني", "بريد إلكتروني", "ايميل", "إيميل")
+private val LOGINS = listOf("username", "user name", " user id ", " userid ", " login ", "اسم المستخدم", "password", "passwd", "passcode",
+    "كلمة المرور", "كلمة السر", "verification", " otp ", " one time ", "رمز التحقق", "رمز تحقق")
 private val PART_HINTS = listOf(
     AddressPart.FIRST_NAME to setOf("given-name", "persongivenname"), AddressPart.LAST_NAME to setOf("family-name", "personfamilyname"),
     AddressPart.NAME to setOf("name", "personname"), AddressPart.POSTAL_CODE to setOf("postal-code", "postalcode"),

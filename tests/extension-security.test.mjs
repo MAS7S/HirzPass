@@ -2720,22 +2720,26 @@ test('the email and phone of an address get no login by themselves, and every lo
   const forms = JSON.parse(await readFile('tests/fixtures/address-forms.json', 'utf8'));
   assert.ok(forms.filter(form => form.offers).length > 10 && forms.filter(form => !form.offers).length > 5);
   for (const { name, offers, at, fields } of forms) {
-    for (const inForm of [true, false]) {
+    // Pages also divide their fields into boxes, with a form around them or without one.
+    for (const layout of ['form', 'no form', 'form with boxes', 'boxes']) {
+      const inForm = layout.startsWith('form');
       await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
         const form = new HTMLFormElement('form');
+        let box = null;
         const inputs = fields.map(field => {
           const input = Object.assign(new MockHTMLInputElement(), { type: field.type || 'text', name: field.name, id: field.name,
             hidden: Boolean(field.hidden), labels: field.label ? [{ textContent: field.label }] : [], form: inForm ? form : null });
           if (field.autocomplete) input.setAttribute('autocomplete', field.autocomplete);
           const line = document.createElement('div');
           line.append(input);
-          form.append(line);
+          if (!layout.includes('boxes') || !box || box.children.length === 3) form.append(box = document.createElement('div'));
+          box.append(line);
           return input;
         });
         rootElement.append(form);
         const input = inputs.find(input => input.name === at);
         assert.equal(classifyInput(input), 'username', name); // Saving and filling on request still know it.
-        assert.equal(offersLogin(input), offers, `${name}, ${inForm ? 'in a form' : 'without a form'}`);
+        assert.equal(offersLogin(input), offers, `${name}, ${layout}`);
         for (const other of inputs.filter(input => input.type === 'password' && !input.hidden)) assert.equal(offersLogin(other), true, name);
         const overlay = createAutofillOverlay({
           getConfig: async () => ({}),

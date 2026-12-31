@@ -1011,7 +1011,9 @@ export function createAutofillOverlay({
   function syncInputs(entries) {
     const activeSet = new Set(entries.map(entry => entry.input));
     // Where the owner asked for it, it stays until they go on.
-    const offered = new Set(entries.filter(({ input, kind }) => input === activeInput || !kind || offersLogin(input)).map(entry => entry.input));
+    const known = new Map();
+    const offered = new Set(entries.filter(({ input, kind }) => input === activeInput || !kind || offersLogin(input, known))
+      .map(entry => entry.input));
     for (const [input, badge] of badges.entries()) {
       if (!offered.has(input)) {
         badge.remove();

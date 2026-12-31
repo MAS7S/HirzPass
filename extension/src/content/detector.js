@@ -1,4 +1,4 @@
-import { isAddressForm } from './address-form.js';
+import { hasLoginSign, isAddress } from './address-form.js';
 
 const SKIP_INPUT_TYPES = new Set([
   'hidden', 'submit', 'button', 'reset', 'image', 'file',
@@ -189,26 +189,40 @@ function relatedInputs(anchor) {
   return nearest;
 }
 
-function inAddressForm(anchor) {
+// In doubt it is a login, so everything around is read for a sign of one, also beyond the nearest address.
+function inAddressForm(anchor, known) {
+  const read = (scope, inputs) => {
+    if (!known.has(scope)) {
+      const all = inputs();
+      const shown = all.filter(isVisibleInput);
+      const login = hasLoginSign(all, shown) || shown.some(input => classifyInput(input) === 'totp');
+      known.set(scope, { login, address: !login && isAddress(shown) });
+    }
+    return known.get(scope);
+  };
   if (anchor.form) {
-    return isAddressForm(Array.from(anchor.form.elements || anchor.form.querySelectorAll('input'))
-      .filter(input => input instanceof HTMLInputElement), isVisibleInput);
+    return read(anchor.form, () => Array.from(anchor.form.elements || anchor.form.querySelectorAll('input'))
+      .filter(input => input instanceof HTMLInputElement)).address;
   }
-  // Without a form: the nearest part of the page that is about an address, unless a login comes first.
+  let address = false;
   let ancestor = anchor.parentNode;
   for (let depth = 0; depth < MAX_WRAPPER_DEPTH && !isBoundary(ancestor); depth++) {
-    const inputs = Array.from(ancestor.querySelectorAll('input')).filter(input => sameGroup(input, anchor));
-    if (inputs.some(input => input !== anchor && ['password', 'totp'].includes(classifyInput(input)))) return false;
-    if (isAddressForm(inputs, isVisibleInput)) return true;
+    const around = ancestor;
+    const found = read(around, () => Array.from(around.querySelectorAll('input')).filter(input => input instanceof HTMLInputElement && !input.form));
+    if (found.login) return false;
+    address ||= found.address;
     ancestor = ancestor.parentNode;
   }
-  return false;
+  return address;
 }
 
-/** Whether HirzPass shows itself at a field without being asked. The menu, the shortcut and the popup work in every field. */
-export function offersLogin(input) {
+/**
+ * Whether HirzPass shows itself at a field without being asked. The menu, the shortcut and the popup work in every field.
+ * [known] remembers what was read, for all fields of one scan.
+ */
+export function offersLogin(input, known = new Map()) {
   const kind = classifyInput(input);
-  return Boolean(kind) && !(kind === 'username' && inAddressForm(input));
+  return Boolean(kind) && !(kind === 'username' && inAddressForm(input, known));
 }
 
 export function generationFields(anchor) {

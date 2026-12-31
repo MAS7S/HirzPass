@@ -258,7 +258,7 @@ class HirzAutofillService : AutofillService() {
                 val field = AutofillField(id, if (apart) FieldKind.UNKNOWN else kind, focused, if (unnamed) "" else origin, currentWindow,
                     webInput, frame, kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs), onlyAsked = apart,
                     neverSaved = mention == Mention.ADDRESS, addressPart = if (person == Personal.NO) null else addressPart(hints, attrs, labels),
-                    namedUsername = (hints + attrs["autocomplete"].orEmpty().split(' ')).any { it.equals("username", true) || it.equals("newUsername", true) },
+                    namedLogin = asksForLogin(hints, attrs, labels),
                     email = asksForEmail(attrs, labels))
                 if (person != Personal.NO) personal.add(field)
                 if (apart && !asked) leftOut++ else fields.add(field)
@@ -280,13 +280,13 @@ class HirzAutofillService : AutofillService() {
             val focus = form.focus
             val eligible = form.fields
             // An address or the data of a card, without a password: what is not clear there is no login either.
-            val aboutPerson = eligible.none { it.kind == FieldKind.PASSWORD } && personal.any(focus::belongsWith)
+            val aboutPerson = !focus.namedLogin && eligible.none { it.kind == FieldKind.PASSWORD } && personal.any(focus::belongsWith)
             val focusedWebFallback = browser && focus.focused && (focus.webInput || compatibilityDomain != null) && !aboutPerson
             val asked = manual && focus.focused && (!browser || focus.webInput)
             // The email and the phone number of an address are no login. In doubt it is one: with a password or a code, also a hidden
-            // one that comes in the next step, where the website itself speaks of a username, or with two emails, such as a login above
+            // one that comes in the next step, where the website speaks of a username, or with two emails, such as a login above
             // a newsletter that asks for a name.
-            val address = !asked && eligible.none { it.kind == FieldKind.PASSWORD || it.kind == FieldKind.OTP || it.namedUsername } &&
+            val address = !manual && eligible.none { it.kind == FieldKind.PASSWORD || it.kind == FieldKind.OTP || it.namedLogin } &&
                 hiddenPasswords.none(focus::belongsWith) && eligible.count { it.email } < 2 &&
                 isAddress(personal.filter(focus::belongsWith).mapNotNull { it.addressPart }.toSet())
             if (!address && fields.any { it.focused && it.kind in listOf(FieldKind.USERNAME, FieldKind.PASSWORD) })

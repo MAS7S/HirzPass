@@ -16,6 +16,8 @@ const WORDS = [
 ];
 const ONLY_A_NAME = /^ (?:(?:your )?name|الاسم|اسمك?) $/;
 const ACCOUNT = /email| e mail|user ?name| user id | phone| mobile| account| nickname|البريد |بريدك|بريد [إا]لكتروني|المستخدم|[إا]يميل|هاتف|جوال/;
+const LOGIN = /user ?name| user ?id | login |اسم المستخدم|password|passwd|passcode|كلمة (?:المرور|السر)|verification| otp | one time |رمز (?:ال)?تحقق/;
+const LOGIN_TOKENS = ['username', 'one-time-code', 'current-password', 'new-password'];
 const EMAIL = /email| e mail|البريد |بريد [إا]لكتروني|[إا]يميل/;
 
 /** firstName, first_name and "First name" are the same. */
@@ -34,7 +36,7 @@ function labels(input) {
 }
 
 function addressPart(input) {
-  if (!['text', 'search', undefined, ''].includes(input.type)) return null;
+  if (!['text', 'tel', 'number'].includes(input.type || 'text')) return null;
   const said = tokens(input);
   const hinted = HINTS.find(([, names]) => names.some(name => said.includes(name)));
   if (hinted) return hinted[0];
@@ -45,15 +47,18 @@ function addressPart(input) {
 }
 
 /**
- * Whether [inputs], the fields of one form, ask for an address. In doubt it is a login: with a password or a code, also a hidden one
- * that comes in the next step, where the website itself speaks of a username, or with two emails, such as a login above a newsletter
- * that asks for a name. A country says nothing: it also stands next to the phone number of a login. A last name with a ZIP code is
- * not enough either: some logins ask for these.
+ * Whether one of [inputs] belongs to a login: a password or a code, also a hidden one that comes in the next step, a field that the
+ * website itself calls a username, or two emails, such as a login above a newsletter.
  */
-export function isAddressForm(inputs, visible) {
-  if (inputs.some(input => input.type === 'password' || tokens(input).some(token => ['username', 'one-time-code'].includes(token)))) return false;
-  const shown = inputs.filter(visible);
-  if (shown.filter(input => input.type === 'email' || labels(input).some(text => EMAIL.test(text))).length > 1) return false;
+export function hasLoginSign(inputs, shown) {
+  const asked = inputs.filter(input => ['text', 'email', 'tel', 'number', 'password'].includes(input.type || 'text'));
+  return asked.some(input => input.type === 'password' || tokens(input).some(token => LOGIN_TOKENS.includes(token)) ||
+      labels(input).some(text => LOGIN.test(text))) ||
+    shown.filter(input => input.type === 'email' || labels(input).some(text => EMAIL.test(text))).length > 1;
+}
+
+/** A street or a city, and one more part. Names are not enough: a new account often asks for them before its password. */
+export function isAddress(shown) {
   const parts = new Set(shown.map(addressPart).filter(Boolean));
-  return parts.size > 1 && (parts.has('street') || parts.has('city') || parts.has('first') && parts.has('last'));
+  return parts.size > 1 && (parts.has('street') || parts.has('city'));
 }
