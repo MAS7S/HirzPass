@@ -187,6 +187,7 @@ class HirzAutofillService : AutofillService() {
         }
         val pressed = inUse.takeIf { manual }
         val fields = mutableListOf<AutofillField>()
+        val personal = mutableListOf<AutofillField>()
         var leftOut = 0
         var compatibilityDomain: String? = null
         fun findAddress(node: AssistStructure.ViewNode, insideWeb: Boolean, depth: Int) {
@@ -244,15 +245,20 @@ class HirzAutofillService : AutofillService() {
             val asked = manual && focused && (!browser || webInput)
             val other = if (mention != null) mention == Mention.OTHER
                 else kind != FieldKind.PASSWORD && !namedForUser(hints, attrs) && excludedInput(node.inputType, attrs, description)
+            val person = if (kind == null || other) Personal.NO else personalField(hints, attrs,
+                listOfNotNull(node.idEntry, node.hint, node.contentDescription?.toString()) +
+                    html?.attributes.orEmpty().filter { it.first.lowercase() in LABELS || it.first == "label" }.mapNotNull { it.second }, kind)
             if (id != null && kind != null && (!hidden || focused) &&
                 (node.autofillType == android.view.View.AUTOFILL_TYPE_TEXT ||
                     (html?.tag.equals("input", true) && "readonly" !in attrs && "disabled" !in attrs &&
                         attrs["type"] !in setOf("hidden", "submit", "button", "checkbox", "radio", "file")) ||
                     (node.inputType and InputType.TYPE_MASK_CLASS != 0))) {
-                if (other && !asked) leftOut++
-                else fields.add(AutofillField(id, if (other) FieldKind.UNKNOWN else kind, focused, if (unnamed) "" else origin, currentWindow,
-                    webInput, frame, kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs), onlyAsked = other,
-                    neverSaved = mention == Mention.ADDRESS))
+                val apart = other || person == Personal.YES
+                val field = AutofillField(id, if (apart) FieldKind.UNKNOWN else kind, focused, if (unnamed) "" else origin, currentWindow,
+                    webInput, frame, kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs), onlyAsked = apart,
+                    neverSaved = mention == Mention.ADDRESS)
+                if (person != Personal.NO) personal.add(field)
+                if (apart && !asked) leftOut++ else fields.add(field)
             }
             for (i in 0 until node.childCount) visit(node.getChildAt(i), origin, scheme, webInput, hidden, frame, own, depth + 1)
         }
@@ -270,7 +276,9 @@ class HirzAutofillService : AutofillService() {
                 KeyboardSwitch.activate(this, pkg)
             val focus = form.focus
             val eligible = form.fields
-            val focusedWebFallback = browser && focus.focused && (focus.webInput || compatibilityDomain != null)
+            // An address or the data of a card, without a password: what is not clear there is no login either.
+            val aboutPerson = eligible.none { it.kind == FieldKind.PASSWORD } && personal.any(focus::belongsWith)
+            val focusedWebFallback = browser && focus.focused && (focus.webInput || compatibilityDomain != null) && !aboutPerson
             val asked = manual && focus.focused && (!browser || focus.webInput)
             if (!asked && !hasLoginEvidence(eligible.map { it.kind }, focus.kind, manual) && !focusedWebFallback) return null
             val user = form.user?.id
