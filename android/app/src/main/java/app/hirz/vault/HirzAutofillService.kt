@@ -230,15 +230,14 @@ class HirzAutofillService : AutofillService() {
             val description = listOfNotNull(node.idEntry, node.hint, node.contentDescription).joinToString(" ")
             val hints = node.autofillHints.orEmpty().toList()
             val found = classifyField(hints, attrs, node.inputType, description, true)
-            // Everything that people read or write as a name for it, with the case that separates its words.
-            val labels = (listOf(description) + html?.attributes.orEmpty().filter { it.first.lowercase() in LABELS }.map { it.second }).joinToString(" ")
+            val labels = (listOf(node.idEntry, node.hint, node.contentDescription?.toString()) +
+                html?.attributes.orEmpty().filter { it.first.lowercase() in LABELS }.map { it.second }).mapNotNull { it?.let(::separated) }
             val mentioned = found == FieldKind.PASSWORD && !markedAsPassword(hints, attrs, node.inputType)
             val kind = if (mentioned && asksForReset(labels)) FieldKind.USERNAME else found
             val focused = node.isFocused || pressed != null && id == pressed
             // The owner asks for this very field. The address bar of a browser stays out: what goes in there is searched for.
             val asked = manual && focused && (!browser || webInput)
-            val other = if (mentioned) excludedInput(node.inputType, attrs, separated(labels)) ||
-                    passwordHint(labels) || kind == FieldKind.PASSWORD && onlyForgotten(labels)
+            val other = if (mentioned) kind == FieldKind.PASSWORD && onlyMentionsPassword(node.inputType, attrs, labels)
                 else kind != FieldKind.PASSWORD && !namedForUser(hints, attrs) && excludedInput(node.inputType, attrs, description)
             if (id != null && kind != null && (!hidden || focused) &&
                 (node.autofillType == android.view.View.AUTOFILL_TYPE_TEXT ||
@@ -414,7 +413,7 @@ internal object FillDiagnostics {
 internal fun classifyField(hints: List<String>, html: Map<String, String>, input: Int, description: String, fallback: Boolean): FieldKind? {
     fun keyword(value: String): FieldKind? {
         // Without the space, forgotPassword has an "otp" in it.
-        val text = value.lowercase(java.util.Locale.ROOT).replace("forgotp", "forgot p")
+        val text = value.lowercase(java.util.Locale.ROOT).replace("forgotpass", "forgot pass")
         return when {
             text.containsAny("one-time-code", "onetimecode", "otp", "verification", "رمز التحقق", "رمز تحقق") -> FieldKind.OTP
             text.containsAny("password", "passwd", "passcode", "كلمة المرور", "كلمة السر") -> FieldKind.PASSWORD
@@ -444,38 +443,52 @@ internal fun markedAsPassword(hints: List<String>, html: Map<String, String>, in
     classifyField(hints, html.filterKeys { it == "autocomplete" || it == "type" }, input, "", false) == FieldKind.PASSWORD
 
 /** searchPasswords and search_passwords are two words, as in a sentence. */
-internal fun separated(labels: String): String =
-    labels.replace(Regex("([a-z])([A-Z])"), "$1 $2").replace('_', ' ').replace('-', ' ').lowercase(java.util.Locale.ROOT)
+internal fun separated(label: String): String =
+    label.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2").replace(Regex("[_\\-.:\\[\\]]+"), " ").lowercase(java.util.Locale.ROOT).trim()
 
-/** The name or address of somebody who forgot the password, not the password. */
-internal fun asksForReset(labels: String): Boolean {
-    val words = separated(labels)
-    return words.containsAny("forgot", "reset", "recover", "lost", "استعادة", "إعادة تعيين", "نسيت") &&
-        words.containsAny("email", "e mail", "username", "user name", "phone", "البريد", "المستخدم", "الهاتف")
+private val PASSWORD_WORD = Regex("passw(or)?d|passcode|كلمة (المرور|السر)")
+private val ADDRESS_WORD = Regex("e ?mail|user ?name|\\bphone|\\bmobile|\\blogin|البريد|بريدك|المستخدم|هاتف|جوال")
+private val RESET_WORD = Regex("forgot|(?<!p)reset|recover|retrieve|\\blost\\b|استعادة|استرجاع|استرداد|[إا]عادة (تعيين|ضبط)|نسيت")
+private val ADDRESS_TO_RESET = Regex("(${ADDRESS_WORD.pattern}).*(\\b(to|for)\\b.*(reset|recover|retrieve|forgot|lost)|استعادة|استرجاع|استرداد|[إا]عادة (تعيين|ضبط)).*(${PASSWORD_WORD.pattern})")
+private val PLAIN_PASSWORD = Regex("""((enter|type|your|the|my|a|new|old|current|confirm|repeat|verify|input|field|txt|\d+)\b *)*(password|passwd|passcode)( *(again|new|confirm|confirmation|input|field|\d+))*[ *:]*""")
+private val PASSWORD_HINT = Regex("""(password|passwd|passcode) *(hint|reminder)s?\b|\b(hint|reminder)s? (for|about|to|password)\b|تلميح (ل|عن |حول )?كلمة (المرور|السر)""")
+private val FORGOTTEN = Regex("""forgot(ten)? *(my |your |the )?(password|passwd|passcode)|نسيت كلمة (المرور|السر)""")
+private val OTHER_USE = Regex("""(?<![a-z])(search|messages?)(?![a-z])|(?<![a-z])searchpass|بحث|رسالة""")
+
+/** The name or address of somebody who forgot the password. Each of [labels] says one thing; a form can put its own name in front. */
+internal fun asksForReset(labels: List<String>): Boolean {
+    if (labels.any(PLAIN_PASSWORD::matches)) return false
+    fun last(word: Regex, label: String) = word.findAll(label).lastOrNull()?.range?.first ?: -1
+    return labels.any { RESET_WORD.containsMatchIn(it) && last(PASSWORD_WORD, it) in 0 until last(ADDRESS_WORD, it) || ADDRESS_TO_RESET.containsMatchIn(it) } ||
+        labels.any(RESET_WORD::containsMatchIn) && labels.any { ADDRESS_WORD.containsMatchIn(it) && !PASSWORD_WORD.containsMatchIn(it) }
 }
 
-/** "Forgot password" and nothing else about one: nobody types the password there. */
-internal fun onlyForgotten(labels: String): Boolean {
-    val forgotten = Regex("""forgot(ten)? *(my |your |the )?(password|passwd|passcode)|نسيت كلمة (المرور|السر)""")
-    val words = separated(labels)
-    return forgotten.containsMatchIn(words) && !words.replace(forgotten, " ").containsAny("passw", "passcode", "كلمة المرور", "كلمة السر")
-}
-
-/** The text that helps to remember a password. A password field can still explain itself: "Password (hint: 8 letters)". */
-internal fun passwordHint(labels: String): Boolean = separated(labels).let {
-    Regex("""(password|passwd|passcode) *(hint|reminder)\b|\b(hint|reminder) (for|about|to)\b""").containsMatchIn(it) || "تلميح" in it
+/** For a field that is not marked as a password: a search, a message, a hint, or the words "Forgot password" and nothing more. */
+internal fun onlyMentionsPassword(input: Int, html: Map<String, String>, labels: List<String>): Boolean {
+    // Many lines say nothing: a plain text field of Android has them unless the app says otherwise.
+    if (html["type"] == "search" || input and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+        input and InputType.TYPE_MASK_VARIATION in OTHER_VARIATIONS) return true
+    if (labels.any { PASSWORD_HINT.containsMatchIn(it) || OTHER_USE.containsMatchIn(it) && PASSWORD_WORD.containsMatchIn(it) }) return true
+    if (labels.any(PLAIN_PASSWORD::matches)) return false
+    return labels.any(OTHER_USE::containsMatchIn) || labels.filter(PASSWORD_WORD::containsMatchIn).let { named ->
+        named.isNotEmpty() && named.all { label ->
+            FORGOTTEN.containsMatchIn(label) && !Regex("pass|\\b(new|confirm|current)\\b|كلمة").containsMatchIn(label.replace(FORGOTTEN, " "))
+        }
+    }
 }
 
 internal fun hasLoginEvidence(kinds: List<FieldKind>, focused: FieldKind, manual: Boolean): Boolean =
     FieldKind.PASSWORD in kinds || focused != FieldKind.UNKNOWN ||
         (manual && kinds.any { it != FieldKind.UNKNOWN })
 
+private val OTHER_VARIATIONS = setOf(InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
+    InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_FILTER)
+
 internal fun excludedInput(input: Int, html: Map<String, String>, description: String): Boolean {
     val textClass = input and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT
     val variation = input and InputType.TYPE_MASK_VARIATION
     if (textClass && (input and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0 ||
-            variation in setOf(InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
-                InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_FILTER))) return true
+            variation in OTHER_VARIATIONS)) return true
     if (html["type"] == "search" || html["enterkeyhint"] in setOf("send", "search")) return true
     val words = (description + " " + listOf("name", "id", "placeholder", "aria-label")
         .joinToString(" ") { html[it].orEmpty() }).lowercase(java.util.Locale.ROOT)

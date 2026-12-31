@@ -886,8 +886,8 @@ class AutofillServiceTest {
 
     @Test fun aFieldThatOnlyMentionsAPasswordGetsNoneByItself() {
         unlock()
-        val names = listOf("search_passwords", "searchPasswords", "Search passwords", "message_password", "password_hint", "passwordHint", "forgotPassword", "forgot_password",
-            "Hint for your password", "ابحث عن كلمة المرور", "رسالة مع كلمة المرور", "تلميح كلمة المرور")
+        val names = listOf("search_passwords", "searchPasswords", "Search passwords", "message_password", "messages_password", "searchpassword", "password_hint",
+            "passwordHint", "Password hints", "forgotPassword", "forgot_password", "Hint for your password", "ابحث عن كلمة المرور", "رسالة مع كلمة المرور", "تلميح كلمة المرور")
         for (name in names) for ((nodes, pkg) in labelled(name)) {
             assertEquals("$name in $pkg", emptyList<String>(), options(ask(nodes, pkg)).titles())
             val options = options(ask(nodes, pkg, manual = true))
@@ -901,7 +901,9 @@ class AutofillServiceTest {
 
     @Test fun theAddressForAForgottenPasswordGetsTheUsername() {
         unlock()
-        for (name in listOf("forgot-password-email", "forgotPasswordEmail", "Email to reset your password", "البريد لاستعادة كلمة المرور"))
+        for (name in listOf("forgot-password-email", "forgotPasswordEmail", "Email to reset your password", "retrieve-password-email",
+            "forgotpasswordemail", "reset_password_mobile", "Mobile number to reset your password", "البريد لاستعادة كلمة المرور",
+            "البريد الإلكتروني لاسترجاع كلمة المرور", "البريد لاعادة تعيين كلمة المرور", "رقم الجوال لاسترداد كلمة المرور"))
             for ((nodes, pkg) in labelled(name)) {
                 val options = options(ask(nodes, pkg))
                 val account = if (pkg == app) "inapp" else "github1"
@@ -912,7 +914,10 @@ class AutofillServiceTest {
     /** Many websites turn the field into a plain one to show the password. */
     @Test fun aRealPasswordFieldStaysOne() {
         unlock()
-        for (name in listOf("password", "login_password", "Email password", "reset_password", "new_passcode", "forgotPassword_newPassword", "Password (hint: 8 letters)", "كلمة المرور"))
+        for (name in listOf("password", "login_password", "Email password", "reset_password", "new_passcode", "forgotPassword_newPassword",
+            "Password (hint: 8 letters)", "كلمة المرور", "كلمة المرور (تلميح: 8 أحرف)", "تأكيد كلمة المرور", "resetPasswordByEmail_newPassword",
+            "resetByPhone_password", "reset_email_password", "iphone_reset_password", "username_password_reset", "forgot-password-form-new",
+            "chat_password", "rocketChatPassword"))
             for ((nodes, pkg) in labelled(name)) {
                 val account = if (pkg == app) "inapp" else "github1"
                 assertEquals("$name in $pkg", listOf("$account-secret"), options(ask(nodes, pkg)).account(account).values.values.toList())
@@ -931,5 +936,38 @@ class AutofillServiceTest {
         unlock()
         val fields = listOf(Node("search_passwords", 1, tag = null), Node("email", 1, focused = true, tag = null), Node("secret", 1 or 0x80, tag = null))
         assertEquals(mapOf("email" to "inapp-name", "secret" to "inapp-secret"), options(ask(fields, app)).account("inapp").values)
+    }
+
+    /** What is typed into a new password field must never be saved as a username. */
+    @Test fun aNewPasswordOfAResetFormIsNoUsername() {
+        unlock()
+        fun shown(id: String, label: String) = Node(id, text, focused = true, attributes = mapOf("type" to "text", "id" to id, "placeholder" to label))
+        for (first in listOf(shown("resetByEmail_newPassword", "New password"), shown("resetPasswordByPhone_password", "Password"),
+            shown("reset_email_new_password", "Your new password"))) {
+            val response = requireNotNull(ask(page(first, Node("confirm", secret, attributes = mapOf("type" to "password")))))
+            assertEquals("github1-secret", options(response).account("github1").values[first.name])
+            assertNull(first.name, (hidden(response, "getClientState") as Bundle).getParcelable<AutofillId>("user"))
+        }
+    }
+
+    /** A plain field of Android has many lines unless the app says otherwise, and an app can hide its text without telling. */
+    @Test fun aPlainPasswordFieldOfAnAppIsFilledAndSaved() {
+        unlock()
+        val lines = 1 or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        val response = ask(listOf(Node("user_email", 1, focused = true, tag = null), Node("password", lines, tag = null)), app)
+        assertEquals(mapOf("user_email" to "inapp-name", "password" to "inapp-secret"), options(response).account("inapp").values)
+        assertEquals(ids["password"], (hidden(response!!, "getClientState") as Bundle).getParcelable<AutofillId>("pass"))
+    }
+
+    /** Each label says one thing. */
+    @Test fun aPasswordFieldCanExplainItself() {
+        unlock()
+        for (more in listOf(mapOf("placeholder" to "Hint: 8 letters"), mapOf("placeholder" to "Reminder: passwords are case sensitive"),
+            mapOf("enterkeyhint" to "send"), mapOf("aria-label" to "Password, forgot your email or password?"))) {
+            val field = Node("f", text, focused = true, attributes = mapOf("type" to "text", "name" to "password") + more)
+            assertEquals("$more", "github1-secret", options(ask(page(field))).account("github1").values["f"])
+        }
+        val address = Node("f", text, focused = true, attributes = mapOf("type" to "text", "id" to "forgot-password-form", "placeholder" to "Email"))
+        assertEquals("github1-name", options(ask(page(address))).account("github1").values["f"])
     }
 }
