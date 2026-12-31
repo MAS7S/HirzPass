@@ -525,7 +525,8 @@ test('a further vault has the same fields, checks and fixed identity as the firs
 
   await assertFails(setDoc(vault, { ...furtherFields(), ...nextWrapper(2) })); // Nobody creates it a second time.
   for (const patch of [
-    { salt: bytes(16, 2) }, { ...nextWrapper(2), vaultId: 'e'.repeat(32) }, { ...nextWrapper(2), createdAt: serverTimestamp() },
+    { salt: bytes(16, 2) }, { ...nextWrapper(2), salt: bytes(16) }, { ...nextWrapper(2), nonce: bytes(24) },
+    { ...nextWrapper(2), vaultId: 'e'.repeat(32) }, { ...nextWrapper(2), createdAt: serverTimestamp() },
     { recovery: recoveryFields() }, { deleting: true }, { repairing: true }, { name: 'plaintext' },
     { nameEnvelope: { revision: 2, nonce: bytes(24), ciphertext: bytes(40) } },
   ]) await assertFails(updateDoc(vault, patch));
@@ -564,7 +565,11 @@ test('the records of a further vault follow the rules of the first one and canno
   assert.equal((await getDocs(records(db))).size, 0); // Nothing of it shows up in the first vault.
   await assertFails(deleteDoc(entry));
 
-  // When a later release has begun to delete a vault, these rules keep it as it is.
+  // When a later release has begun to repair or to delete a vault, these rules keep its records as they are.
+  await unchecked(raw => updateDoc(further(raw), { repairing: true }));
+  await assertFails(updateDoc(entry, { ...nextRevision(), revision: 3, nonce: bytes(24, 3) }));
+  await assertFails(setDoc(furtherRecord(db, 'e'.repeat(32)), recordFields()));
+  await unchecked(raw => updateDoc(further(raw), { repairing: deleteField() }));
   await unchecked(raw => updateDoc(further(raw), { deleting: true }));
   await assertFails(updateDoc(entry, { ...nextRevision(), revision: 3, nonce: bytes(24, 3) }));
   await assertFails(setDoc(furtherRecord(db, 'e'.repeat(32)), recordFields()));
@@ -673,9 +678,12 @@ test('a broken first vault is never repaired into a copy of a further one', asyn
   const complete = {
     ...headerFields(), recovery: recoveryFields(), nameEnvelope: { revision: 1, nonce: bytes(24), ciphertext: bytes(512) },
   };
-  await unchecked(raw => setDoc(header(raw), { ...complete, salt: bytes(15) }));
-  await assertSucceeds(updateDoc(header(db), { repairing: true }));
-  await assertSucceeds(setDoc(header(db), { ...complete, vaultId: 'c'.repeat(32) }));
+  const asText = { salt: bytes(16).toBase64(), nonce: bytes(24).toBase64(), ciphertext: bytes(47).toBase64() };
+  for (const broken of [{ salt: bytes(15) }, asText]) { // An old header saved as text, broken in the last field, costs the most.
+    await unchecked(raw => setDoc(header(raw), { ...complete, ...broken }));
+    await assertSucceeds(updateDoc(header(db), { repairing: true }));
+    await assertSucceeds(setDoc(header(db), { ...complete, vaultId: 'c'.repeat(32) }));
+  }
 
   await damage();
   await unchecked(raw => updateDoc(header(raw), { vaultId: deleteField() }));
