@@ -19,8 +19,13 @@ internal class LoginForm(val focus: AutofillField, val fields: List<AutofillFiel
     val password = if (focus.kind == FieldKind.PASSWORD && (focus.focused || !focus.newPassword)) focus
         else nearest(focus, FieldKind.PASSWORD, before = false) { !it.newPassword }
     val user = if (focus.kind == FieldKind.USERNAME) focus
-        else nearest(password ?: focus, FieldKind.USERNAME, before = true) ?: unknownBefore(password ?: fields.firstOrNull { it.kind == FieldKind.PASSWORD })
+        else certainUser() ?: nearest(password ?: focus, FieldKind.USERNAME, before = true)
+            ?: unknownBefore(password ?: fields.firstOrNull { it.kind == FieldKind.PASSWORD })
+    /** The one to save: the address for a forgotten password can be in use next to the username of the login. */
+    val savedUser = if (user?.neverSaved == true) certainUser() else user
     val otp = if (focus.kind == FieldKind.OTP) focus else nearest(focus, FieldKind.OTP, before = false)
+
+    private fun certainUser() = nearest(password ?: focus, FieldKind.USERNAME, before = true) { !it.neverSaved }
 
     /** The first one on the side where it usually is, else the nearest one on the other side. */
     private fun nearest(from: AutofillField, kind: FieldKind, before: Boolean, use: (AutofillField) -> Boolean = { true }): AutofillField? {

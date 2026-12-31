@@ -342,7 +342,7 @@ class HirzAutofillService : AutofillService() {
             // A field for a new password is not named before the owner is in it: Android would not ask again for it, and offer nothing there.
             // What the owner types on another website inside an app is no login of that app.
             val otherSite = !browser && candidate != null && host == null
-            val savedUser = form.user?.takeUnless { it.neverSaved }?.id
+            val savedUser = form.savedUser?.id
             if (!searchOnly && !locked && !otherSite && profile != null && (password != null || savedUser != null) && pkg != packageName) {
                 val previousUser = savedUser ?: priorState?.takeIf {
                     it.getString("pkg") == pkg && it.getString("profile") == profile &&

@@ -105,6 +105,13 @@ def scroll(page, selector, top):
     return lambda: page.wait_for_function(f'top => {at}', arg=top, timeout=5000)
 
 
+def rests(page, place):
+    """Waits until `place` is the same twice, 200 ms apart."""
+    page.evaluate('delete window.lastPlace')
+    page.wait_for_function(f'''() => {{ const place = {place};
+        const same = window.lastPlace === place; window.lastPlace = place; return same; }}''', polling=200)
+
+
 def tab(page, name):
     page.locator(f'[data-tab={name}]:visible').click()
 
@@ -490,8 +497,7 @@ def page_stays_still(page):
     swipe(size['height'] // 2, -200)
     page.wait_for_function('document.querySelector("main").scrollTop > 600')
     # The list goes on after the finger is lifted, and would carry the next check away from its place.
-    page.wait_for_function('''() => { const { scrollTop } = document.querySelector('main');
-        const rests = window.lastTop === scrollTop; window.lastTop = scrollTop; return rests; }''', polling=200)
+    rests(page, 'document.querySelector("main").scrollTop')
     devtools.detach()
 
 
@@ -523,6 +529,8 @@ def only_the_list_moves(page):
             Math.round(document.querySelector(name).getBoundingClientRect().top))]"""
     tab(page, 'home')
     scroll(page, None, 0)()
+    # Right after the change to Home the search field is 2 pixels lower for a moment.
+    rests(page, 'document.querySelector("#search").getBoundingClientRect().top')
     before = page.evaluate(places)
     assert before[:5] == [1, 0, 0, 0, 0], before
     for across, down in ((-120, 0), (0, -250)):
