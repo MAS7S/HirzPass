@@ -374,7 +374,14 @@ def another_device_shows_it_at_once(browser, url, device, first):
     for title in ('Seen at once', 'Seen at once again'):
         device.save(title)
         expect(records).to_contain_text(title, timeout=10000)
-    # A locked vault watches nothing, and shows the change as soon as it opens.
+    # Nobody looks at a hidden page, so it reads nothing. It shows the change when it comes back.
+    other.page.evaluate("Object.defineProperty(document, 'hidden', {configurable: true, get: () => true})")
+    device.save('Saved while hidden')
+    other.page.wait_for_timeout(3000)
+    expect(records).not_to_contain_text('Saved while hidden')
+    other.page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    expect(records).to_contain_text('Saved while hidden', timeout=10000)
+    # A locked vault shows the change as soon as it opens.
     other.page.locator('[data-tab=profile]:visible').click()
     other.page.locator('#profile-lock').click()
     device.save('Saved while locked')

@@ -3,7 +3,8 @@ import { reached } from './replica.js';
 /**
  * Tells an open vault at once when the cloud has something newer. `observe(changed, ended)` reports when the newest record
  * of the cloud was written, `synced()` how far this device has read. A device hears about its own uploads as well, and does
- * nothing then. The regular sync stays for the time without this watch, and starts it again after it ended.
+ * nothing then. One report starts one sync at most. What that sync could not read waits for the regular sync, which stays,
+ * and which starts this watch again after it ended.
  */
 export function createLiveWatch({ pause = 1000 } = {}) {
   let current;
@@ -30,7 +31,11 @@ export function createLiveWatch({ pause = 1000 } = {}) {
   function stop() {
     const watch = current;
     current = undefined;
-    watch?.stop?.();
+    try {
+      watch?.stop?.();
+    } catch {
+      // A broken connection cannot end its watch, and must not keep a vault from locking. Nothing listens any more.
+    }
   }
 
   return {

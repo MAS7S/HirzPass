@@ -920,7 +920,6 @@ function lock(reason = '') {
     void dropAutofillSnapshot().catch(() => {}); // The next start tries again.
   }
   const old = session;
-  liveWatch.stop();
   navigation.clear();
   stopPasskeyRequest();
   totpRequest?.abort();
@@ -929,6 +928,7 @@ function lock(reason = '') {
   backupIssue = undefined;
   session = undefined;
   profile = undefined;
+  liveWatch.stop();
   if (preference('screenshots') === 'true') void applyScreenshotPreference(false).catch(() => {});
   vaultSettings = undefined;
   ++generation;
@@ -5432,7 +5432,8 @@ function watchRecords(worker, account, item) {
     observe: (changed, ended) => connection.observeRecords(account.uid, changed, ended),
     idle: () => syncTask?.promise.catch(() => {}),
     synced: async () => (await store.profiles()).find(value => value.id === item.id)?.cursor,
-    sync: () => runSync(),
+    // Nobody sees it on a hidden page, and Android uploads by itself then. The sync that comes with the page brings all of it.
+    sync: () => document.hidden ? undefined : runSync(),
   });
 }
 

@@ -113,3 +113,26 @@ test('a watch that cannot start harms nothing, and the next sync starts it', () 
   live.stop();
   assert.deepEqual(starts, ['failed', 'works', 'stopped']);
 });
+
+test('a connection that is broken for good keeps no vault from locking', async () => {
+  const live = createLiveWatch({ pause: 0 });
+  let changed;
+  let syncs = 0;
+  live.start('vault', {
+    observe: report => { changed = report; return () => { throw new Error('INTERNAL ASSERTION FAILED'); }; },
+    idle: () => {}, synced: async () => at(1), sync: () => { syncs++; },
+  });
+  live.stop(); // `lock()` calls it.
+  changed(at(2));
+  await settle();
+  assert.equal(syncs, 0);
+});
+
+test('a sync that could read nothing new is not repeated without another change', async () => {
+  const open = vault(createLiveWatch({ pause: 0 }));
+  open.changed(at(11));
+  open.during = () => { open.cloud = open.cursor; }; // As when the page is offline, or a record is damaged.
+  await settle();
+  await settle();
+  assert.deepEqual([open.syncs, open.cursor], [1, at(10)]);
+});
