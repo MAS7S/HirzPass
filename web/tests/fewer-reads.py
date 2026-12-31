@@ -13,7 +13,7 @@ import uuid
 from playwright.sync_api import expect, sync_playwright
 
 from accounts import MASTER, PLATFORMS, PROJECT, Device, cloud
-from extension_browser import ROOT, call, create_user, no_vault_here, serve
+from extension_browser import ROOT, call, confirm_master, create_user, no_vault_here, serve
 
 RULES = f'http://127.0.0.1:8187/emulator/v1/projects/{PROJECT}:securityRules'
 INVITATION = f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents/invitations/'
@@ -52,6 +52,7 @@ STREAM = r'''(() => {
                     return controller.close();
                 }
                 for (const [, id] of text.decode(value, { stream: true }).matchAll(/\[\[(\d+),/g)) last = Number(id);
+                if (window.late) await new Promise(done => setTimeout(done, window.late));
                 controller.enqueue(value);
             },
             cancel: async reason => (await reading).cancel(reason),
@@ -165,6 +166,39 @@ def refused_for_a_while(device, other):
     expect(page.locator('#records')).to_contain_text('Seen by the new watch', timeout=70_000)
 
 
+def second_page(device, other):
+    """Two open pages share the saved vault. The one that hears later shows what the other one has read already."""
+    page = device.context.new_page()
+    page.goto(device.url)
+    page.locator('#master').fill(MASTER)
+    page.locator('#unlock-submit').click()
+    expect(page.locator('#records')).to_contain_text('First login', timeout=20_000)
+    page.wait_for_timeout(2000)
+    page.evaluate('window.late = 2000')
+    other.save('For both pages')
+    for shown in (device.page, page):
+        expect(shown.locator('#records')).to_contain_text('For both pages', timeout=15_000)
+    page.close()
+
+
+def deleted_while_locked(device, other):
+    """A vault that another device deletes for good goes from the locked page as well."""
+    device.page.locator('[data-tab=profile]:visible').click()
+    device.page.locator('#profile-lock').click()
+    expect(device.page.locator('#master')).to_be_visible()
+    page = other.page
+    page.locator('[data-tab=profile]:visible').click()
+    page.locator('#profile-settings').click()
+    page.locator('#settings-delete').click()
+    page.locator('#session-sheet-submit').click()
+    page.locator('#delete-vault-dialog [name=scope]').select_option('both')
+    page.locator('#delete-vault-dialog [name=confirm]').check()
+    page.locator('#delete-vault-dialog').get_by_role('button', name='Delete vault').click()
+    confirm_master(page, MASTER)
+    expect(device.page.locator('#vault-choice')).to_be_visible(timeout=15_000)
+    assert device.vaults() == []
+
+
 def access_removed(device, email):
     """The server refuses the next change, and the vault closes at once."""
     page = device.page
@@ -198,10 +232,17 @@ def run(browser, url, platform):
     quiet_when_nothing_waits(device)
     stopped_watch(device, other)
     refused_for_a_while(device, other)
+    if platform == 'web':  # The apps have one window.
+        second_page(device, other)
+    deleted_while_locked(device, other)
     other.close()
+    device.create_vault(MASTER)
+    device.save('In a new vault')
+    device.sync('Link current vault')
+    device.sync()
     access_removed(device, email)
     device.close()
-    print(f'Without the regular check on {platform}: failed upload, new name, stopped watch and removed access passed', flush=True)
+    print(f'Without the regular check on {platform}: failed upload, new name, stopped watch, deleted vault and removed access passed', flush=True)
 
 
 if __name__ == '__main__':

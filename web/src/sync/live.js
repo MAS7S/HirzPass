@@ -8,14 +8,16 @@ import { createRetry } from './retry.js';
  */
 export function keepWatch(observe, { changed, failed = () => {}, delays, steady = 60_000 }) {
   const retry = createRetry(delays);
-  let current;
+  let current, refused = false;
 
   function begin(again) {
+    refused = false;
     const watch = { again, since: Date.now() };
     current = watch;
     const ended = error => {
       if (current !== watch) return;
       current = undefined;
+      refused = error?.code === 'permission-denied';
       if (Date.now() - watch.since >= steady) retry.reset(); // It worked, so this is a new problem.
       retry.later(() => begin(true));
       failed(error);
@@ -34,9 +36,9 @@ export function keepWatch(observe, { changed, failed = () => {}, delays, steady 
 
   begin(false);
   return {
-    /** Starts a watch that has ended at once, without the wait. */
+    /** Starts a watch that has ended at once, without the wait. One that the server refused waits, or it could go in circles. */
     resume(next) {
-      if (current) return;
+      if (current || refused) return;
       observe = next;
       retry.cancel();
       begin(false);

@@ -49,7 +49,7 @@ import {
 import { endBackgroundSync, keepBackgroundSync } from './sync/background.js';
 import { createLiveWatch, keepWatch } from './sync/live.js';
 import { createRetry } from './sync/retry.js';
-import { synchronize } from './sync/replica.js';
+import { reached, synchronize } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
 import { host } from './host.js';
@@ -311,6 +311,7 @@ const REGULAR_CHECK = 300_000;
 const FRESH_CHECK = 25_000;
 const syncRetry = createRetry(), checkRetry = createRetry();
 let checkedAt = 0, refusalChecked = false;
+let shownCursor; // How far the list on this page goes. Another page of the same vault can have read further already.
 /** Uses the saved settings of a vault, here and in the copies of its entry that this page holds. */
 function useVaultSettings(id, settings) {
   profiles = profiles.map(item => item.id === id ? { ...item, settings } : item);
@@ -643,10 +644,11 @@ function watchVault(account) {
   watchedAccount = account;
   vaultWatch = account && keepWatch((changed, ended) => connection.observeVault(account.uid, changed, ended), {
     failed: noticeRefusal,
-    changed: exists => {
-      void reconcileVaultHeaders(account).catch(() => {});
-      if (!exists) void reconcileDeletedVaults(account).catch(() => {}); // Another device may have deleted it.
-    },
+    changed: exists => void (async () => {
+      if (!exists) await reconcileDeletedVaults(account); // Another device may have deleted it.
+      await reconcileVaultHeaders(account);
+      if (!exists && account === user) await reloadProfiles();
+    })().catch(() => {}),
   });
 }
 
@@ -949,6 +951,7 @@ function lock(reason = '') {
   session = undefined;
   profile = undefined;
   liveWatch.stop();
+  shownCursor = undefined;
   syncRetry.reset();
   if (preference('screenshots') === 'true') void applyScreenshotPreference(false).catch(() => {});
   vaultSettings = undefined;
@@ -1756,6 +1759,7 @@ changeForm.onsubmit = event => {
       if (currentPassword.byteLength) currentPassword.fill(0);
       if (nextPassword.byteLength) nextPassword.fill(0);
       if (maintenance === worker) maintenance = undefined;
+      if (session === worker) void runSync(); // It did not work, and a sync may have stopped for it.
     }
   }, event.submitter);
 };
@@ -1801,6 +1805,7 @@ deleteForm.onsubmit = event => {
       lock(scope === 'cloud' ? 'vault.cloudDeleted' : 'vault.deleted');
     } finally {
       if (maintenance === worker) maintenance = undefined;
+      if (session === worker) void runSync(); // It did not work, and a sync may have stopped for it.
     }
   }, event.submitter);
 };
@@ -5378,7 +5383,7 @@ function runSync(manual = false, reconnect = manual) {
   const isCurrent = () => !maintenance && session === worker && user === current &&
     profile?.id === item.id && sameUnlockState(profile, item);
   if (syncTask?.worker !== worker || !sameUnlockState(syncTask.item, item)) {
-    const task = { worker, item, again: false };
+    const task = { worker, item, again: false, movedAt: Date.now() };
     syncTask = task;
     task.promise = (async () => {
       try {
@@ -5398,6 +5403,7 @@ function runSync(manual = false, reconnect = manual) {
             },
             progress: left => {
               task.left = left;
+              task.movedAt = Date.now();
               renderSyncProgress();
             },
           });
@@ -5406,7 +5412,7 @@ function runSync(manual = false, reconnect = manual) {
             checkRetry.reset();
             refusalChecked = false;
             watchRecords(worker, current, item);
-            await refresh();
+            await showUpTo(await savedCursor(item));
           }
         } while (task.again && isCurrent());
       } catch (error) {
@@ -5450,9 +5456,17 @@ async function trySyncAgain(error, { worker, item, wanted }, isCurrent) {
   if (!waits || !isCurrent()) return;
   syncRetry.later(async () => {
     if (!navigator.onLine) return; // The sync that comes with the connection does it.
-    if (error?.code === 'unavailable') await connection.reconnect().catch(() => {});
-    void runSync();
+    if (error?.code === 'unavailable' && !syncTask) await connection.reconnect().catch(() => {});
+    if (runSync() && wanted) syncTask.wanted = true;
   });
+}
+
+const savedCursor = async item => (await store.profiles()).find(value => value.id === item.id)?.cursor;
+/** Shows the saved items again, which go up to `cursor`. */
+async function showUpTo(cursor) {
+  const worker = session;
+  await refresh();
+  if (session === worker) shownCursor = cursor;
 }
 
 /** What another device uploads is here within seconds, not only at the next regular sync. */
@@ -5461,7 +5475,11 @@ function watchRecords(worker, account, item) {
     observe: (changed, ended) => connection.observeRecords(account.uid, changed, ended),
     failed: noticeRefusal,
     idle: () => syncTask?.promise.catch(() => {}),
-    synced: async () => (await store.profiles()).find(value => value.id === item.id)?.cursor,
+    synced: async () => {
+      const cursor = await savedCursor(item);
+      if (session === worker && cursor && !(shownCursor && reached(shownCursor, cursor))) await showUpTo(cursor);
+      return cursor;
+    },
     // Nobody sees it on a hidden page, and Android uploads by itself then. The sync that comes with the page brings all of it.
     sync: () => {
       if (document.hidden) return undefined;
@@ -5611,6 +5629,16 @@ function checkAgain() {
     .catch(() => { if (account === authUser) showSplash(false); });
 }
 setInterval(checkAgain, REGULAR_CHECK);
+// The full check also opens a new connection, which a dead one needs: after the device slept, or when a sync stands still.
+// This only looks at the clock here and asks the server nothing.
+let clockSeen = Date.now();
+setInterval(() => {
+  const now = Date.now(), slept = now - clockSeen > 90_000; // A hidden page may only look once a minute.
+  clockSeen = now;
+  const stands = syncTask && now - syncTask.movedAt > 30_000;
+  if (stands) syncTask.movedAt = now;
+  if (slept || stands) checkAgain();
+}, 10_000);
 
 function updateInterfaceLanguage() {
   applyLanguage();

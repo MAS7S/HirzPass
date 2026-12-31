@@ -200,6 +200,16 @@ test('a watch that a sync started again does not start a second time after its w
   assert.equal(open.starts, 2);
 });
 
+test('a watch that the server refused waits, also when a sync works meanwhile', async () => {
+  const open = vault(createLiveWatch({ pause: 0, delays: [30] }));
+  open.ended({ code: 'permission-denied' });
+  open.start();
+  assert.equal(open.starts, 1);
+  await settle();
+  await settle();
+  assert.equal(open.starts, 2);
+});
+
 test('a locked vault is not watched again, also when its watch ended just before', async () => {
   const live = createLiveWatch({ pause: 0, delays: [0] });
   const open = vault(live);
