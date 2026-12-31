@@ -199,6 +199,18 @@ try {
   }
   await cp('extension/offscreen.html', join(staging, 'offscreen.html'));
   await cp('extension/unlock-bridge.html', join(staging, 'unlock-bridge.html'));
+
+  // The background worker reads which websites share their passkeys. A policy cannot limit that to one address when the
+  // server redirects it, so the pages, which never need it, cannot ask for it themselves. Files that are no page, such as
+  // the icons, still have the policy of the manifest.
+  const { content_security_policy: policy } = JSON.parse(await readFile(join(staging, 'manifest.json'), 'utf8'));
+  const allowed = /connect-src [^;]*/.exec(policy.extension_pages)[0];
+  const forPages = replaceOnce(allowed, ' https://*/.well-known/webauthn', '', 'extension/manifest.json');
+  for (const name of (await readdir(staging)).filter(name => name.endsWith('.html'))) {
+    const html = (await readFile(join(staging, name), 'utf8')).replaceAll('\r\n', '\n');
+    await writeFile(join(staging, name), replaceOnce(html, '<head>\n',
+      `<head>\n  <meta http-equiv="Content-Security-Policy" content="${forPages}">\n`, name));
+  }
   await cp('web/wasm/vault_bg.wasm', join(staging, 'vault_bg.wasm'));
 
   await mkdir(join(staging, 'icons'), { recursive: true });

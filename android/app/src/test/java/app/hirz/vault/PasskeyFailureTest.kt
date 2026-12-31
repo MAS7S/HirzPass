@@ -64,6 +64,10 @@ class PasskeyFailureTest {
         val other = explained(PasskeyFailure.ORIGIN_NOT_ALLOWED, PasskeyFailureDetail.WEB_ORIGIN_MISMATCH,
             DalDiagnostics().apply { report(DalIssue(DalSource.RELATED, DalProblem.HTTP, 404)) })
         assertTrue(other, "this website may use passkeys of example.org" in other)
+        assertFalse("another try cannot help", "connection" in other)
+        val offline = explained(PasskeyFailure.ORIGIN_NOT_ALLOWED, PasskeyFailureDetail.WEB_ORIGIN_MISMATCH,
+            DalDiagnostics().apply { report(DalIssue(DalSource.RELATED, DalProblem.DNS)) })
+        assertTrue(offline, "of example.org. Check your connection and try again.\n\n" in offline)
         assertTrue(other, other.endsWith("\n\nWEB_ORIGIN_MISMATCH (RELATED_HTTP_404)"))
         for (reason in PasskeyFailure.values().filter { it != PasskeyFailure.BIOMETRIC_CANCELLED }) {
             for (detail in PasskeyFailureDetail.values().toList() + null) assertFalse("%" in explained(reason, detail))

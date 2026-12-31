@@ -23,10 +23,11 @@
     <string name="passkey_exists">You already have a passkey for this account in HirzPass.</string>
     <string name="passkey_unsupported">%1$s needs a kind of passkey that HirzPass cannot create.</string>
     <string name="passkey_bad_request">The website or app sent a request that HirzPass cannot use.</string>
-    <string name="passkey_other_website">HirzPass could not confirm that this website may use passkeys of %1$s. Check your connection and try again.</string>
-    <string name="passkey_other_app">HirzPass could not confirm that this app belongs to %1$s. Check your connection and try again.</string>
+    <string name="passkey_other_website">HirzPass could not confirm that this website may use passkeys of %1$s.</string>
+    <string name="passkey_other_app">HirzPass could not confirm that this app belongs to %1$s.</string>
     <string name="passkey_unknown_browser">HirzPass does not know this browser, so it cannot confirm which website this is.</string>
     <string name="passkey_not_confirmed">HirzPass could not confirm that it is you. Try again.</string>
     <string name="passkey_not_saved">The passkey could not be saved. Try again.</string>
     <string name="passkey_failed">Something went wrong. Try again.</string>
+    <string name="passkey_check_connection">Check your connection and try again.</string>
 </resources>

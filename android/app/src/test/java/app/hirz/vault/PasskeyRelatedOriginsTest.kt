@@ -48,6 +48,16 @@ class PasskeyRelatedOriginsTest {
         assertEquals("nothing about the owner or the other website", setOf("Accept"), request.headers.names())
     }
 
+    /** The browser extension is tested with the same lists, in tests/extension-security.test.mjs. */
+    @Test fun theSharedListsGiveTheSameAnswersAsTheExtension() {
+        val rows = JSONArray(javaClass.getResource("/related-origins.json")!!.readText()).objects()
+        assertTrue(rows.any { it.getBoolean("allowed") } && rows.size > 20)
+        for (row in rows) {
+            val client = http { it.reply(row.getString("body"), row.optInt("status", 200), type = row.optString("type", "application/json")) }
+            assertEquals(row.getString("case"), row.getBoolean("allowed"), runCatching { origin(row.getString("origin"), client) }.isSuccess)
+        }
+    }
+
     @Test fun theOwnWebsitesAskNobody() {
         for (own in listOf("https://example.com", "https://login.example.com:8443")) assertEquals(own, origin(own, http { error("asked") }))
     }
