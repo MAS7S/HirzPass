@@ -833,4 +833,46 @@ class AutofillServiceTest {
         repeat(6) { ask(listOf(silent()), app) }
         assertEquals(5, FillDiagnostics.snapshot().length())
     }
+
+    /** A search is no username, wherever it stands and whatever it is called. */
+    @Test fun aSearchOrAMessageIsNeverPartOfALogin() {
+        unlock()
+        val secretField = Node("password", 1 or 0x80, tag = null)
+        val web = listOf(Node("q", text, focused = true, attributes = mapOf("type" to "search", "placeholder" to "Search emails")), password())
+        for ((nodes, pkg) in listOf(listOf(silent(name = "search_box"), secretField) to app, listOf(silent(name = "email_message")) to app,
+            page(*web.toTypedArray()) to browser)) {
+            val response = ask(nodes, pkg, manual = true)
+            val pressed = if (pkg == browser) "q" else nodes[0].name
+            for (option in options(response)) {
+                assertEquals(mapOf(pressed to null), option.values)
+                assertNotNull(option.sender)
+            }
+            val state = hidden(response!!, "getClientState") as Bundle?
+            assertNull("what is typed there is no username", state?.getParcelable<AutofillId>("user"))
+        }
+        // The real one before it is still found.
+        val fields = listOf(silent(false, name = "x1"), silent(name = "search_box"), secretField)
+        val state = hidden(ask(fields, app, manual = true)!!, "getClientState") as Bundle
+        assertEquals(ids["x1"], state.getParcelable<AutofillId>("user"))
+    }
+
+    @Test fun theFieldOfAndroidCountsMoreThanTheFocusOfTheApp() {
+        val fields = listOf(silent(name = "x1"), silent(false, name = "x2"))
+        assertEquals(setOf("x2"), options(ask(fields, named, manual = true, pressed = "x2")).account("chat1").values.keys)
+    }
+
+    @Test fun aLongPressOnAPageWithoutHttpsOrInAFrameWithoutANameOffersOnlyTheSearch() {
+        val field = Node("x1", text, focused = true)
+        assertEquals(listOf(search), options(ask(page(field, address = "http://github.com", domain = "http://github.com"), manual = true)).titles())
+        val frame = Node("frame", tag = "iframe", children = arrayOf(field))
+        assertEquals(listOf(search), options(ask(page(frame, address = null), manual = true)).titles())
+    }
+
+    @Test fun theRecordSaysWhenTheAnswerWasNotForTheFieldInUse() {
+        val drawn = Node("drawn", tag = null)
+        ask(listOf(drawn, Node("password", 1 or 0x80, tag = null)), named, pressed = "drawn")
+        assertEquals("elsewhere", recorded().getString("result"))
+        ask(listOf(silent(name = "search_box")), app)
+        assertEquals("a search is a text field", listOf("unclear", 1), listOf("result", "unclear").map(recorded()::get))
+    }
 }

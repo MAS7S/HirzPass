@@ -519,6 +519,7 @@
   "autofill.request.vault": "لم يُعرض شيء: افتح خزنتك في HirzPass أولًا",
   "autofill.request.search": "عُرض البحث",
   "autofill.request.accounts": "عُرض البحث وحسابات مطابقة: {matches}",
+  "autofill.request.elsewhere": "عُرض في حقول أخرى فقط، وليس في الحقل الذي كنت فيه",
   "autofill.request.error": "تعذّر على HirzPass قراءة هذه الشاشة",
   "autofill.trouble": "هل تواجه مشكلة في التعبئة التلقائية؟",
   "autofill.loadingDomains": "جارٍ تحميل النطاقات المحفوظة…",

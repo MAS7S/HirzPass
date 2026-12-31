@@ -519,6 +519,7 @@
   "autofill.request.vault": "Nothing offered: open your vault in HirzPass first",
   "autofill.request.search": "Offered Search",
   "autofill.request.accounts": "Offered Search and matching accounts: {matches}",
+  "autofill.request.elsewhere": "Offered in other fields only, not in the one you were in",
   "autofill.request.error": "HirzPass could not read this screen",
   "autofill.trouble": "Having trouble using autofill?",
   "autofill.loadingDomains": "Loading your saved domains…",
