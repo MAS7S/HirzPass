@@ -3313,19 +3313,25 @@ CHECKS = {
     "account safety web": ["account-safety.py", "web"],
     "account safety android": ["account-safety.py", "android"],
     "account safety windows": ["account-safety.py", "windows"],
+    # Without the regular check of every five minutes: an upload that failed, a live watch that stopped, removed access.
+    "fewer reads web": ["fewer-reads.py", "web"],
+    "fewer reads android": ["fewer-reads.py", "android"],
+    "fewer reads windows": ["fewer-reads.py", "windows"],
     # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
     "extension unlock": ["extension-unlock.py"],
     "extension passkeys": ["extension-passkeys.py"],
 }
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
-    ["local", "totp", "cloud", "accounts", "theme web"],
+    ["local", "totp", "cloud", "accounts", "theme web", "fewer reads web"],
     ["old recovery code", "language", "shared recovery", "further vault", "choose vault web", "choose vault windows",
      "first screen", "first screen windows"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
-    ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows"],
+    ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows",
+     "fewer reads android"],
     ["workspace", "android autofill", "device backup", "update",
-     "unlock prompt", "unlock prompt windows", "unlock wait", "press effect", "two-step"],
+     "unlock prompt", "unlock prompt windows", "unlock wait", "press effect", "two-step",
+     "fewer reads windows"],
     ["extension unlock", "extension passkeys", "switch account update", "theme windows",
      "latest pages web", "latest pages android", "latest pages windows"],
     ["switch account web", "account safety web", "vault settings web"],

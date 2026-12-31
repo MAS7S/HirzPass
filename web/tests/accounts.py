@@ -160,7 +160,7 @@ class Device:
         self.context.add_init_script(PLATFORMS[platform])
         if not regular_sync:
             self.context.add_init_script('''const every = window.setInterval;
-                window.setInterval = (work, time, ...rest) => time === 25000 ? 0 : every(work, time, ...rest);''')
+                window.setInterval = (work, time, ...rest) => time === 300000 ? 0 : every(work, time, ...rest);''')
         self.errors = []
         self.page = self.open()
         if platform == 'web':

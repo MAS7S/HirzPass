@@ -47,7 +47,8 @@ import {
   supportsDeviceBackup,
 } from './storage/device-backup.js';
 import { endBackgroundSync, keepBackgroundSync } from './sync/background.js';
-import { createLiveWatch } from './sync/live.js';
+import { createLiveWatch, keepWatch } from './sync/live.js';
+import { createRetry } from './sync/retry.js';
 import { synchronize } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
@@ -302,8 +303,14 @@ const notice = el('notice');
 const noticeHome = notice.parentElement;
 let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode;
 let cloudRepair, cloudLinkActive = false;
-let watchedAccount, stopVaultWatch;
+let watchedAccount, vaultWatch;
 const liveWatch = createLiveWatch();
+/** The full check of the account and the vault. Changes arrive through the live watches, and a failure is tried again sooner. */
+const REGULAR_CHECK = 300_000;
+/** A vault that opens this long after the last check asks for one, so that it never opens on an old answer. */
+const FRESH_CHECK = 25_000;
+const syncRetry = createRetry(), checkRetry = createRetry();
+let checkedAt = 0, refusalChecked = false;
 /** Uses the saved settings of a vault, here and in the copies of its entry that this page holds. */
 function useVaultSettings(id, settings) {
   profiles = profiles.map(item => item.id === id ? { ...item, settings } : item);
@@ -482,6 +489,7 @@ async function checkAccess(account) {
   if (!account) {
     return ticket === accessCheck && account === authUser;
   }
+  checkedAt = Date.now();
   if (!user && el('sync').open) renderCloud();
   let allowed = false;
   let reason = 'error.syncOffline';
@@ -502,6 +510,7 @@ async function checkAccess(account) {
       admin = access.admin;
       if (ticket !== accessCheck || account !== authUser) return false;
       cachedApproval(account, allowed);
+      if (!refusalChecked) checkRetry.reset();
       if (allowed) void keepBackgroundSync(firebaseOptions.projectId, account);
     } else {
       allowed = Boolean(cachedApproval(account));
@@ -521,6 +530,7 @@ async function checkAccess(account) {
     } else {
       // No answer is not a refusal: offline, or a passing error of the server. The approval saved here counts until the next check.
       allowed = Boolean(cachedApproval(account));
+      checkRetry.later(checkAgain);
     }
   }
   if (ticket !== accessCheck || account !== authUser) return false;
@@ -549,7 +559,7 @@ async function checkAccess(account) {
   }
   const firstApproval = !user;
   user = account;
-  watchVault(user);
+  watchVault(session && user);
   if (navigator.onLine) await reconcileDeletedVaults(account);
   if (navigator.onLine) await reconcileVaultHeaders(account).catch(() => {});
   if (ticket !== accessCheck || account !== authUser) return false;
@@ -626,12 +636,17 @@ async function reloadProfiles(selectLatest = false, keepChosen = Boolean(passkey
   renderLocked();
 }
 
+/** Only while a vault is open. A locked page asks the server when a vault opens. */
 function watchVault(account) {
   if (watchedAccount === account) return;
-  stopVaultWatch?.();
+  vaultWatch?.stop();
   watchedAccount = account;
-  stopVaultWatch = account && connection.observeVault(account.uid, () => {
-    void reconcileVaultHeaders(account).catch(() => {});
+  vaultWatch = account && keepWatch((changed, ended) => connection.observeVault(account.uid, changed, ended), {
+    failed: noticeRefusal,
+    changed: exists => {
+      void reconcileVaultHeaders(account).catch(() => {});
+      if (!exists) void reconcileDeletedVaults(account).catch(() => {}); // Another device may have deleted it.
+    },
   });
 }
 
@@ -911,6 +926,8 @@ function activate(worker, item) {
   } else if (shown === 'unsure') showRecoveryStatus('recovery.unsure');
   else if (shown === 'inactive' || needsNewRecoveryCode(item)) openRecoveryReset();
   twoStep.resume();
+  watchVault(user);
+  if (user && Date.now() - checkedAt > FRESH_CHECK) checkAgain();
 }
 
 function lock(reason = '') {
@@ -930,6 +947,8 @@ function lock(reason = '') {
   session = undefined;
   profile = undefined;
   liveWatch.stop();
+  watchVault(undefined);
+  syncRetry.reset();
   if (preference('screenshots') === 'true') void applyScreenshotPreference(false).catch(() => {});
   vaultSettings = undefined;
   ++generation;
@@ -5382,10 +5401,16 @@ function runSync(manual = false, reconnect = manual) {
             },
           });
           if (isCurrent()) {
+            syncRetry.reset();
+            checkRetry.reset();
+            refusalChecked = false;
             watchRecords(worker, current, item);
             await refresh();
           }
         } while (task.again && isCurrent());
+      } catch (error) {
+        void trySyncAgain(error, task, isCurrent);
+        throw error;
       } finally {
         if (syncTask === task) syncTask = undefined;
         renderSyncProgress();
@@ -5404,14 +5429,45 @@ function runSync(manual = false, reconnect = manual) {
   });
 }
 
+/** The server refused a request, so the account may have lost its access. The full check answers that at once. */
+function noticeRefusal(error) {
+  if (!['permission-denied', 'unauthenticated'].includes(error?.code) && !isRevokedSession(error?.code)) return false;
+  // A check that runs already may have its answer from before, and one that found nothing wrong is not repeated at once.
+  if (refusalChecked || accessPending) checkRetry.later(checkAgain);
+  else {
+    refusalChecked = true;
+    checkAgain();
+  }
+  return true;
+}
+
+/** A sync that failed runs again soon while something waits for it. Otherwise the live watch and the regular check are enough. */
+async function trySyncAgain(error, { worker, item, wanted }, isCurrent) {
+  if (!isCurrent() || noticeRefusal(error)) return;
+  const waits = wanted || !(error instanceof VaultUiError) && !liveWatch.has(worker)
+    || (await store.pending(item.id).catch(() => [])).length > 0;
+  if (!waits || !isCurrent()) return;
+  syncRetry.later(async () => {
+    if (!navigator.onLine) return; // The sync that comes with the connection does it.
+    if (error?.code === 'unavailable') await connection.reconnect().catch(() => {});
+    void runSync();
+  });
+}
+
 /** What another device uploads is here within seconds, not only at the next regular sync. */
 function watchRecords(worker, account, item) {
   liveWatch.start(worker, {
     observe: (changed, ended) => connection.observeRecords(account.uid, changed, ended),
+    failed: noticeRefusal,
     idle: () => syncTask?.promise.catch(() => {}),
     synced: async () => (await store.profiles()).find(value => value.id === item.id)?.cursor,
     // Nobody sees it on a hidden page, and Android uploads by itself then. The sync that comes with the page brings all of it.
-    sync: () => document.hidden ? undefined : runSync(),
+    sync: () => {
+      if (document.hidden) return undefined;
+      const running = runSync();
+      if (running) syncTask.wanted = true; // The cloud has something that is not here yet.
+      return running;
+    },
   });
 }
 
@@ -5466,6 +5522,8 @@ function updateAuth(next, allowCachedApproval = true) {
     choosing = creatingAnother = false;
     user = undefined;
     watchVault(undefined);
+    checkRetry.reset();
+    refusalChecked = false;
     profiles = [];
     selectedId = '';
     lock();
@@ -5544,13 +5602,14 @@ window.addEventListener('online', () => {
   if (connection) updateAuth(connection.currentUser());
 });
 window.addEventListener('offline', renderConnection);
-setInterval(() => {
+function checkAgain() {
   if (!navigator.onLine || !authUser || accessPending) return;
   const account = authUser;
   void checkAccess(account)
     .then(current => { if (current !== false && !session) return resumeVault(); })
     .catch(() => { if (account === authUser) showSplash(false); });
-}, 25_000);
+}
+setInterval(checkAgain, REGULAR_CHECK);
 
 function updateInterfaceLanguage() {
   applyLanguage();

@@ -146,17 +146,20 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     ready: () => auth.authStateReady(),
     hasSavedAccount: () => hasSession(sessionKey(options.apiKey, scope)),
     observe: callback => onAuthStateChanged(auth, callback),
-    observeVault: (uid, changed) => onSnapshot(headerRef(uid), { includeMetadataChanges: true }, snapshot => {
-      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed();
-    }, () => {
-      // Access checks and foreground sync also reconcile the server header.
-    }),
-    /** Reads only the newest record. `changed` gets the time when the server stored it, and `ended` is told when no more follow. */
+    /** `changed` is told whether the cloud vault is there, and `ended` gets the error when no more follow. */
+    observeVault: (uid, changed, ended) => onSnapshot(headerRef(uid), { includeMetadataChanges: true }, snapshot => {
+      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed(snapshot.exists());
+    }, ended),
+    /**
+     * Reads only the newest record. `changed` gets the time when the server stored it, or nothing while the vault has no
+     * records, and `ended` gets the error when no more follow.
+     */
     observeRecords: (uid, changed, ended) => onSnapshot(
       query(collection(headerRef(uid), 'records'), orderBy('updatedAt', 'desc'), limit(1)), { includeMetadataChanges: true },
       snapshot => {
-        const at = !snapshot.metadata.fromCache && snapshot.docs[0]?.data().updatedAt;
-        if (at) changed({ seconds: at.seconds, nanoseconds: at.nanoseconds });
+        if (snapshot.metadata.fromCache) return;
+        const at = snapshot.docs[0]?.data().updatedAt;
+        changed(at && { seconds: at.seconds, nanoseconds: at.nanoseconds });
       }, ended),
     signIn: async () => {
       if (Capacitor.getPlatform() === 'android') {
