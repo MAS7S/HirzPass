@@ -7,6 +7,9 @@
     <string name="autofill_search">Search HirzPass vault</string>
     <string name="quick_fill_tile">HirzPass</string>
     <string name="fill_unlock_first">Open your vault to synchronize accounts for autofill.</string>
+    <string name="fill_username">Username</string>
+    <string name="fill_password">Password</string>
+    <string name="fill_code">One-time code</string>
     <string name="fill_nothing">This account has nothing for this field.</string>
     <string name="fill_new_app">HirzPass knows this app only by its package name, and a fake app can use the same one. Fill in “%1$s” only if you installed the app from a store you trust.\n\nHirzPass asks this once for each app.</string>
     <string name="keyboard_web_page">This is a web page inside the app, and the HirzPass keyboard cannot see which website it is. Fill in “%1$s” only if you trust this page.\n\nHirzPass asks this every time.</string>

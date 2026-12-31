@@ -418,8 +418,27 @@ public final class HirzDevicePlugin extends Plugin {
             .hasEnabledAutofillServices());
         try { state.put("count", new NativeVault(getContext()).index().length()); }
         catch (Exception ignored) { state.put("count", 0); }
-        state.put("requests", FillDiagnostics.INSTANCE.snapshot());
         call.resolve(state);
+    }
+
+    @PluginMethod
+    public void autofillRequests(PluginCall call) {
+        var manager = getContext().getPackageManager();
+        var requests = new JSArray();
+        var recent = FillDiagnostics.INSTANCE.snapshot();
+        for (int i = recent.length() - 1; i >= 0; i--) {
+            var request = recent.optJSONObject(i);
+            var row = new JSObject();
+            String name = request.optString("pkg");
+            try { name = manager.getApplicationLabel(manager.getApplicationInfo(name, 0)).toString(); }
+            catch (android.content.pm.PackageManager.NameNotFoundException ignored) { /* The name of the package says enough. */ }
+            row.put("app", name);
+            for (String key : new String[] { "time", "manual", "users", "passwords", "codes", "unclear", "matches", "result" }) {
+                row.put(key, request.opt(key));
+            }
+            requests.put(row);
+        }
+        call.resolve(new JSObject().put("requests", requests));
     }
 
     private void startAutofillDomains(PluginCall call) {

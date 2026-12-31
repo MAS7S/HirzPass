@@ -116,4 +116,26 @@ class AutofillFlowTest : SealedVaultChecks() {
             instrumentation.runOnMainSync(opened::finish)
         }
     }
+
+    /** What Android sends for a long press and then Autofill. */
+    @Test fun aFieldThatSaysNothingGetsTheSearchWhenTheOwnerAsks() {
+        index(JSONArray())
+        val opened = instrumentation.startActivitySync(Intent(context, AutofillTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            lateinit var field: EditText
+            instrumentation.runOnMainSync {
+                field = EditText(opened).apply { inputType = android.text.InputType.TYPE_CLASS_TEXT }
+                opened.setContentView(android.widget.LinearLayout(opened).apply { addView(field, 500, 200) })
+            }
+            waitFor("the window") { true.takeIf { opened.hasWindowFocus() } }
+            instrumentation.runOnMainSync { field.requestFocus() }
+            fun searchShown() = nodes().any { it.text?.toString() == context.getString(R.string.autofill_search) }
+            Thread.sleep(2000)
+            assertFalse("nothing by itself", searchShown())
+            instrumentation.runOnMainSync { opened.getSystemService(AutofillManager::class.java).requestAutofill(field) }
+            waitFor("the search") { true.takeIf { searchShown() } }
+        } finally {
+            instrumentation.runOnMainSync(opened::finish)
+        }
+    }
 }

@@ -6295,6 +6295,22 @@ for (const browser of ['chrome', 'brave']) {
 el('open-autofill-help').onclick = () => autofillGuide('autofill.trouble', [
   'autofill.guideAndroid', 'autofill.guide.chrome', 'autofill.guide.brave', 'autofill.guideSamsung',
 ]);
+el('open-autofill-requests').onclick = async () => {
+  const { requests } = await devicePlugin.autofillRequests();
+  const time = new Intl.DateTimeFormat(language(), { dateStyle: 'medium', timeStyle: 'medium' });
+  el('autofill-request-list').replaceChildren(...requests.map(request => {
+    const row = node('li', '', 'setting-row');
+    const copy = node('span', '', 'setting-copy');
+    const { result, users = 0, passwords = 0, codes = 0, unclear = 0, matches } = request;
+    copy.append(node('bdi', request.app), ...[time.format(request.time), request.manual && t('autofill.requestManual'),
+      t(`autofill.request.${result}`, { matches }), t('autofill.requestFields', { users, passwords, codes, unclear })]
+      .filter(Boolean).map(line => node('small', line)));
+    row.append(copy);
+    return row;
+  }));
+  el('autofill-request-status').textContent = requests.length ? '' : t('autofill.requestsNone');
+  el('autofill-requests').showModal();
+};
 el('autofill-domains-info').onclick = () => autofillGuide('autofill.subdomainInfo', ['autofill.subdomainExplanation']);
 
 el('open-autofill-domains').onclick = async () => {

@@ -120,7 +120,7 @@ class AutofillServiceTest {
     private fun page(vararg nodes: Node, address: String? = "github.com/login", domain: String? = "https://github.com") = listOfNotNull(
         address?.let { Node("url_bar", tag = null, text = it) }, Node("page", tag = null, domain = domain, children = nodes))
 
-    private fun ask(nodes: List<Node>, pkg: String = browser, inline: Int = 0, manual: Boolean = false, state: Bundle? = null): FillResponse? {
+    private fun ask(nodes: List<Node>, pkg: String = browser, inline: Int = 0, manual: Boolean = false, state: Bundle? = null, pressed: String? = null): FillResponse? {
         ids.clear()
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.setContentView(FrameLayout(activity).apply { addView(Page(activity, nodes, ids)) })
@@ -129,7 +129,7 @@ class AutofillServiceTest {
             .apply { isAccessible = true }.newInstance(activity, true, 0)
         AssistStructure::class.java.getDeclaredField("mActivityComponent").apply { isAccessible = true }.set(structure, ComponentName(pkg, "$pkg.Main"))
         val fill = FillContext::class.java.getConstructor(Int::class.java, AssistStructure::class.java, AutofillId::class.java)
-            .newInstance(1, structure, requireNotNull(ids.values.first())) as FillContext
+            .newInstance(1, structure, requireNotNull(pressed?.let(ids::getValue) ?: ids.values.first())) as FillContext
         asked = fill
         val style = UiVersions.newStylesBuilder().addStyle(InlineSuggestionUi.newStyleBuilder().build()).build()
         val suggestions = if (inline == 0) null else InlineSuggestionsRequest.Builder(
@@ -771,5 +771,66 @@ class AutofillServiceTest {
         val dialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
         dialog.listView.performItemClick(null, 1, 1)
         assertEquals(mapOf("field" to "github1-secret"), filled(activity))
+    }
+
+    // The owner asks: a long press on a field, then Autofill.
+
+    private fun silent(focused: Boolean = true, type: Int = 1, name: String = "x1") = Node(name, type, focused = focused, tag = null, value = "typed words")
+    private fun recorded() = FillDiagnostics.snapshot().let { it.getJSONObject(it.length() - 1) }
+
+    @Test fun aFieldThatSaysNothingIsOfferedOnlyWhenTheOwnerAsks() {
+        assertNull(ask(listOf(silent()), named))
+        assertEquals("unclear", recorded().getString("result"))
+        val options = options(ask(listOf(silent()), named, manual = true))
+        assertEquals(setOf("chat1", "chat2", search), options.titles().toSet())
+        assertTrue(options.all { it.values == mapOf("x1" to null) && it.sender != null })
+        val window = open(options.account("chat1").sender, ::unlock)
+        ok() // The question about an app that is known only by its name stays.
+        assertNull("which value is the choice of the owner", filled(window))
+        (ShadowDialog.getLatestDialog() as android.app.AlertDialog).listView.performItemClick(null, 1, 1)
+        assertEquals(mapOf("x1" to "chat1-secret"), filled(window))
+    }
+
+    @Test fun anAppMayNotSayWhichFieldIsInUse() {
+        val fields = listOf(silent(false, name = "x1"), silent(false, name = "x2"))
+        assertNull(ask(fields, named))
+        assertEquals(setOf("x2"), options(ask(fields, named, manual = true, pressed = "x2")).account("chat1").values.keys)
+    }
+
+    @Test fun aLongPressAnswersInEveryTextField() {
+        val multiline = 1 or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        for (field in listOf(silent(type = multiline), silent(name = "search_box"), silent(name = "message"))) {
+            assertNull(field.name, ask(listOf(field), app))
+            assertEquals(field.name, listOf("inapp", search), options(ask(listOf(field), app, manual = true)).titles())
+        }
+        assertNull("not a text field", ask(listOf(silent(type = 0)), named, manual = true))
+        assertEquals("none", recorded().getString("result"))
+    }
+
+    @Test fun aLongPressFillsTheFieldUnderTheFinger() {
+        val fields = listOf(silent(), Node("other", 1, tag = null), Node("password", 1 or 0x80, tag = null))
+        assertEquals(mapOf("x1" to null), options(ask(fields, named, manual = true)).account("chat1").values)
+        unlock()
+        assertNotNull("a login typed there is still saved", hidden(ask(fields, named, manual = true)!!, "getSaveInfo"))
+    }
+
+    @Test fun theAddressBarNeverGetsALogin() {
+        for (type in listOf(1, 1 or android.text.InputType.TYPE_TEXT_VARIATION_URI)) {
+            val bar = Node("url_bar", type, focused = true, tag = null, text = "github.com")
+            assertNull(ask(listOf(bar, Node("page", tag = null, domain = "https://github.com")), manual = true))
+        }
+    }
+
+    @Test fun theRecordHasNothingThatWasTyped() {
+        ask(listOf(silent(), Node("password", 1 or 0x80, tag = null, value = "typed secret")), named, manual = true)
+        val row = recorded()
+        assertEquals(setOf("time", "pkg", "inline", "manual", "users", "passwords", "codes", "unclear", "host", "matches", "result"), row.keys().asSequence().toSet())
+        assertFalse(row.toString().contains("typed"))
+        assertEquals(listOf(named, true, 0, 1, 1, 2, "accounts"),
+            listOf("pkg", "manual", "users", "passwords", "unclear", "matches", "result").map(row::get))
+        ask(listOf(silent()), context.packageName)
+        assertEquals("the fields of HirzPass itself push nothing out", named, recorded().getString("pkg"))
+        repeat(6) { ask(listOf(silent()), app) }
+        assertEquals(5, FillDiagnostics.snapshot().length())
     }
 }
