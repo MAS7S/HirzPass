@@ -40,13 +40,13 @@ private fun asksForAddress(texts: List<String>): Boolean {
 }
 
 /** searchPasswords, search_passwords and "Search passwords" are the same. Other signs divide, as in "Password (hint: 8 letters)". */
-private fun words(label: String): String = " " + label.take(MOST_LETTERS)
+internal fun words(label: String): String = " " + label.take(MOST_LETTERS)
     .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2").lowercase(Locale.ROOT)
     .replace(Regex("[(),:;!?*]"), " | ").replace(Regex("[^\\p{L}\\p{M}\\p{N}|]"), " ").replace(Regex(" +"), " ").trim() + " "
 
 private const val MOST_LETTERS = 200
 
-private fun String.has(words: List<String>) = words.any { it in this }
+internal fun String.has(words: List<String>) = words.any { it in this }
 
 // With a space at an end, the word begins or ends there.
 private val PASSWORDS = listOf("password", "passwd", "passcode", "كلمة المرور", "كلمة السر")

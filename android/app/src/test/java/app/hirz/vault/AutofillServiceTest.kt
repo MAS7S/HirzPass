@@ -912,6 +912,51 @@ class AutofillServiceTest {
             }
     }
 
+    /** As Chrome describes a field: with its label and its own guess. */
+    private fun chrome(name: String, label: String = "", guess: String = "", type: String = "text", autocomplete: String = "", focused: Boolean = false) =
+        Node(name, if (type == "password") secret else 0, focused = focused, hint = autocomplete.ifEmpty { null }, attributes = mapOf("name" to name,
+            "type" to type, "label" to label, "ua-autofill-hints" to guess, "id" to name, "crowdsourcing-autofill-hints" to "", "computed-autofill-hints" to guess))
+
+    /** The address of a shop, where an account of the same website was offered for the first name. */
+    @Test fun anAddressGetsNoLogin() {
+        val form = listOf(
+            chrome("ui_address.firstName", "First name", "NAME_FIRST"), chrome("ui_address.lastName", "Last name", "NAME_LAST"),
+            chrome("ui_address.street", "Address", "ADDRESS_HOME_LINE1"), chrome("x7", "Apt, floor (optional)"),
+            chrome("ui_address.city", "City", "ADDRESS_HOME_CITY"), chrome("ui_address.zipcode", "ZIP Code", "ADDRESS_HOME_ZIP"))
+        for (at in form.indices) {
+            val nodes = form.mapIndexed { i, node -> if (i != at) node else Node(node.name, focused = true, attributes = node.attributes) }.toTypedArray()
+            for (open in listOf(false, true)) {
+                if (open) unlock() else FillMemory.clear()
+                assertNull(nodes[at].name, ask(page(*nodes)))
+                assertEquals("unclear", recorded().getString("result"))
+            }
+            assertEquals("a long press still answers", setOf("github1", "github2", search), options(ask(page(*nodes), manual = true)).titles().toSet())
+        }
+    }
+
+    @Test fun aNameOrACardAloneGetsNoLogin() {
+        for (field in listOf(chrome("a", "Prénom", "NAME_FIRST", focused = true), chrome("a", "x", autocomplete = "given-name", focused = true),
+            chrome("login_first_name", focused = true), chrome("a", "الاسم الأول", focused = true), chrome("a", "الرمز البريدي", focused = true),
+            chrome("a", "Card number", "CREDIT_CARD_NUMBER", focused = true), chrome("a", autocomplete = "cc-csc", focused = true),
+            chrome("a", "Name", "NAME_FULL", focused = true), Node("shipping_city", 1, focused = true)))
+            assertNull(field.attributes.toString(), ask(page(field)))
+        // What says nothing, or speaks of an account, is still answered.
+        for (field in listOf(chrome("x1", focused = true), chrome("x1", "Email address", "EMAIL_ADDRESS", focused = true),
+            chrome("x1", "Username or first name", focused = true), chrome("x1", "Email", autocomplete = "email", focused = true)))
+            assertEquals(field.attributes.toString(), listOf("github1", "github2", search), options(field).titles())
+    }
+
+    @Test fun aNewAccountKeepsNamesApart() {
+        unlock()
+        val form = arrayOf(chrome("first", "First name", "NAME_FIRST", focused = true), chrome("last", "Last name", "NAME_LAST"),
+            chrome("mail", "Email", "EMAIL_ADDRESS", "email"), password())
+        assertEquals("not where the owner is", setOf("mail", "password"), options(*form).account("github1").values.keys)
+        // A last name right above the password is no username, but a plain "Name" can be one.
+        assertEquals(setOf("password"), options(chrome("last", "Last name", "NAME_LAST"), password(focused = true)).account("github1").values.keys)
+        assertEquals(mapOf("n" to "github1-name", "password" to "github1-secret"),
+            options(chrome("n", "Name", "NAME_FULL"), password(focused = true)).account("github1").values)
+    }
+
     /** The address for a forgotten password can stand between the username and the password of a login. */
     @Test fun theUsernameOfALoginComesBeforeAnAddressForAForgottenPassword() {
         unlock()
