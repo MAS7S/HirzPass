@@ -3150,6 +3150,9 @@ CHECKS = {
     # The device prompt on the unlock screen, in the same three versions.
     "unlock prompt": ["biometric-unlock.py"],
     "unlock prompt windows": ["biometric-unlock.py", "--windows"],
+    # Between the start and the items: no old page and no false empty vault. And only the rows on the screen are drawn.
+    "first screen": ["first-screen.py"],
+    "first screen windows": ["first-screen.py", "--windows"],
     # The press effect ends by itself and nothing stays lit after coming back.
     "press effect": ["press-effect.py"],
     "accounts": ["settings-ui.py", "--accounts"],
@@ -3195,7 +3198,8 @@ CHECKS = {
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
-    ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows"],
+    ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows",
+     "first screen", "first screen windows"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
     ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",

@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{ffi::c_void, mem, ptr};
 use vault_desktop_store::client::{
-    ClientStore, HELLO_DPAPI_MAGIC, HELLO_V2_MAGIC, hello_v2_context, validate_hello_ids,
+    HELLO_DPAPI_MAGIC, HELLO_V2_MAGIC, hello_v2_context, validate_hello_ids,
 };
+use crate::store::SharedStore;
 use windows_sys::{
     Win32::{
         Foundation::ERROR_CANCELLED,
@@ -450,13 +451,13 @@ where
 }
 
 pub fn enroll(
-    store: &ClientStore,
+    store: &SharedStore,
     hwnd: isize,
     profile_id: &str,
     arabic: bool,
 ) -> Result<HelloEnrollment, &'static str> {
     store
-        .verify_hello_profile(profile_id)
+        .with(|file| file.verify_hello_profile(profile_id))
         .map_err(|_| "passkey.failed")?;
     crate::windows_consent::verify(hwnd, arabic)?;
 
@@ -493,7 +494,7 @@ pub fn enroll(
     })?;
 
     let json = Zeroizing::new(serde_json::to_vec(&envelope).map_err(|_| "passkey.failed")?);
-    let protected = match store.seal_hello_v2(profile_id, &credential_id, json.to_vec()) {
+    let protected = match store.with(|file| file.seal_hello_v2(profile_id, &credential_id, json.to_vec())) {
         Ok(sealed) => sealed,
         Err(_) => {
             delete_ncrypt_key_everywhere(&key_name);
@@ -509,20 +510,20 @@ pub fn enroll(
 }
 
 pub fn open(
-    store: &ClientStore,
+    store: &SharedStore,
     hwnd: isize,
     profile_id: &str,
     credential_id: &str,
     arabic: bool,
 ) -> Result<Zeroizing<[u8; 32]>, &'static str> {
     let protected = store
-        .read_hello_protected(profile_id, credential_id)
+        .with(|file| file.read_hello_protected(profile_id, credential_id))
         .map_err(|_| "passkey.failed")?;
 
     if protected.starts_with(HELLO_DPAPI_MAGIC) {
         crate::windows_consent::verify(hwnd, arabic)?;
         return store
-            .open_hello_key(profile_id, credential_id)
+            .with(|file| file.open_hello_key(profile_id, credential_id))
             .map_err(|_| "passkey.failed");
     }
 
@@ -531,7 +532,7 @@ pub fn open(
     }
 
     let json = store
-        .open_hello_v2_envelope(&protected)
+        .with(|file| file.open_hello_v2_envelope(&protected))
         .map_err(|_| "passkey.failed")?;
     let envelope: HelloEnvelopeV2 =
         serde_json::from_slice(&json).map_err(|_| "passkey.failed")?;
@@ -574,16 +575,16 @@ pub fn open(
 }
 
 pub fn remove(
-    store: &ClientStore,
+    store: &SharedStore,
     profile_id: &str,
     credential_id: Option<&str>,
 ) -> Result<(), &'static str> {
     let mut key_names = Vec::new();
     if let Some(cid) = credential_id {
         if validate_hello_ids(profile_id, cid).is_ok() {
-            if let Ok(protected) = store.read_hello_protected(profile_id, cid)
+            if let Ok(protected) = store.with(|file| file.read_hello_protected(profile_id, cid))
                 && protected.starts_with(HELLO_V2_MAGIC)
-                && let Ok(json) = store.open_hello_v2_envelope(&protected)
+                && let Ok(json) = store.with(|file| file.open_hello_v2_envelope(&protected))
                 && let Ok(env) = serde_json::from_slice::<HelloEnvelopeV2>(&json)
             {
                 key_names.push(env.key_name);
@@ -596,7 +597,7 @@ pub fn remove(
     }
 
     let stored_cid = store
-        .clear_hello_protected(profile_id, credential_id)
+        .change(|file| file.clear_hello_protected(profile_id, credential_id))
         .map_err(|_| "passkey.failed")?;
     if let Some(cid) = stored_cid
         && validate_hello_ids(profile_id, &cid).is_ok()

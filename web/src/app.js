@@ -125,7 +125,7 @@ async function openShared() {
   lastActivity = 0;
   activate(worker, named);
   showSplash(false);
-  await refresh();
+  await showItems();
   void runSync();
   return true;
 }
@@ -288,6 +288,7 @@ let accessPending = false;
 let accessAdmin = false;
 let accessRemoval; // The person that the open confirmation is about, with the row in the list.
 let profiles = [], rows = [];
+let rowsRead = false; // Until the rows of an open vault are read, nobody knows whether it is empty.
 let selectedId = '', filter = '', generation = 0, renderVersion = 0;
 let lastActivity = 0, idleTimer, noticeTimer, copyTimer, clipboard, noticeKey = '';
 const notice = el('notice');
@@ -745,7 +746,9 @@ function renderLocked() {
   el('vault-more').hidden = !unlocking;
   el('download-vault').hidden = !connection;
   const account = currentAccount()?.email || user?.email || '';
-  el('shell').classList.toggle('unlock-layout', (unlocking || choice || storageFailed || creating && !blocked) && !session);
+  el('shell').classList.toggle('unlock-layout', !session);
+  // Cloud sync has no other place on these: no account yet, or the vault of the first Windows version.
+  el('shell').classList.toggle('start-layout', (blocked && !storageFailed || migrating) && !session);
   el('shell').classList.toggle('choose-layout', choice);
   el('shell').classList.toggle('create-layout', creating && !blocked && !session);
   // The unlock screen keeps its other choices on Switch account. The other lock screens show them.
@@ -834,6 +837,7 @@ async function readLocalName(worker, item) {
 function activate(worker, item) {
   session = worker;
   profile = item;
+  rowsRead = false;
   vaultSettings = item.settings ?? earlierSettings(vaultOwner(item)?.split(':').pop());
   if (!item.settings) {
     void keepEarlierSettings(item).then(next => useVaultSettings(item.id, next.settings)).catch(() => {});
@@ -849,7 +853,7 @@ function activate(worker, item) {
   selectedId = item.id;
   ++generation;
   el('shell').dataset.view = 'unlocked';
-  el('shell').classList.remove('unlock-layout', 'create-layout', 'choose-layout');
+  el('shell').classList.remove('unlock-layout', 'start-layout', 'create-layout', 'choose-layout');
   creatingAnother = choosing = false;
   if (user) keepAccount(user.uid);
   showAccountsPage('');
@@ -889,6 +893,7 @@ function lock(reason = '') {
   ++generation;
   ++renderVersion;
   rows = [];
+  rowsRead = false;
   searches.clear();
   visibleRows = [];
   sectionRows = [];
@@ -1219,7 +1224,7 @@ el('unlock-form').onsubmit = event => {
     }
     lastActivity = 0;
     activate(worker, item);
-    await refresh();
+    await showItems();
     void runSync();
   }, el('unlock-submit'));
 };
@@ -1455,7 +1460,10 @@ const unlockWithDevice = ({ automatic = false, earlyItem = null } = {}) => actio
       || early && !user && !approved();
     let secret;
     try {
-      secret = await readVaultPasskey(item.passkey, controller.signal, item.id);
+      const asking = readVaultPasskey(item.passkey, controller.signal, item.id);
+      // Windows reads the sealed items while its prompt is open. The other platforms have a database, which is fast.
+      if (desktop) void store.list(item.id).catch(() => {});
+      secret = await asking;
       if (stopped()) return;
       await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
       if (stopped()) return;
@@ -1469,7 +1477,7 @@ const unlockWithDevice = ({ automatic = false, earlyItem = null } = {}) => actio
       lastActivity = 0;
       // The vault opens on this device first. The server is asked at the same time, and a refusal locks it again.
       activate(worker, { ...fresh, name: named.name });
-      await refresh();
+      await showItems();
       void runSync();
     } catch (error) {
       const key = quickUnlockError(error, { automatic: isAutomatic, desktop, android });
@@ -1969,7 +1977,7 @@ function openTip(name, icon, setting) {
 
 /** What the owner of this vault can still do. A card stays until its cross is pressed. */
 function renderTips() {
-  const visible = layout.wide() && session && tab === 'home' && !filter && !el('search').value.trim() && el('vault-empty').hidden;
+  const visible = layout.wide() && session && rowsRead && tab === 'home' && !filter && !el('search').value.trim() && el('vault-empty').hidden;
   const hidden = preference('hiddenTips').split(' ');
   const tips = visible ? [
     ['contact', 'icon-category-contact', () => void openEditor(undefined, 'contact')],
@@ -1996,7 +2004,7 @@ function renderTips() {
     card.append(main, hide);
     return card;
   }));
-  moveTips();
+  requestAnimationFrame(moveTips); // Measuring now would lay out a long list one more time.
 }
 
 /** The arrows show only while a card has no room, and one rests at the end of its way. */
@@ -2047,6 +2055,13 @@ function listHead(shown) {
 function renderRows() {
   if (!session) return;
   if (tab !== 'home' && (tab !== 'browse' || !collection)) return;
+  if (!rowsRead) {
+    el('shell').classList.remove('vault-empty-layout', 'section-empty-layout');
+    el('vault-empty').hidden = true;
+    el('list-heading').textContent = '';
+    el('records').replaceChildren();
+    return renderTips();
+  }
   const terms = el('search').value.trim().split(/\s+/u).filter(Boolean);
   // The search in the header of a laptop looks through everything, also shared items, folders and Trash.
   const everywhere = layout.wide() && tab === 'home' && terms.length > 0;
@@ -3222,6 +3237,12 @@ async function takeAutofillChanges(worker, item, ticket) {
   return changed;
 }
 
+/** Ends when the items of the vault that was just opened are on the page, also when another refresh overtakes this one. */
+async function showItems() {
+  const worker = session;
+  while (worker && session === worker && !rowsRead) await refresh();
+}
+
 async function refresh(takeChanges = true) {
   const worker = session;
   const item = profile;
@@ -3239,6 +3260,7 @@ async function refresh(takeChanges = true) {
   }
   if (session !== worker || ticket !== renderVersion) return;
   rows = next;
+  rowsRead = true;
   searches.clear();
   renderRows();
   if (layout.wide()) {
@@ -4404,7 +4426,7 @@ el('restore-form').onsubmit = event => {
       await reloadProfiles();
       lastActivity = 0;
       activate(worker, item);
-      await refresh();
+      await showItems();
       message('backup.restored');
     } finally {
       if (password.byteLength) password.fill(0);
@@ -4858,7 +4880,7 @@ function renderAccounts() {
     title: { switch: 'profile.switch', manage: 'accounts.manage' }[accountsPage] ?? accountsTitle,
   });
   el('lock-options').hidden = Boolean(session) || accountsPage !== 'switch' || mustChooseAccount()
-    || !el('shell').classList.contains('unlock-layout');
+    || el('shell').classList.contains('start-layout');
   renderAddAccount();
 }
 
@@ -5721,7 +5743,10 @@ function showPage(page) {
     passwords && openPasswordHistoryScreen(passwords, false),
   ].filter(Boolean);
   focusLeftPage(left, page);
-  const scroll = () => pageScroller().scrollTo(0, page.scroll ?? 0);
+  const scroll = () => {
+    if (page.scroll) reserveRows();
+    pageScroller().scrollTo(0, page.scroll ?? 0);
+  };
   scroll();
   const ticket = [recordViewRequest, historyViewRequest];
   if (pending.length) void Promise.all(pending).then(() => {
@@ -5729,6 +5754,19 @@ function showPage(page) {
   });
   page.reopen?.();
   return true;
+}
+
+/**
+ * Rows off the screen keep a place of their usual height. With large text a row is taller, so there all of them are laid
+ * out before the list returns to where it was.
+ */
+function reserveRows() {
+  const list = el('records');
+  const row = list.querySelector('.record:has(small)');
+  if (!row) return;
+  row.style.contentVisibility = 'visible';
+  list.classList.toggle('laid-out', row.offsetHeight > parseFloat(getComputedStyle(row).minHeight) + 1);
+  row.style.contentVisibility = '';
 }
 
 // Moves the focus to the control that opened the page that was left.

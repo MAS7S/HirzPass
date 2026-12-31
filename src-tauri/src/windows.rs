@@ -14,7 +14,7 @@ use std::{
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use vault_desktop_store::{
     DesktopVault, StoreError,
-    client::{ClientData, ClientSnapshot, ClientStore, strip_verbatim_prefix},
+    client::{ClientData, strip_verbatim_prefix},
 };
 use windows::{
     Win32::{
@@ -54,7 +54,10 @@ use windows_sys::Win32::{
 };
 use zeroize::Zeroizing;
 
-use crate::windows_hello::HelloEnrollment;
+use crate::{
+    store::{Saved, SharedStore, StoreView},
+    windows_hello::HelloEnrollment,
+};
 
 #[allow(dead_code)]
 #[path = "../../crates/hirz-native-host/src/registration.rs"]
@@ -119,29 +122,50 @@ fn open_chrome() -> Result<(), &'static str> {
     }
 }
 
+// The vaults can be large, so none of this runs on the main thread, which also moves and draws the window.
+
+/// The vaults, or nothing when the page already has the state `known`. Without `whole` their records stay out.
 #[tauri::command]
-fn read_store(store: State<'_, ClientStore>) -> Result<ClientSnapshot, String> {
-    store.read().map_err(storage_error)
+async fn read_store(
+    store: State<'_, SharedStore>,
+    known: Option<String>,
+    whole: bool,
+) -> Result<Option<StoreView>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.view(known.as_deref(), whole))
+        .await
+        .map_err(storage_error)?
+        .map_err(storage_error)
 }
 
 #[tauri::command]
-fn write_store(
-    store: State<'_, ClientStore>,
+async fn write_store(
+    store: State<'_, SharedStore>,
     revision: u32,
     data: ClientData,
-) -> Result<bool, String> {
-    store.write(revision, data).map_err(storage_error)
+) -> Result<Option<Saved>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.save(revision, data))
+        .await
+        .map_err(storage_error)?
+        .map_err(|error| match error {
+            StoreError::Busy => "storage.busy".into(),
+            error => storage_error(error),
+        })
 }
 
 #[tauri::command]
-fn legacy_available(store: State<'_, ClientStore>) -> Result<bool, String> {
-    if store.read().map_err(storage_error)?.legacy_migrated {
-        return Ok(false);
-    }
-    legacy_path()?
-        .join("vault.json")
-        .try_exists()
-        .map_err(storage_error)
+async fn legacy_available(store: State<'_, SharedStore>) -> Result<bool, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Almost nobody has this file, and looking for it is much faster than reading the vaults.
+        if !legacy_path()?.join("vault.json").try_exists().map_err(storage_error)? {
+            return Ok(false);
+        }
+        Ok(!store.with(|file| file.read()).map_err(storage_error)?.legacy_migrated)
+    })
+    .await
+    .map_err(storage_error)?
 }
 
 #[tauri::command]
@@ -162,13 +186,13 @@ async fn legacy_backup(password: Vec<u8>) -> Result<String, String> {
 #[tauri::command]
 async fn hello_enroll(
     window: WebviewWindow,
-    store: State<'_, ClientStore>,
+    store: State<'_, SharedStore>,
     profile_id: String,
     arabic: bool,
 ) -> Result<HelloEnrollment, &'static str> {
     ensure_session_unlocked()?;
     let hwnd = window.hwnd().map_err(|_| "passkey.windowsUnavailable")?.0 as isize;
-    let store = ClientStore(store.0.clone());
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_session_unlocked()?;
         crate::windows_hello::enroll(&store, hwnd, &profile_id, arabic)
@@ -180,14 +204,14 @@ async fn hello_enroll(
 #[tauri::command]
 async fn hello_assert(
     window: WebviewWindow,
-    store: State<'_, ClientStore>,
+    store: State<'_, SharedStore>,
     profile_id: String,
     credential_id: String,
     arabic: bool,
 ) -> Result<Zeroizing<[u8; 32]>, &'static str> {
     ensure_session_unlocked()?;
     let hwnd = window.hwnd().map_err(|_| "passkey.windowsUnavailable")?.0 as isize;
-    let store = ClientStore(store.0.clone());
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_session_unlocked()?;
         crate::windows_hello::open(&store, hwnd, &profile_id, &credential_id, arabic)
@@ -198,11 +222,11 @@ async fn hello_assert(
 
 #[tauri::command]
 async fn hello_remove(
-    store: State<'_, ClientStore>,
+    store: State<'_, SharedStore>,
     profile_id: String,
     credential_id: Option<String>,
 ) -> Result<(), &'static str> {
-    let store = ClientStore(store.0.clone());
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::windows_hello::remove(&store, &profile_id, credential_id.as_deref())
     })
@@ -668,13 +692,13 @@ fn safe_backup_name(name: &str) -> Result<String, &'static str> {
 #[tauri::command]
 async fn choose_backup_directory(
     window: WebviewWindow,
-    store: State<'_, ClientStore>,
+    store: State<'_, SharedStore>,
     app_data_dir: State<'_, AppDataDir>,
     initial_path: Option<String>,
     create_subfolder: Option<bool>,
 ) -> Result<ChooseBackupDirectoryResult, &'static str> {
     let hwnd = window.hwnd().map_err(|_| "backup.deviceFailed")?.0 as isize;
-    let store = ClientStore(store.0.clone());
+    let store = store.inner().clone();
     let app_data_dir = app_data_dir.0.clone();
     let create_subfolder = create_subfolder.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
@@ -749,7 +773,7 @@ async fn choose_backup_directory(
         let validated =
             validate_backup_directory_path(&target, &app_data_dir).map_err(|_| "backup.deviceFailed")?;
         store
-            .pin_backup_directory(&validated)
+            .with(|file| file.pin_backup_directory(&validated))
             .map_err(|_| "backup.deviceFailed")?;
         let path = validated
             .into_os_string()
@@ -769,16 +793,16 @@ async fn choose_backup_directory(
 
 #[tauri::command]
 async fn backup_directory_permission(
-    store: State<'_, ClientStore>,
+    store: State<'_, SharedStore>,
     app_data_dir: State<'_, AppDataDir>,
     directory: WindowsBackupDirectory,
 ) -> Result<BackupPermissionResult, &'static str> {
-    let store = ClientStore(store.0.clone());
+    let store = store.inner().clone();
     let app_data_dir = app_data_dir.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = match validate_backup_directory(&directory, &app_data_dir) {
             Ok(path)
-                if store.is_backup_directory_pinned(&path).unwrap_or(false)
+                if store.with(|file| file.is_backup_directory_pinned(&path)).unwrap_or(false)
                     && is_directory_writable(&path) =>
             {
                 "granted"
@@ -793,7 +817,7 @@ async fn backup_directory_permission(
 
 #[tauri::command]
 async fn write_device_backup(
-    store: State<'_, ClientStore>,
+    store: State<'_, SharedStore>,
     app_data_dir: State<'_, AppDataDir>,
     directory: WindowsBackupDirectory,
     file_name: String,
@@ -805,12 +829,12 @@ async fn write_device_backup(
     if encrypted.len() > MAX_BACKUP_BYTES {
         return Err("error.backupTooLarge");
     }
-    let store = ClientStore(store.0.clone());
+    let store = store.inner().clone();
     let app_data_dir = app_data_dir.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let dir = validate_backup_directory(&directory, &app_data_dir)?;
         if !store
-            .is_backup_directory_pinned(&dir)
+            .with(|file| file.is_backup_directory_pinned(&dir))
             .map_err(|_| "backup.devicePermission")?
         {
             return Err("backup.devicePermission");
@@ -1023,7 +1047,7 @@ pub fn run() {
         .setup(|app| {
             let app_data_dir = app.path().app_local_data_dir()?;
             app.manage(AppDataDir(app_data_dir.clone()));
-            app.manage(ClientStore(app_data_dir.join("vault-store")));
+            app.manage(SharedStore::new(app_data_dir.join("vault-store")));
             let window = app
                 .get_webview_window("main")
                 .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
