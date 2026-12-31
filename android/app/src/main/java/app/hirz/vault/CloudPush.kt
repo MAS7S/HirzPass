@@ -1,6 +1,7 @@
 package app.hirz.vault
 
 import android.content.Context
+import android.os.SystemClock
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
@@ -58,14 +59,19 @@ internal class CloudPush(
         val left = HashSet<String>()
         // One change of the database for many records. What a run could not note any more is SAVED for the next one.
         val sent = ArrayList<WaitingChange>()
-        fun note() { if (sent.isNotEmpty()) sent.toList().also { sent.clear(); database.uploaded(cloud, it) } }
+        var noted = SystemClock.elapsedRealtime()
+        fun note() {
+            if (sent.isNotEmpty()) sent.toList().also { sent.clear(); database.uploaded(cloud, it) }
+            noted = SystemClock.elapsedRealtime()
+        }
         // Android ends this run, the app is open, or the owner has logged out meanwhile.
         val ended = { stopped() || !account.isSame(SyncSession.read(context)) }
         try {
             for ((profile, id, revision) in database.waiting(cloud)) {
                 if (ended()) return PushResult.RETRY
                 // The next change of a record needs the one before it, also when this run is cut off.
-                if (sent.size >= TOGETHER || sent.any { it.profile == profile && it.id == id }) note()
+                // Android can stop this at any moment. Until the upload is noted, another device that goes on from it looks like a conflict.
+                if (sent.size >= TOGETHER || SystemClock.elapsedRealtime() - noted >= NOTE_MS || sent.any { it.profile == profile && it.id == id }) note()
                 // After a conflict, the later changes of a record do not fit either.
                 if (profile in left || "$profile/$id" in left) continue
                 val change = database.waitingChange(cloud, profile, id, revision) ?: continue
@@ -206,6 +212,7 @@ internal class CloudPush(
     private companion object {
         const val ATTEMPTS = 3
         const val TOGETHER = 20
+        const val NOTE_MS = 2000L
         const val MAX_ANSWER = 512L * 1024
         val JSON = "application/json".toMediaType()
         val ENDED = setOf("TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND", "INVALID_REFRESH_TOKEN")

@@ -1,0 +1,1406 @@
+{
+ "now": 1767200000000,
+ "cases": [
+  {
+   "name": "a new login of a website",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀"
+   },
+   "saved": {
+    "type": "password",
+    "title": "login.example.com",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://login.example.com",
+    "modifiedAt": 1767200000000
+   }
+  },
+  {
+   "name": "a new login of an app",
+   "change": {
+    "browser": false,
+    "pkg": "com.example.app",
+    "signature": "ab12",
+    "username": "person",
+    "password": "secret"
+   },
+   "saved": {
+    "type": "password",
+    "title": "com.example.app",
+    "username": "person",
+    "password": "secret",
+    "url": "",
+    "androidApps": [
+     {
+      "pkg": "com.example.app",
+      "signature": "ab12"
+     }
+    ],
+    "androidPackage": "com.example.app",
+    "androidSigner": "ab12",
+    "modifiedAt": 1767200000000
+   }
+  },
+  {
+   "name": "a new login of an app with a website of its own",
+   "change": {
+    "browser": false,
+    "pkg": "com.example.app",
+    "signature": "ab12",
+    "username": "person",
+    "password": "secret",
+    "host": "example.com"
+   },
+   "saved": {
+    "type": "password",
+    "title": "example.com",
+    "username": "person",
+    "password": "secret",
+    "url": "",
+    "androidApps": [
+     {
+      "pkg": "com.example.app",
+      "signature": "ab12"
+     }
+    ],
+    "androidPackage": "com.example.app",
+    "androidSigner": "ab12",
+    "modifiedAt": 1767200000000
+   }
+  },
+  {
+   "name": "a new login on another website inside an app",
+   "change": {
+    "browser": false,
+    "pkg": "com.example.app",
+    "page": "shop.example",
+    "username": "",
+    "password": "secret"
+   },
+   "saved": {
+    "type": "password",
+    "title": "shop.example",
+    "username": "",
+    "password": "secret",
+    "url": "https://shop.example",
+    "modifiedAt": 1767200000000
+   }
+  },
+  {
+   "name": "another password",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "the same password",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "before",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "another password without a user name",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "a record that never noted when its password changed",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 0,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 500
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "a record without any time",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 0,
+    "passwordChangedAt": 0,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 1767200000000
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "a full history",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     },
+     {
+      "password": "old-2",
+      "changedAt": 998
+     },
+     {
+      "password": "old-3",
+      "changedAt": 997
+     },
+     {
+      "password": "old-4",
+      "changedAt": 996
+     },
+     {
+      "password": "old-5",
+      "changedAt": 995
+     },
+     {
+      "password": "old-6",
+      "changedAt": 994
+     },
+     {
+      "password": "old-7",
+      "changedAt": 993
+     },
+     {
+      "password": "old-8",
+      "changedAt": 992
+     },
+     {
+      "password": "old-9",
+      "changedAt": 991
+     },
+     {
+      "password": "old-10",
+      "changedAt": 990
+     },
+     {
+      "password": "old-11",
+      "changedAt": 989
+     },
+     {
+      "password": "old-12",
+      "changedAt": 988
+     },
+     {
+      "password": "old-13",
+      "changedAt": 987
+     },
+     {
+      "password": "old-14",
+      "changedAt": 986
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     },
+     {
+      "password": "old-2",
+      "changedAt": 998
+     },
+     {
+      "password": "old-3",
+      "changedAt": 997
+     },
+     {
+      "password": "old-4",
+      "changedAt": 996
+     },
+     {
+      "password": "old-5",
+      "changedAt": 995
+     },
+     {
+      "password": "old-6",
+      "changedAt": 994
+     },
+     {
+      "password": "old-7",
+      "changedAt": 993
+     },
+     {
+      "password": "old-8",
+      "changedAt": 992
+     },
+     {
+      "password": "old-9",
+      "changedAt": 991
+     },
+     {
+      "password": "old-10",
+      "changedAt": 990
+     },
+     {
+      "password": "old-11",
+      "changedAt": 989
+     },
+     {
+      "password": "old-12",
+      "changedAt": 988
+     },
+     {
+      "password": "old-13",
+      "changedAt": 987
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "a history that knows the password already",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "a passkey gets a password",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "a login of an app that was linked before",
+   "change": {
+    "browser": false,
+    "pkg": "com.example.app",
+    "signature": "ab12",
+    "username": "person",
+    "password": "secret",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "androidApps": [
+     {
+      "pkg": "com.other",
+      "signature": "01",
+      "label": "Other",
+      "icon": ""
+     },
+     {
+      "pkg": "com.example.app",
+      "signature": "ab12",
+      "label": "Example",
+      "icon": ""
+     }
+    ],
+    "androidPackage": "com.other",
+    "androidSigner": "01"
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "secret",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "androidApps": [
+     {
+      "pkg": "com.example.app",
+      "signature": "ab12",
+      "label": "Example",
+      "icon": ""
+     },
+     {
+      "pkg": "com.other",
+      "signature": "01",
+      "label": "Other",
+      "icon": ""
+     }
+    ],
+    "androidPackage": "com.example.app",
+    "androidSigner": "ab12"
+   }
+  },
+  {
+   "name": "a login of an app with another signature than before",
+   "change": {
+    "browser": false,
+    "pkg": "com.example.app",
+    "signature": "ab12",
+    "username": "person",
+    "password": "secret",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "androidApps": [
+     {
+      "pkg": "com.example.app",
+      "signature": "ff",
+      "label": "Fake",
+      "icon": ""
+     }
+    ],
+    "androidPackage": "com.example.app",
+    "androidSigner": "ff"
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "secret",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "androidApps": [
+     {
+      "pkg": "com.example.app",
+      "signature": "ab12"
+     }
+    ],
+    "androidPackage": "com.example.app",
+    "androidSigner": "ab12"
+   }
+  },
+  {
+   "name": "a login of an app from an old version of HirzPass",
+   "change": {
+    "browser": false,
+    "pkg": "com.example.app",
+    "signature": "ab12",
+    "username": "person",
+    "password": "secret",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "androidPackage": "com.other",
+    "androidSigner": "01"
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "secret",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "androidPackage": "com.example.app",
+    "androidSigner": "ab12",
+    "androidApps": [
+     {
+      "pkg": "com.example.app",
+      "signature": "ab12"
+     },
+     {
+      "pkg": "com.other",
+      "signature": "01"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the time when the owner typed it",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r",
+    "time": 1767199995000
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767199995000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "a time that is still to come",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r",
+    "time": 1767200005000
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "an older login that waited while the password changed again",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "typo",
+    "recordId": "r",
+    "time": 1767199995000
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 1767199999000,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767199999000,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "typo",
+      "changedAt": 1767199995000
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "an older login whose password is in the history",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "old-1",
+    "recordId": "r",
+    "time": 1767199995000
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 1767199999000,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767199999000,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "an older login with the password of now",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "before",
+    "recordId": "r",
+    "time": 1767199995000
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 500,
+    "passwordChangedAt": 1767199999000,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "a/b",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767199999000,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    }
+   }
+  },
+  {
+   "name": "fields that this version does not know, and half of a character",
+   "change": {
+    "browser": true,
+    "host": "login.example.com",
+    "pkg": "com.android.chrome",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "recordId": "r"
+   },
+   "previous": {
+    "type": "password",
+    "title": "Example",
+    "username": "person",
+    "password": "before",
+    "url": "https://example.com",
+    "notes": "x\ud83d",
+    "modifiedAt": 500,
+    "passwordChangedAt": 400,
+    "lastUpdatedByEmail": "owner@example.test",
+    "passwordHistory": [
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "more": {
+     "a": [
+      null,
+      1.5,
+      true
+     ]
+    },
+    "none": null
+   },
+   "saved": {
+    "type": "password",
+    "title": "Example",
+    "username": "person@example.test",
+    "password": "néw \"/\\ سر 😀",
+    "url": "https://example.com",
+    "notes": "x\ud83d",
+    "modifiedAt": 1767200000000,
+    "passwordChangedAt": 1767200000000,
+    "lastUpdatedByEmail": "",
+    "passwordHistory": [
+     {
+      "password": "before",
+      "changedAt": 400
+     },
+     {
+      "password": "old-0",
+      "changedAt": 1000
+     },
+     {
+      "password": "old-1",
+      "changedAt": 999
+     }
+    ],
+    "totp": "",
+    "favorite": true,
+    "websites": [],
+    "siteKey": {
+     "rp": "example.com",
+     "id": "x"
+    },
+    "more": {
+     "a": [
+      null,
+      1.5,
+      true
+     ]
+    },
+    "none": null
+   }
+  }
+ ]
+}

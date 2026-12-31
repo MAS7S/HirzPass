@@ -133,13 +133,17 @@ class HirzAutofillService : AutofillService() {
             require(vault.profile == expectedProfile)
             val recordId = matchingSavedAccount(vault.index(), username, host,
                 target, state.getString("signature"), browser, state.getString("page"))
-            vault.stage(expectedProfile, org.json.JSONObject()
+            val change = org.json.JSONObject()
+                .put("time", System.currentTimeMillis()) // A newer password must win, whichever is saved first.
                 .put("username", username).put("password", password).put("pkg", target)
                 .put("host", host).put("page", state.getString("page"))
                 // A login of another website is saved on its own: no link to the app.
                 .put("signature", state.getString("signature").takeIf { state.getString("page") == null || host != null })
-                .put("browser", browser).apply { if (recordId != null) put("recordId", recordId) })
-            callback.onSuccess()
+                .put("browser", browser).apply { if (recordId != null) put("recordId", recordId) }
+            // It is safe from here on, whatever becomes of the rest.
+            val login = LoginToSave(expectedProfile, vault.stage(expectedProfile, change), change)
+            val question = runCatching { LoginSave.start(this, login) }.getOrNull()
+            if (question != null && Build.VERSION.SDK_INT >= 28) callback.onSuccess(question.intentSender) else callback.onSuccess()
         } catch (_: Exception) { callback.onFailure(getString(R.string.fill_unlock_first)) }
     }
 
