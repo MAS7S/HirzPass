@@ -1,11 +1,15 @@
 package app.hirz.vault
 
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -74,6 +78,44 @@ abstract class PasskeySaveChecks : SealedVaultChecks() {
         assertEquals(emptyList<String>(), waiting())
         assertEquals(listOf(name), NativeVault(context).index().objects().map { it.getString("id") })
         assertFalse("autofill stays locked", FillVault.isOpen("one"))
+    }
+
+    /** The real keystore, database and library, with a server in memory. The app is closed. */
+    @Test fun thePasskeyIsUploadedWithoutTheApp() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context) // Here nothing runs by itself and asks the real server.
+        val project = context.getString(R.string.project_id)
+        val synced = JSONObject(database.saved("vaults", "one")!!.getString(4)).put("cloud", "$project:alice")
+        write(change("vaults", listOf("one"), row("one", null, "$project:alice", "$project:alice", synced.toString())))
+        val cloud = FakeCloud().apply { header(synced.getJSONObject("header")) }
+        val works = { WorkManager.getInstance(context).getWorkInfosForUniqueWork(BackgroundSync.NAME).get() }
+        try {
+            save(passkey())
+            BackgroundSync.schedule(context)
+            assertEquals("nobody is signed in", 0, works().size)
+            SyncSession.save(context, SyncAccount("alice", "refresh"))
+            assertEquals("refresh", SyncSession.read(context)?.refreshToken)
+            save(passkey("second"))
+            repeat(200) { if (works().isEmpty()) Thread.sleep(50) } // It is asked for behind the answer to the website.
+            assertEquals(WorkInfo.State.ENQUEUED, works().single().state)
+
+            FillVault.lock()
+            FillMemory.clear()
+            assertEquals(PushResult.DONE, CloudPush(context, cloud.client).run())
+            assertEquals(0, rows("outbox").length())
+            assertEquals(2, records().size)
+            VaultCore.unlockWithPassword(masterPassword.utf8(), found().header).use { vault ->
+                for (record in records()) {
+                    val name = record.getString(1)
+                    val sent = JSONObject(record.getString(3)).put("ciphertext", cloud.ciphertext(name)!!.replace('+', '-').replace('/', '_').trimEnd('='))
+                    assertTrue("another device can open it", "siteKey" in String(vault.openRecord(name, sent.toString())!!))
+                }
+            }
+        } finally {
+            SyncSession.forget(context, "alice")
+            WorkManager.getInstance(context).cancelAllWork().result.get()
+        }
+        assertFalse(SyncSession.file(context).exists())
+        assertNull(SyncSession.read(context))
     }
 
     @Test fun withoutItsCopyItIsStillSaved() {

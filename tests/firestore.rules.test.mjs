@@ -410,3 +410,58 @@ test('only the vault owner can rewrap and delete a marked cloud vault', async ()
   await assertSucceeds(deleteDoc(record(owner)));
   await assertSucceeds(deleteDoc(head));
 });
+
+test('the uploads of the Android app in the background follow the same rules', async () => {
+  // The requests come from BackgroundSyncTest.kt, which checks that CloudPush.kt sends exactly these.
+  const { header: saved, ...requests } = JSON.parse(await readFile(new URL('fixtures/background-sync.json', import.meta.url), 'utf8'));
+  const db = as('alice');
+  const id = requests['create read'].body.documents[1].split('/').at(-1);
+  const stored = async () => (await getDoc(doc(records(db), id))).data();
+  const decode = text => Bytes.fromBase64String(text.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(text.length / 4) * 4, '='));
+  const { vaultId, salt, nonce, ciphertext } = saved;
+  await setDoc(header(db), { version: 1, vaultId, salt: decode(salt), nonce: decode(nonce), ciphertext: decode(ciphertext), createdAt: serverTimestamp() });
+
+  const encode = part => Buffer.from(JSON.stringify(part)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const tokenOf = uid => `${encode({ alg: 'none' })}.${encode({ iss: 'https://securetoken.google.com/demo-password-vault',
+    aud: 'demo-password-vault', sub: uid, user_id: uid, iat: now, exp: now + 3600, ...googleClaims(`${uid}@example.test`) })}.`;
+  const { host, port } = environment.emulators.firestore;
+  let transaction, updateTime;
+  const send = async (name, uid = 'alice') => {
+    const { method, body } = requests[name];
+    const text = JSON.stringify(body).replaceAll('projects/hirz-bd58e/', 'projects/demo-password-vault/')
+      .replaceAll('"TRANSACTION"', () => JSON.stringify(transaction)).replaceAll('"UPDATE_TIME"', () => JSON.stringify(updateTime));
+    const response = await fetch(`http://${host}:${port}/v1/projects/demo-password-vault/databases/(default)/documents:${method}`,
+      { method: 'POST', headers: { Authorization: `Bearer ${tokenOf(uid)}` }, body: text });
+    const answer = await response.json();
+    if (method === 'batchGet' && response.ok) {
+      transaction = answer.find(row => row.transaction).transaction;
+      updateTime = answer.find(row => row.found?.name.endsWith(id))?.found.updateTime;
+    }
+    return response.status;
+  };
+
+  assert.equal(await send('create read', 'bob'), 403);
+  assert.equal(await send('create read'), 200);
+  assert.equal(await send('create end'), 200);
+  const first = await stored();
+  assert.equal(first.revision, 1);
+  assert.ok(first.createdAt.isEqual(first.updatedAt));
+  assert.equal(await send('update read'), 200);
+  assert.equal(await send('update end'), 200);
+  const second = await stored();
+  assert.equal(second.revision, 2);
+  assert.ok(second.createdAt.isEqual(first.createdAt) && second.updatedAt.valueOf() > first.updatedAt.valueOf());
+  assert.equal(await send('conflict read'), 200);
+  assert.equal(await send('conflict end'), 200);
+  assert.deepEqual(await stored(), second);
+
+  // An older version never comes back, and nothing is written while the vault is being deleted.
+  await send('update read');
+  assert.notEqual(await send('update end'), 200);
+  assert.notEqual(await send('create end'), 200);
+  await updateDoc(header(db), { deleting: true });
+  await environment.withSecurityRulesDisabled(context => deleteDoc(record(context.firestore())));
+  await send('create read');
+  assert.equal(await send('create end'), 403);
+});

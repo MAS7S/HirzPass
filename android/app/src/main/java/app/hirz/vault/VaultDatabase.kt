@@ -20,6 +20,11 @@ import org.json.JSONObject
 /** The saved vaults cannot be used as they are. Nothing was changed or deleted. */
 class VaultDatabaseException(message: String) : Exception(message)
 
+/** A change from the outbox, as the page saved it. [header] is the one of its vault, and [parent] the version before it. */
+internal class WaitingChange(val profile: String, val id: String, val header: JSONObject, val envelope: JSONObject, val parent: JSONObject?) {
+    val revision get() = envelope.getLong("revision")
+}
+
 /**
  * The vaults of this phone in SQLite. It keeps the rows of web/src/storage/vault-store.js as text and never looks into
  * them: every secret in them is sealed, and only the shared vault core can open it.
@@ -298,6 +303,61 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
             throw error
         }
     }
+
+    /** The keys of the changes that wait for the server, for the vaults of this account. */
+    internal fun waiting(cloud: String): List<Triple<String, String, Long>> = read { db ->
+        db.rawQuery("SELECT outbox.profile, outbox.id, outbox.revision FROM outbox JOIN vaults ON vaults.id = outbox.profile " +
+            "WHERE vaults.cloud = ? ORDER BY 1, 2, 3", arrayOf(cloud)).use {
+            buildList { while (it.moveToNext()) add(Triple(it.getString(0), it.getString(1), it.getLong(2))) }
+        }
+    }.orEmpty()
+
+    /** Null when it does not wait any more, or while its vault gets a new password, which only the app can finish. */
+    internal fun waitingChange(cloud: String, profile: String, id: String, revision: Long): WaitingChange? = read { db ->
+        val vault = syncedVault(db, cloud, profile) ?: return@read null
+        val change = find(db, "outbox", JSONArray(listOf(profile, id, revision))) ?: return@read null
+        if (vault.has("rotation")) return@read null
+        WaitingChange(profile, id, vault.getJSONObject("header"), JSONObject(change.getString(3)), objectOf(change, 4))
+    }
+
+    /** The server has this change now. The same as `receive` in vault-store.js does for an answer that fits the outbox. */
+    @Synchronized internal fun uploaded(cloud: String, change: WaitingChange) {
+        if (!holdsVaults()) throw VaultDatabaseException("not in use")
+        active()
+        write { db ->
+            // The page may have been faster, or the vault is gone.
+            if (syncedVault(db, cloud, change.profile) == null) return
+            val waiting = find(db, "outbox", JSONArray(listOf(change.profile, change.id, change.revision))) ?: return
+            val key = JSONArray(listOf(change.profile, change.id))
+            val record = find(db, "records", key) ?: return
+            if (JSONObject(waiting.getString(3)).toString() != change.envelope.toString()) return
+            val newest = listOf(4, 5).maxOf { at ->
+                val frame = objectOf(record, at) ?: return@maxOf 0L
+                frame.optJSONObject("envelope")?.getLong("revision") ?: record.getLong(2) // `true` stands for the envelope of the record.
+            }
+            if (change.revision < newest) return
+            val isLatest = JSONObject(record.getString(3)).toString() == change.envelope.toString()
+            record.put(4, JSONObject().put("id", change.id).put("envelope", if (isLatest) true else change.envelope)
+                .put("updatedAt", JSONObject.NULL).toString()).put(5, JSONObject.NULL)
+            val revision = revision(db) + 1
+            Writer(db, revision).use { writer ->
+                writer.put("records", key, record)
+                db.rawQuery("SELECT revision FROM outbox WHERE profile = ? AND id = ? AND revision <= ${change.revision}",
+                    arrayOf(change.profile, change.id)).use {
+                    while (it.moveToNext()) writer.put("outbox", JSONArray(listOf(change.profile, change.id, it.getLong(0))), null)
+                }
+            }
+            db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
+        }
+    }
+
+    /** The saved vault while it belongs to this account on the server. */
+    private fun syncedVault(db: SQLiteDatabase, cloud: String, profile: String): JSONObject? =
+        find(db, "vaults", JSONArray(listOf(profile)))?.takeIf { it.opt(3) == cloud }?.let { JSONObject(it.getString(4)) }
+
+    /** The page writes a missing part as null or as the word. */
+    private fun objectOf(row: JSONArray, at: Int): JSONObject? =
+        if (row.isNull(at) || row.getString(at) == "null") null else JSONObject(row.getString(at))
 
     /** One row for autofill, or null when it does not exist or the vaults are not here. */
     fun saved(name: String, vararg key: String): JSONArray? = read { find(it, name, JSONArray(key)) }

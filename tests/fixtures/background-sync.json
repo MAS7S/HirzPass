@@ -1,0 +1,135 @@
+{
+  "header": {
+    "version": 1,
+    "vaultId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "salt": "s-_s-_s-_s-_s-_s-_s-_w",
+    "nonce": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+    "ciphertext": "c_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-cc_-c"
+  },
+  "create read": {
+    "method": "batchGet",
+    "body": {
+      "documents": [
+        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
+        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "newTransaction": {
+        "readWrite": {}
+      }
+    }
+  },
+  "create end": {
+    "method": "commit",
+    "body": {
+      "transaction": "TRANSACTION",
+      "writes": [
+        {
+          "update": {
+            "name": "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "fields": {
+              "version": {
+                "integerValue": "1"
+              },
+              "revision": {
+                "integerValue": "1"
+              },
+              "nonce": {
+                "bytesValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "ciphertext": {
+                "bytesValue": "x+/xx+/xx+/xx+/xx+/xx+/xx+/xx+/xx+/x"
+              }
+            }
+          },
+          "updateTransforms": [
+            {
+              "fieldPath": "updatedAt",
+              "setToServerValue": "REQUEST_TIME"
+            },
+            {
+              "fieldPath": "createdAt",
+              "setToServerValue": "REQUEST_TIME"
+            }
+          ],
+          "currentDocument": {
+            "exists": false
+          }
+        }
+      ]
+    }
+  },
+  "update read": {
+    "method": "batchGet",
+    "body": {
+      "documents": [
+        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
+        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "newTransaction": {
+        "readWrite": {}
+      }
+    }
+  },
+  "update end": {
+    "method": "commit",
+    "body": {
+      "transaction": "TRANSACTION",
+      "writes": [
+        {
+          "update": {
+            "name": "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "fields": {
+              "version": {
+                "integerValue": "1"
+              },
+              "revision": {
+                "integerValue": "2"
+              },
+              "nonce": {
+                "bytesValue": "cccccccccccccccccccccccccccccccc"
+              },
+              "ciphertext": {
+                "bytesValue": "x+/xx+/xx+/xx+/xx+/xx+/xx+/xx+/xx+/x"
+              }
+            }
+          },
+          "updateTransforms": [
+            {
+              "fieldPath": "updatedAt",
+              "setToServerValue": "REQUEST_TIME"
+            }
+          ],
+          "updateMask": {
+            "fieldPaths": [
+              "version",
+              "revision",
+              "nonce",
+              "ciphertext"
+            ]
+          },
+          "currentDocument": {
+            "updateTime": "UPDATE_TIME"
+          }
+        }
+      ]
+    }
+  },
+  "conflict read": {
+    "method": "batchGet",
+    "body": {
+      "documents": [
+        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
+        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "newTransaction": {
+        "readWrite": {}
+      }
+    }
+  },
+  "conflict end": {
+    "method": "rollback",
+    "body": {
+      "transaction": "TRANSACTION"
+    }
+  }
+}

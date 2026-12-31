@@ -46,6 +46,7 @@ import {
   backupLock, chooseBackupDirectory, requestBackupPermission, exportEncryptedSnapshot, saveDeviceBackup,
   supportsDeviceBackup,
 } from './storage/device-backup.js';
+import { endBackgroundSync, keepBackgroundSync } from './sync/background.js';
 import { synchronize } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
@@ -498,6 +499,7 @@ async function checkAccess(account) {
       admin = access.admin;
       if (ticket !== accessCheck || account !== authUser) return false;
       cachedApproval(account, allowed);
+      if (allowed) void keepBackgroundSync(firebaseOptions.projectId, account);
     } else {
       allowed = Boolean(cachedApproval(account));
     }
@@ -506,6 +508,7 @@ async function checkAccess(account) {
     if (isRevokedSession(error.code)) {
       cachedApproval(account, false);
       updateAuth(null, false);
+      await endBackgroundSync(account.uid).catch(() => {}); // The server refuses this sign-in there too.
       await connection.signOut(account).catch(() => {});
       return false;
     }
@@ -4753,6 +4756,7 @@ async function signOutAccount() {
 async function endAccountSession(uid, unsure) {
   const own = uid === (currentAccount() ?? authUser)?.uid;
   const scope = own ? currentScope() : accountScope(uid);
+  await endBackgroundSync(uid).catch(() => { throw new VaultUiError(unsure); });
   if (own && connection) {
     // On slow storage this can fail, or leave the session behind. What counts is the check below.
     await connection.signOut().catch(() => {});
