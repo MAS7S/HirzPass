@@ -64,6 +64,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* An app, not a document: a long press or a drag marks no text. Fields and the codes below stay, and Safari needs its own name. */
+body { -webkit-user-select: none; user-select: none; }
+input, textarea, #generator-result { -webkit-user-select: text; user-select: text; }
+
 :root[data-theme="dark"] {
   color-scheme: dark;
   color: #f4f4f6;
@@ -739,13 +743,14 @@ input[type="file"]::file-selector-button {
 #mfa-qr { justify-self: center; width: min(100%, 200px); border-radius: 12px; overflow: hidden; background: #fff; }
 #mfa-qr svg { display: block; width: 100%; }
 .mfa-key { display: grid; gap: 6px; }
-#mfa-key { user-select: all; overflow-wrap: anywhere; text-align: center; font-family: monospace; font-weight: 700; }
+#mfa-key { -webkit-user-select: all; user-select: all; overflow-wrap: anywhere; text-align: center; font-family: monospace; font-weight: 700; }
 #recovery-result p:empty { display: none; }
 #recovery-relock, #recovery-more { font-size: .875rem; }
 #recovery-more p { margin-block: 8px 0; }
 #recovery-code {
   direction: ltr;
   unicode-bidi: isolate;
+  -webkit-user-select: all;
   user-select: all;
   overflow-wrap: anywhere;
   text-align: center;
