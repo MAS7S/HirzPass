@@ -30,14 +30,16 @@ internal class FakeCloud(private val uid: String = "alice") : Interceptor {
     var after: (String) -> Unit = {}
     private var time = 0
     private var tokens = 0
-    private val open = mutableMapOf<String, Map<String, String?>>()
 
     val client = OkHttpClient.Builder().addInterceptor(this).build()
 
-    fun header(header: JSONObject) = put(root, JSONObject().apply {
+    /** Old vaults hold Base64 as [text]. */
+    fun header(header: JSONObject, text: Boolean = false) = put(root, JSONObject().apply {
         put("version", number(header.getLong("version")))
         put("vaultId", JSONObject().put("stringValue", header.getString("vaultId")))
-        for (name in listOf("salt", "nonce", "ciphertext")) put(name, bytes(header.getString(name)))
+        for (name in listOf("salt", "nonce", "ciphertext")) {
+            put(name, if (text) JSONObject().put("stringValue", header.getString(name)) else bytes(header.getString(name)))
+        }
     })
 
     fun record(id: String, envelope: JSONObject) = put("$root/records/$id", JSONObject().apply {
@@ -79,30 +81,31 @@ internal class FakeCloud(private val uid: String = "alice") : Interceptor {
         return when (name) {
             "batchGet" -> {
                 val names = asked.getJSONArray("documents").let { all -> List(all.length(), all::getString) }
-                val transaction = "transaction${++time}"
-                open[transaction] = names.associateWith { documents[it]?.getString("updateTime") }
-                200 to JSONArray().put(JSONObject().put("transaction", transaction)).apply {
-                    // Firestore answers in any order.
-                    for (each in names.reversed()) put(documents[each]?.let { JSONObject().put("found", it) } ?: JSONObject().put("missing", each))
-                }.toString()
+                // Firestore answers in any order.
+                200 to JSONArray(names.reversed().map { each ->
+                    documents[each]?.let { JSONObject().put("found", it) } ?: JSONObject().put("missing", each)
+                }).toString()
             }
-            "rollback" -> { open.remove(asked.getString("transaction")); 200 to "{}" }
             "commit" -> commit(asked)
             else -> throw IOException("unknown request $name")
         }
     }
 
     private fun commit(asked: JSONObject): Pair<Int, String> {
-        val read = open.remove(asked.getString("transaction")) ?: return problem(400, "INVALID_ARGUMENT")
-        if (read.any { (name, time) -> documents[name]?.getString("updateTime") != time }) return problem(409, "ABORTED")
-        val write = asked.getJSONArray("writes").getJSONObject(0)
-        val name = write.getJSONObject("update").getString("name")
-        val fields = write.getJSONObject("update").getJSONObject("fields")
+        val writes = asked.getJSONArray("writes").let { all -> List(all.length(), all::getJSONObject) }
+        val names = writes.map { it.optJSONObject("update")?.getString("name") ?: it.getString("verify") }
+        for ((write, name) in writes.zip(names)) {
+            val (saved, expected) = documents[name] to write.getJSONObject("currentDocument")
+            if (!expected.has("updateTime")) { if (saved != null) return problem(409, "ALREADY_EXISTS") }
+            else if (saved?.getString("updateTime") != expected.getString("updateTime")) return problem(400, "FAILED_PRECONDITION")
+        }
+        check(names == listOf(names[0], root))
+        val name = names[0]
+        val fields = writes[0].getJSONObject("update").getJSONObject("fields")
         val saved = documents[name]
-        if (write.getJSONObject("currentDocument").optBoolean("exists", true) != (saved != null)) return problem(409, "ALREADY_EXISTS")
         val revision = fields.getJSONObject("revision").getString("integerValue").toLong()
         val expected = (saved?.getJSONObject("fields")?.getJSONObject("revision")?.getString("integerValue")?.toLong() ?: 0) + 1
-        if (revision != expected || documents[root] == null) return problem(403, "PERMISSION_DENIED")
+        if (revision != expected) return problem(403, "PERMISSION_DENIED")
         put(name, fields)
         return 200 to "{}"
     }

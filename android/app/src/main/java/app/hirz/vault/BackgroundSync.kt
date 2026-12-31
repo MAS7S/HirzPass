@@ -24,6 +24,9 @@ internal object BackgroundSync {
     const val NAME = "cloud-push"
     private val thread = Executors.newSingleThreadExecutor()
 
+    /** The app is on the screen. Then its page uploads by itself, and must not find other rows at every look. */
+    @Volatile var appVisible = false
+
     /** Call it after a change was saved. It comes back at once, and nothing that goes wrong here reaches the caller. */
     fun request(context: Context) {
         val app = context.applicationContext
@@ -32,9 +35,10 @@ internal object BackgroundSync {
 
     /** One run uploads everything that waits, so at most one more waits behind the one that is running. */
     internal fun schedule(context: Context) {
-        val account = SyncSession.read(context) ?: return
-        val cloud = "${context.getString(R.string.project_id)}:${account.uid}"
-        if (VaultDatabase.of(context).waiting(cloud).isEmpty()) return
+        val account = SyncSession.read(context)
+        // The run looks again when the sign-in cannot be opened at this moment.
+        if (account == null && !SyncSession.isSaved(context)) return
+        if (account != null && VaultDatabase.of(context).waiting("${context.getString(R.string.project_id)}:${account.uid}").isEmpty()) return
         val manager = WorkManager.getInstance(context)
         val open = manager.getWorkInfosForUniqueWork(NAME).get().filterNot { it.state.isFinished }
         val policy = when {
@@ -56,10 +60,10 @@ internal object BackgroundSync {
 }
 
 internal class SyncWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
-    override fun doWork(): Result = answer(runAttemptCount) { CloudPush(applicationContext).run { isStopped } }
+    override fun doWork(): Result = answer(runAttemptCount) { CloudPush(applicationContext).run { isStopped || BackgroundSync.appVisible } }
 
     companion object {
-        private const val PROBLEMS = 4
+        private const val PROBLEMS = 10 // About nine hours. Tries without an answer of the server count too.
 
         /** A failure would also end the run that waits behind this one, so the answer is never "failed". */
         internal fun answer(attempt: Int, push: () -> PushResult): Result = try {

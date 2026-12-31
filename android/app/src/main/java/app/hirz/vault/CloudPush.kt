@@ -17,8 +17,8 @@ import org.json.JSONObject
 /** RETRY: the server cannot be reached or is busy. Everything else that is left waits for the app or for the next change. */
 internal enum class PushResult { DONE, RETRY }
 
-/** An answer of the server that is not a success. It holds nothing of the answer but the status and the name of the problem. */
-internal class CloudRefusal(val status: Int, val reason: String = "") : IOException("the server answered $status") {
+/** An answer of the server that is not a success: only the status and names, such as TOKEN_EXPIRED or FAILED_PRECONDITION. */
+internal class CloudRefusal(val status: Int, val reason: String = "", val kind: String = "") : IOException("the server answered $status") {
     val passes get() = status == 408 || status == 429 || status >= 500
 }
 
@@ -33,8 +33,9 @@ private val cloudClient by lazy {
  *
  * It follows the rules of `write` in web/src/sync/firebase.js and `receive` in web/src/storage/vault-store.js, so change them
  * together: a change goes up only while the server still has the version that it was made from, and the same vault with the
- * same password. The check and the write are one transaction of Firestore. Everything else, such as a conflict, stays in the
- * outbox for the app, which can show it to the owner. It downloads nothing.
+ * same password. As in the page, the write names the versions of both documents that were checked, and the server refuses it when
+ * one of them has changed. Everything else, such as a conflict, stays in the outbox for the app, which can show it to the owner.
+ * It downloads nothing.
  */
 internal class CloudPush(
     private val context: Context,
@@ -43,41 +44,51 @@ internal class CloudPush(
     private val store: String = "https://firestore.googleapis.com",
     private val project: String = context.getString(R.string.project_id),
 ) {
-    private enum class Answer { SAVED, CONFLICT, OTHER_VAULT }
+    private enum class Answer { SAVED, CONFLICT, OTHER_VAULT, ENDED }
 
     private val documents = "projects/$project/databases/(default)/documents"
     private var idToken: String? = null
 
     /** Running it again at any moment is safe: what the server has already is only taken out of the outbox. */
     fun run(stopped: () -> Boolean = { false }): PushResult {
-        val account = SyncSession.read(context) ?: return PushResult.DONE
+        val account = SyncSession.read(context) ?: if (!SyncSession.isSaved(context)) return PushResult.DONE
+            else throw IllegalStateException("the sign-in cannot be opened now")
         val database = VaultDatabase.of(context)
         val cloud = "$project:${account.uid}"
         val left = HashSet<String>()
+        // One change of the database for many records. What a run could not note any more is SAVED for the next one.
+        val sent = ArrayList<WaitingChange>()
+        fun note() { if (sent.isNotEmpty()) sent.toList().also { sent.clear(); database.uploaded(cloud, it) } }
+        // Android ends this run, the app is open, or the owner has logged out meanwhile.
+        val ended = { stopped() || !account.isSame(SyncSession.read(context)) }
         try {
             for ((profile, id, revision) in database.waiting(cloud)) {
-                // Android ends this run, or the owner has logged out meanwhile.
-                if (stopped() || !account.isSame(SyncSession.read(context))) return PushResult.RETRY
+                if (ended()) return PushResult.RETRY
+                // The next change of a record needs the one before it, also when this run is cut off.
+                if (sent.size >= TOGETHER || sent.any { it.profile == profile && it.id == id }) note()
                 // After a conflict, the later changes of a record do not fit either.
                 if (profile in left || "$profile/$id" in left) continue
                 val change = database.waitingChange(cloud, profile, id, revision) ?: continue
                 val answer = try {
-                    signedIn(account) { push(account.uid, change) }
+                    signedIn(account) { push(account.uid, change, ended) }
                 } catch (refusal: CommitRefused) {
-                    // This one record was refused, for example because it is damaged. The others can still go.
+                    // The rules refused this one record: it is damaged, or another device was faster. The others can still go.
                     left += "$profile/$id"
                     continue
                 }
                 when (answer) {
-                    Answer.SAVED -> database.uploaded(cloud, change)
+                    Answer.SAVED -> sent += change
                     Answer.CONFLICT -> left += "$profile/$id"
                     Answer.OTHER_VAULT -> left += profile
+                    Answer.ENDED -> return PushResult.RETRY
                 }
             }
         } catch (refusal: CloudRefusal) {
-            return if (refusal.passes || refusal.status == 409) PushResult.RETRY else PushResult.DONE
+            return if (refusal.passes) PushResult.RETRY else PushResult.DONE
         } catch (_: IOException) {
             return PushResult.RETRY
+        } finally {
+            note()
         }
         return PushResult.DONE
     }
@@ -111,51 +122,45 @@ internal class CloudPush(
         } }
     }
 
-    private fun push(uid: String, change: WaitingChange): Answer {
-        for (attempt in 1..ATTEMPTS) {
-            try {
-                return transaction(uid, change)
-            } catch (refusal: CloudRefusal) {
-                // Another device writes the same record or the header at this moment. Then everything is read again.
-                if (refusal.status != 409 || attempt == ATTEMPTS) throw refusal
-                Thread.sleep(200L * attempt)
-            }
+    private fun push(uid: String, change: WaitingChange, ended: () -> Boolean): Answer {
+        repeat(ATTEMPTS) { attempt ->
+            // Another device writes the same record or the header at this moment. Then everything is read again.
+            if (attempt > 0) Thread.sleep(200L * attempt)
+            compareAndWrite(uid, change, ended)?.let { return it }
         }
-        throw IllegalStateException()
+        throw IOException("the documents change all the time")
     }
 
-    private fun transaction(uid: String, change: WaitingChange): Answer {
+    /** Null when one of the documents has changed since it was read. */
+    private fun compareAndWrite(uid: String, change: WaitingChange, ended: () -> Boolean): Answer? {
         val header = "$documents/users/$uid/vault/header"
         val record = "$header/records/${change.id}"
-        val rows = json { JSONArray(call("batchGet", JSONObject().put("documents", JSONArray(listOf(header, record)))
-            .put("newTransaction", JSONObject().put("readWrite", JSONObject())))) }
+        val rows = json { JSONArray(call("batchGet", JSONObject().put("documents", JSONArray(listOf(header, record))))) }
         val answers = (0 until rows.length()).map(rows::getJSONObject)
-        val transaction = answers.firstNotNullOfOrNull { it.optString("transaction").ifEmpty { null } } ?: throw IOException("no transaction")
         /** Null when the server says that there is none. Without any answer it must not pass for a missing one. */
         fun found(name: String): JSONObject? {
             answers.firstNotNullOfOrNull { row -> row.optJSONObject("found")?.takeIf { it.optString("name") == name } }?.let { return it }
             if (answers.none { it.optString("missing") == name }) throw IOException("no answer")
             return null
         }
+        val vault = found(header) ?: return Answer.OTHER_VAULT
+        if (CloudFields(vault).header() != change.header.named(HEADER)) return Answer.OTHER_VAULT
         val saved = found(record)
-        val answer = when {
-            found(header)?.let { CloudFields(it).header() } != change.header.named(HEADER) -> Answer.OTHER_VAULT
-            saved == null -> if (change.parent == null) null else Answer.CONFLICT
-            else -> when (CloudFields(saved).envelope()) {
-                change.envelope.named(ENVELOPE) -> Answer.SAVED // For example when the last answer got lost.
-                change.parent?.named(ENVELOPE) -> null
-                else -> Answer.CONFLICT
-            }
+        if (saved == null) {
+            if (change.parent != null) return Answer.CONFLICT
+        } else {
+            val envelope = CloudFields(saved).envelope() ?: return Answer.CONFLICT // Damaged. The app says so.
+            if (envelope == change.envelope.named(ENVELOPE)) return Answer.SAVED // For example when the last answer got lost.
+            if (envelope != change.parent?.named(ENVELOPE)) return Answer.CONFLICT
         }
-        if (answer != null) {
-            // Otherwise the server would keep both documents locked for a while.
-            try { call("rollback", JSONObject().put("transaction", transaction)) } catch (_: IOException) { /* It ends by itself. */ }
-            return answer
-        }
+        val writes = json { JSONArray().put(write(record, change.envelope, saved)).put(JSONObject().put("verify", header)
+            .put("currentDocument", JSONObject().put("updateTime", vault.getString("updateTime")))) }
+        if (ended()) return Answer.ENDED
         try {
-            call("commit", JSONObject().put("transaction", transaction).put("writes", JSONArray().put(write(record, change.envelope, saved))))
+            call("commit", JSONObject().put("writes", writes))
         } catch (refusal: CloudRefusal) {
-            if (refusal.passes || refusal.status == 401 || refusal.status == 409) throw refusal
+            if (refusal.status == 409 || refusal.kind in CHANGED) return null
+            if (refusal.passes || refusal.status == 401) throw refusal
             throw CommitRefused()
         }
         return Answer.SAVED
@@ -183,15 +188,14 @@ internal class CloudPush(
             val source = response.body.source()
             if (source.request(MAX_ANSWER + 1)) throw IOException("the answer is too large")
             val text = source.readUtf8()
-            if (!response.isSuccessful) throw CloudRefusal(response.code, problem(text))
+            if (!response.isSuccessful) throw refusal(response.code, text)
             text
         }
 
-    /** Such as TOKEN_EXPIRED. */
-    private fun problem(text: String): String = try {
-        JSONObject(text).getJSONObject("error").getString("message").substringBefore(' ')
+    private fun refusal(status: Int, text: String) = try {
+        JSONObject(text).getJSONObject("error").run { CloudRefusal(status, getString("message").substringBefore(' '), optString("status")) }
     } catch (_: JSONException) {
-        ""
+        CloudRefusal(status)
     }
 
     /** What does not look like an answer of the server comes from something in between, for example the sign-in page of a Wi-Fi. */
@@ -201,9 +205,11 @@ internal class CloudPush(
 
     private companion object {
         const val ATTEMPTS = 3
+        const val TOGETHER = 20
         const val MAX_ANSWER = 512L * 1024
         val JSON = "application/json".toMediaType()
         val ENDED = setOf("TOKEN_EXPIRED", "USER_DISABLED", "USER_NOT_FOUND", "INVALID_REFRESH_TOKEN")
+        val CHANGED = setOf("ABORTED", "ALREADY_EXISTS", "FAILED_PRECONDITION", "NOT_FOUND")
         val HEADER = listOf("version", "vaultId", "salt", "nonce", "ciphertext")
         val ENVELOPE = listOf("version", "revision", "nonce", "ciphertext")
 

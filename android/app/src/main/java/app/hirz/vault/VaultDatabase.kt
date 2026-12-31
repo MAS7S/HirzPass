@@ -320,35 +320,41 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         WaitingChange(profile, id, vault.getJSONObject("header"), JSONObject(change.getString(3)), objectOf(change, 4))
     }
 
-    /** The server has this change now. The same as `receive` in vault-store.js does for an answer that fits the outbox. */
-    @Synchronized internal fun uploaded(cloud: String, change: WaitingChange) {
+    /**
+     * The server has these changes now. The same as `receive` in vault-store.js does for answers that fit the outbox. An
+     * open page reads its rows again after this, so give it many changes at once.
+     */
+    @Synchronized internal fun uploaded(cloud: String, changes: List<WaitingChange>) {
         if (!holdsVaults()) throw VaultDatabaseException("not in use")
         active()
         write { db ->
-            // The page may have been faster, or the vault is gone.
-            if (syncedVault(db, cloud, change.profile) == null) return
-            val waiting = find(db, "outbox", JSONArray(listOf(change.profile, change.id, change.revision))) ?: return
-            val key = JSONArray(listOf(change.profile, change.id))
-            val record = find(db, "records", key) ?: return
-            if (JSONObject(waiting.getString(3)).toString() != change.envelope.toString()) return
-            val newest = listOf(4, 5).maxOf { at ->
-                val frame = objectOf(record, at) ?: return@maxOf 0L
-                frame.optJSONObject("envelope")?.getLong("revision") ?: record.getLong(2) // `true` stands for the envelope of the record.
-            }
-            if (change.revision < newest) return
-            val isLatest = JSONObject(record.getString(3)).toString() == change.envelope.toString()
-            record.put(4, JSONObject().put("id", change.id).put("envelope", if (isLatest) true else change.envelope)
-                .put("updatedAt", JSONObject.NULL).toString()).put(5, JSONObject.NULL)
             val revision = revision(db) + 1
-            Writer(db, revision).use { writer ->
-                writer.put("records", key, record)
-                db.rawQuery("SELECT revision FROM outbox WHERE profile = ? AND id = ? AND revision <= ${change.revision}",
-                    arrayOf(change.profile, change.id)).use {
-                    while (it.moveToNext()) writer.put("outbox", JSONArray(listOf(change.profile, change.id, it.getLong(0))), null)
-                }
+            if (Writer(db, revision).use { writer -> changes.count { uploaded(db, writer, cloud, it) } } > 0) {
+                db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
             }
-            db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
         }
+    }
+
+    /** False when there is nothing to do: the page may have been faster, or the vault is gone. */
+    private fun uploaded(db: SQLiteDatabase, writer: Writer, cloud: String, change: WaitingChange): Boolean {
+        if (syncedVault(db, cloud, change.profile) == null) return false
+        val waiting = find(db, "outbox", JSONArray(listOf(change.profile, change.id, change.revision))) ?: return false
+        val key = JSONArray(listOf(change.profile, change.id))
+        val record = find(db, "records", key) ?: return false
+        if (JSONObject(waiting.getString(3)).toString() != change.envelope.toString()) return false
+        val newest = listOf(4, 5).maxOf { at ->
+            val frame = objectOf(record, at) ?: return@maxOf 0L
+            frame.optJSONObject("envelope")?.getLong("revision") ?: record.getLong(2) // `true` stands for the envelope of the record.
+        }
+        if (change.revision < newest) return false
+        val isLatest = JSONObject(record.getString(3)).toString() == change.envelope.toString()
+        record.put(4, JSONObject().put("id", change.id).put("envelope", if (isLatest) true else change.envelope)
+            .put("updatedAt", JSONObject.NULL).toString()).put(5, JSONObject.NULL)
+        writer.put("records", key, record)
+        val sent = db.rawQuery("SELECT revision FROM outbox WHERE profile = ? AND id = ? AND revision <= ${change.revision}",
+            arrayOf(change.profile, change.id)).use { buildList { while (it.moveToNext()) add(it.getLong(0)) } }
+        for (revision in sent) writer.put("outbox", JSONArray(listOf(change.profile, change.id, revision)), null)
+        return true
     }
 
     /** The saved vault while it belongs to this account on the server. */

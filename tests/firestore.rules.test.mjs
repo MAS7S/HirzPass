@@ -426,17 +426,17 @@ test('the uploads of the Android app in the background follow the same rules', a
   const tokenOf = uid => `${encode({ alg: 'none' })}.${encode({ iss: 'https://securetoken.google.com/demo-password-vault',
     aud: 'demo-password-vault', sub: uid, user_id: uid, iat: now, exp: now + 3600, ...googleClaims(`${uid}@example.test`) })}.`;
   const { host, port } = environment.emulators.firestore;
-  let transaction, updateTime;
+  let times;
   const send = async (name, uid = 'alice') => {
     const { method, body } = requests[name];
     const text = JSON.stringify(body).replaceAll('projects/hirz-bd58e/', 'projects/demo-password-vault/')
-      .replaceAll('"TRANSACTION"', () => JSON.stringify(transaction)).replaceAll('"UPDATE_TIME"', () => JSON.stringify(updateTime));
+      .replaceAll('"HEADER_TIME"', () => JSON.stringify(times.header)).replaceAll('"RECORD_TIME"', () => JSON.stringify(times.record));
     const response = await fetch(`http://${host}:${port}/v1/projects/demo-password-vault/databases/(default)/documents:${method}`,
       { method: 'POST', headers: { Authorization: `Bearer ${tokenOf(uid)}` }, body: text });
     const answer = await response.json();
     if (method === 'batchGet' && response.ok) {
-      transaction = answer.find(row => row.transaction).transaction;
-      updateTime = answer.find(row => row.found?.name.endsWith(id))?.found.updateTime;
+      const time = name => answer.find(row => row.found?.name.endsWith(name))?.found.updateTime;
+      times = { header: time('/vault/header'), record: time(id) };
     }
     return response.status;
   };
@@ -452,16 +452,22 @@ test('the uploads of the Android app in the background follow the same rules', a
   const second = await stored();
   assert.equal(second.revision, 2);
   assert.ok(second.createdAt.isEqual(first.createdAt) && second.updatedAt.valueOf() > first.updatedAt.valueOf());
-  assert.equal(await send('conflict read'), 200);
-  assert.equal(await send('conflict end'), 200);
-  assert.deepEqual(await stored(), second);
 
-  // An older version never comes back, and nothing is written while the vault is being deleted.
-  await send('update read');
+  // What has changed since the look is never written: the record, one that exists already, and the header.
   assert.notEqual(await send('update end'), 200);
   assert.notEqual(await send('create end'), 200);
-  await updateDoc(header(db), { deleting: true });
+  // The rules refuse an older version too.
+  await send('update read');
+  assert.equal(await send('update end'), 403);
+  assert.deepEqual(await stored(), second);
   await environment.withSecurityRulesDisabled(context => deleteDoc(record(context.firestore())));
+  await send('create read');
+  await environment.withSecurityRulesDisabled(context => updateDoc(header(context.firestore()), { salt: decode('A'.repeat(22)) }));
+  assert.equal(await send('create end'), 400);
+  assert.equal(await stored(), undefined);
+
+  // Nothing is written while the vault is being deleted.
+  await updateDoc(header(db), { deleting: true });
   await send('create read');
   assert.equal(await send('create end'), 403);
 });

@@ -60,6 +60,9 @@ internal object SyncSession {
         }
     }
 
+    /** Also true for one that cannot be opened now. */
+    fun isSaved(context: Context) = file(context).exists()
+
     /** Null when nobody is signed in, or when it cannot be opened. The app then brings it again at its next start. */
     @Synchronized fun read(context: Context): SyncAccount? {
         val content = try {

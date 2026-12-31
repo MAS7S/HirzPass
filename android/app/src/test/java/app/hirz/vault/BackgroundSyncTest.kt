@@ -11,6 +11,7 @@ import androidx.work.Worker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import java.io.File
 import java.io.IOException
@@ -25,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -116,7 +118,7 @@ class BackgroundSyncTest {
         val (token, read, commit) = cloud.bodies
         assertEquals("grant_type=refresh_token&refresh_token=refresh", token)
         val name = "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header"
-        assertEquals(JSONObject("""{"documents":["$name","$name/records/$id"],"newTransaction":{"readWrite":{}}}""").toString(), JSONObject(read).toString())
+        assertEquals(JSONObject("""{"documents":["$name","$name/records/$id"]}""").toString(), JSONObject(read).toString())
         val write = JSONObject(commit).getJSONArray("writes").getJSONObject(0)
         assertEquals(setOf("version", "revision", "nonce", "ciphertext"), write.getJSONObject("update").getJSONObject("fields").keys().asSequence().toSet())
         assertEquals(listOf("https://securetoken.googleapis.com/v1/token", "https://firestore.googleapis.com/v1/$name".substringBefore("/users") + ":batchGet",
@@ -135,11 +137,12 @@ class BackgroundSyncTest {
         cloud.record(id, envelope(3, 'z'))
         edit(id, envelope(3), envelope(2))
         push()
-        val names = listOf("create", "update", "conflict").flatMap { listOf("$it token", "$it read", "$it end") }
+        val names = listOf("create", "update").flatMap { listOf("$it token", "$it read", "$it end") }
+        assertEquals("nothing is written over a conflict", listOf("token", "batchGet"), cloud.asked.drop(names.size))
         val seen = JSONObject().put("header", header)
         for ((at, name) in names.withIndex()) if (!name.endsWith("token")) seen.put(name, JSONObject()
-            .put("method", cloud.asked[at]).put("body", JSONObject(cloud.bodies[at].replace(Regex("transaction\\d+"), "TRANSACTION")
-                .replace(Regex("2026-12-31T[^\"]+Z"), "UPDATE_TIME"))))
+            .put("method", cloud.asked[at]).put("body", JSONObject(cloud.bodies[at]
+                .replace("2026-12-31T00:00:00.000001Z", "HEADER_TIME").replace(Regex("2026-12-31T[^\"]+Z"), "RECORD_TIME"))))
         assertEquals(File(System.getProperty("hirz.repo"), "tests/fixtures/background-sync.json").readText().trim(), seen.toString(2).replace("\\/", "/"))
     }
 
@@ -179,18 +182,96 @@ class BackgroundSyncTest {
         assertEquals("the app shows the conflict and asks the owner", listOf(id to 2L, id to 3L), waiting())
         assertEquals(before, saved().toString())
         assertEquals("everything else still goes up", 1L, cloud.revision(other))
-        assertEquals("the lock on the server ends", 1, cloud.count("rollback"))
     }
 
-    /** Another device writes between the check and the write. The server ends the transaction, and the next look finds it. */
+    /** Something changes on the server between the check and the write. The server refuses the write, and the next look finds it. */
+    private fun race(change: () -> Unit) {
+        cloud.asked.clear()
+        cloud.before = { if (it == "commit") { cloud.before = { null }; change() }; null }
+        assertEquals(PushResult.DONE, push())
+        assertEquals(listOf("token", "batchGet", "commit", "batchGet"), cloud.asked)
+    }
+
     @Test fun aRaceWithAnotherDeviceEndsAsAConflict() {
         cloud.record(id, envelope(1))
         edit(id, envelope(2), envelope(1))
-        cloud.before = { if (it == "commit") { cloud.before = { null }; cloud.record(id, envelope(2, 'z')) }; null }
-        assertEquals(PushResult.DONE, push())
-        assertEquals(listOf("token", "batchGet", "commit", "batchGet", "rollback"), cloud.asked)
+        race { cloud.record(id, envelope(2, 'z')) }
         assertEquals("z+/z".repeat(9), cloud.ciphertext(id))
         assertEquals(listOf(id to 2L), waiting())
+    }
+
+    @Test fun aRaceForANewRecordEndsAsAConflict() {
+        addPasskey()
+        race { cloud.record(id, envelope(1, 'z')) }
+        assertEquals("z+/z".repeat(9), cloud.ciphertext(id))
+        assertEquals(listOf(id to 1L), waiting())
+    }
+
+    @Test fun aNewPasswordDuringTheUploadStopsIt() {
+        addPasskey()
+        race { cloud.header(JSONObject(header.toString()).put("salt", "t".repeat(22))) }
+        assertNull(cloud.revision(id))
+        assertEquals(listOf(id to 1L), waiting())
+    }
+
+    @Test fun documentsThatChangeAllTheTimeAreTriedLater() {
+        addPasskey()
+        cloud.before = { if (it == "commit") cloud.header(header); null }
+        assertEquals(PushResult.RETRY, push())
+        assertEquals(3, cloud.count("commit"))
+        assertEquals(listOf(id to 1L), waiting())
+    }
+
+    @Test fun aDamagedRecordOnTheServerStays() {
+        addPasskey()
+        cloud.record(id, envelope(1, 'z'))
+        val saved = cloud.documents.values.last()
+        saved.getJSONObject("fields").remove("nonce")
+        assertEquals(PushResult.DONE, push())
+        assertEquals(0, cloud.count("commit"))
+        assertEquals(listOf(id to 1L), waiting())
+    }
+
+    @Test fun anOldVaultWithTextInItsHeaderIsTheSame() {
+        cloud.header(header, text = true)
+        addPasskey()
+        push()
+        assertEquals(1L, cloud.revision(id))
+    }
+
+    /** An open page reads all its rows again after a change from here, so a long upload must not change them all the time. */
+    @Test fun aLongUploadChangesTheDatabaseOnlyAFewTimes() {
+        repeat(45) { addPasskey("%032x".format(it)) }
+        val before = database.revision()
+        assertEquals(PushResult.DONE, push())
+        assertEquals(before + 3, database.revision())
+        assertEquals(emptyList<Any>(), waiting())
+    }
+
+    /** The app comes to the front, or Android ends the run. What the server has already is noted before. */
+    @Test fun aRunThatHasToStopNotesWhatItDid() {
+        repeat(5) { addPasskey("%032x".format(it)) }
+        assertEquals(PushResult.RETRY, push { cloud.count("commit") == 2 })
+        assertEquals(2, cloud.count("commit"))
+        assertEquals(3, waiting().size)
+        assertEquals(PushResult.DONE, push())
+        assertEquals(5, cloud.count("commit"))
+    }
+
+    @Test fun theWorkOfTheAppStopsWhileTheAppIsOpen() {
+        addPasskey()
+        val plugin = HirzSyncPlugin()
+        plugin.handleOnStart()
+        try {
+            assertTrue(BackgroundSync.appVisible)
+            val worker = TestListenableWorkerBuilder.from(context, SyncWorker::class.java).build() as SyncWorker
+            assertEquals("the page uploads", ListenableWorker.Result.retry(), worker.doWork())
+        } finally {
+            BackgroundSync.appVisible = false
+        }
+        SyncSession.forget(context, "alice")
+        val worker = TestListenableWorkerBuilder.from(context, SyncWorker::class.java).build() as SyncWorker
+        assertEquals("nobody is signed in", ListenableWorker.Result.success(), worker.doWork())
     }
 
     @Test fun aRecordThatTheServerLostIsLeftToTheApp() {
@@ -313,6 +394,25 @@ class BackgroundSyncTest {
         assertFalse(SyncSession.file(context).exists())
         push()
         assertEquals(1, cloud.count("commit"))
+
+        // Between the check and the write.
+        SyncSession.save(context, SyncAccount("alice", "refresh"))
+        cloud.after = { if (it == "batchGet") SyncSession.forget(context, "alice") }
+        push()
+        assertEquals(1, cloud.count("commit"))
+        assertEquals(1, waiting().size)
+    }
+
+    @Test fun aSignInThatCannotBeOpenedNowIsTriedAgain() {
+        addPasskey()
+        val keys = FakeKeys.entries.toMap()
+        FakeKeys.entries.clear()
+        BackgroundSync.schedule(context)
+        assertEquals(1, works().size)
+        assertThrows(IllegalStateException::class.java) { push() }
+        FakeKeys.entries.putAll(keys)
+        assertEquals(PushResult.DONE, push())
+        assertEquals(1L, cloud.revision(id))
     }
 
     @Test fun theSignInBelongsToOneAccount() {
@@ -422,6 +522,6 @@ class BackgroundSyncTest {
         assertEquals(ListenableWorker.Result.success(), SyncWorker.answer(0) { PushResult.DONE })
         assertEquals(ListenableWorker.Result.retry(), SyncWorker.answer(50) { PushResult.RETRY })
         assertEquals(ListenableWorker.Result.retry(), SyncWorker.answer(1) { throw VaultDatabaseException("lost") })
-        assertEquals(ListenableWorker.Result.success(), SyncWorker.answer(9) { throw VaultDatabaseException("lost") })
+        assertEquals(ListenableWorker.Result.success(), SyncWorker.answer(10) { throw VaultDatabaseException("lost") })
     }
 }

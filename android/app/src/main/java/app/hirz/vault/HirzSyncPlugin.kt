@@ -21,8 +21,13 @@ class HirzSyncPlugin : Plugin() {
         SyncSession.forget(context, call.data.getString("uid")!!)
     }
 
+    public override fun handleOnStart() { BackgroundSync.appVisible = true }
+
     /** The page may not get to upload its last changes any more. */
-    override fun handleOnStop() = BackgroundSync.request(context)
+    override fun handleOnStop() {
+        BackgroundSync.appVisible = false
+        BackgroundSync.request(context)
+    }
 
     private fun answer(call: PluginCall, work: () -> Unit) = thread.execute {
         try {

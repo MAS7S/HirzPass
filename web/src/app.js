@@ -5532,8 +5532,10 @@ async function noteSignedOut() {
     openSignIn(); // A second start did not find it either.
     return true;
   }
-  if (account && !account.out) await withAccountsLock(() => {
-    if (!authUser && currentAccount()?.uid === account.uid) markLoggedOut(account.uid);
+  if (account && !account.out) await withAccountsLock(async () => {
+    if (authUser || currentAccount()?.uid !== account.uid) return;
+    markLoggedOut(account.uid);
+    await endBackgroundSync(account.uid).catch(() => {}); // The next start tries again.
   });
   const now = currentAccount();
   if (activeAccount() && isOtherAccountActive()) return false; // This page is about to open that account.
@@ -5693,6 +5695,7 @@ async function endUnlistedSessions() {
     for (const scope of await savedScopes(firebaseOptions.apiKey)) {
       if (!expectsSession(scope)) await endSession(firebaseOptions.apiKey, scope);
     }
+    for (const account of savedAccounts()) if (account.out) await endBackgroundSync(account.uid).catch(() => {});
   });
 }
 

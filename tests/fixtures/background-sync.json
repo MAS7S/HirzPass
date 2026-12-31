@@ -12,16 +12,12 @@
       "documents": [
         "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
         "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-      ],
-      "newTransaction": {
-        "readWrite": {}
-      }
+      ]
     }
   },
   "create end": {
     "method": "commit",
     "body": {
-      "transaction": "TRANSACTION",
       "writes": [
         {
           "update": {
@@ -54,6 +50,12 @@
           "currentDocument": {
             "exists": false
           }
+        },
+        {
+          "verify": "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
+          "currentDocument": {
+            "updateTime": "HEADER_TIME"
+          }
         }
       ]
     }
@@ -64,16 +66,12 @@
       "documents": [
         "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
         "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-      ],
-      "newTransaction": {
-        "readWrite": {}
-      }
+      ]
     }
   },
   "update end": {
     "method": "commit",
     "body": {
-      "transaction": "TRANSACTION",
       "writes": [
         {
           "update": {
@@ -108,28 +106,16 @@
             ]
           },
           "currentDocument": {
-            "updateTime": "UPDATE_TIME"
+            "updateTime": "RECORD_TIME"
+          }
+        },
+        {
+          "verify": "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
+          "currentDocument": {
+            "updateTime": "HEADER_TIME"
           }
         }
       ]
-    }
-  },
-  "conflict read": {
-    "method": "batchGet",
-    "body": {
-      "documents": [
-        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header",
-        "projects/hirz-bd58e/databases/(default)/documents/users/alice/vault/header/records/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-      ],
-      "newTransaction": {
-        "readWrite": {}
-      }
-    }
-  },
-  "conflict end": {
-    "method": "rollback",
-    "body": {
-      "transaction": "TRANSACTION"
     }
   }
 }
