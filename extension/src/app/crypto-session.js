@@ -12,6 +12,7 @@ globalThis.addEventListener?.('pagehide', () => { leaving = true; });
 globalThis.addEventListener?.('pageshow', () => { leaving = false; });
 
 const using = new Set();
+let leftOpen = false; // A session of this page closed while another one was using or opening the vault.
 /** Whether this page has the shared vault open, or is just opening it. */
 export const usesSharedVault = () => using.size > 0;
 
@@ -105,15 +106,18 @@ export class CryptoSession {
     if (this.#closed) return;
     this.#closed = true;
     using.delete(this);
-    const wasOpen = this.#open;
+    const wasOpen = this.#open || leftOpen;
     this.#open = false;
+    // The password and the fingerprint can open it at the same moment. The one that came second locks nothing.
+    leftOpen = wasOpen && using.size > 0;
+    const locks = wasOpen && !leftOpen;
     await this.#page?.close();
-    if (wasOpen && !leaving) await sendBackgroundMessage('hirz:lockVault');
+    if (locks && !leaving) await sendBackgroundMessage('hirz:lockVault');
   }
 
   /** Lets go of a vault that is locked already, or that this page does not show after all. */
   release() {
-    this.#open = false;
+    this.#open = leftOpen = false;
     using.delete(this);
   }
 }

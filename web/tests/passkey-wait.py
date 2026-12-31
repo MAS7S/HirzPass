@@ -93,6 +93,26 @@ def leave(page):
     page.wait_for_timeout(500)
 
 
+def windows_locks(device):
+    """Windows locks while the prompt is open and while the password is being checked: nothing opens behind it."""
+    page = device.page
+    fixture(page, 'hold')
+    lock(page)
+    before = page.evaluate('window.asked.length')
+    page.locator('#passkey-unlock').click()
+    asked(page, before + 1)
+    page.evaluate("window.fixtureEmit('hirz-session-lock')")
+    answer(page, before + 1)
+    locked(page)
+    page.evaluate("window.fixtureEmit('hirz-session-unlock')")
+    page.locator('#master').fill(MASTER)
+    page.evaluate("() => { document.getElementById('unlock-submit').click(); window.fixtureEmit('hirz-session-lock'); }")
+    page.wait_for_timeout(3000)
+    locked(page)
+    page.evaluate("window.fixtureEmit('hirz-session-unlock')")
+    device.unlock(MASTER)
+
+
 def lock(page):
     page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-lock').click()
@@ -179,7 +199,12 @@ def server_without_answer(device, uid, email):
     # What needs the account waits for the server.
     for part in ('#vault-more', '#new-vault', '#import', '#lock-forget', '#lock-logout'):
         assert page.locator(part).evaluate('item => item.inert'), part
-    page.locator('#passkey-unlock').click()
+    # Switch account and Back return here, not to the sign-in page.
+    page.locator('#accounts-open').click()
+    expect(page.locator('#accounts-title')).to_be_visible()
+    page.locator('#accounts-back').click()
+    waiting(page, False)
+    assert page.url == device.url
     page.locator('#passkey-unlock').click()
     asked(page, 2)
     answer(page, 2)
@@ -217,7 +242,11 @@ def server_without_answer(device, uid, email):
     page.reload()
     waiting(page)
     device.unlock(MASTER)
+    lock(page)
     refuse(email)
+    # The refusal comes while the password is being checked, or just after.
+    page.locator('#master').fill(MASTER)
+    page.locator('#unlock-submit').click()
     page.evaluate('window.answerNow()')
     expect(page).to_have_url(device.url + 'auth.html', timeout=20000)
     fixture(page, 'hold', False)
@@ -248,6 +277,8 @@ def run(browser, url, platform):
     device.page.locator('#security-settings [data-close]').first.click()
     request_without_answer(device)
     setup_without_answer(device)
+    if platform == 'windows':
+        windows_locks(device)
     server_without_answer(device, uid, email)
     assert not device.errors, device.errors
     device.context.close()

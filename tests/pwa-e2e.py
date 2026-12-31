@@ -1271,8 +1271,15 @@ def slow_storage_test(browser, url):
         page.wait_for_timeout(3000)
         expect(page).to_have_url(url)  # Still looking for the account. Its vault can open meanwhile.
         expect(page.locator("#unlock-form")).to_be_visible()
-        expect(page.locator("#lock-logout")).to_be_visible(timeout=30000)
-        page.wait_for_function("() => !document.getElementById('lock-logout').inert", timeout=30000)
+        page.wait_for_function("() => sessionStorage.getItem('fixture.starts') === '2'", timeout=30000)
+        # Only the answer of the server gives these their use.
+        page.wait_for_function("""() => {
+            const more = document.getElementById('vault-more');
+            return document.getElementById('lock-logout')?.checkVisibility() && more.checkVisibility() && !more.inert;
+        }""", timeout=30000)
+        page.wait_for_timeout(1000)
+        expect(page).to_have_url(url)
+        expect(page.locator("#unlock-form")).to_be_visible()
         assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "2"
         page.close()
 

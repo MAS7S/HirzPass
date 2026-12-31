@@ -28,6 +28,7 @@ COUNT_PROMPTS = '''(() => {
   window.cancel = false; // The person closes the prompt.
   navigator.credentials.get = async (...args) => {
     window.prompts++;
+    if (window.hold) await new Promise(resolve => { window.accept = resolve; });
     if (window.cancel) throw new DOMException('', 'NotAllowedError');
     return get(...args);
   };
@@ -59,7 +60,11 @@ WINDOWS_HELLO = '''() => {
     let listener;
     return {
       onMessage: { addListener: next => { listener = next; } }, onDisconnect: { addListener() {} }, disconnect() {},
-      postMessage: message => setTimeout(() => listener(answer(message)), 50),
+      postMessage: message => setTimeout(async () => {
+        const reply = answer(message);
+        if (message.action === 'unlock' && hello.hold) await new Promise(resolve => { hello.accept = resolve; });
+        listener(reply);
+      }, 50),
     };
   };
   chrome.runtime.sendNativeMessage = async (_host, message) => answer(message);
@@ -294,6 +299,25 @@ def password_works_while_the_prompt_is_open(ext):
     unlocked(full, 20000)
 
 
+def password_and_fingerprint_at_once(ext):
+    """Whichever comes second changes nothing. Above all it does not lock the vault that the first one opened."""
+    ext.reset(unlocked=False)
+    page = ext.full(ext.finger)
+    unlocked(page, 10000)
+    for wait in (0, 60, 150, 300, 500):
+        lock(page)
+        locked(page)
+        page.evaluate('() => { window.hold = true; window.accept = undefined; }')
+        page.locator('#passkey-unlock').click()
+        page.wait_for_function('() => window.accept')
+        page.locator('#master').fill(MASTER)
+        page.evaluate('''wait => { window.hold = false; document.getElementById('unlock-submit').click();
+            setTimeout(window.accept, wait); }''', wait)
+        unlocked(page, 20000)
+        page.wait_for_timeout(1500)
+        unlocked(page)
+
+
 def windows_hello(ext):
     """The same two pages when the fingerprint was set up through the HirzPass Windows app."""
     ext.reset(unlocked=True)
@@ -318,8 +342,36 @@ def windows_hello(ext):
     assert ext.worker.evaluate('hello.prompts') == 2
     lock(full)
     locked(full)
-    unlocked(ext.popup(), 10000)  # The popup asks as soon as it opens.
+    popup = ext.popup()
+    unlocked(popup, 10000)  # The popup asks as soon as it opens.
     assert ext.worker.evaluate('hello.prompts') == 3
+
+    # An answer after Cancel opens the vault on no page. The background worker would open it by itself.
+    lock(full)
+    locked(popup)
+    popup.close()
+    ext.worker.evaluate('hello.hold = true')
+    full.locator('#passkey-unlock').click()
+    full.wait_for_timeout(500)
+    expect(full.locator('#passkey-unlock')).to_have_text('Cancel fingerprint')
+    full.locator('#passkey-unlock').click()
+    expect(full.locator('#passkey-unlock')).to_have_text('Use fingerprint')
+    ext.worker.evaluate('hello.accept()')
+    full.wait_for_timeout(1500)
+    locked(full)
+    # The same while a wrong password is being checked.
+    full.locator('#passkey-unlock').click()
+    full.wait_for_timeout(500)
+    full.locator('#master').fill('Not the right passphrase')
+    full.evaluate('''() => { document.getElementById('unlock-submit').click();
+        setTimeout(() => document.getElementById('passkey-unlock').click(), 50); }''')
+    full.wait_for_timeout(200)
+    ext.worker.evaluate('hello.accept()')
+    full.wait_for_timeout(2500)
+    locked(full)
+    ext.worker.evaluate('hello.hold = false')
+    full.locator('#passkey-unlock').click()
+    unlocked(full, 10000)
 
 
 def update_keeps_setup(ext):
@@ -471,7 +523,7 @@ def quiet_minute(browser):
 CHECKS = [
     full_view_opens_unlocked, popup_opens_unlocked, unlocking_one_unlocks_the_other, lock_in_popup_locks_full_view,
     lock_in_full_view_locks_popup, timeout_locks_both, opening_does_not_extend_the_time, fingerprint_opens,
-    cancel_then_retry, password_works_while_the_prompt_is_open, every_item_in_both_pages, typing_waits_in_memory, update_keeps_setup,
+    cancel_then_retry, password_works_while_the_prompt_is_open, password_and_fingerprint_at_once, every_item_in_both_pages, typing_waits_in_memory, update_keeps_setup,
     nothing_secret_is_stored, windows_hello, sign_out_ends_both,
 ]
 failed = []

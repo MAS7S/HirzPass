@@ -1,7 +1,7 @@
 import { VaultUiError } from '../../../web/src/errors.js';
 import { openVaultStore } from '../../../web/src/storage/vault-store.js';
 import { sendBackgroundMessage } from '../popup/rpc.js';
-import { useNativeRegistration, usesSharedVault } from './crypto-session.js';
+import { useNativeRegistration } from './crypto-session.js';
 
 // Same exports as web/src/crypto/passkey.js. With the Windows app installed, Windows Hello keeps the secret and the
 // background worker asks for it. Without it, the browser's own passkey does, as in the web app.
@@ -64,15 +64,13 @@ export async function createVaultPasskey(_profileId, signal) {
   return { registration, secret };
 }
 
-/** The background worker opens the vault itself, so a late answer to the prompt must find it locked again. */
-function closePrompt() {
-  if (usesSharedVault()) return; // Opened with the master password, which ends the prompt too.
-  void sendBackgroundMessage('hirz:vaultStatus')
-    .then(status => status.unlocked ? undefined : sendBackgroundMessage('hirz:lockVault')).catch(() => {});
-}
+let closing;
+/** The background worker opens the vault itself, so it has to hear that the page gave the prompt up. */
+const closePrompt = () => { closing = sendBackgroundMessage('hirz:cancelBiometricInline').catch(() => {}); };
 
 export async function readVaultPasskey(registration, signal, profileId) {
   if (registration.provider === 'native') {
+    await closing; // Or this request would get the end of the one before.
     if (profileId) await sendBackgroundMessage('hirz:useVault', { profileId });
     if (signal.aborted) throw new VaultUiError('passkey.failed');
     signal.addEventListener('abort', closePrompt, { once: true });

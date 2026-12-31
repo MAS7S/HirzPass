@@ -1880,6 +1880,16 @@ export function createBackgroundController({
       return res.ok ? { ok: true } : { ok: false, errorKey: res.errorKey || 'error.wrongMaster' };
     },
 
+    /** A page gave up its prompt. An answer that still comes opens nothing, and an open vault stays open. */
+    async 'hirz:cancelBiometricInline'() {
+      if (inlineBiometricInFlight) {
+        if (!sessionManager.isUnlocked()) lockEpoch++;
+        nativePrompt?.abort();
+        await inlineBiometricInFlight.catch(() => {});
+      }
+      return { ok: true };
+    },
+
     async 'hirz:unlockBiometricInline'() {
       if (sessionManager.isUnlocked()) {
         return { ok: true };
