@@ -1,5 +1,5 @@
-"""What must not wait for the regular check of every five minutes, which is switched off here: an upload that failed, a live
-watch that stopped, and an account that lost its access. In the web, Android and Windows versions.
+"""What must not wait for the regular check of every five minutes, which is switched off here: an upload that failed, a new
+name, a live watch that stopped, and an account that lost its access. In the web, Android and Windows versions.
 
 Run with the Firebase emulators, after `npm run build:emulator`:
 python3 web/tests/fewer-reads.py [web] [android] [windows]
@@ -95,6 +95,26 @@ def failed_upload(device, uid):
     until(page, lambda: cloud(uid) == before + 1, 20, 'The failed upload was not tried again')
 
 
+def renamed(device, other):
+    """A new name shows on the other device at once, also when its upload failed first."""
+    page, tries = other.page, []
+
+    def refuse(route):
+        tries.append(route)
+        route.abort()
+
+    page.route(COMMIT, refuse)
+    page.locator('[data-tab=profile]:visible').click()
+    page.locator('#profile-settings').click()
+    page.locator('#rename-vault').click()
+    page.locator('#rename-vault-dialog [name=name]').fill('Renamed elsewhere')
+    page.locator('#rename-vault-dialog .main-button').click()
+    page.locator('#security-settings [data-close]').first.click()
+    until(page, lambda: len(tries) == 5, 40, 'The new name was not sent')
+    page.unroute(COMMIT)
+    expect(device.page.locator('#current-vault-name')).to_have_text('Renamed elsewhere', timeout=20_000)
+
+
 def quiet_when_nothing_waits(device):
     """An open vault keeps its connection, and asks the server for nothing."""
     page, asked = device.page, []
@@ -166,7 +186,7 @@ def run(browser, url, platform):
     device.save('First login')
     device.sync('Link current vault')
     device.sync()
-    other = Device(browser, url, 'web')
+    other = Device(browser, url, 'web', regular_sync=False)
     other.sign_in_first(email)
     no_vault_here(other.page)
     other.page.locator('#choose-download').click()
@@ -174,13 +194,14 @@ def run(browser, url, platform):
     other.unlock(MASTER)
 
     failed_upload(device, uid)
+    renamed(device, other)
     quiet_when_nothing_waits(device)
     stopped_watch(device, other)
     refused_for_a_while(device, other)
     other.close()
     access_removed(device, email)
     device.close()
-    print(f'Without the regular check on {platform}: failed upload, stopped watch and removed access passed', flush=True)
+    print(f'Without the regular check on {platform}: failed upload, new name, stopped watch and removed access passed', flush=True)
 
 
 if __name__ == '__main__':

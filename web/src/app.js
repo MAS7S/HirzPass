@@ -559,7 +559,7 @@ async function checkAccess(account) {
   }
   const firstApproval = !user;
   user = account;
-  watchVault(session && user);
+  watchVault(user);
   if (navigator.onLine) await reconcileDeletedVaults(account);
   if (navigator.onLine) await reconcileVaultHeaders(account).catch(() => {});
   if (ticket !== accessCheck || account !== authUser) return false;
@@ -636,7 +636,7 @@ async function reloadProfiles(selectLatest = false, keepChosen = Boolean(passkey
   renderLocked();
 }
 
-/** Only while a vault is open. A locked page asks the server when a vault opens. */
+/** Also on the locked page: a vault then opens with the header that is here already, without waiting for the server. */
 function watchVault(account) {
   if (watchedAccount === account) return;
   vaultWatch?.stop();
@@ -687,6 +687,9 @@ async function reconcileVaultHeaders(account) {
   if (!linked.length || account !== user) return;
   const remote = await connection.getVault(account.uid);
   for (const item of linked) await applyRemoteVault(item, remote, account);
+  // The sync of the open vault reads its new name. An own new name is on its way already.
+  if (account === user && session && profile?.cloud === cloud && !profile.nameEdit && remote.nameEnvelope
+    && !sameEnvelope(profile.nameEnvelope, remote.nameEnvelope)) void runSync();
   if (account === user) await reloadProfiles();
 }
 
@@ -926,7 +929,6 @@ function activate(worker, item) {
   } else if (shown === 'unsure') showRecoveryStatus('recovery.unsure');
   else if (shown === 'inactive' || needsNewRecoveryCode(item)) openRecoveryReset();
   twoStep.resume();
-  watchVault(user);
   if (user && Date.now() - checkedAt > FRESH_CHECK) checkAgain();
 }
 
@@ -947,7 +949,6 @@ function lock(reason = '') {
   session = undefined;
   profile = undefined;
   liveWatch.stop();
-  watchVault(undefined);
   syncRetry.reset();
   if (preference('screenshots') === 'true') void applyScreenshotPreference(false).catch(() => {});
   vaultSettings = undefined;
@@ -5444,8 +5445,8 @@ function noticeRefusal(error) {
 /** A sync that failed runs again soon while something waits for it. Otherwise the live watch and the regular check are enough. */
 async function trySyncAgain(error, { worker, item, wanted }, isCurrent) {
   if (!isCurrent() || noticeRefusal(error)) return;
-  const waits = wanted || !(error instanceof VaultUiError) && !liveWatch.has(worker)
-    || (await store.pending(item.id).catch(() => [])).length > 0;
+  const waits = wanted || !(error instanceof VaultUiError) && !liveWatch.has(worker) || await store.profiles()
+    .then(async all => all.find(value => value.id === item.id)?.nameEdit || (await store.pending(item.id)).length > 0).catch(() => false);
   if (!waits || !isCurrent()) return;
   syncRetry.later(async () => {
     if (!navigator.onLine) return; // The sync that comes with the connection does it.
