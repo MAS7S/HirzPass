@@ -29,7 +29,7 @@ import { googleWindowOpen, withGoogleWindow } from './google-window.js';
 import { credentialFeedback, isRevokedSession } from './auth-feedback.js';
 import { createVaultPasskey, isVaultPasskeyUsable, readVaultPasskey, removeVaultPasskey, supportsPasskeys, verifyVaultDevice } from './crypto/passkey.js';
 import {
-  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, quickUnlockError,
+  findAutoQuickUnlockCandidate, hasAutoQuickUnlockCandidate, isVaultOwnedBy, untilStopped, quickUnlockError,
   shouldAutoQuickUnlock, shouldKeepSplashOnHidden, vaultOwner,
 } from './crypto/quick-unlock.js';
 import { CryptoSession } from './crypto/session.js';
@@ -88,18 +88,21 @@ const splash = el('unlock-splash');
 let startFailed = false;
 // The saved vaults could not be read. Then the page says so and offers nothing else, above all no new vault.
 let storageFailed = false;
-const awaitsApproval = () => Boolean(firebaseOptions) && !startFailed && !user && !session && !accountsPage;
+const awaitsApproval = () => Boolean(firebaseOptions) && !startFailed && !mayUnlock() && !session && !accountsPage;
 const showSplash = visible => { splash.style.display = visible || awaitsApproval() ? 'grid' : 'none'; };
 // A sign-in has just ended on the page before this one, so the user has not chosen a vault yet.
 const justSignedIn = takeNote('hirz.signed-in') !== null;
 let automaticUnlock = true;
 let autoUnlockActive = false;
+let passwordUnlock = false; // The master password is opening a vault, so nothing opens one by itself meanwhile.
+let starting = true; // Another page of the extension may have the vault open, so the unlock screen waits for that answer.
+let noSession = false; // It is certain that nobody is signed in here.
 let windowsSessionLocked = false;
-async function runAutoQuickUnlock(earlyItem = null) {
+async function runAutoQuickUnlock() {
   autoUnlockActive = true;
   try {
     showSplash(true);
-    await unlockWithDevice({ automatic: true, earlyItem });
+    await unlockWithDevice({ automatic: true });
   } finally {
     autoUnlockActive = false;
     showSplash(false);
@@ -107,7 +110,7 @@ async function runAutoQuickUnlock(earlyItem = null) {
 }
 /** Shows the vault that another page of the browser extension has open already. It asks for nothing again. */
 async function openShared() {
-  if (session || passkeyRequest || accountsPage) return false;
+  if (session || passkeyRequest || passwordUnlock || accountsPage) return false;
   const ticket = generation;
   const worker = await host.openVault();
   if (!worker) return false;
@@ -116,7 +119,7 @@ async function openShared() {
   const item = owner && (await store.profiles()).find(value =>
     value.header.vaultId === worker.vaultId && !value.rotation && isVaultOwnedBy(value, owner));
   const named = item && await readLocalName(worker, item);
-  if (!named || ticket !== generation || session) {
+  if (!named || ticket !== generation || session || passwordUnlock) {
     worker.release();
     return false;
   }
@@ -130,11 +133,12 @@ async function openShared() {
   return true;
 }
 async function resumeVault() {
+  if (passwordUnlock) return;
   if (host.openVault && await openShared().catch(() => false)) return;
   if (accountsPage && !session) return showSplash(false); // Choosing an account comes before unlocking one.
   const chosen = profiles.find(item => item.id === selectedId);
   const usable = canQuickUnlock(chosen) && !choosing;
-  const blocked = Boolean((desktop || firebaseOptions) && !user);
+  const blocked = !mayUnlock();
   const buttonHidden = el('passkey-unlock').hidden;
   if (autoUnlockActive || !shouldAutoQuickUnlock({
     hidden: document.hidden,
@@ -430,6 +434,31 @@ function requireAccess() {
   return user ? connection.identity(user) : undefined;
 }
 
+/**
+ * The account that the server approved on this device before, until it answers again. A vault of this account may
+ * open meanwhile, with the device or with the master password, and locks again when the server refuses.
+ */
+function approvedOwner() {
+  if (!firebaseOptions || user || noSession || currentAccount()?.out) return undefined;
+  const uid = cachedApproval(authUser)?.uid;
+  return uid && `${firebaseOptions.projectId}:${uid}`;
+}
+
+/** Whether the unlock screen may show: the account is known, or the chosen vault belongs to the one approved before. */
+function mayUnlock() {
+  if (user || !(desktop || firebaseOptions)) return true;
+  const owner = approvedOwner();
+  const chosen = profiles.find(item => item.id === selectedId);
+  // Right after a sign-in, the user chooses a vault first when there is more than one.
+  return Boolean(owner && chosen && isVaultOwnedBy(chosen, owner) && !chosen.rotation
+    && !(justSignedIn && (profiles.length !== 1 || hasLegacy())));
+}
+
+/** Whether the account is still the one for which an unlock began. */
+const isStillOwner = owner => mayUnlock() && unlockOwner() === owner;
+/** The account whose vault opens now. */
+const unlockOwner = () => !user && mayUnlock() && approvedOwner() || requireAccess();
+
 function cachedApproval(account, active) {
   const key = settingName(`approval.${firebaseOptions.projectId}`);
   try {
@@ -499,7 +528,7 @@ async function checkAccess(account) {
   accessAdmin = admin;
   if (!accessAdmin) for (const id of ['remove-access', 'manage-access']) if (el(id).open) el(id).close();
   if (!allowed) {
-    passkeyRequest?.abort();
+    stopPasskeyRequest();
     user = undefined;
     lock('access.required'); // Also a vault that opened on this device before the answer.
     watchVault(undefined);
@@ -518,7 +547,7 @@ async function checkAccess(account) {
   if (navigator.onLine) await reconcileDeletedVaults(account);
   if (navigator.onLine) await reconcileVaultHeaders(account).catch(() => {});
   if (ticket !== accessCheck || account !== authUser) return false;
-  await reloadProfiles(firstApproval && !session);
+  await reloadProfiles(firstApproval && !session, true); // The user may be typing the password of this vault already.
   if (firstApproval && session) renderWorkspace();
   if (firstApproval && !session && justSignedIn && (hasLegacy() || ownVaults().length !== 1) && !passkeyRequest) chooseVault();
   renderConnection();
@@ -573,15 +602,16 @@ async function reconcileDeletedVaults(account) {
   }
 }
 
-async function reloadProfiles(selectLatest = false) {
-  const identity = user ? connection.identity(user) : undefined;
+async function reloadProfiles(selectLatest = false, keepChosen = Boolean(passkeyRequest)) {
+  const current = () => user ? connection.identity(user) : approvedOwner();
+  const identity = current();
   const available = await store.profiles();
-  if (identity !== (user ? connection.identity(user) : undefined)) return;
+  if (identity !== current()) return;
   profiles = available.filter(item => !(desktop || firebaseOptions)
-    || (Boolean(identity) && (isOwnerless(item) || vaultOwner(item) === identity)))
+    || (Boolean(identity) && (isOwnerless(item) ? Boolean(user) : vaultOwner(item) === identity)))
     .sort((a, b) => isOwnerless(a) - isOwnerless(b) || b.created - a.created);
   const nextId = profiles[0]?.id ?? '';
-  if (selectLatest && !(passkeyRequest && profiles.some(item => item.id === selectedId))) {
+  if (selectLatest && !(keepChosen && profiles.some(item => item.id === selectedId))) {
     selectedId = nextId;
   } else if (selectedId && !profiles.some(item => item.id === selectedId)) {
     selectedId = '';
@@ -727,7 +757,9 @@ function vaultOption(name, chosen, choose) {
 }
 
 function renderLocked() {
-  const blocked = storageFailed || Boolean((desktop || firebaseOptions) && !user);
+  const waitsForServer = Boolean(firebaseOptions) && !user;
+  const blocked = storageFailed || !mayUnlock() || waitsForServer && starting;
+  const early = !blocked && waitsForServer; // Only opening the chosen vault works before the server has answered.
   const choice = choosing && !blocked && !session;
   const migrating = !choice && offersLegacy();
   const creating = !choice && !selectedId && !migrating;
@@ -740,6 +772,8 @@ function renderLocked() {
   el('vault-choice').hidden = !choice;
   if (choice) renderVaultChoice();
   el('passkey-unlock').hidden = !quickUnlock;
+  namePasskeyButton();
+  for (const id of ['recover-vault', 'vault-more', 'new-vault', 'import', 'lock-forget', 'lock-logout']) el(id).inert = early;
   el('import').hidden = blocked;
   el('recover-vault').hidden = blocked || !recoveryProfile?.recovery || Boolean(recoveryProfile.rotation);
   const unlocking = !blocked && !choice && !creating && !migrating;
@@ -764,8 +798,8 @@ function renderLocked() {
   el('profile-picker').textContent = recoveryProfile ? profileLabel(recoveryProfile) : t(migrating ? 'vault.legacyTitle' : 'vault.new');
   const options = el('profile-options');
   options.replaceChildren(...profiles.map(item => vaultOption(profileLabel(item), item.id === selectedId, () => selectVault(item.id))));
-  if (desktop && legacyPending) options.append(vaultOption(t('vault.legacyTitle'), migrating, () => selectVault('')));
-  options.append(vaultOption(t('vault.new'), creating, openNewVault));
+  if (desktop && legacyPending && !early) options.append(vaultOption(t('vault.legacyTitle'), migrating, () => selectVault('')));
+  if (!early) options.append(vaultOption(t('vault.new'), creating, openNewVault));
   // One vault needs no picker. An old vault without an owner always shows its name, because it may not be theirs.
   el('profile-field').hidden = blocked || here < 2 && !(recoveryProfile && isOwnerless(recoveryProfile));
   el('lock-title').textContent = storageFailed ? t('storage.title') : blocked ? t('app.name') : choice ? t('vault.choose') : migrating ? t('vault.legacyTitle') : creating ? t('vault.createTitle') : t('vault.unlockTitle');
@@ -786,7 +820,7 @@ function renderLocked() {
   el('new-vault').hidden = blocked || !(profiles.length || migrating) || creating;
   const accounts = savedAccounts();
   el('accounts-open').hidden = !accounts.length && !unlocking && !choice && !creating;
-  el('lock-logout').hidden = !authUser || !unlocking && !choice;
+  el('lock-logout').hidden = !authUser && !early || !unlocking && !choice;
   // Two letters of the address stand in for a photo.
   const [first = '', second = ''] = account;
   lockInitials = first.toUpperCase() + second;
@@ -835,6 +869,7 @@ async function readLocalName(worker, item) {
 }
 
 function activate(worker, item) {
+  stopPasskeyRequest(); // A late answer must find nothing to open.
   session = worker;
   profile = item;
   rowsRead = false;
@@ -881,7 +916,7 @@ function lock(reason = '') {
   }
   const old = session;
   navigation.clear();
-  passkeyRequest?.abort();
+  stopPasskeyRequest();
   totpRequest?.abort();
   filePickerPending = false;
   clearTimeout(filePickerTimer);
@@ -1087,11 +1122,11 @@ document.addEventListener('visibilitychange', () => {
       if (filePickerPending) clearFilePickerPendingSoon(1000);
       if (navigator.onLine && authUser) {
         const account = authUser;
-        if (user) void resumeVault(); // The server is asked again meanwhile.
+        if (mayUnlock()) void resumeVault(); // The server is asked again meanwhile.
         void checkAccess(account)
           .then(current => { if (current !== false) return resumeVault(); })
           .catch(() => { if (account === authUser) showSplash(false); });
-      } else if (!firebaseOptions || user) void resumeVault();
+      } else if (mayUnlock()) void resumeVault();
       else showSplash(false);
     }
   }
@@ -1102,6 +1137,7 @@ el('profile-field').onclick = () => el('vault-picker').showModal();
 
 /** Opens the unlock screen of a vault that is here. An empty id stands for the vault of the first Windows version. */
 function selectVault(id) {
+  stopPasskeyRequest(); // It was for the vault before.
   vaultBefore = id;
   if (choosing) navigation.visit({ ...currentPage(), choosing: false });
   else if (creatingAnother && navigation.previous() && choosing) navigation.visit({ ...currentPage(), choosing: false });
@@ -1147,6 +1183,7 @@ el('new-vault').onclick = el('unlock-new').onclick = el('choose-new').onclick = 
 for (const id of ['download-vault', 'choose-download']) el(id).onclick = event => void downloadVault(event.currentTarget, null);
 
 function openNewVault() {
+  stopPasskeyRequest();
   vaultBefore = selectedId;
   navigation.visit({ ...currentPage(), creating: true, choosing: false });
   choosing = false;
@@ -1161,7 +1198,7 @@ function openNewVault() {
 el('unlock-form').onsubmit = event => {
   event.preventDefault();
   void action(event.currentTarget, async () => {
-    const owner = requireAccess();
+    const owner = unlockOwner();
     const ticket = generation;
     const master = el('master');
     const confirmation = el('master-confirm');
@@ -1176,6 +1213,7 @@ el('unlock-form').onsubmit = event => {
     master.value = confirmation.value = '';
     const worker = new CryptoSession();
     let item = profiles.find(value => value.id === selectedId);
+    passwordUnlock = true;
     try {
       if (migrating) {
         const nativePassword = Array.from(password);
@@ -1217,8 +1255,10 @@ el('unlock-form').onsubmit = event => {
       if (password.byteLength) password.fill(0);
       void worker.close();
       throw error;
+    } finally {
+      passwordUnlock = false;
     }
-    if (ticket !== generation) {
+    if (ticket !== generation || !isStillOwner(owner) || desktop && windowsSessionLocked) {
       void worker.close();
       return;
     }
@@ -1292,7 +1332,8 @@ async function confirmOwner() {
       const item = (await store.profiles()).find(value => value.id === profile?.id);
       if (session !== worker || controller.signal.aborted) return false;
       if (!sameUnlockState(profile, item)) throw new VaultUiError('passkey.failed');
-      secret = await readVaultPasskey(item.passkey, controller.signal, item.id, t('unlock.useMaster'));
+      secret = await untilStopped(controller.signal,
+        readVaultPasskey(item.passkey, controller.signal, item.id, t('unlock.useMaster')), late => late.fill(0));
       if (session !== worker || controller.signal.aborted) return false;
       await worker.call('verifyPasskey', secret, item.header, item.passkey.envelope);
       return session === worker && !controller.signal.aborted;
@@ -1380,7 +1421,7 @@ el('profile-settings').onclick = () => {
 };
 
 securityDialog.addEventListener('close', () => {
-  passkeyRequest?.abort();
+  stopPasskeyRequest();
 });
 
 const enrollQuickUnlock = () => action(null, async () => {
@@ -1394,7 +1435,11 @@ const enrollQuickUnlock = () => action(null, async () => {
   passkeyRequest = controller;
   let secret, registration, registered = false;
   try {
-    const result = await createVaultPasskey(current.id, controller.signal).catch(error => {
+    const result = await untilStopped(controller.signal, createVaultPasskey(current.id, controller.signal), late => {
+      late.secret.fill(0);
+      void removeVaultPasskey(late.registration, current.id).catch(() => {});
+    }).catch(error => {
+      if (controller.signal.aborted) throw new VaultUiError('error.locked'); // Closing the settings needs no message.
       throw error instanceof VaultUiError ? error : new VaultUiError('passkey.failed');
     });
     secret = result.secret;
@@ -1419,7 +1464,7 @@ const enrollQuickUnlock = () => action(null, async () => {
     if (secret?.byteLength) secret.fill(0);
     if (password.byteLength) password.fill(0);
     if (!registered && registration) await removeVaultPasskey(registration, current.id).catch(() => {});
-    passkeyRequest = undefined;
+    if (passkeyRequest === controller) passkeyRequest = undefined;
   }
 });
 
@@ -1436,59 +1481,74 @@ el('passkey-remove').onclick = () => void action(null, async () => {
   }
 }, el('passkey-remove'));
 
-const unlockWithDevice = ({ automatic = false, earlyItem = null } = {}) => action(null, async () => {
-  const isAutomatic = automatic === true;
-  if (isAutomatic && desktop && windowsSessionLocked) return;
-  // The server approved this account before. Without that note the vault waits for the answer.
-  const approved = () => cachedApproval(null)?.uid;
-  const early = Boolean(earlyItem && firebaseOptions);
-  if (early && !approved()) return;
-  const owner = () => early && !user ? `${firebaseOptions.projectId}:${approved()}` : requireAccess();
+/** Ends the open request at once, also when a browser extension keeps it and ignores that it was stopped. */
+function stopPasskeyRequest() {
+  passkeyRequest?.abort();
+  passkeyRequest = undefined;
+  namePasskeyButton();
+}
+
+/** One button asks for the fingerprint, and gives up while the request is open. */
+function namePasskeyButton() {
+  const label = el('passkey-unlock').querySelector('[data-i18n]');
+  label.dataset.i18n = passkeyRequest ? 'unlock.cancelFingerprint' : 'unlock.fingerprint';
+  label.textContent = t(label.dataset.i18n);
+}
+
+const unlockWithDevice = ({ automatic = false } = {}) => action(null, async () => {
+  if (automatic && desktop && windowsSessionLocked) return;
+  if (passkeyRequest || automatic && !mayUnlock()) return;
+  const owner = unlockOwner();
   const ticket = generation;
-  const selected = earlyItem ?? profiles.find(value => value.id === selectedId);
-  if (!selected?.passkey || passkeyRequest) return;
-  let controller;
+  const selected = profiles.find(value => value.id === selectedId);
+  if (!selected?.passkey) return;
+  const controller = new AbortController();
+  passkeyRequest = controller;
+  const stopped = () => controller.signal.aborted || ticket !== generation || selected.id !== selectedId || Boolean(session)
+    || desktop && windowsSessionLocked || !isStillOwner(owner);
+  const worker = new CryptoSession();
+  let secret;
   try {
     const item = (await store.profiles()).find(value => value.id === selected.id);
-    if (!isVaultPasskeyUsable(item?.passkey) || passkeyRequest || !isVaultOwnedBy(item, owner())) return;
-    controller = new AbortController();
-    passkeyRequest = controller;
+    if (stopped() || !isVaultPasskeyUsable(item?.passkey) || !isVaultOwnedBy(item, owner)) return;
     // A change of the vault on another device arrives while the prompt is open, or locks the open vault again.
     if (user) void reconcileVaultHeaders(user).catch(() => {});
-    const worker = new CryptoSession();
-    const stopped = () => controller.signal.aborted || ticket !== generation || item.id !== selectedId || Boolean(session)
-      || early && !user && !approved();
-    let secret;
-    try {
-      secret = await readVaultPasskey(item.passkey, controller.signal, item.id);
-      if (stopped()) return;
-      await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
-      if (stopped()) return;
-      const named = await readLocalName(worker, item);
-      const fresh = (await store.profiles()).find(value => value.id === item.id);
-      if (stopped()) return;
-      if (!sameUnlockState(item, fresh) || !isVaultOwnedBy(fresh, owner())) {
-        if (user) await reloadProfiles();
-        throw new VaultUiError('vault.credentialsChanged');
-      }
-      lastActivity = 0;
-      // The vault opens on this device first. The server is asked at the same time, and a refusal locks it again.
-      activate(worker, { ...fresh, name: named.name });
-      await showItems();
-      void runSync();
-    } catch (error) {
-      const key = quickUnlockError(error, { automatic: isAutomatic, desktop, android });
-      if (key && !controller.signal.aborted) throw new VaultUiError(key);
-    } finally {
-      if (secret?.byteLength) secret.fill(0);
-      if (session !== worker) void worker.close();
-      passkeyRequest = undefined;
+    // Something else can hold the request for long, so the master password is there meanwhile.
+    renderLocked();
+    showSplash(false);
+    secret = await untilStopped(controller.signal, readVaultPasskey(item.passkey, controller.signal, item.id),
+      late => late.fill(0));
+    if (stopped()) return;
+    await worker.call('unlockPasskey', secret, item.header, item.passkey.envelope);
+    if (stopped()) return;
+    const named = await readLocalName(worker, item);
+    const fresh = (await store.profiles()).find(value => value.id === item.id);
+    if (stopped()) return;
+    if (!sameUnlockState(item, fresh) || !isVaultOwnedBy(fresh, owner)) {
+      if (user) await reloadProfiles();
+      throw new VaultUiError('vault.credentialsChanged');
     }
+    lastActivity = 0;
+    // The vault opens on this device first. The server is asked at the same time, and a refusal locks it again.
+    passkeyRequest = undefined;
+    activate(worker, { ...fresh, name: named.name });
+    await showItems();
+    void runSync();
+  } catch (error) {
+    const key = quickUnlockError(error, { automatic, desktop, android });
+    if (key && !controller.signal.aborted) throw new VaultUiError(key);
   } finally {
-    if (!session && !controller?.signal.aborted) renderLocked();
+    if (secret?.byteLength) secret.fill(0);
+    if (session !== worker) void worker.close();
+    if (passkeyRequest === controller) passkeyRequest = undefined;
+    if (!session && !passkeyRequest && !controller.signal.aborted) renderLocked();
   }
-}, el('passkey-unlock'));
-el('passkey-unlock').onclick = () => void unlockWithDevice();
+});
+el('passkey-unlock').onclick = event => {
+  if (!passkeyRequest) return void unlockWithDevice();
+  if (event.detail > 1) return; // The second press of a double click.
+  stopPasskeyRequest();
+};
 
 function requireCloudAccount(item, account) {
   const identity = item.cloud ?? item.linking;
@@ -1593,7 +1653,7 @@ forgetForm.onsubmit = event => {
     if (!item || session) return;
     if (selectedId === item.id) {
       ++generation;
-      passkeyRequest?.abort();
+      stopPasskeyRequest();
     }
     await removeLocalVault(item);
     forgetDialog.close();
@@ -3112,14 +3172,24 @@ async function sharpen(image, data) {
   const small = await barPhoto.small.catch(() => '');
   if (small && data === currentPhoto) image.src = small;
 }
-async function lockedPhoto(item, blocked = Boolean((desktop || firebaseOptions) && !user)) {
+async function lockedPhoto(item, blocked = !mayUnlock()) {
   const ticket = ++previewVersion;
   const region = el('lock-avatar');
-  region.replaceChildren(lockInitials ? node('span', lockInitials) : node('span', '', 'icon icon-users'));
-  if (!item || session || blocked || isOwnerless(item)) return; // The photo could be of somebody else.
+  const mayShow = item && !session && !blocked && !isOwnerless(item); // Else the photo could be of somebody else.
+  // The page is made again a few times while it opens. The photo of the same vault stays meanwhile.
+  if (!mayShow || region.dataset.vault !== item.id) {
+    region.replaceChildren(lockInitials ? node('span', lockInitials) : node('span', '', 'icon icon-users'));
+    delete region.dataset.vault;
+  }
+  if (!mayShow) return;
   const data = await loadPreview(item.id).catch(() => '');
-  if (ticket === previewVersion && !session && selectedId === item.id && data.startsWith('data:image/webp;base64,')) {
+  if (ticket !== previewVersion || session || selectedId !== item.id) return;
+  if (!data.startsWith('data:image/webp;base64,')) {
+    if (region.dataset.vault) region.replaceChildren(lockInitials ? node('span', lockInitials) : node('span', '', 'icon icon-users'));
+    delete region.dataset.vault;
+  } else if (region.querySelector('img')?.src !== data) {
     region.replaceChildren(photoImage(data));
+    region.dataset.vault = item.id;
   }
 }
 async function updatePhoto(photo) {
@@ -4174,7 +4244,7 @@ async function authenticatedTotp(worker, active) {
   const controller = new AbortController();
   totpRequest = controller;
   try {
-    await verifyVaultDevice(profile?.passkey, controller.signal);
+    await untilStopped(controller.signal, verifyVaultDevice(profile?.passkey, controller.signal));
     if (document.hidden && !controller.signal.aborted) {
       await new Promise(resolve => {
         const timeout = setTimeout(done, 2000);
@@ -4885,7 +4955,7 @@ function renderAccounts() {
 function openAccountsPage(page) {
   if (!session) {
     automaticUnlock = false;
-    passkeyRequest?.abort();
+    stopPasskeyRequest();
   }
   navigation.visit({ ...currentPage(), accounts: page });
   showAccountsPage(page);
@@ -5383,7 +5453,7 @@ async function reopenForSavedAccount(opening) {
   } catch {
     return false;
   }
-  passkeyRequest?.abort();
+  stopPasskeyRequest();
   location.reload();
   return true;
 }
@@ -5404,6 +5474,7 @@ function updateAuth(next, allowCachedApproval = true) {
   // A vault can open on this device before the session is known. It closes again when that is not its account.
   if (session && !user && (!next || vaultOwner(profile) !== `${firebaseOptions.projectId}:${next.uid}`)) lock('access.required');
   authUser = next;
+  noSession = !next;
   if (next) {
     rememberAccount(next);
     // For example right after an update: its vault is here already.
@@ -5411,7 +5482,11 @@ function updateAuth(next, allowCachedApproval = true) {
   }
   const leaving = next ? false : noteSignedOut().catch(() => false);
   if (next) try { sessionStorage.removeItem('hirz.reopened'); } catch { /* It was never set. */ }
-  if (!next && !user) passkeyRequest?.abort();
+  if (!next && !user) {
+    stopPasskeyRequest();
+    renderLocked();
+    showSplash(false); // The start screen again, while it is not certain which page follows.
+  }
   el('profile-logout').disabled = !next;
   const accessPromise = checkAccess(next)
     .then(async current => { if (current !== false && !await leaving) return resumeVault(); })
@@ -5510,7 +5585,10 @@ async function start() {
     await listen('hirz-session-lock', () => {
       windowsSessionLocked = true;
       if (session) lock('vault.locked');
-      else showSplash(false);
+      else {
+        stopPasskeyRequest();
+        showSplash(false);
+      }
     });
     await listen('hirz-left', lockOnLeaving);
     // Windows Hello has read what it needs, so the page reads the sealed items while the prompt is open. The other
@@ -5541,14 +5619,17 @@ async function start() {
       isUsable: isVaultPasskeyUsable,
     })
     : undefined;
+  const shared = !mustChooseAccount() && host.openVault && await openShared().catch(() => false);
+  starting = false;
+  if (!session) renderLocked();
   if (mustChooseAccount()) {
     chooseOrSignIn();
-  } else if (host.openVault && await openShared().catch(() => false)) {
+  } else if (shared) {
     // It is on screen already.
   } else if (earlyCandidate && !document.hidden && automaticUnlock && !passkeyRequest && !session) {
     automaticUnlock = false;
     selectedId = earlyCandidate.id;
-    void runAutoQuickUnlock(earlyCandidate);
+    void runAutoQuickUnlock();
   } else if (firebaseOptions && (!isAnySignedIn() || currentAccount()?.fresh)) {
     // Nothing shows before the sign-in page, which opens once it is certain that there is no session, or, right
     // after a sign-in, before the page for the first vault.
@@ -5577,6 +5658,7 @@ async function start() {
   if (firebaseOptions && !mustChooseAccount()) {
     // For example a removed account whose session could not be deleted. It must not sign in by itself.
     if (!expectsSession(currentScope()) && !await endSession(firebaseOptions.apiKey, currentScope())) {
+      noSession = true;
       throw new VaultUiError('accounts.logOutUnsure');
     }
     const { firebaseConnection } = await import('./sync/firebase.js');
@@ -5712,11 +5794,11 @@ function showPage(page) {
     if (!page.accounts && mustChooseAccount()) return false;
     if (page.choosing && !choosing) {
       ++generation;
-      passkeyRequest?.abort();
+      stopPasskeyRequest();
       el('unlock-form').reset();
       chooseVault();
     } else if (creatingAnother && !page.creating) leaveCreating();
-    if (!page.accounts && firebaseOptions && !authUser && !user) {
+    if (!page.accounts && firebaseOptions && !authUser && !mayUnlock()) {
       openSignInAfterLogOut();
       return true;
     }

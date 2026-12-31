@@ -64,10 +64,18 @@ export async function createVaultPasskey(_profileId, signal) {
   return { registration, secret };
 }
 
+let closing;
+/** The background worker opens the vault itself, so it has to hear that the page gave the prompt up. */
+const closePrompt = () => { closing = sendBackgroundMessage('hirz:cancelBiometricInline').catch(() => {}); };
+
 export async function readVaultPasskey(registration, signal, profileId) {
   if (registration.provider === 'native') {
+    await closing; // Or this request would get the end of the one before.
     if (profileId) await sendBackgroundMessage('hirz:useVault', { profileId });
-    const result = await sendBackgroundMessage('hirz:unlockBiometricInline');
+    if (signal.aborted) throw new VaultUiError('passkey.failed');
+    signal.addEventListener('abort', closePrompt, { once: true });
+    const result = await sendBackgroundMessage('hirz:unlockBiometricInline')
+      .finally(() => signal.removeEventListener('abort', closePrompt));
     if (!result.ok) {
       if (result.errorKey === 'passkey.canceled') throw Object.assign(new Error('Canceled'), { name: 'NotAllowedError' });
       throw new VaultUiError(result.errorKey ?? 'passkey.failed');

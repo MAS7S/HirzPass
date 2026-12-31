@@ -79,6 +79,7 @@ def both_choices(page, count):
     expect(page.locator('#unlock-splash')).to_be_hidden()
     expect(page.locator('#passkey-unlock')).to_be_visible()
     expect(page.locator('#passkey-unlock')).to_be_enabled()
+    expect(page.locator('#passkey-unlock')).to_have_text('Use fingerprint')
     expect(page.locator('#master')).to_be_visible()
     expect(page.locator('#unlocked')).to_be_hidden()
     page.evaluate('''() => {
@@ -88,6 +89,15 @@ def both_choices(page, count):
     page.wait_for_timeout(400)
     assert page.evaluate('window.prompts') == count
     expect(page.locator('#unlock-splash')).to_be_hidden()
+
+
+def waiting(page):
+    """The password can be typed while the prompt is open, and the same button ends the prompt."""
+    expect(page.locator('#unlock-splash')).to_be_hidden()
+    expect(page.locator('#master')).to_be_visible()
+    expect(page.locator('#passkey-unlock')).to_be_enabled()
+    expect(page.locator('#passkey-unlock')).to_have_text('Cancel fingerprint')
+    expect(page.locator('#unlocked')).to_be_hidden()
 
 
 def unlocked(page):
@@ -117,7 +127,7 @@ def run(page, platform):
     page.reload()
     prompts(page, 1)
     page.wait_for_timeout(1000)
-    expect(page.locator('#unlock-splash')).to_be_visible()
+    waiting(page)
     assert page.evaluate('window.prompts') == 1
     end(page, 'success')
     unlocked(page)
@@ -129,7 +139,7 @@ def run(page, platform):
     expect(notice).to_be_hidden()
     button.click()
     prompts(page, 2)
-    expect(button).to_be_disabled()
+    waiting(page)
     end(page, 'cancel')
     both_choices(page, 2)
     expect(notice).to_be_hidden()
