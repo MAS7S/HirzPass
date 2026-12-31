@@ -157,6 +157,7 @@ def create_account(browser, title):
         expect(page.locator('#unlocked')).to_be_visible(timeout=20000)
         if page.locator('#recovery-later').is_visible():
             page.locator('#recovery-later').click()
+        page.locator('#vault-empty:visible, #records .record').first.wait_for()  # Until then nobody knows whether it is empty.
         page.locator('#add:visible, #empty-add:visible').click()
         page.locator('.sheet-action[data-create-item=password]').click()
         page.locator('#editor [name=title]').fill(title)

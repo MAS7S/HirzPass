@@ -290,7 +290,7 @@ class Device:
 
     def titles(self):
         self.page.locator('[data-tab=home]:visible').click()
-        return self.page.locator('#records').inner_text()
+        return self.page.locator('#records').text_content()  # The inner text leaves out rows that are not drawn yet.
 
     def close(self):
         assert not self.errors, (self.platform, self.errors)

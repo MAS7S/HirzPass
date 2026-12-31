@@ -214,8 +214,6 @@
   "vault.download": "تنزيل خزنة",
   "vault.new": "خزنة جديدة",
   "vault.profile": "خزنة {date} · {id}",
-  "vault.encrypted": "مشفّرة على جهازك",
-  "vault.offlineReady": "تعمل دون إنترنت",
   "vault.locked": "قُفلت الخزنة.",
   "vault.idle": "قُفلت الخزنة بسبب الخمول.",
   "account.all": "كل العناصر",

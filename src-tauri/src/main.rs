@@ -8,6 +8,8 @@ mod google_oauth;
 #[cfg(windows)]
 mod sign_in_window;
 #[cfg(windows)]
+mod store;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 mod windows_consent;

@@ -214,8 +214,6 @@
   "vault.download": "Download vault",
   "vault.new": "New vault",
   "vault.profile": "Vault {date} · {id}",
-  "vault.encrypted": "Encrypted on your device",
-  "vault.offlineReady": "Works offline",
   "vault.locked": "Vault locked.",
   "vault.idle": "The vault locked due to inactivity.",
   "account.all": "All items",

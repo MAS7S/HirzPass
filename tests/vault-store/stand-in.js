@@ -93,12 +93,17 @@ globalThis.Capacitor = {
 };
 
 let saved = { revision: 0, data: { vaults: [], records: [], outbox: [] } };
+const stamp = () => `state-${saved.revision}`;
 globalThis.__TAURI_INTERNALS__ = {
   async invoke(command, args) {
-    if (command === 'read_store') return copy(saved);
+    if (command === 'read_store') {
+      if (args.known === stamp()) return null;
+      const { vaults } = saved.data;
+      return copy({ stamp: stamp(), revision: saved.revision, data: args.whole ? saved.data : { vaults } });
+    }
     need(command === 'write_store', 'unknown command');
-    if (args.revision !== saved.revision) return false;
+    if (args.revision !== saved.revision) return null;
     saved = copy({ revision: args.revision + 1, data: args.data });
-    return true;
+    return { stamp: stamp(), revision: saved.revision };
   },
 };
