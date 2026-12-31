@@ -2249,6 +2249,108 @@ def old_recovery_code_test(browser, url):
     print("Old recovery code: reminder, confirmation and removal passed")
 
 
+def further_vault_test(browser, url):
+    """An account whose server also holds a further cloud vault: this app works on its own vault as before and never touches that one."""
+    email, further = "further-vault@example.test", "d" * 32
+    documents = "http://127.0.0.1:8187/v1/projects/demo-password-vault/databases/(default)/documents/"
+
+    def server(path, method="GET", fields=None):
+        with urlopen(Request(documents + path, json.dumps({"fields": fields}).encode() if fields else None,
+                             headers={"Authorization": "Bearer owner", "Content-Type": "application/json"}, method=method), timeout=10) as response:
+            return json.load(response)
+
+    def unlock(page, password, text):
+        page.locator("#master").fill(password)
+        page.locator("#unlock-submit").click()
+        expect(page.locator("#unlocked")).to_be_visible(timeout=20000)
+        postpone_recovery_code(page)
+        expect(page.locator("#records").get_by_text(text, exact=True)).to_be_visible(timeout=20000)
+
+    def link(page):
+        open_sync(page)
+        page.get_by_role("button", name="Link current vault").click()
+        expect(page.locator("#sync")).not_to_be_visible(timeout=25000)
+        go_home(page)
+
+    uid = create_google_fixture(email, "hirz-further-vault-fixture")
+    server(f"invitations/{email}", "PATCH", {"active": {"booleanValue": True}, "updatedAt": {"timestampValue": "2026-01-01T00:00:00Z"}})
+    sent = []
+    with browser.new_context() as one, browser.new_context() as two:
+        for context in (one, two):
+            context.on("request", lambda request: sent.append(request.url.encode() + (request.post_data_buffer or b"")))
+        a, b = one.new_page(), two.new_page()
+        google_login(a, url, email)
+        a.locator("#sync [data-close]").click()
+        choose_new(a)
+        a.locator("#vault-name").fill("Own vault")
+        open_vault(a, create=True)
+        save_record(a, "Own item", username="own")
+        link(a)
+
+        random = {name: {"bytesValue": b64encode(bytes([7]) * size).decode()} for name, size in (("salt", 16), ("nonce", 24), ("ciphertext", 48))}
+        created = {"createdAt": {"timestampValue": "2026-01-01T00:00:00Z"}}
+        place = f"users/{uid}/vaults/{further}"
+        server(place, "PATCH", {"version": {"integerValue": "1"}, "vaultId": {"stringValue": further}, **random, **created})
+        for index in range(3):
+            server(f"{place}/records/{index:032x}", "PATCH", {
+                "version": {"integerValue": "1"}, "revision": {"integerValue": "1"}, "nonce": random["nonce"], "ciphertext": random["ciphertext"],
+                **created, "updatedAt": {"timestampValue": "2100-01-01T00:00:00Z"}})
+        untouched = server(place), server(f"{place}/records")
+        assert len(untouched[1]["documents"]) == 3
+
+        # Download, unlock, sync in both directions and a new name.
+        google_login(b, url, email)
+        b.get_by_role("button", name="Download cloud vault").click()
+        expect(b.locator("#sync")).not_to_be_visible(timeout=25000)
+        unlock(b, MASTER, "Own item")
+        save_record(a, "Changed on one", editing=True)
+        expect(b.locator("#records").get_by_text("Changed on one", exact=True)).to_be_visible(timeout=45000)
+        save_record(b, "Changed on two", editing=True)
+        expect(a.locator("#records").get_by_text("Changed on two", exact=True)).to_be_visible(timeout=45000)
+        open_settings(a)
+        a.locator("#rename-vault").click()
+        a.locator("#rename-vault-dialog [name=name]").fill("Own vault renamed")
+        a.locator("#rename-vault-dialog .main-button").click()
+        close_settings(a)
+        expect(b.locator("#current-vault-name")).to_have_text("Own vault renamed", timeout=45000)
+
+        # A recovery code, a new master password, and the code on the other device.
+        open_password_recovery(a)
+        a.locator("#reset-recovery").click()
+        code = new_recovery_code(a, MASTER)
+        confirm_recovery_code(a)
+        expect(b.locator("#locked")).to_be_visible(timeout=45000)
+        changed, recovered = "Changed password beside another vault", "Recovered password beside another vault"
+        change_vault_password(a, changed)
+        b.reload()
+        wait_for_sign_in(b, email)
+        unlock(b, changed, "Changed on two")
+        lock_app(b)
+        recover_vault(b, code, recovered)
+        confirm_recovery_code(b)
+        expect(a.locator("#locked")).to_be_visible(timeout=45000)
+        unlock(a, recovered, "Changed on two")
+
+        # Deleting the cloud copy, linking the same vault again, and deleting both copies for good.
+        own = lambda: [row["fields"]["vaultId"]["stringValue"] for row in server(f"users/{uid}/vault").get("documents", [])]
+        vault_id, = own()
+        delete_vault_copy(a, "cloud", recovered)
+        assert own() == []
+        unlock(a, recovered, "Changed on two")
+        link(a)
+        assert own() == [vault_id]
+        delete_vault_copy(a, "both", recovered)
+        assert own() == [] and server(f"users/{uid}/deletedVaults/{vault_id}")["name"].endswith(vault_id)
+        open_sync(a)
+        a.get_by_role("button", name="Download cloud vault").click()
+        expect(a.locator("#sync .form-message")).to_contain_text("no cloud vault", ignore_case=True)
+
+    assert (server(place), server(f"{place}/records")) == untouched, "The further vault changed"
+    assert any(b"/vault/header" in request for request in sent)
+    assert not any(b"/vaults" in request or further.encode() in request for request in sent), "The further vault was asked for"
+    print("Further cloud vault beside the own one: unlock, sync, name, recovery code, master password and deletion passed; it stayed untouched")
+
+
 def shared_recovery_test(browser, url):
     """One code opens a synced vault on any device, and a new one retires it everywhere."""
     def approve(email, subject):
@@ -3159,6 +3261,7 @@ CHECKS = {
     "cloud": lambda: cloud_test(browser, sync_url),
     "slow storage": lambda: slow_storage_test(browser, sync_url),
     "shared recovery": lambda: shared_recovery_test(browser, sync_url),
+    "further vault": lambda: further_vault_test(browser, sync_url),
     # Settings modal nesting, unified import and compact overview layouts.
     "settings": ["settings-ui.py"],
     # Back with every control: the web app and Android, then Windows with a signed-in account.
@@ -3217,7 +3320,7 @@ CHECKS = {
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web"],
-    ["old recovery code", "language", "shared recovery", "choose vault web", "choose vault windows",
+    ["old recovery code", "language", "shared recovery", "further vault", "choose vault web", "choose vault windows",
      "first screen", "first screen windows"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
     ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows"],
