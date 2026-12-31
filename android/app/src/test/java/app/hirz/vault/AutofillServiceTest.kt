@@ -875,4 +875,61 @@ class AutofillServiceTest {
         ask(listOf(silent(name = "search_box")), app)
         assertEquals("a search is a text field", listOf("unclear", 1), listOf("result", "unclear").map(recorded()::get))
     }
+
+    // A field can mention a password without being one.
+
+    /** The field in an app under that name, and on a website with that name, and as a label. */
+    private fun labelled(name: String, type: String = "text") = listOf(
+        listOf(Node(name, 1, focused = true, tag = null)) to app,
+        page(Node("f", text, focused = true, attributes = mapOf("type" to type, "id" to name))) to browser,
+        page(Node("f", text, focused = true, attributes = mapOf("type" to type, "placeholder" to name))) to browser)
+
+    @Test fun aFieldThatOnlyMentionsAPasswordGetsNoneByItself() {
+        unlock()
+        val names = listOf("search_passwords", "searchPasswords", "Search passwords", "message_password", "password_hint", "passwordHint", "forgotPassword", "forgot_password",
+            "Hint for your password", "ابحث عن كلمة المرور", "رسالة مع كلمة المرور", "تلميح كلمة المرور")
+        for (name in names) for ((nodes, pkg) in labelled(name)) {
+            assertEquals("$name in $pkg", emptyList<String>(), options(ask(nodes, pkg)).titles())
+            val options = options(ask(nodes, pkg, manual = true))
+            assertTrue(search in options.titles() && options.size > 1)
+            for (option in options) {
+                assertEquals("$name in $pkg", listOf(null), option.values.values.toList())
+                assertNotNull("the owner chooses the value", option.sender)
+            }
+        }
+    }
+
+    @Test fun theAddressForAForgottenPasswordGetsTheUsername() {
+        unlock()
+        for (name in listOf("forgot-password-email", "forgotPasswordEmail", "Email to reset your password", "البريد لاستعادة كلمة المرور"))
+            for ((nodes, pkg) in labelled(name)) {
+                val options = options(ask(nodes, pkg))
+                val account = if (pkg == app) "inapp" else "github1"
+                assertEquals("$name in $pkg", listOf("$account-name"), options.account(account).values.values.toList())
+            }
+    }
+
+    /** Many websites turn the field into a plain one to show the password. */
+    @Test fun aRealPasswordFieldStaysOne() {
+        unlock()
+        for (name in listOf("password", "login_password", "Email password", "reset_password", "new_passcode", "forgotPassword_newPassword", "Password (hint: 8 letters)", "كلمة المرور"))
+            for ((nodes, pkg) in labelled(name)) {
+                val account = if (pkg == app) "inapp" else "github1"
+                assertEquals("$name in $pkg", listOf("$account-secret"), options(ask(nodes, pkg)).account(account).values.values.toList())
+            }
+        val marked = listOf(Node("search_password", 1 or 0x80, focused = true, tag = null) to app,
+            Node("password_hint", 1, hint = "password", focused = true, tag = null) to app,
+            Node("f", text, focused = true, attributes = mapOf("autocomplete" to "current-password", "id" to "search-password")) to browser,
+            Node("f", text, focused = true, attributes = mapOf("type" to "password", "id" to "forgot-password-email")) to browser)
+        for ((node, pkg) in marked) {
+            val account = if (pkg == app) "inapp" else "github1"
+            assertEquals(node.name, listOf("$account-secret"), options(ask(if (pkg == app) listOf(node) else page(node), pkg)).account(account).values.values.toList())
+        }
+    }
+
+    @Test fun aSearchForPasswordsNextToALoginStaysEmpty() {
+        unlock()
+        val fields = listOf(Node("search_passwords", 1, tag = null), Node("email", 1, focused = true, tag = null), Node("secret", 1 or 0x80, tag = null))
+        assertEquals(mapOf("email" to "inapp-name", "secret" to "inapp-secret"), options(ask(fields, app)).account("inapp").values)
+    }
 }

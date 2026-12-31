@@ -229,11 +229,17 @@ class HirzAutofillService : AutofillService() {
             val id = node.autofillId
             val description = listOfNotNull(node.idEntry, node.hint, node.contentDescription).joinToString(" ")
             val hints = node.autofillHints.orEmpty().toList()
-            val kind = classifyField(hints, attrs, node.inputType, description, true)
+            val found = classifyField(hints, attrs, node.inputType, description, true)
+            // Everything that people read or write as a name for it, with the case that separates its words.
+            val labels = (listOf(description) + html?.attributes.orEmpty().filter { it.first.lowercase() in LABELS }.map { it.second }).joinToString(" ")
+            val mentioned = found == FieldKind.PASSWORD && !markedAsPassword(hints, attrs, node.inputType)
+            val kind = if (mentioned && asksForReset(labels)) FieldKind.USERNAME else found
             val focused = node.isFocused || pressed != null && id == pressed
             // The owner asks for this very field. The address bar of a browser stays out: what goes in there is searched for.
             val asked = manual && focused && (!browser || webInput)
-            val other = kind != FieldKind.PASSWORD && !namedForUser(hints, attrs) && excludedInput(node.inputType, attrs, description)
+            val other = if (mentioned) excludedInput(node.inputType, attrs, separated(labels)) ||
+                    passwordHint(labels) || kind == FieldKind.PASSWORD && onlyForgotten(labels)
+                else kind != FieldKind.PASSWORD && !namedForUser(hints, attrs) && excludedInput(node.inputType, attrs, description)
             if (id != null && kind != null && (!hidden || focused) &&
                 (node.autofillType == android.view.View.AUTOFILL_TYPE_TEXT ||
                     (html?.tag.equals("input", true) && "readonly" !in attrs && "disabled" !in attrs &&
@@ -407,7 +413,8 @@ internal object FillDiagnostics {
 
 internal fun classifyField(hints: List<String>, html: Map<String, String>, input: Int, description: String, fallback: Boolean): FieldKind? {
     fun keyword(value: String): FieldKind? {
-        val text = value.lowercase(java.util.Locale.ROOT)
+        // Without the space, forgotPassword has an "otp" in it.
+        val text = value.lowercase(java.util.Locale.ROOT).replace("forgotp", "forgot p")
         return when {
             text.containsAny("one-time-code", "onetimecode", "otp", "verification", "رمز التحقق", "رمز تحقق") -> FieldKind.OTP
             text.containsAny("password", "passwd", "passcode", "كلمة المرور", "كلمة السر") -> FieldKind.PASSWORD
@@ -429,6 +436,35 @@ internal fun classifyField(hints: List<String>, html: Map<String, String>, input
     return keyword(description) ?: FieldKind.UNKNOWN.takeIf { fallback }
 }
 
+
+private val LABELS = setOf("name", "id", "placeholder", "aria-label")
+
+/** Whether the field hides its text, or its app or website says that it is for a password. A name or a label only mentions one. */
+internal fun markedAsPassword(hints: List<String>, html: Map<String, String>, input: Int): Boolean =
+    classifyField(hints, html.filterKeys { it == "autocomplete" || it == "type" }, input, "", false) == FieldKind.PASSWORD
+
+/** searchPasswords and search_passwords are two words, as in a sentence. */
+internal fun separated(labels: String): String =
+    labels.replace(Regex("([a-z])([A-Z])"), "$1 $2").replace('_', ' ').replace('-', ' ').lowercase(java.util.Locale.ROOT)
+
+/** The name or address of somebody who forgot the password, not the password. */
+internal fun asksForReset(labels: String): Boolean {
+    val words = separated(labels)
+    return words.containsAny("forgot", "reset", "recover", "lost", "استعادة", "إعادة تعيين", "نسيت") &&
+        words.containsAny("email", "e mail", "username", "user name", "phone", "البريد", "المستخدم", "الهاتف")
+}
+
+/** "Forgot password" and nothing else about one: nobody types the password there. */
+internal fun onlyForgotten(labels: String): Boolean {
+    val forgotten = Regex("""forgot(ten)? *(my |your |the )?(password|passwd|passcode)|نسيت كلمة (المرور|السر)""")
+    val words = separated(labels)
+    return forgotten.containsMatchIn(words) && !words.replace(forgotten, " ").containsAny("passw", "passcode", "كلمة المرور", "كلمة السر")
+}
+
+/** The text that helps to remember a password. A password field can still explain itself: "Password (hint: 8 letters)". */
+internal fun passwordHint(labels: String): Boolean = separated(labels).let {
+    Regex("""(password|passwd|passcode) *(hint|reminder)\b|\b(hint|reminder) (for|about|to)\b""").containsMatchIn(it) || "تلميح" in it
+}
 
 internal fun hasLoginEvidence(kinds: List<FieldKind>, focused: FieldKind, manual: Boolean): Boolean =
     FieldKind.PASSWORD in kinds || focused != FieldKind.UNKNOWN ||
