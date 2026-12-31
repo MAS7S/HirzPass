@@ -4607,7 +4607,7 @@ function renderCloud() {
   el('sync-replace-confirm').hidden = true;
   el('sync-help').hidden = !user;
   if (!connection) {
-    el('sync-status').textContent = t('sync.localOnly');
+    el('sync-status').textContent = t(firebaseOptions ? 'access.checking' : 'sync.localOnly'); // It is still starting.
     return;
   }
   if (authUser && !user) {
@@ -5043,11 +5043,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) followActive
 
 el('profile-logout').onclick = el('lock-logout').onclick = signOutAccount;
 el('cloud').onclick = () => {
-  if (desktop && !user) {
-    if (!accessPending) openSignIn();
-    return;
-  }
-  renderCloud();
+  renderCloud(); // It also has a text while the account is still being checked, and changes by itself after that.
   el('sync').showModal();
 };
 
@@ -5275,7 +5271,7 @@ async function syncFromDialog() {
   }
 }
 
-function runSync(manual = false) {
+function runSync(manual = false, reconnect = manual) {
   const worker = session;
   const current = user;
   const item = profile;
@@ -5321,7 +5317,13 @@ function runSync(manual = false) {
   } else {
     syncTask.again = true;
   }
-  return manual ? syncTask.promise : syncTask.promise.catch(() => {});
+  if (!manual) return syncTask.promise.catch(() => {});
+  return syncTask.promise.catch(async error => {
+    // The connection may be back already, or the sync that was running began without it. A press tries again at once.
+    if (!reconnect || error?.code !== 'unavailable' || !isCurrent()) throw error;
+    await connection.reconnect();
+    return runSync(true, false);
+  });
 }
 
 async function syncVaultName(worker, account, item, envelope, isCurrent) {

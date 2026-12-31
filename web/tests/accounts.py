@@ -301,6 +301,56 @@ def android_back(page):
     page.evaluate("window.dispatchEvent(new Event('hirz-android-back'))")
 
 
+def cloud_sync_opens_during_the_check(device):
+    """The vault opens before the server has answered. Cloud sync opens then as well, says so, and goes on by itself."""
+    page = device.page
+    # The answer about the account, and before that the code that asks for it.
+    for part in ('**/securetoken.googleapis.com/**', '**/assets/**/firebase-*.js'):
+        held = []
+        page.route(part, lambda route: held.append(route))
+        page.reload()
+        device.unlocked()
+        while not held:
+            page.wait_for_timeout(50)
+        page.locator('#cloud').click()
+        expect(page.locator('#sync')).to_be_visible()
+        expect(page.locator('#sync-status')).to_have_text('Checking invitation status…')
+        expect(page.get_by_role('button', name='Sync now', exact=True)).to_be_hidden()
+        for route in held:
+            route.continue_()
+        page.unroute(part)
+        expect(page.get_by_role('button', name='Sync now', exact=True)).to_be_visible(timeout=20000)
+        assert page.url == device.url
+        page.locator('#sync [data-close]').first.click()
+        device.unlocked()
+
+
+def sync_after_a_lost_connection(device, uid):
+    """Sync now works as soon as the server can be reached again, although Firestore itself would wait longer."""
+    page = device.page
+    message = page.locator('#sync .form-message')
+    server, before, tries = '**/127.0.0.1:8187/**', cloud(uid), []
+
+    def refuse(route):
+        if '/Listen/' in route.request.url:
+            tries.append(route)
+        route.abort()
+
+    page.route(server, refuse)
+    device.save('Saved without a connection')
+    page.locator('#cloud').click()
+    page.get_by_role('button', name='Sync now', exact=True).click()
+    expect(message).not_to_be_empty(timeout=45000)
+    assert cloud(uid) == before
+    tries.clear()
+    while len(tries) < 3:  # Right after a try that failed, the wait for the next one is the longest.
+        page.wait_for_timeout(20)
+    page.unroute(server)
+    page.get_by_role('button', name='Sync now', exact=True).click()
+    expect(page.locator('#sync')).to_be_hidden(timeout=25000)
+    assert cloud(uid) == before + 1
+
+
 def opening_signs_nobody_out(device, first):
     page = device.page
     before = device.state()
@@ -849,6 +899,8 @@ def accounts_on(browser, url, platform):
     device.save('Ahmed login')
     device.sync('Link current vault')
     device.sync()
+    cloud_sync_opens_during_the_check(device)
+    sync_after_a_lost_connection(device, ids[first])
     opening_signs_nobody_out(device, first)
     layouts(device, first)
     cancel_or_fail_changes_nothing(device, first, second, stranger)
@@ -865,7 +917,7 @@ def accounts_on(browser, url, platform):
     google(device, first, ids)
     the_last_log_out(device, first, next(email for email in ids if email.startswith('lina')))
     device.close()
-    print(f'Accounts on {platform}: add, cancel, switch, log out, remove and the five screens passed', flush=True)
+    print(f'Accounts on {platform}: Cloud sync during the check and after a lost connection, add, cancel, switch, log out, remove and the five screens passed', flush=True)
 
 
 WITHOUT_SETTINGS = '''async () => {

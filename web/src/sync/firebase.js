@@ -8,7 +8,7 @@ import {
   signInWithCredential, signInWithPopup, signOut, TotpMultiFactorGenerator, updateCurrentUser,
 } from 'firebase/auth';
 import {
-  Bytes, Timestamp, collection, connectFirestoreEmulator, doc, documentId, getDocFromServer,
+  Bytes, Timestamp, collection, connectFirestoreEmulator, disableNetwork, doc, documentId, enableNetwork, getDocFromServer,
   getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, where,
 } from 'firebase/firestore';
 import { sameEnvelope, sameHeader } from '../storage/vault-store.js';
@@ -247,6 +247,12 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       const saved = openAuth(options, emulators, scope).auth;
       await saved.authStateReady();
       await updateCurrentUser(saved, user);
+    },
+    // After a lost connection Firestore waits up to 90 seconds before it tries again, and answers "unavailable" at once
+    // until then. It only notices by itself when the browser says that it is online again. This ends the wait.
+    reconnect: async () => {
+      await disableNetwork(db);
+      await enableNetwork(db);
     },
     close: () => deleteApp(app),
     // Deletes with a copy in memory. The saved session stays until this device is done, so that after an
