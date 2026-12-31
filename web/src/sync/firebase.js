@@ -12,6 +12,7 @@ import {
   getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, where,
 } from 'firebase/firestore';
 import { sameEnvelope, sameHeader } from '../storage/vault-store.js';
+import { firstPlace, furtherPlace } from './place.js';
 import { hasSession, sessionKey } from './sessions.js';
 
 const nativeGoogle = registerPlugin('HirzGoogle');
@@ -106,7 +107,7 @@ let signIns = 0;
 
 /**
  * The connection of one account. A `temporary` one keeps its session in memory only, so a sign-in that is
- * canceled or fails leaves nothing on this device.
+ * canceled or fails leaves nothing on this device. `place` is always the path of a cloud vault, from `place.js`.
  */
 export function firebaseConnection(options, emulators, { scope = '', temporary = false } = {}) {
   const { app, auth } = temporary
@@ -114,10 +115,10 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     : openAuth(options, emulators, scope);
   const db = getFirestore(app);
   if (emulators) connectFirestoreEmulator(db, '127.0.0.1', 8187);
-  const headerRef = uid => doc(db, 'users', uid, 'vault', 'header');
+  const headerRef = place => doc(db, ...place);
   const deletedRef = (uid, vaultId) => doc(db, 'users', uid, 'deletedVaults', vaultId);
-  async function getVault(uid) {
-    const snapshot = await getDocFromServer(headerRef(uid));
+  async function getVault(place) {
+    const snapshot = await getDocFromServer(headerRef(place));
     const data = snapshot.data();
     if (data?.deleting) throw new VaultUiError('error.vaultDeleting');
     return {
@@ -147,15 +148,15 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     hasSavedAccount: () => hasSession(sessionKey(options.apiKey, scope)),
     observe: callback => onAuthStateChanged(auth, callback),
     /** `changed` is told whether the cloud vault is there, and `ended` gets the error when no more follow. */
-    observeVault: (uid, changed, ended) => onSnapshot(headerRef(uid), { includeMetadataChanges: true }, snapshot => {
+    observeVault: (place, changed, ended) => onSnapshot(headerRef(place), { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) changed(snapshot.exists());
     }, ended),
     /**
      * Reads only the newest record. `changed` gets the time when the server stored it, or nothing while the vault has no
      * records, and `ended` gets the error when no more follow.
      */
-    observeRecords: (uid, changed, ended) => onSnapshot(
-      query(collection(headerRef(uid), 'records'), orderBy('updatedAt', 'desc'), limit(1)), { includeMetadataChanges: true },
+    observeRecords: (place, changed, ended) => onSnapshot(
+      query(collection(headerRef(place), 'records'), orderBy('updatedAt', 'desc'), limit(1)), { includeMetadataChanges: true },
       snapshot => {
         if (snapshot.metadata.fromCache) return;
         const at = snapshot.docs[0]?.data().updatedAt;
@@ -278,10 +279,13 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       }
     },
     getVault,
-    getHeader: async uid => (await getVault(uid)).header,
+    getHeader: async place => (await getVault(place)).header,
+    /** Whether the account still has any cloud vault, also one that no device here knows. */
+    hasVaults: async uid => Boolean((await getVault(firstPlace(uid))).header)
+      || !(await getDocsFromServer(query(collection(db, 'users', uid, 'vaults'), limit(1)))).empty,
     isVaultDeleted: async (uid, vaultId) => (await getDocFromServer(deletedRef(uid, vaultId))).exists(),
-    publishVaultName: (uid, header, expectedRevision, envelope) => runTransaction(db, async tx => {
-      const ref = headerRef(uid);
+    publishVaultName: (place, header, expectedRevision, envelope) => runTransaction(db, async tx => {
+      const ref = headerRef(place);
       const snapshot = await tx.get(ref);
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       if (!sameHeader(readHeader(snapshot), header)) throw new VaultUiError('error.cloudMismatch');
@@ -291,8 +295,8 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     }),
 
     // A new recovery wrapper replaces the old one in the same write as the header, or not at all.
-    rotateHeader: (uid, previous, next, recovery) => runTransaction(db, async transaction => {
-      const ref = headerRef(uid);
+    rotateHeader: (place, previous, next, recovery) => runTransaction(db, async transaction => {
+      const ref = headerRef(place);
       const snapshot = await transaction.get(ref);
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       if (sameHeader(readHeader(snapshot), next)) return;
@@ -300,8 +304,8 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       transaction.update(ref, { ...packHeader(next), ...(recovery && { recovery: packRecovery(recovery) }) });
     }),
 
-    removeVault: async (uid, header, permanent = false) => {
-      const ref = headerRef(uid);
+    removeVault: async (place, header, permanent = false) => {
+      const ref = headerRef(place);
       const marked = await runTransaction(db, async transaction => {
         const snapshot = await transaction.get(ref);
         if (!snapshot.exists()) return false;
@@ -323,29 +327,39 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
         if (!snapshot.data().deleting || !sameHeader(readHeader(snapshot), header)) {
           throw new VaultUiError('error.cloudMismatch');
         }
-        if (permanent) transaction.set(deletedRef(uid, header.vaultId), { deletedAt: serverTimestamp() });
+        if (permanent) transaction.set(deletedRef(place[1], header.vaultId), { deletedAt: serverTimestamp() });
         transaction.delete(ref);
       });
     },
 
+    /** Tells what to note with the link of the vault, or `false` when the cloud holds something else in its place. */
     attach: (uid, candidate, nameEnvelope, recovery) => runTransaction(db, async tx => {
       const vault = newVault(candidate, nameEnvelope, recovery);
-      const ref = headerRef(uid);
+      const ref = headerRef(firstPlace(uid));
       const snapshot = await tx.get(ref);
+      // One vault is never in both places.
+      const further = await tx.get(headerRef(furtherPlace(uid, candidate.vaultId)));
+      if (further.exists()) {
+        if (further.data().deleting) throw new VaultUiError('error.vaultDeleting');
+        return sameHeader(readHeader(further), candidate) && { further: true };
+      }
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       const header = readHeader(snapshot);
-      if (header) return sameHeader(header, candidate);
+      if (header) return sameHeader(header, candidate) && {};
       if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
       tx.set(ref, vault);
-      return true;
+      return {};
     }),
 
     replaceBrokenVault: async (uid, candidate, isCurrent, nameEnvelope, recovery) => {
       const vault = newVault(candidate, nameEnvelope, recovery);
-      const ref = headerRef(uid);
+      const ref = headerRef(firstPlace(uid));
       const repairing = await runTransaction(db, async tx => {
         const snapshot = await tx.get(ref);
+        // The rules refuse the last step for a vault that is already in the other place, so this must not begin either.
+        const further = await tx.get(headerRef(furtherPlace(uid, candidate.vaultId)));
         if (!isCurrent()) throw new VaultUiError('error.locked');
+        if (further.exists()) throw new VaultUiError('error.cloudRepairChanged');
         if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
         try {
           const existing = readHeader(snapshot);
@@ -357,7 +371,7 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
           return true;
         }
       });
-      if (!repairing) return true;
+      if (!repairing) return {};
       await clearVaultRecords(ref, snapshot => {
         if (!isCurrent()) throw new VaultUiError('error.locked');
         return snapshot.data()?.repairing === true;
@@ -372,11 +386,11 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
         if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
         tx.set(ref, vault);
       });
-      return true;
+      return {};
     },
 
-    write: (uid, header, op) => runTransaction(db, async tx => {
-      const parent = headerRef(uid);
+    write: (place, header, op) => runTransaction(db, async tx => {
+      const parent = headerRef(place);
       const ref = doc(parent, 'records', op.id);
       if (!sameHeader(readHeader(await tx.get(parent)), header)) throw new VaultUiError('error.cloudMismatch');
       const remote = frame(await tx.get(ref));
@@ -394,8 +408,8 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       return { id: op.id, envelope: op.envelope, updatedAt: null };
     }),
 
-    async *pull(uid, cursor) {
-      const ref = collection(headerRef(uid), 'records');
+    async *pull(place, cursor) {
+      const ref = collection(headerRef(place), 'records');
       const constraints = [orderBy('updatedAt'), orderBy(documentId()), limit(100)];
       if (cursor) constraints.push(where('updatedAt', '>=', new Timestamp(cursor.seconds, cursor.nanoseconds)));
       let last;
