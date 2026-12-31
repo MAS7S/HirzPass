@@ -191,6 +191,23 @@ def every_control(page):
     return total
 
 
+def text_is_not_marked(page):
+    """Only what a person types or copies can be marked: a double click marks the word under it, like a long press on a phone."""
+    marked = 'getSelection().toString().trim()'
+    for tab in ('home', 'browse', 'tools', 'profile'):
+        page.locator(f'[data-tab={tab}]:visible').click()
+        words = page.locator('#shell :is(h1, h2, p, strong, small, span[data-i18n]):visible')
+        assert words.count() > 3, tab
+        wrong = words.evaluate_all("items => items.filter(item => getComputedStyle(item).userSelect !== 'none').map(item => item.textContent)")
+        assert not wrong, (tab, wrong)
+    page.locator('[data-tab=browse]:visible').click()
+    page.locator('#shell h1:visible, #shell h2:visible').first.dblclick()
+    assert page.evaluate(marked) == '', page.evaluate(marked)
+    for selector in ('#recovery-code', '#mfa-key', '#generator-result', '#search', '#master', 'textarea'):
+        kept = page.locator(selector).first.evaluate('item => getComputedStyle(item).userSelect')
+        assert kept in ('all', 'text'), (selector, kept)
+
+
 def ripple(page, reduced):
     """It starts under the finger, spreads inside the row and ends within 400 ms."""
     page.emulate_media(reduced_motion='reduce' if reduced else 'no-preference')
@@ -253,6 +270,7 @@ def run(browser, url, name, **options):
         mouse_and_keyboard(page)
     while page.locator('dialog[open]').count():
         page.evaluate("[...document.querySelectorAll('dialog[open]')].at(-1).close()")
+    text_is_not_marked(page)
     total = every_control(page)
     ripple(page, False)
     ripple(page, True)
