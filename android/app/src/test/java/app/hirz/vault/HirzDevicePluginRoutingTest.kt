@@ -158,17 +158,19 @@ class HirzDevicePluginRoutingTest {
         assertEquals(false, turnOn())
         assertEquals("other.app/.Service", saved())
 
-        // Never while automatic switching is off.
+        // HirzPass does not need to change the keyboard for it.
         KeyboardSwitch.setAutomatic(context, false)
-        assertEquals(false, turnOn())
-        KeyboardSwitch.setAutomatic(context, true)
-
         val service = Robolectric.buildService(LoginFocusService::class.java).create()
         LoginFocusService::class.java.getDeclaredMethod("onServiceConnected").apply { isAccessible = true }.invoke(service.get())
         assertEquals(true, turnOn())
         assertEquals("other.app/.Service:$own", saved())
         assertEquals(true, turnOn())
         assertEquals("other.app/.Service:$own", saved())
+        for (automatic in listOf(true, false)) {
+            KeyboardSwitch.setAutomatic(context, automatic)
+            assertTrue(LoginDetectionSettings.enabled(context) && LoginDetectionSettings.running())
+            assertFalse(shadowOf(service.get()).isStoppedBySelf)
+        }
         service.destroy()
     }
 
@@ -224,10 +226,11 @@ class HirzDevicePluginRoutingTest {
         val context = RuntimeEnvironment.getApplication()
         LoginDetectionSettings.resume(context)
         assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(context).nextStartedActivity.action)
-        // Android does not list the service while automatic switching is off.
         KeyboardSwitch.setAutomatic(context, false)
+        ComponentExposure.setComponentEnabled(context, LoginFocusService::class.java, false) // As an older version left it.
         LoginDetectionSettings.resume(context)
-        assertEquals(MainActivity::class.java.name, shadowOf(context).nextStartedActivity.component?.className)
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(context).nextStartedActivity.action)
+        assertTrue(ComponentExposure.isEnabled(context, LoginFocusService::class.java))
     }
 
     @Test

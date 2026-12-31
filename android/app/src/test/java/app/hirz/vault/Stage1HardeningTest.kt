@@ -60,28 +60,30 @@ class Stage1HardeningTest {
     @Test
     fun h1ComponentExposureSyncsWithUserPreferencesAndActiveProfile() {
         val context = RuntimeEnvironment.getApplication()
-        val prefs = context.getSharedPreferences(KeyboardSwitch.PREFERENCES, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(KeyboardSwitch.ENABLE_AUTOMATIC_SWITCHING, false).commit()
-        ComponentExposure.syncLoginFocusService(context)
-        assertEquals(
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-            context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java)),
-        )
-
-        prefs.edit().putBoolean(KeyboardSwitch.ENABLE_AUTOMATIC_SWITCHING, true).commit()
-        ComponentExposure.syncLoginFocusService(context)
-        assertEquals(
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java)),
-        )
-
-        // The Settings page writes the same preferences through these setters.
+        fun listed() = context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java))
+        // An older version left it off when the automatic switching was turned off.
         KeyboardSwitch.setAutomatic(context, false)
-        assertFalse(KeyboardSwitch.automaticEnabled(context))
-        assertEquals(
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-            context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java)),
-        )
+        ComponentExposure.setComponentEnabled(context, LoginFocusService::class.java, false)
+        ComponentExposure.syncAll(context)
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, listed())
+
+        // Where Android remembers that it was on, it must not start before the owner turns it on again. Later that stays.
+        val key = android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val remembered = "other.app/.Service:" + ComponentName(context, LoginFocusService::class.java).flattenToString()
+        org.robolectric.Shadows.shadowOf(context).grantPermissions("android.permission.WRITE_SECURE_SETTINGS")
+        ComponentExposure.setComponentEnabled(context, LoginFocusService::class.java, false)
+        for (expected in listOf("other.app/.Service", remembered)) {
+            android.provider.Settings.Secure.putString(context.contentResolver, key, remembered)
+            ComponentExposure.syncAll(context)
+            assertEquals(expected, android.provider.Settings.Secure.getString(context.contentResolver, key))
+        }
+
+        // The Settings page writes the preferences through these setters.
+        for (automatic in listOf(true, false)) {
+            KeyboardSwitch.setAutomatic(context, automatic)
+            assertEquals(automatic, KeyboardSwitch.automaticEnabled(context))
+            assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, listed())
+        }
         assertFalse(KeyboardSwitch.returnsAfterFill(context))
         KeyboardSwitch.setReturnAfterFill(context, true)
         assertTrue(KeyboardSwitch.returnsAfterFill(context))
