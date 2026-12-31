@@ -912,6 +912,20 @@ class AutofillServiceTest {
             }
     }
 
+    /** The address for a forgotten password can stand between the username and the password of a login. */
+    @Test fun theUsernameOfALoginComesBeforeAnAddressForAForgottenPassword() {
+        unlock()
+        for (inUse in listOf("username", "recovery", "pw")) for (recovery in listOf("Email to recover your password", "البريد لاستعادة كلمة المرور")) {
+            val response = ask(page(Node("username", text, focused = inUse == "username"),
+                Node("recovery", text, focused = inUse == "recovery", attributes = mapOf("type" to "text", "placeholder" to recovery)),
+                Node("pw", secret, focused = inUse == "pw", attributes = mapOf("type" to "password"))))
+            val filled = options(response).account("github1").values
+            assertEquals("$recovery, in $inUse", mapOf((if (inUse == "recovery") inUse else "username") to "github1-name", "pw" to "github1-secret"), filled)
+            val state = hidden(response!!, "getClientState") as Bundle
+            assertEquals("$recovery, in $inUse", listOf(ids["username"], ids["pw"]), listOf("user", "pass").map { state.getParcelable<AutofillId>(it) })
+        }
+    }
+
     /** Many websites turn the field into a plain one to show the password. */
     @Test fun aRealPasswordFieldStaysOne() {
         unlock()
