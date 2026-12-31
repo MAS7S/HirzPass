@@ -16,6 +16,10 @@ rules_version = '2';
 // version (int 1), revision (positive uint32), nonce (24 bytes),
 // ciphertext (17–32,785 bytes), createdAt and updatedAt (server timestamps).
 // Revisions advance by one. Deletions are authenticated encrypted records.
+//
+// /users/{uid}/vaults/{vaultId} and its records: every further vault of the same owner, with the same fields as the header
+// and the records above. The document is named after its vault, needs a first vault beside it, and one vault is never in
+// both places. Released apps know only the first place. Nothing here can be deleted yet.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isAuthenticated() {
@@ -221,6 +225,7 @@ service cloud.firestore {
       allow get: if isApprovedOwner(uid);
       allow create: if isApprovedOwner(uid) && validHeader(request.resource.data)
         && !existsAfter(deletedVaultPath(uid, request.resource.data.vaultId))
+        && !existsAfter(furtherVaultPath(uid, request.resource.data.vaultId))
         && request.resource.data.createdAt == request.time;
       allow update: if isApprovedOwner(uid) && !('deleting' in resource.data)
         && !('repairing' in resource.data) && (
@@ -236,7 +241,8 @@ service cloud.firestore {
       );
       allow update: if isApprovedOwner(uid) && repairsHeader(resource.data, request.resource.data)
         && (request.resource.data.get('repairing', false) == true
-          || !existsAfter(deletedVaultPath(uid, request.resource.data.vaultId)));
+          || (!existsAfter(deletedVaultPath(uid, request.resource.data.vaultId))
+            && !existsAfter(furtherVaultPath(uid, request.resource.data.vaultId))));
       allow delete: if isApprovedOwner(uid) && resource.data.get('deleting', false) == true
         && resource.data.get('repairing', false) == false;
 
@@ -258,6 +264,47 @@ service cloud.firestore {
       let header = get(vaultPath(uid)).data;
       return header.get('deleting', false) == true
         || (header.get('repairing', false) == true && !hasReadableHeader(header));
+    }
+
+    function furtherVaultPath(uid, vaultId) {
+      return /databases/$(database)/documents/users/$(uid)/vaults/$(vaultId);
+    }
+
+    // A vault that is being deleted stays frozen, also when these rules come back after newer ones.
+    function writableFurtherVaultAfter(uid, vaultId) {
+      let vault = getAfter(furtherVaultPath(uid, vaultId));
+      return vault != null && vault.data.get('deleting', false) == false;
+    }
+
+    match /users/{uid}/vaults/{vaultId} {
+      allow get: if isApprovedOwner(uid);
+      allow list: if isApprovedOwner(uid) && request.query.limit <= 20;
+      allow create: if isApprovedOwner(uid) && validHeader(request.resource.data)
+        && request.resource.data.vaultId == vaultId
+        && !existsAfter(deletedVaultPath(uid, vaultId))
+        && existsAfter(vaultPath(uid)) && getAfter(vaultPath(uid)).data.vaultId != vaultId
+        && request.resource.data.createdAt == request.time;
+      allow update: if isApprovedOwner(uid) && !('deleting' in resource.data) && (
+        updatesName(resource.data, request.resource.data)
+        || (validHeader(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['salt', 'nonce', 'ciphertext', 'recovery'])
+          && keepsOrReplacesRecovery(resource.data, request.resource.data)
+          && request.resource.data.salt != resource.data.salt
+          && request.resource.data.nonce != resource.data.nonce)
+      );
+
+      match /records/{recordId} {
+        allow read: if isApprovedOwner(uid) && exists(furtherVaultPath(uid, vaultId));
+        allow create: if isApprovedOwner(uid) && isOpaqueId(recordId) && writableFurtherVaultAfter(uid, vaultId)
+          && validRecord(request.resource.data) && request.resource.data.revision == 1
+          && request.resource.data.createdAt == request.time;
+        allow update: if isApprovedOwner(uid) && isOpaqueId(recordId) && writableFurtherVaultAfter(uid, vaultId)
+          && validRecord(request.resource.data)
+          && request.resource.data.revision == resource.data.revision + 1
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.nonce != resource.data.nonce;
+      }
     }
   }
 }
