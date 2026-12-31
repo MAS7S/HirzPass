@@ -47,6 +47,7 @@ import {
   supportsDeviceBackup,
 } from './storage/device-backup.js';
 import { endBackgroundSync, keepBackgroundSync } from './sync/background.js';
+import { createLiveWatch } from './sync/live.js';
 import { synchronize } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
@@ -301,6 +302,7 @@ const noticeHome = notice.parentElement;
 let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode;
 let cloudRepair, cloudLinkActive = false;
 let watchedAccount, stopVaultWatch;
+const liveWatch = createLiveWatch();
 /** Uses the saved settings of a vault, here and in the copies of its entry that this page holds. */
 function useVaultSettings(id, settings) {
   profiles = profiles.map(item => item.id === id ? { ...item, settings } : item);
@@ -918,6 +920,7 @@ function lock(reason = '') {
     void dropAutofillSnapshot().catch(() => {}); // The next start tries again.
   }
   const old = session;
+  liveWatch.stop();
   navigation.clear();
   stopPasskeyRequest();
   totpRequest?.abort();
@@ -5400,7 +5403,10 @@ function runSync(manual = false, reconnect = manual) {
               renderSyncProgress();
             },
           });
-          if (isCurrent()) await refresh();
+          if (isCurrent()) {
+            watchRecords(worker, current, item);
+            await refresh();
+          }
         } while (task.again && isCurrent());
       } finally {
         if (syncTask === task) syncTask = undefined;
@@ -5417,6 +5423,16 @@ function runSync(manual = false, reconnect = manual) {
     if (!reconnect || error?.code !== 'unavailable' || !isCurrent()) throw error;
     await connection.reconnect();
     return runSync(true, false);
+  });
+}
+
+/** What another device uploads is here within seconds, not only at the next regular sync. */
+function watchRecords(worker, account, item) {
+  liveWatch.start(worker, {
+    observe: (changed, ended) => connection.observeRecords(account.uid, changed, ended),
+    idle: () => syncTask?.promise.catch(() => {}),
+    synced: async () => (await store.profiles()).find(value => value.id === item.id)?.cursor,
+    sync: () => runSync(),
   });
 }
 

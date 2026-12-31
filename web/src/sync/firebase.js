@@ -151,6 +151,13 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     }, () => {
       // Access checks and foreground sync also reconcile the server header.
     }),
+    /** Reads only the newest record. `changed` gets the time when the server stored it, and `ended` is told when no more follow. */
+    observeRecords: (uid, changed, ended) => onSnapshot(
+      query(collection(headerRef(uid), 'records'), orderBy('updatedAt', 'desc'), limit(1)), { includeMetadataChanges: true },
+      snapshot => {
+        const at = !snapshot.metadata.fromCache && snapshot.docs[0]?.data().updatedAt;
+        if (at) changed({ seconds: at.seconds, nanoseconds: at.nanoseconds });
+      }, ended),
     signIn: async () => {
       if (Capacitor.getPlatform() === 'android') {
         const { idToken } = await nativeGoogle.signIn();

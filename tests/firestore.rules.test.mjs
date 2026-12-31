@@ -4,7 +4,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
   Bytes, Timestamp, collection, collectionGroup, deleteDoc, deleteField, doc, documentId,
-  getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch,
+  getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
 const RECORD_ID = 'b'.repeat(32);
@@ -31,6 +31,8 @@ const googleClaims = email => ({ email, email_verified: true, firebase: { sign_i
 const as = (uid) => environment.authenticatedContext(uid, googleClaims(`${uid}@example.test`)).firestore();
 const header = (db, uid = 'alice') => doc(db, 'users', uid, 'vault', 'header');
 const records = (db, uid = 'alice') => collection(header(db, uid), 'records');
+// What an open vault watches: observeRecords in web/src/sync/firebase.js.
+const newest = db => query(records(db), orderBy('updatedAt', 'desc'), limit(1));
 const record = (db, uid = 'alice') => doc(records(db, uid), RECORD_ID);
 const bytes = (length, fill = 1) => Bytes.fromUint8Array(new Uint8Array(length).fill(fill));
 
@@ -65,6 +67,9 @@ test('owner initializes a vault and lists revisions in synchronization order', a
   assert.equal(snapshot.size, 1);
   assert.equal(snapshot.docs[0].data().revision, 2);
   assert.equal(snapshot.docs[0].data().ciphertext.toUint8Array().length, 17);
+  await assertSucceeds(setDoc(doc(records(db), 'c'.repeat(32)), recordFields()));
+  const last = await assertSucceeds(getDocs(newest(db)));
+  assert.deepEqual(last.docs.map(row => row.id), ['c'.repeat(32)]);
 });
 
 test('anonymous and different authenticated users cannot read or write the vault', async () => {
@@ -78,6 +83,7 @@ test('anonymous and different authenticated users cannot read or write the vault
     await assertFails(getDoc(header(db)));
     await assertFails(getDoc(record(db)));
     await assertFails(getDocs(records(db)));
+    await assertFails(getDocs(newest(db)));
     await assertFails(setDoc(header(db, 'victim'), headerFields()));
     await assertFails(setDoc(doc(records(db), 'c'.repeat(32)), recordFields()));
     await assertFails(updateDoc(record(db), nextRevision()));
