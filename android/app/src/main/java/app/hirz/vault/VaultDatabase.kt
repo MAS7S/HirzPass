@@ -262,26 +262,45 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         return JSONObject().put("saved", saved).put("revision", revision)
     }
 
+    /** [save] for a record that does not exist yet. */
+    fun add(profile: String, id: String, envelope: String, unchanged: (JSONArray) -> Boolean, verify: (String) -> Unit) =
+        save(profile, id, null, envelope, unchanged, verify)
+
     /**
-     * Saves a new record and its change for the server in one step, by the rules of `commit` in vault-store.js for a record
-     * that did not exist. [unchanged] looks at the vault as it is now, and [verify] at the envelope as the database gives it
-     * back: once before the rows are saved for good, and once from the file after that. When one of them refuses, no row
-     * stays behind. A page that is open sees the new revision and loads its rows again.
+     * Saves a record and its change for the server in one step, by the rules of `commit` in vault-store.js. [parent] is the
+     * envelope that the new one follows, or null for a new record. [unchanged] looks at the vault as it is now, and [verify]
+     * at the envelope as the database gives it back: once before the rows are saved for good, and once from the file after
+     * that. When one of them refuses, everything stays as it was. A page that is open sees the new revision and loads its
+     * rows again.
      */
-    @Synchronized fun add(profile: String, id: String, envelope: String, unchanged: (JSONArray) -> Boolean, verify: (String) -> Unit) {
+    @Synchronized fun save(profile: String, id: String, parent: String?, envelope: String, unchanged: (JSONArray) -> Boolean,
+        verify: (String) -> Unit) {
         if (!holdsVaults()) throw VaultDatabaseException("not in use")
         active()
         val key = JSONArray().put(profile).put(id)
-        val changeKey = JSONArray(listOf(profile, id, 1))
+        val number = if (parent == null) 1L else JSONObject(parent).getLong("revision") + 1
+        val changeKey = JSONArray(listOf(profile, id, number))
+        var before: JSONArray? = null
         write { db ->
             val vault = find(db, "vaults", JSONArray().put(profile))
             if (vault == null || !unchanged(vault)) throw VaultDatabaseException("the vault changed")
-            val waiting = DatabaseUtils.longForQuery(db, "SELECT EXISTS (SELECT 1 FROM outbox WHERE profile = ? AND id = ?)", arrayOf(profile, id))
-            if (find(db, "records", key) != null || waiting != 0L) throw VaultDatabaseException("the record exists")
+            before = find(db, "records", key)
+            val record = if (parent == null) {
+                val waiting = DatabaseUtils.longForQuery(db, "SELECT EXISTS (SELECT 1 FROM outbox WHERE profile = ? AND id = ?)", arrayOf(profile, id))
+                if (before != null || waiting != 0L) throw VaultDatabaseException("the record exists")
+                JSONArray(listOf(profile, id, number, envelope, JSONObject.NULL, JSONObject.NULL, JSONObject.NULL))
+            } else {
+                val row = before
+                if (row == null || row.isNull(3) || row.getString(3) != parent || objectOf(row, 5) != null) throw VaultDatabaseException("the record changed")
+                // `true` stands for the envelope of the record, which is another one from now on.
+                val synced = objectOf(row, 4)?.apply { if (opt("envelope") == true) put("envelope", JSONObject(parent)) }?.toString()
+                JSONArray(listOf(profile, id, number, envelope, synced ?: JSONObject.NULL, JSONObject.NULL, row.get(6)))
+            }
+            val change = JSONArray(listOf(profile, id, number, envelope, parent ?: JSONObject.NULL, JSONObject.NULL))
+            if (find(db, "outbox", changeKey) != null) throw VaultDatabaseException("the change exists")
             val revision = revision(db) + 1
-            val change = JSONArray(listOf(profile, id, 1, envelope, JSONObject.NULL, JSONObject.NULL))
             Writer(db, revision).use {
-                it.put("records", key, JSONArray(listOf(profile, id, 1, envelope, JSONObject.NULL, JSONObject.NULL, JSONObject.NULL)))
+                it.put("records", key, record)
                 it.put("outbox", changeKey, change)
             }
             db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))
@@ -295,7 +314,7 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
             write { db ->
                 val revision = revision(db) + 1
                 Writer(db, revision).use {
-                    it.put("records", key, null)
+                    it.put("records", key, before)
                     it.put("outbox", changeKey, null)
                 }
                 db.execSQL("UPDATE meta SET revision = ?", arrayOf<Any>(revision))

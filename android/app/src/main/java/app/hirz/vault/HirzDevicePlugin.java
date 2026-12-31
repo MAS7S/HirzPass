@@ -48,7 +48,7 @@ public final class HirzDevicePlugin extends Plugin {
     @Override
     public void load() { alive.add(this); }
 
-    /** A website or app just saved a passkey. A vault that is open behind it takes the passkey over right away. */
+    /** A website or app just saved a passkey, or autofill a login. A vault that is open behind it shows it right away. */
     static void passkeySaved() {
         for (HirzDevicePlugin plugin : alive) plugin.notifyListeners("passkeySaved", new JSObject());
     }

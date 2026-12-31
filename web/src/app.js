@@ -57,6 +57,7 @@ import { clearParsedImports, decodeImportBytes, detectImportDuplicates, MAX_IMPO
 import { fetchHibpRange } from './crypto/hibp.js';
 import { createNavigation } from './navigation.js';
 import { pageScroller, startPhoneScroll } from './phone-scroll.js';
+import { linkedApps, mergeAutofillChange } from './autofill-save.js';
 import { appendPasswordHistory } from './crypto/password-history.js';
 import { createSharePackage, openSharePackage, SHAREABLE_TYPES } from './crypto/sharing.js';
 import {
@@ -3255,7 +3256,7 @@ async function authorizeWaiting(worker, item) {
   const allowed = await devicePlugin.autofillAuthorize({ profile: item.id }).then(() => true, () => false);
   if (allowed && session === worker) await refresh();
 }
-/** Another window of the app may have saved a passkey, or one waits, while this vault stayed open. */
+/** Another window of the app may have saved a passkey or login, or one waits, while this vault stayed open. */
 async function takeSavedOutside(saved = false) {
   const worker = session, item = profile;
   if (!android || !worker || !item) return;
@@ -3281,26 +3282,8 @@ async function takeAutofillChanges(worker, item, ticket) {
     if (existing?.conflict) continue;
     const previous = existing && await worker.call('open', id, existing.envelope);
     if (change.account ? !existing : change.recordId ? previous?.type === 'password' && !previous.trashed : !existing) {
-      // Inside an app, the host is only the usual website of the app. The page is what the owner saw.
-      const site = change.browser ? change.host : change.page;
-      const data = previous ?? change.account ?? { type: 'password', title: change.host || change.page || change.pkg,
-        username: change.username, password: change.password, url: site ? 'https://' + site : '' };
-      if (change.recordId && previous && typeof change.password === 'string') {
-        const editorEmail = user?.email || '';
-        data.username = change.username || previous.username;
-        data.passwordChangedAt = previous.password === change.password ? previous.passwordChangedAt : Date.now();
-        data.lastUpdatedByEmail = previous.password === change.password ? (previous.lastUpdatedByEmail || '') : editorEmail;
-        data.passwordHistory = appendPasswordHistory(previous.password, previous.passwordHistory, change.password, previous.passwordChangedAt || previous.modifiedAt || Date.now(), editorEmail);
-        if (previous.password !== change.password) breachedAccounts.delete(id);
-        data.password = change.password;
-      }
-      if (!change.browser && change.signature) {
-        data.androidApps = [{ ...linkedApps(data).find(app => app.pkg === change.pkg && app.signature === change.signature), pkg: change.pkg, signature: change.signature },
-          ...linkedApps(data).filter(app => app.pkg !== change.pkg)];
-        data.androidPackage = change.pkg;
-        data.androidSigner = change.signature;
-      }
-      data.modifiedAt = Date.now();
+      const data = mergeAutofillChange(change, previous, Date.now(), user?.email || '');
+      if (previous && previous.password !== data.password) breachedAccounts.delete(id);
       const envelope = await worker.call('seal', id, (existing?.envelope.revision ?? 0) + 1, data);
       if (worker !== session || ticket !== renderVersion) return changed;
       await store.commit(item.id, id, existing?.envelope, envelope);
@@ -3793,11 +3776,6 @@ editor.elements.url.addEventListener('input', refreshEditorIcon);
 editor.elements.url.addEventListener('change', () => {
   editor.elements.url.value = recognizedSite(editor.elements.url.value) || editor.elements.url.value;
 });
-
-function linkedApps(account) {
-  if (account?.androidApps?.length) return account.androidApps;
-  return account?.androidPackage ? [{ pkg: account.androidPackage, signature: account.androidSigner }] : [];
-}
 
 function addWebsiteInput(value = '', focus = false) {
   const row = node('div', '', 'editor-website-row');

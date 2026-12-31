@@ -19,7 +19,7 @@ internal class SealedVault(
 )
 
 /**
- * The vault itself, opened for autofill. Autofill only reads it, and opens nothing but the logins that it fills in.
+ * The vault itself, opened for autofill. It opens nothing but the logins that it fills in, and those that [LoginSave] changes.
  *
  * It stays open for a minute, so that the next page of a login needs no second fingerprint. Whatever clears [FillMemory]
  * also closes it: the locked phone, the locked app, another vault or a new snapshot.
@@ -85,6 +85,9 @@ internal object FillVault {
     }
 
     fun isOpen(profile: String?): Boolean = current(profile) != null
+
+    /** Null when the vault is locked. A lock in the middle of [work] closes the vault, and [work] then fails. */
+    fun <T> use(profile: String, work: (VaultCore) -> T): T? = current(profile)?.let(work)
 
     /** One login as it is in the vault now, or null when it is gone, is no login any more, or the vault is locked. */
     fun login(context: Context, profile: String, id: String): JSONObject? {
