@@ -3256,7 +3256,7 @@ async function authorizeWaiting(worker, item) {
   const allowed = await devicePlugin.autofillAuthorize({ profile: item.id }).then(() => true, () => false);
   if (allowed && session === worker) await refresh();
 }
-/** Another window of the app may have saved a passkey, or one waits, while this vault stayed open. */
+/** Another window of the app may have saved a passkey or login, or one waits, while this vault stayed open. */
 async function takeSavedOutside(saved = false) {
   const worker = session, item = profile;
   if (!android || !worker || !item) return;
@@ -3282,8 +3282,8 @@ async function takeAutofillChanges(worker, item, ticket) {
     if (existing?.conflict) continue;
     const previous = existing && await worker.call('open', id, existing.envelope);
     if (change.account ? !existing : change.recordId ? previous?.type === 'password' && !previous.trashed : !existing) {
-      if (previous && typeof change.password === 'string' && previous.password !== change.password) breachedAccounts.delete(id);
       const data = mergeAutofillChange(change, previous, Date.now(), user?.email || '');
+      if (previous && previous.password !== data.password) breachedAccounts.delete(id);
       const envelope = await worker.call('seal', id, (existing?.envelope.revision ?? 0) + 1, data);
       if (worker !== session || ticket !== renderVersion) return changed;
       await store.commit(item.id, id, existing?.envelope, envelope);

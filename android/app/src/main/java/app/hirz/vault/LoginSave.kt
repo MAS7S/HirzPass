@@ -28,17 +28,23 @@ internal object LoginSave {
     private var asked: LoginToSave? = null
     private var deadline = 0L
     private val handler = Handler(Looper.getMainLooper())
-    private val timeout = Runnable { drop() }
+    private val timeout = Runnable { forget() }
     val worker = Executors.newSingleThreadExecutor()
 
-    @Synchronized private fun drop() { asked = null; handler.removeCallbacks(timeout) }
+    /** Whether the fingerprint opens the vault now. A new finger on the phone ends its key until the app is opened. */
+    internal var asks: (Context, SealedVault) -> Boolean = { context, vault ->
+        vault.deviceKey != null && vault.deviceEnvelope != null && runCatching { VaultUnlockKey(context).decryptCipher(vault.deviceKey) }.isSuccess
+    }
+
+    /** Every lock does this too. The login still waits, sealed. */
+    @Synchronized fun forget() { asked = null; handler.removeCallbacks(timeout) }
 
     /** The login for the window that asks for the fingerprint. Only this process knows it, only for a minute, and it is given once. */
     @Synchronized fun take(token: String?): LoginToSave? =
-        asked?.takeIf { it.token == token && SystemClock.elapsedRealtime() < deadline }?.also { drop() }
+        asked?.takeIf { it.token == token && SystemClock.elapsedRealtime() < deadline }?.also { forget() }
 
     @Synchronized internal fun ask(context: Context, login: LoginToSave): PendingIntent {
-        drop()
+        forget()
         asked = login
         deadline = SystemClock.elapsedRealtime() + ASK_MS
         handler.postDelayed(timeout, ASK_MS)
@@ -61,7 +67,7 @@ internal object LoginSave {
             worker.execute { FillVault.use(login.profile) { save(application, vault, it, login) } }
             return null
         }
-        return if (Build.VERSION.SDK_INT >= 28 && vault.deviceKey != null && vault.deviceEnvelope != null) ask(context, login) else null
+        return if (Build.VERSION.SDK_INT >= 28 && asks(context, vault)) ask(context, login) else null
     }
 
     /** True when the login is in the vault. It throws nothing. */
@@ -76,24 +82,40 @@ internal object LoginSave {
             try { JSONObject(String(content, Charsets.UTF_8)) } finally { content.fill(0) }
         }
         val merged = requireNotNull(mergedLogin(login.change, previous, System.currentTimeMillis()))
-        // Android writes "/" as "\/". JSON.stringify in the app does not, and an escaped "/" is the only place where that can stand.
-        val text = merged.toString().replace("\\/", "/")
+        val text = savedText(merged)
         val bytes = text.toByteArray()
         check(bytes.size <= MAX_BYTES)
         val revision = (parent?.let { JSONObject(it).getLong("revision") } ?: 0L) + 1
         val envelope = core.sealRecord(id, revision, bytes)
+        val waiting = NativeVault(context)
         database.save(vault.profile, id, parent, envelope, unchanged = { now ->
-            NativeVault.activeProfile(context) == vault.profile && sealedVault(vault.profile, now).header == vault.header
+            // The app may have taken it over while this window waited, and the owner may have changed it since.
+            waiting.waits(login.token) && NativeVault.activeProfile(context) == vault.profile && sealedVault(vault.profile, now).header == vault.header
         }) { saved ->
             val content = checkNotNull(core.openRecord(id, saved))
             try { check(content.contentEquals(text.toByteArray())) } finally { content.fill(0) }
         }
-        NativeVault(context).acknowledge(login.token)
-        BackgroundSync.request(context)
+        // It is saved. When one of these fails, the app does the rest.
+        runCatching { BackgroundSync.request(context) }
+        runCatching { waiting.addToIndex(vault.profile, id, merged) }
+        runCatching { waiting.acknowledge(login.token) }
+        handler.post { HirzDevicePlugin.passkeySaved() }
         true
     } catch (_: Exception) {
         false
     }
+}
+
+/** As JSON.stringify writes it. Android writes "/" as "\/", and half of a pair as it is, which would become "?". */
+internal fun savedText(record: JSONObject): String {
+    val text = record.toString().replace("\\/", "/")
+    return StringBuilder(text.length).apply {
+        for ((at, char) in text.withIndex()) {
+            val paired = if (char.isHighSurrogate()) text.getOrNull(at + 1)?.isLowSurrogate() == true
+                else text.getOrNull(at - 1)?.isHighSurrogate() == true
+            if (char.isSurrogate() && !paired) append("\\u").append(char.code.toString(16)) else append(char)
+        }
+    }.toString()
 }
 
 private fun JSONObject.word(name: String) = opt(name) as? String ?: ""
@@ -101,7 +123,7 @@ private fun JSONObject.time(name: String) = (opt(name) as? Number)?.takeIf { it 
 
 /**
  * The record that the app would save for this login: `mergeAutofillChange` in web/src/autofill-save.js, with the same cases
- * in tests/fixtures/autofill-saves.json. Null when only the app can decide.
+ * in tests/fixtures/autofill-saves.json. `time` in the change is when the owner typed it. Null when only the app can decide.
  */
 internal fun mergedLogin(change: JSONObject, previous: JSONObject?, now: Long): JSONObject? {
     val password = change.opt("password") as? String ?: return null
@@ -114,16 +136,24 @@ internal fun mergedLogin(change: JSONObject, previous: JSONObject?, now: Long): 
     if (previous != null) {
         if ((previous.opt("type") as? String ?: "password") != "password" || previous.optBoolean("trashed")) return null
         val before = previous.word("password")
-        change.word("username").ifEmpty { null }?.let { login.put("username", it) }
         val history = passwordHistory(previous.optJSONArray("passwordHistory"))
-        if (before != password) {
+        val at = change.time("time").let { if (it in 1 until now) it else now }
+        // It waited while the password changed again, so it only goes into the history.
+        val late = before != password && previous.time("passwordChangedAt") > at
+        if (late) {
+            if (history.none { it.word("password") == password }) history.add(0, JSONObject().put("password", password).put("changedAt", at))
+        } else {
+            change.word("username").ifEmpty { null }?.let { login.put("username", it) }
+            login.put("password", password)
+        }
+        if (before != password && !late) {
             val since = listOf("passwordChangedAt", "modifiedAt").map(previous::time).firstOrNull { it > 0 } ?: now
             val known = history.firstOrNull()?.let { it.word("password") == before && it.time("changedAt") == since } == true
             if (before.isNotEmpty() && !known) history.add(0, JSONObject().put("password", before).put("changedAt", since))
             // Nobody here knows the address of the owner, which the app writes down.
-            login.put("passwordChangedAt", now).put("lastUpdatedByEmail", "")
+            login.put("passwordChangedAt", at).put("lastUpdatedByEmail", "")
         }
-        login.put("passwordHistory", JSONArray(history.take(MAX_HISTORY))).put("password", password)
+        login.put("passwordHistory", JSONArray(history.take(MAX_HISTORY)))
     }
     val signature = change.word("signature")
     if (!change.optBoolean("browser") && signature.isNotEmpty()) {
@@ -154,6 +184,10 @@ class LoginSaveActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // As in SiteCredentialAuth: only the question is seen, no empty box and no dark layer of this window.
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setWindowAnimations(0)
         val login = LoginSave.take(intent.getStringExtra("token"))
         val vault = login?.let { runCatching { FillVault.find(this, it.profile) }.getOrNull() }
         if (login == null || vault == null || NativeVault.activeProfile(this) != login.profile) return finish()

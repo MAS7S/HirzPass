@@ -134,6 +134,7 @@ class HirzAutofillService : AutofillService() {
             val recordId = matchingSavedAccount(vault.index(), username, host,
                 target, state.getString("signature"), browser, state.getString("page"))
             val change = org.json.JSONObject()
+                .put("time", System.currentTimeMillis()) // A newer password must win, whichever is saved first.
                 .put("username", username).put("password", password).put("pkg", target)
                 .put("host", host).put("page", state.getString("page"))
                 // A login of another website is saved on its own: no link to the app.

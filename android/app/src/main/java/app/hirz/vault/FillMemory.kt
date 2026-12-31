@@ -75,6 +75,7 @@ internal object FillMemory {
     /** For every lock. The open vault of autofill closes too. */
     fun clear() {
         forget()
+        LoginSave.forget()
         FillVault.lock()
     }
 

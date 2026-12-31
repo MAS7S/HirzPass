@@ -45,6 +45,7 @@ class LoginSaveTest : SealedVaultChecks() {
     override val context: Context = instrumentation.targetContext
     override val fixture by lazy { instrumentation.context.assets.open("native-core-web.json").bufferedReader().use { it.readText() } }
     private val screen = instrumentation.uiAutomation
+    private val whetherItAsks = LoginSave.asks
 
     private fun rows(name: String) = JSONObject(database.load(name, null, 0).toString()).getJSONArray("rows").let { all -> List(all.length(), all::getJSONArray) }
     private fun waits() = NativeVault.isWaiting(context, "one")
@@ -65,9 +66,11 @@ class LoginSaveTest : SealedVaultChecks() {
         // An earlier test may have made this key without a screen lock, and removing that ends the key.
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("hirz.fill.unwrap.v1")
         NativeVault(context).replace("one", JSONArray(), JSONArray())
+        LoginSave.asks = { _, _ -> true } // As with a fingerprint.
     }
 
     @After fun noTraces() {
+        LoginSave.asks = whetherItAsks
         context.getSharedPreferences(VaultAttempts.NAME, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
@@ -83,6 +86,28 @@ class LoginSaveTest : SealedVaultChecks() {
         assertEquals("n\u00e9w \"/\\ \u0633\u0631", saved.getString("password"))
         assertEquals("https://login.example.org", saved.getString("url"))
         assertFalse("autofill stays locked", FillVault.isOpen("one"))
+        val again = matchingSavedAccount(NativeVault(context).index(), "person", "login.example.org", "com.android.chrome", null, true)
+        assertEquals("the next save changes this login", name, again)
+        assertTrue(save(staged(change { put("password", "next").put("recordId", again) })))
+        assertEquals(2, rows("records").size)
+    }
+
+    /** A wrong password that still waits must not take the place of the right one, whoever saves it last. */
+    @Test fun anOlderLoginDoesNotComeBack() {
+        val now = System.currentTimeMillis()
+        val older = staged(change { put("recordId", id).put("password", "typo").put("time", now - 60_000) })
+        assertTrue(save(staged(change { put("recordId", id).put("password", "right").put("time", now - 1000) })))
+        val waiting = NativeVault(context)
+        assertTrue(save(older))
+        val saved = opened(id, database.saved("records", "one", id)!!.getString(3))
+        assertEquals("right", saved.getString("password"))
+        assertEquals("typo", saved.getJSONArray("passwordHistory").getJSONObject(0).getString("password"))
+        // The app took this one over while its window was still open.
+        val taken = staged(change { put("recordId", id).put("password", "taken") })
+        waiting.acknowledge(taken.token)
+        val before = rows("records").toString()
+        assertFalse(save(taken))
+        assertEquals(before, rows("records").toString())
     }
 
     @Test fun anotherPasswordKeepsTheOneBeforeAndIsFilledInAtOnce() {
@@ -130,8 +155,9 @@ class LoginSaveTest : SealedVaultChecks() {
         assertEquals(1, rows("outbox").size)
         assertFalse(waits())
         FillVault.lock()
-        val question = LoginSave.start(context, staged(change()))
-        assertTrue("a closed one asks", question != null)
+        assertTrue("a closed one asks", LoginSave.start(context, staged(change())) != null)
+        LoginSave.asks = whetherItAsks
+        assertNull("the fingerprint does not open it on this phone", LoginSave.start(context, staged(change())))
         assertEquals(1, rows("outbox").size)
     }
 

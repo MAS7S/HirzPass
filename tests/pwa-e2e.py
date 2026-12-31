@@ -845,6 +845,16 @@ def password_test(browser, url, admin):
             other.locator("#unlock-submit").click()
             expect(other.get_by_text("Vault maintenance fixture", exact=True)).to_be_visible(timeout=20000)
 
+            # The check of the access that began with the page can still run, and a second one would only join it. The answer
+            # writes the approval again.
+            other.evaluate("""() => {
+                localStorage.setItem('hirz.lockOnHide', 'false');
+                Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+                localStorage.removeItem('hirz.approval.demo-password-vault');
+                document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            other.wait_for_function("() => localStorage.getItem('hirz.approval.demo-password-vault') !== null")
+
             # Simulate Firebase rejecting the refresh token after an account password reset.
             refresh_url = "**/securetoken.googleapis.com/v1/token?*"
             revoked.route(refresh_url, lambda route: route.fulfill(
@@ -852,11 +862,7 @@ def password_test(browser, url, admin):
                 headers={"Access-Control-Allow-Origin": "*"},
             ))
             with other.expect_request(refresh_url):
-                other.evaluate("""() => {
-                    localStorage.setItem('hirz.lockOnHide', 'false');
-                    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-                    document.dispatchEvent(new Event('visibilitychange'));
-                }""")
+                other.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(other.locator("#unlocked")).to_be_hidden(timeout=10000)
             expect(other.locator("#unlock-form")).to_be_hidden()
             expect(other).to_have_url(url + "auth.html", timeout=20000)  # The session has ended, so the sign-in page opens.

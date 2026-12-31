@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -70,6 +71,46 @@ class LoginSaveTest {
             val saved = mergedLogin(case.getJSONObject("change"), case.optJSONObject("previous"), fixture.getLong("now"))
             assertEquals(case.getString("name"), sorted(case.getJSONObject("saved")), sorted(saved))
         }
+    }
+
+    /** The core reads the bytes, and "?" in the place of half a character would be a silent loss. */
+    @Test fun theTextIsWrittenAsTheAppWritesIt() {
+        val text = savedText(JSONObject().put("a", "x\ud83d").put("b", "\ude00/\ud83d\ude00\\/"))
+        assertEquals("{\"a\":\"x\\ud83d\",\"b\":\"\\ude00/\ud83d\ude00\\\\/\"}", text)
+        assertFalse("?" in String(text.toByteArray()))
+    }
+
+    /** Otherwise the next visit would offer nothing and save the same login again as another one. */
+    @Config(sdk = [35]) // The stand-in for Android 8 refuses the receiver that locks autofill with the screen.
+    @Test fun autofillKnowsASavedLoginWithoutTheApp() {
+        val vault = NativeVault(context)
+        val change = JSONObject().put("browser", true).put("host", "login.example.org").put("username", "person").put("password", "secret")
+        val login = mergedLogin(change, null, 1)!!
+        vault.addToIndex("one", id, login)
+        assertEquals("without a snapshot there is no index", 0, vault.index().length())
+        vault.replace("one", JSONArray().put(JSONObject().put("id", "other").put("title", "Other").put("login", "person")
+            .put("hosts", JSONArray().put("other.example"))), JSONArray())
+        fun match(name: String) = matchingSavedAccount(vault.index(waiting = false), name, "login.example.org", "com.android.chrome", null, true)
+        assertNull(match("person"))
+        vault.addToIndex("two", id, login)
+        assertNull("another vault", match("person"))
+        vault.addToIndex("one", id, login)
+        assertEquals(id, match("person"))
+        assertFalse("secret" in vault.index().toString())
+        val update = JSONObject(change.toString()).put("recordId", id).put("username", "someone").put("browser", false).put("pkg", "com.example").put("signature", "ab")
+        vault.addToIndex("one", id, mergedLogin(update, login, 2)!!)
+        assertEquals("one row for one login", listOf("other", id), vault.index().objects().map { it.getString("id") })
+        assertNull(match("person"))
+        assertEquals("the website stays", id, match("someone"))
+        assertEquals(id, matchingSavedAccount(vault.index(), "someone", null, "com.example", "ab", false))
+        vault.replace("one", JSONArray(), JSONArray())
+        assertEquals("the app writes the whole index", 0, vault.index().length())
+    }
+
+    @Test fun aLockForgetsTheLoginThatIsAskedAbout() {
+        LoginSave.ask(context, LoginToSave("one", "pending.a", JSONObject().put("password", "secret")))
+        FillMemory.clear()
+        assertNull(LoginSave.take("pending.a"))
     }
 
     @Test fun whatOnlyTheAppCanDecideIsLeftToIt() {

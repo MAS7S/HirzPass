@@ -126,15 +126,15 @@ internal class NativeVault(private val context: Context) {
 
     @Throws(UserNotAuthenticatedException::class)
     fun pending(expectedProfile: String): JSONArray = synchronized(queueLock) {
-        val changes = JSONArray()
+        val changes = mutableListOf<JSONObject>()
         // The snapshot may be gone or belong to another vault. What waits names its own vault, so it does not depend on that.
-        if (!isWaiting(context, expectedProfile)) return@synchronized changes
+        if (!isWaiting(context, expectedProfile)) return@synchronized JSONArray()
         val snapshot = prefs.all
         // PasskeySave put these into the vault already. Only the next snapshot takes their copies away, and nobody has to ask for them.
         val stored = snapshot.keys.filter { it.startsWith("passkey.") && owner(snapshot[it]) == expectedProfile }.filter {
             runCatching { VaultDatabase.of(context).saved("records", expectedProfile, it.removePrefix("passkey.")) }.getOrNull() != null
         }.toSet()
-        if (!waits(snapshot - stored, expectedProfile)) return@synchronized changes
+        if (!waits(snapshot - stored, expectedProfile)) return@synchronized JSONArray()
         FillMemory.requireAuthorization(expectedProfile)
         val privateKey = store.getKey(WRAP_ALIAS, null)
             ?: throw UserNotAuthenticatedException()
@@ -165,11 +165,30 @@ internal class NativeVault(private val context: Context) {
                 continue
             }
             if (data.optString(0) == expectedProfile) {
-                changes.put(data.getJSONObject(1).put("token", key))
+                changes += data.getJSONObject(1).put("token", key)
             }
         }
-        for (row in nativePasskeys(expectedProfile, stored).objects()) changes.put(row)
-        changes
+        JSONArray(changes.sortedBy { it.optLong("time") } + nativePasskeys(expectedProfile, stored).objects())
+    }
+
+    /** Whether the change of [stage] still waits. The app may have taken it over meanwhile. */
+    fun waits(token: String): Boolean = prefs.contains(token)
+
+    /** Lets autofill know a login that went into the vault without the app. The next snapshot replaces the whole index. */
+    fun addToIndex(expectedProfile: String, id: String, login: JSONObject) = synchronized(queueLock) {
+        val keys = prefs.getString("keys", null)
+        if (profile != expectedProfile || keys == null) return@synchronized
+        val key = store.getKey(INDEX_ALIAS, null) as SecretKey
+        val rows = openWithKey(key, keys).objects()
+        fun text(name: String) = login.opt(name) as? String ?: ""
+        val row = rows.firstOrNull { it.optString("id") == id } ?: JSONObject().put("id", id)
+            .put("hosts", JSONArray(listOf(text("url").removePrefix("https://")).filter { it.isNotEmpty() }))
+        row.put("title", text("title")).put("login", text("username").ifEmpty { null })
+        login.optJSONArray("androidApps")?.let { apps ->
+            row.put("apps", JSONArray(apps.objects().map { JSONObject().put("pkg", it.opt("pkg")).put("signature", it.opt("signature")) }))
+                .put("pkg", login.opt("androidPackage")).put("signature", login.opt("androidSigner"))
+        }
+        check(prefs.edit().putString("keys", sealWithKey(key, JSONArray(rows.filter { it !== row } + row))).commit())
     }
 
     // Native-created passkeys remain durable until the normal vault bridge commits them. [id] is also the id of the record.
