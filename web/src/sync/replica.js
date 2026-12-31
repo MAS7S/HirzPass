@@ -1,6 +1,10 @@
 import { VaultUiError } from '../errors.js';
 import { sameEnvelope, sameHeader } from '../storage/vault-store.js';
 
+/** Whether everything up to the time `at` was read already. */
+export const reached = (cursor, at) => Boolean(cursor) && (cursor.seconds > at.seconds ||
+  (cursor.seconds === at.seconds && cursor.nanoseconds >= at.nanoseconds));
+
 export async function synchronize({ store, remote, user, profile, isCurrent, syncName, progress = () => {} }) {
   if (profile.cloud !== remote.identity(user)) throw new VaultUiError('error.syncAccount');
   const uid = user.uid;
@@ -24,11 +28,6 @@ export async function synchronize({ store, remote, user, profile, isCurrent, syn
     if (!isCurrent()) return;
     await store.receive(profile.id, page);
     cursor = page.at(-1).updatedAt;
-    await store.updateProfile(profile.id, current => {
-      const saved = current.cursor;
-      if (saved && (saved.seconds > cursor.seconds ||
-          (saved.seconds === cursor.seconds && saved.nanoseconds >= cursor.nanoseconds))) return {};
-      return { cursor };
-    });
+    await store.updateProfile(profile.id, current => reached(current.cursor, cursor) ? {} : { cursor });
   }
 }

@@ -153,11 +153,14 @@ def cloud(uid):
 class Device:
     """One browser with the app, seen as one platform."""
 
-    def __init__(self, browser, url, platform):
+    def __init__(self, browser, url, platform, regular_sync=True):
         self.platform = platform
         self.url = url.replace('127.0.0.1', 'localhost') if platform == 'web' else url  # Passkeys need a name.
         self.context = browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block')
         self.context.add_init_script(PLATFORMS[platform])
+        if not regular_sync:
+            self.context.add_init_script('''const every = window.setInterval;
+                window.setInterval = (work, time, ...rest) => time === 25000 ? 0 : every(work, time, ...rest);''')
         self.errors = []
         self.page = self.open()
         if platform == 'web':
@@ -357,6 +360,36 @@ def sync_after_a_lost_connection(device, uid):
     page.get_by_role('button', name='Sync now', exact=True).click()
     expect(page.locator('#sync')).to_be_hidden(timeout=25000)
     assert cloud(uid) == before + 1
+
+
+def another_device_shows_it_at_once(browser, url, device, first):
+    """An open vault shows what another device uploads without its regular sync, which is switched off here."""
+    other = Device(browser, url, device.platform, regular_sync=False)
+    other.sign_in_first(first)
+    other.page.locator('#choose-download').click()
+    expect(other.page.locator('#lock-title')).to_have_text('Unlock your vault', timeout=25000)
+    other.unlock(MASTER)
+    records = other.page.locator('#records')
+    expect(records).to_contain_text('Saved without a connection', timeout=20000)
+    for title in ('Seen at once', 'Seen at once again'):
+        device.save(title)
+        expect(records).to_contain_text(title, timeout=10000)
+    # Nobody looks at a hidden page, so it reads nothing. It shows the change when it comes back.
+    other.page.evaluate("Object.defineProperty(document, 'hidden', {configurable: true, get: () => true})")
+    device.save('Saved while hidden')
+    other.page.wait_for_timeout(3000)
+    expect(records).not_to_contain_text('Saved while hidden')
+    other.page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    expect(records).to_contain_text('Saved while hidden', timeout=10000)
+    # A locked vault shows the change as soon as it opens.
+    other.page.locator('[data-tab=profile]:visible').click()
+    other.page.locator('#profile-lock').click()
+    device.save('Saved while locked')
+    other.unlock(MASTER)
+    expect(records).to_contain_text('Saved while locked', timeout=20000)
+    device.save('Seen after a lock')
+    expect(records).to_contain_text('Seen after a lock', timeout=10000)
+    other.close()
 
 
 def opening_signs_nobody_out(device, first):
@@ -926,6 +959,7 @@ def accounts_on(browser, url, platform):
     device.sync()
     cloud_sync_opens_during_the_check(device)
     sync_after_a_lost_connection(device, ids[first])
+    another_device_shows_it_at_once(browser, url, device, first)
     opening_signs_nobody_out(device, first)
     layouts(device, first)
     cancel_or_fail_changes_nothing(device, first, second, stranger)
@@ -942,7 +976,7 @@ def accounts_on(browser, url, platform):
     google(device, first, ids)
     the_last_log_out(device, first, next(email for email in ids if email.startswith('lina')))
     device.close()
-    print(f'Accounts on {platform}: Cloud sync during the check and after a lost connection, add, cancel, switch, log out, remove and the five screens passed', flush=True)
+    print(f'Accounts on {platform}: Cloud sync during the check and after a lost connection, changes of another device at once, add, cancel, switch, log out, remove and the five screens passed', flush=True)
 
 
 WITHOUT_SETTINGS = '''async () => {
