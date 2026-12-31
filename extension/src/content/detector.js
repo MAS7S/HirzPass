@@ -1,3 +1,5 @@
+import { isAddressForm } from './address-form.js';
+
 const SKIP_INPUT_TYPES = new Set([
   'hidden', 'submit', 'button', 'reset', 'image', 'file',
   'checkbox', 'radio', 'range', 'color', 'date', 'datetime-local',
@@ -185,6 +187,28 @@ function relatedInputs(anchor) {
     ancestor = ancestor.parentNode;
   }
   return nearest;
+}
+
+function inAddressForm(anchor) {
+  if (anchor.form) {
+    return isAddressForm(Array.from(anchor.form.elements || anchor.form.querySelectorAll('input'))
+      .filter(input => input instanceof HTMLInputElement), isVisibleInput);
+  }
+  // Without a form: the nearest part of the page that is about an address, unless a login comes first.
+  let ancestor = anchor.parentNode;
+  for (let depth = 0; depth < MAX_WRAPPER_DEPTH && !isBoundary(ancestor); depth++) {
+    const inputs = Array.from(ancestor.querySelectorAll('input')).filter(input => sameGroup(input, anchor));
+    if (inputs.some(input => input !== anchor && ['password', 'totp'].includes(classifyInput(input)))) return false;
+    if (isAddressForm(inputs, isVisibleInput)) return true;
+    ancestor = ancestor.parentNode;
+  }
+  return false;
+}
+
+/** Whether HirzPass shows itself at a field without being asked. The menu, the shortcut and the popup work in every field. */
+export function offersLogin(input) {
+  const kind = classifyInput(input);
+  return Boolean(kind) && !(kind === 'username' && inAddressForm(input));
 }
 
 export function generationFields(anchor) {

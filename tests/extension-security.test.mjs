@@ -41,7 +41,7 @@ import {
   saveVaultCache,
 } from '../extension/src/core/storage.js';
 import { clearSystemClipboard, writeSystemClipboard } from '../extension/src/offscreen/index.js';
-import { classifyInput, findRelatedFields, prepareFill, scanLoginInputs } from '../extension/src/content/detector.js';
+import { classifyInput, findRelatedFields, offersLogin, prepareFill, scanLoginInputs } from '../extension/src/content/detector.js';
 import { createAutofillOverlay } from '../extension/src/content/overlay.js';
 import { createSaveDetector } from '../extension/src/content/save-detector.js';
 import { errorType, unlockWithFingerprint } from '../extension/src/popup/biometric.js';
@@ -2713,6 +2713,42 @@ test('credential detection rejects hidden, disabled, search and misleading autoc
     fake.setAttribute('autocomplete', 'one-time-code');
     assert.equal(classifyInput(fake), null);
   });
+});
+
+// The same forms as for the Android app. A login is never lost: in doubt HirzPass shows itself.
+test('the email and phone of an address get no login by themselves, and every login keeps it', async () => {
+  const forms = JSON.parse(await readFile('tests/fixtures/address-forms.json', 'utf8'));
+  assert.ok(forms.filter(form => form.offers).length > 10 && forms.filter(form => !form.offers).length > 5);
+  for (const { name, offers, at, fields } of forms) {
+    for (const inForm of [true, false]) {
+      await withOverlayDom(async ({ rootElement, MockHTMLInputElement }) => {
+        const form = new HTMLFormElement('form');
+        const inputs = fields.map(field => {
+          const input = Object.assign(new MockHTMLInputElement(), { type: field.type || 'text', name: field.name, id: field.name,
+            hidden: Boolean(field.hidden), labels: field.label ? [{ textContent: field.label }] : [], form: inForm ? form : null });
+          if (field.autocomplete) input.setAttribute('autocomplete', field.autocomplete);
+          const line = document.createElement('div');
+          line.append(input);
+          form.append(line);
+          return input;
+        });
+        rootElement.append(form);
+        const input = inputs.find(input => input.name === at);
+        assert.equal(classifyInput(input), 'username', name); // Saving and filling on request still know it.
+        assert.equal(offersLogin(input), offers, `${name}, ${inForm ? 'in a form' : 'without a form'}`);
+        for (const other of inputs.filter(input => input.type === 'password' && !input.hidden)) assert.equal(offersLogin(other), true, name);
+        const overlay = createAutofillOverlay({
+          getConfig: async () => ({}),
+          fetchMatches: async () => ({ ok: true, unlocked: true, matches: [{ id: 'one' }] }),
+          fetchCredentials: async () => ({ ok: true, username: 'alice', password: 'fixture' }),
+        });
+        overlay.syncInputs(scanLoginInputs(document));
+        assert.equal(await overlay.quickFill(input), true, name);
+        assert.equal(input.value, 'alice', `${name}: the owner asked for it`);
+        overlay.destroy();
+      });
+    }
+  }
 });
 
 test('popup ignores unrelated forms, numeric fields and misleading neighbors', async () => {

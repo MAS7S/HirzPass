@@ -1,4 +1,4 @@
-import { getDeepActiveElement, isVisibleInput, observeLoginFields, preferredInput, prepareFill, scanLoginInputs } from './detector.js';
+import { getDeepActiveElement, isVisibleInput, observeLoginFields, offersLogin, preferredInput, prepareFill, scanLoginInputs } from './detector.js';
 import { createAutofillOverlay } from './overlay.js';
 import { createSaveBanner } from './save-banner.js';
 import { createSaveDetector } from './save-detector.js';
@@ -83,7 +83,7 @@ function initContentScript() {
     const active = getDeepActiveElement(document);
     if (active instanceof HTMLInputElement && entries.some(e => e.input === active)) {
       lastPreferredInput = active;
-      overlay.attachToInput(active);
+      if (offersLogin(active)) overlay.attachToInput(active);
       return;
     }
   });

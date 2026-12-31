@@ -1,5 +1,5 @@
 import { translate } from '../popup/i18n.js';
-import { classifyInput, generationFields, isVisibleInput, prepareFill } from './detector.js';
+import { classifyInput, generationFields, isVisibleInput, offersLogin, prepareFill } from './detector.js';
 import { createGenerator } from './generator.js';
 import { createItemBadge } from './item-badge.js';
 
@@ -1010,8 +1010,10 @@ export function createAutofillOverlay({
 
   function syncInputs(entries) {
     const activeSet = new Set(entries.map(entry => entry.input));
+    // Where the owner asked for it, it stays until they go on.
+    const offered = new Set(entries.filter(({ input, kind }) => input === activeInput || !kind || offersLogin(input)).map(entry => entry.input));
     for (const [input, badge] of badges.entries()) {
-      if (!activeSet.has(input)) {
+      if (!offered.has(input)) {
         badge.remove();
         badges.delete(input);
       }
@@ -1020,9 +1022,7 @@ export function createAutofillOverlay({
       activeInput = null;
       closeDropdown();
     }
-    for (const entry of entries) {
-      createBadgeForInput(entry.input);
-    }
+    for (const input of offered) createBadgeForInput(input);
     if (entries.length > 0) {
       const cfg = getConfig();
       if (cfg && typeof cfg.then === 'function') {
@@ -1051,7 +1051,7 @@ export function createAutofillOverlay({
   function onDocumentFocusIn(event) {
     const target = event.composedPath?.()[0] ?? event.target;
     if (!(target instanceof HTMLInputElement)) return;
-    if (classifyInput(target)) {
+    if (offersLogin(target) || target === activeInput && classifyInput(target)) {
       attachToInput(target);
     } else {
       activeInput = null;
