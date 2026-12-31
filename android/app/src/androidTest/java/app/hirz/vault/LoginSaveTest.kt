@@ -52,6 +52,10 @@ class LoginSaveTest : SealedVaultChecks() {
         .put("pkg", "com.android.chrome").put("username", "person").put("password", "n\u00e9w \"/\\ \u0633\u0631").apply(more)
     private fun staged(change: JSONObject) = LoginToSave("one", NativeVault(context).stage("one", change), change)
     private fun save(login: LoginToSave, core: VaultCore = byDevice()) = core.use { LoginSave.save(context, found(), it, login) }
+    private fun openForAutofill() {
+        val begun = FillVault.begin() // It closes every open vault, so it comes first.
+        assertTrue(FillVault.open(context, "one", byDevice(), begun))
+    }
     private fun opened(name: String, envelope: String) =
         byDevice().use { JSONObject(String(it.openRecord(name, envelope)!!)) }
 
@@ -93,8 +97,7 @@ class LoginSaveTest : SealedVaultChecks() {
             assertEquals(name, before.get(name).toString(), saved.get(name).toString())
         }
         assertEquals(login.getString("envelope"), rows("outbox").single().getString(4))
-        val begun = FillVault.begin()
-        assertTrue(FillVault.open(context, "one", byDevice(), begun))
+        openForAutofill()
         assertEquals("n\u00e9w \"/\\ \u0633\u0631", FillVault.login(context, "one", id)!!.getString("password"))
         assertFalse(waits())
     }
@@ -121,7 +124,7 @@ class LoginSaveTest : SealedVaultChecks() {
     }
 
     @Test fun aVaultThatIsOpenForAutofillAsksNothing() {
-        assertTrue(FillVault.open(context, "one", byDevice(), FillVault.begin()))
+        openForAutofill()
         assertNull(LoginSave.start(context, staged(change())))
         LoginSave.worker.submit {}.get()
         assertEquals(1, rows("outbox").size)
@@ -153,11 +156,12 @@ class LoginSaveTest : SealedVaultChecks() {
     private fun signInElsewhere(password: String) {
         screen.serviceInfo = screen.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
             AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
-        assertTrue(FillVault.open(context, "one", byDevice(), FillVault.begin()))
+        openForAutofill()
         context.startActivity(Intent().setComponent(ComponentName(instrumentation.context.packageName, "app.hirz.vault.OtherAppLogin"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val name = waitFor("the login page") { nodes().firstOrNull { it.isEditable && it.hintText?.toString() == "username" } }
-        assertTrue(name.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
+        // Android may have given the first field the focus already, and then refuses to do it again.
+        waitFor("the focus") { true.takeIf { name.performAction(AccessibilityNodeInfo.ACTION_FOCUS) || name.refresh() && name.isFocused } }
         waitFor("the answer of HirzPass") { nodes().firstOrNull { it.text?.toString() == context.getString(R.string.autofill_search) } }
         type(name, "someone")
         type(waitFor("the password") { nodes().firstOrNull { it.isPassword && it.isEditable } }, password)
