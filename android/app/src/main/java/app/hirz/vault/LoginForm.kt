@@ -6,10 +6,12 @@ import org.json.JSONArray
 /**
  * A field that a login can go into. [origin] is the website that asks for it: null when the page names none, and empty when
  * it must get no account by itself. Then [frame] tells apart what is not the same website. [onlyAsked] is a field for something
- * else, such as a search: it is here only because the owner asks in it, and is never part of a login.
+ * else, such as a search: it is here only because the owner asks in it, and is never part of a login. [neverSaved] is filled as a
+ * username only because its labels sound like one: if they mislead, it holds a password, which must not become a username.
  */
 internal data class AutofillField(val id: AutofillId, val kind: FieldKind, val focused: Boolean, val origin: String?, val window: Int,
-    val webInput: Boolean, val frame: Int, val newPassword: Boolean, val onlyAsked: Boolean = false)
+    val webInput: Boolean, val frame: Int, val newPassword: Boolean, val onlyAsked: Boolean = false,
+    val neverSaved: Boolean = false)
 
 /** The fields that belong together: the one in use, and the nearest others of the same website. */
 internal class LoginForm(val focus: AutofillField, val fields: List<AutofillField>) {

@@ -229,11 +229,17 @@ class HirzAutofillService : AutofillService() {
             val id = node.autofillId
             val description = listOfNotNull(node.idEntry, node.hint, node.contentDescription).joinToString(" ")
             val hints = node.autofillHints.orEmpty().toList()
-            val kind = classifyField(hints, attrs, node.inputType, description, true)
+            val found = classifyField(hints, attrs, node.inputType, description, true)
+            val mention = if (found != FieldKind.PASSWORD || markedAsPassword(hints, attrs, node.inputType)) null
+                else if (forOtherText(node.inputType, attrs)) Mention.OTHER
+                else passwordMention(listOfNotNull(node.idEntry, node.hint, node.contentDescription?.toString()) +
+                    html?.attributes.orEmpty().filter { it.first.lowercase() in LABELS }.mapNotNull { it.second })
+            val kind = if (mention == Mention.ADDRESS) FieldKind.USERNAME else found
             val focused = node.isFocused || pressed != null && id == pressed
             // The owner asks for this very field. The address bar of a browser stays out: what goes in there is searched for.
             val asked = manual && focused && (!browser || webInput)
-            val other = kind != FieldKind.PASSWORD && !namedForUser(hints, attrs) && excludedInput(node.inputType, attrs, description)
+            val other = if (mention != null) mention == Mention.OTHER
+                else kind != FieldKind.PASSWORD && !namedForUser(hints, attrs) && excludedInput(node.inputType, attrs, description)
             if (id != null && kind != null && (!hidden || focused) &&
                 (node.autofillType == android.view.View.AUTOFILL_TYPE_TEXT ||
                     (html?.tag.equals("input", true) && "readonly" !in attrs && "disabled" !in attrs &&
@@ -241,7 +247,8 @@ class HirzAutofillService : AutofillService() {
                     (node.inputType and InputType.TYPE_MASK_CLASS != 0))) {
                 if (other && !asked) leftOut++
                 else fields.add(AutofillField(id, if (other) FieldKind.UNKNOWN else kind, focused, if (unnamed) "" else origin, currentWindow,
-                    webInput, frame, kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs), onlyAsked = other))
+                    webInput, frame, kind == FieldKind.PASSWORD && namedForNewPassword(hints, attrs), onlyAsked = other,
+                    neverSaved = mention == Mention.ADDRESS))
             }
             for (i in 0 until node.childCount) visit(node.getChildAt(i), origin, scheme, webInput, hidden, frame, own, depth + 1)
         }
@@ -335,8 +342,9 @@ class HirzAutofillService : AutofillService() {
             // A field for a new password is not named before the owner is in it: Android would not ask again for it, and offer nothing there.
             // What the owner types on another website inside an app is no login of that app.
             val otherSite = !browser && candidate != null && host == null
-            if (!searchOnly && !locked && !otherSite && profile != null && (password != null || user != null) && pkg != packageName) {
-                val previousUser = user ?: priorState?.takeIf {
+            val savedUser = form.user?.takeUnless { it.neverSaved }?.id
+            if (!searchOnly && !locked && !otherSite && profile != null && (password != null || savedUser != null) && pkg != packageName) {
+                val previousUser = savedUser ?: priorState?.takeIf {
                     it.getString("pkg") == pkg && it.getString("profile") == profile &&
                         sameStep(it.getString("host"), host) && (host != null || sameStep(it.getString("page"), page))
                 }?.getParcelable<AutofillId>("user")
@@ -345,7 +353,7 @@ class HirzAutofillService : AutofillService() {
                 ).apply {
                     previousUser?.let { setOptionalIds(arrayOf(it)) }
                     setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
-                } else SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(requireNotNull(user))).apply {
+                } else SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(requireNotNull(savedUser))).apply {
                     if (Build.VERSION.SDK_INT >= 29) setFlags(SaveInfo.FLAG_DELAY_SAVE)
                 }
                 response.setSaveInfo(info.build()).setClientState(android.os.Bundle().apply {
@@ -407,7 +415,8 @@ internal object FillDiagnostics {
 
 internal fun classifyField(hints: List<String>, html: Map<String, String>, input: Int, description: String, fallback: Boolean): FieldKind? {
     fun keyword(value: String): FieldKind? {
-        val text = value.lowercase(java.util.Locale.ROOT)
+        // Without the space, forgotPassword has an "otp" in it.
+        val text = value.lowercase(java.util.Locale.ROOT).replace("forgotpass", "forgot pass")
         return when {
             text.containsAny("one-time-code", "onetimecode", "otp", "verification", "رمز التحقق", "رمز تحقق") -> FieldKind.OTP
             text.containsAny("password", "passwd", "passcode", "كلمة المرور", "كلمة السر") -> FieldKind.PASSWORD
@@ -430,16 +439,28 @@ internal fun classifyField(hints: List<String>, html: Map<String, String>, input
 }
 
 
+private val LABELS = setOf("name", "id", "placeholder", "aria-label")
+
+/** Whether the field hides its text, or its app or website says that it is for a password. A name or a label only mentions one. */
+internal fun markedAsPassword(hints: List<String>, html: Map<String, String>, input: Int): Boolean =
+    classifyField(hints, html.filterKeys { it == "autocomplete" || it == "type" }, input, "", false) == FieldKind.PASSWORD
+
+/** Many lines say nothing here: a plain text field of Android has them unless the app says otherwise. */
+private fun forOtherText(input: Int, html: Map<String, String>) = html["type"] == "search" ||
+    input and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && input and InputType.TYPE_MASK_VARIATION in OTHER_VARIATIONS
+
 internal fun hasLoginEvidence(kinds: List<FieldKind>, focused: FieldKind, manual: Boolean): Boolean =
     FieldKind.PASSWORD in kinds || focused != FieldKind.UNKNOWN ||
         (manual && kinds.any { it != FieldKind.UNKNOWN })
+
+private val OTHER_VARIATIONS = setOf(InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
+    InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_FILTER)
 
 internal fun excludedInput(input: Int, html: Map<String, String>, description: String): Boolean {
     val textClass = input and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT
     val variation = input and InputType.TYPE_MASK_VARIATION
     if (textClass && (input and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0 ||
-            variation in setOf(InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE,
-                InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_FILTER))) return true
+            variation in OTHER_VARIATIONS)) return true
     if (html["type"] == "search" || html["enterkeyhint"] in setOf("send", "search")) return true
     val words = (description + " " + listOf("name", "id", "placeholder", "aria-label")
         .joinToString(" ") { html[it].orEmpty() }).lowercase(java.util.Locale.ROOT)
