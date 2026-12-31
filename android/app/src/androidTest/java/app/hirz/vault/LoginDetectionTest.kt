@@ -95,6 +95,18 @@ class LoginDetectionTest {
         assertNull(LoginFocusService.active?.browserHost("com.chrome.beta"))
     }
 
+    @Test fun turningTheAutomaticSwitchingOffKeepsTheDetection() {
+        try {
+            detect(true)
+            KeyboardSwitch.setAutomatic(context, false)
+            open("https://example.com/")
+            waitFor("the website") { true.takeIf { LoginFocusService.active?.browserHost(chrome) == "example.com" } }
+            detect(false)
+            detect(true)
+            waitFor("the website after a new start") { true.takeIf { LoginFocusService.active?.browserHost(chrome) == "example.com" } }
+        } finally { KeyboardSwitch.setAutomatic(context, true) }
+    }
+
     /** The autofill list of Android takes the focus from the browser in the same way. */
     @Test fun aWindowOnTopDoesNotHideTheWebsite() {
         detect(true)

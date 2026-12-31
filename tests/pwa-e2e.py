@@ -2788,11 +2788,17 @@ def android_autofill_test(browser, url):
     expect(page.locator("#keyboard-automatic")).to_be_checked()
     detection = page.locator("#keyboard-detection")
     page.locator("#keyboard-automatic").uncheck()
-    expect(detection).to_be_disabled()  # Android hides the service while switching is off.
+    # The detection has a switch of its own, whether HirzPass changes the keyboard or not.
+    expect(detection).to_be_enabled()
+    page.evaluate("keyboard.granted = keyboard.detection = true; window.dispatchEvent(new Event('focus'))")
+    expect(detection).to_be_checked()
+    detection.click()
+    expect(detection).not_to_be_checked()
+    page.evaluate("keyboard.granted = false; window.dispatchEvent(new Event('focus'))")
     page.locator("#keyboard-return").check()
     assert page.evaluate("[keyboard.automatic, keyboard.returnAfterFill]") == [False, True]
     page.locator("#keyboard-automatic").check()
-    expect(detection).to_be_enabled()
+    expect(detection).not_to_be_checked()
     # The switch turns on only after the agreement, and only once Android confirms it.
     agreement = page.locator("#keyboard-detection-dialog")
     page.evaluate("keyboard.granted = true; window.dispatchEvent(new Event('focus'))")

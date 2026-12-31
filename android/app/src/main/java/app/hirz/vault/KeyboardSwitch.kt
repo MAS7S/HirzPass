@@ -45,7 +45,6 @@ internal object KeyboardSwitch {
     fun returnsAfterFill(context: Context) = preferences(context).getBoolean(RETURN_AFTER_FILL, false)
     fun setAutomatic(context: Context, enabled: Boolean) {
         preferences(context).edit().putBoolean(ENABLE_AUTOMATIC_SWITCHING, enabled).apply()
-        ComponentExposure.syncLoginFocusService(context)
         if (!enabled) restore(context)
     }
     fun setReturnAfterFill(context: Context, enabled: Boolean) =
@@ -109,17 +108,6 @@ internal class ManualKeyboardOverride {
     }
 }
 open class LoginFocusService : AccessibilityService() {
-    private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == KeyboardSwitch.ENABLE_AUTOMATIC_SWITCHING) {
-            ComponentExposure.syncLoginFocusService(this)
-            if (!KeyboardSwitch.automaticEnabled(this)) {
-                KeyboardSwitch.restore(this)
-            }
-        }
-    }
-    private val keyboardPreferences by lazy {
-        getSharedPreferences(KeyboardSwitch.PREFERENCES, MODE_PRIVATE)
-    }
     companion object {
         /** The website in a browser changed, or this service started or stopped. */
         var onPageChanged: (() -> Unit)? = null
@@ -129,12 +117,6 @@ open class LoginFocusService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         active = this
-        keyboardPreferences.registerOnSharedPreferenceChangeListener(settingsListener)
-        if (!KeyboardSwitch.automaticEnabled(this)) {
-            KeyboardSwitch.restore(this)
-            ComponentExposure.syncLoginFocusService(this)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) disableSelf()
-        }
         onPageChanged?.invoke()
     }
 
@@ -504,6 +486,7 @@ open class LoginFocusService : AccessibilityService() {
     private val diagnosticUntil = android.os.SystemClock.elapsedRealtime() + 15 * 60 * 1000
 
     private fun inspectSamsung(pkg: String, source: android.view.accessibility.AccessibilityNodeInfo?, diagnose: Boolean) {
+        if (!KeyboardSwitch.automaticEnabled(this)) { cancelRestore(); return }
         val roots = windowsOf(pkg).all
         var focused: android.view.accessibility.AccessibilityNodeInfo? = null
         try {
@@ -522,7 +505,6 @@ open class LoginFocusService : AccessibilityService() {
             val excluded = listOf("search", "query", "message", "comment", "chat", "بحث", "رسالة", "تعليق").any { hint.contains(it) }
             val allowed = !address && !excluded && node != null && (editable || page && node.className?.toString()?.contains("WebView", true) == true)
             val reason = when {
-                !KeyboardSwitch.automaticEnabled(this) -> "disabled"
                 !KeyboardSwitch.granted(this) -> "WRITE_SECURE_SETTINGS missing"
                 node == null -> "no input node"
                 address -> "address bar"
@@ -540,7 +522,7 @@ open class LoginFocusService : AccessibilityService() {
     }
 
     private fun inspectFocus(source: android.view.accessibility.AccessibilityNodeInfo?) {
-        if (!KeyboardSwitch.automaticEnabled(this)) { cancelRestore(); KeyboardSwitch.restore(this); return }
+        if (!KeyboardSwitch.automaticEnabled(this)) { cancelRestore(); return }
         val pkg = source?.packageName?.toString() ?: rootInActiveWindow?.let { try { it.packageName?.toString() } finally { it.recycle() } }
         if (samsung(pkg)) { inspectSamsung(pkg!!, source, false); return }
         val root = rootInActiveWindow ?: run { scheduleRestore(); return }
@@ -577,7 +559,7 @@ open class LoginFocusService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() == packageName) return
-        if (!KeyboardSwitch.automaticEnabled(this) || NativeVault.activeProfile(this) == null) {
+        if (NativeVault.activeProfile(this) == null) {
             detectionHandler.removeCallbacks(detectFocused)
             detectionPending = false
             cancelRestore()
@@ -630,7 +612,6 @@ open class LoginFocusService : AccessibilityService() {
     override fun onInterrupt() { detectionHandler.removeCallbacksAndMessages(null); detectionPending = false; cancelRestore(); KeyboardSwitch.restore(this) }
     override fun onDestroy() {
         detectionHandler.removeCallbacksAndMessages(null)
-        keyboardPreferences.unregisterOnSharedPreferenceChangeListener(settingsListener)
         active = null
         onPageChanged?.invoke()
         KeyboardSwitch.restore(this)

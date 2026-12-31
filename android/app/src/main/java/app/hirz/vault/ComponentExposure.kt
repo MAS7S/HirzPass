@@ -35,9 +35,11 @@ internal object ComponentExposure {
         setComponentEnabled(context, rikka.shizuku.ShizukuProvider::class.java, enabled)
     }
 
-    fun syncLoginFocusService(context: Context) {
-        setComponentEnabled(context, LoginFocusService::class.java, KeyboardSwitch.automaticEnabled(context))
-    }
+    /**
+     * Android lists the login field detection, and runs it only once the owner turned it on there or in HirzPass. Older versions
+     * took it off the list together with the automatic switching of keyboards.
+     */
+    fun listLoginDetection(context: Context) = setComponentEnabled(context, LoginFocusService::class.java, true)
 
     fun isQuickFillConfigured(context: Context): Boolean {
         if (NativeVault.activeProfile(context) == null) return false
@@ -60,7 +62,7 @@ internal object ComponentExposure {
     }
 
     fun syncAll(context: Context) {
-        syncLoginFocusService(context)
+        listLoginDetection(context)
         syncQuickFillTile(context)
         if (KeyboardSwitch.granted(context)) {
             setShizukuProviderEnabled(context, false)

@@ -63,7 +63,8 @@ final class LoginDetectionSettings {
 
     /** Adds or removes only the HirzPass service. Services of other apps stay as they are. */
     private static boolean write(Context context, boolean enabled) {
-        if (!KeyboardSwitch.INSTANCE.granted(context) || enabled && !KeyboardSwitch.INSTANCE.automaticEnabled(context)) return false;
+        if (!KeyboardSwitch.INSTANCE.granted(context)) return false;
+        if (enabled) ComponentExposure.INSTANCE.listLoginDetection(context);
         ComponentName own = new ComponentName(context, LoginFocusService.class);
         String current = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         List<String> services = new ArrayList<>();
@@ -102,10 +103,8 @@ final class LoginDetectionSettings {
     /** From the message of the HirzPass keyboard: starts what the owner had turned on, or opens the page where they can. */
     static void resume(Context context) {
         if (resuming) return;
-        if (!KeyboardSwitch.INSTANCE.automaticEnabled(context)) {
-            // Android does not list the service then. The switch for it is in HirzPass.
-            context.startActivity(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } else if (stopped(context) && KeyboardSwitch.INSTANCE.granted(context)) {
+        ComponentExposure.INSTANCE.listLoginDetection(context); // After an update, the keyboard can be used before the app was open.
+        if (stopped(context) && KeyboardSwitch.INSTANCE.granted(context)) {
             resuming = true;
             set(context, true, started -> {
                 resuming = false;

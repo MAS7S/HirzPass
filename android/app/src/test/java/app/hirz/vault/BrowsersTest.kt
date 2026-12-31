@@ -3,6 +3,7 @@ package app.hirz.vault
 import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
 import android.os.Looper
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONObject
@@ -312,6 +313,42 @@ class BrowsersTest {
             assertEquals(own, keyboardUnder(node("android")))
             assertEquals("com.other/.Keyboard", keyboardUnder(node("com.example")))
         } finally { before.set(KeyboardSwitch, null) }
+    }
+
+    /** The detection and the switching are two settings. */
+    @Test fun withoutAutomaticSwitchingTheWebsiteIsStillKnownAndNoKeyboardChanges() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions("android.permission.WRITE_SECURE_SETTINGS")
+        newPhone()
+        java.security.Security.addProvider(FakeKeys())
+        NativeVault(app).replace("one", org.json.JSONArray(), org.json.JSONArray())
+        val setting = android.provider.Settings.Secure.DEFAULT_INPUT_METHOD
+        val own = android.content.ComponentName(app, HirzKeyboardService::class.java).flattenToShortString()
+        val methods = shadowOf(app.getSystemService(android.view.inputmethod.InputMethodManager::class.java))
+        methods.setEnabledInputMethodInfoList(listOf(android.view.inputmethod.InputMethodInfo(app.packageName, HirzKeyboardService::class.java.name, "", "")))
+        fun keyboardAfterTheEvents(site: String): String? {
+            android.provider.Settings.Secure.putString(app.contentResolver, setting, "com.other/.Keyboard")
+            var heard = 0
+            LoginFocusService.onPageChanged = { heard++ }
+            show(login(site, "$site.com"))
+            for (type in listOf(AccessibilityEvent.TYPE_VIEW_FOCUSED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+                service.onAccessibilityEvent(AccessibilityEvent.obtain(type).apply { packageName = chrome })
+                shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+            }
+            assertEquals("the keyboard hears of $site", 1, heard)
+            assertEquals("$site.com", service.browserHost(chrome))
+            return android.provider.Settings.Secure.getString(app.contentResolver, setting)
+        }
+        try {
+            KeyboardSwitch.setAutomatic(app, false)
+            assertEquals("com.other/.Keyboard", keyboardAfterTheEvents("github"))
+            KeyboardSwitch.setAutomatic(app, true)
+            assertEquals(own, keyboardAfterTheEvents("gitlab"))
+        } finally {
+            KeyboardSwitch::class.java.getDeclaredField("previous").apply { isAccessible = true }.set(KeyboardSwitch, null)
+            app.getSharedPreferences(NativeVault.PREFS_NAME, 0).edit().clear().commit()
+            java.security.Security.removeProvider("AndroidKeyStore")
+        }
     }
 
     @Test fun aWindowThatDoesNotAnswerCouldBeTheOneInUse() {
