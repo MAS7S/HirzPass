@@ -112,13 +112,15 @@ internal class NativeVault(private val context: Context) {
 
     val profile: String? get() = prefs.getString("profile", null)
 
-    fun stage(expectedProfile: String, change: JSONObject) {
+    /** Returns the token of the change, for [acknowledge]. */
+    fun stage(expectedProfile: String, change: JSONObject): String {
         synchronized(queueLock) {
             check(expectedProfile.isNotEmpty() && expectedProfile == profile)
             ensureWrapKey()
             val id = java.util.UUID.randomUUID().toString()
             val envelope = buildPendingEnvelope(wrapPublicKey(), expectedProfile, change)
             check(prefs.edit().putString("pending.$id", envelope.toString()).commit())
+            return "pending.$id"
         }
     }
 
