@@ -905,6 +905,7 @@
   "unlock.confirm": "Confirm Master Password",
   "unlock.forgot": "Forgot your Master Password?",
   "unlock.fingerprint": "Use fingerprint",
+  "unlock.cancelFingerprint": "Cancel fingerprint",
   "unlock.submit": "Unlock HirzPass",
   "password.emptyTitle": "Never forget another password",
   "password.emptyDescription": "Securely store and automatically fill your passwords in apps and websites",

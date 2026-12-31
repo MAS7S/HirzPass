@@ -69,3 +69,23 @@ export function shouldKeepSplashOnHidden({
   if (desktop && windowsSessionLocked) return false;
   return Boolean(hidden && automaticUnlock && !blocked && !session && supportsPasskeys && usable && !buttonHidden);
 }
+
+/**
+ * Waits for an answer of the device, but only until the signal stops it. Something else can hold the request, such as
+ * another password manager, and may ignore the signal. An answer that still comes goes to `discard` and nowhere else.
+ */
+export function untilStopped(signal, answer, discard = () => {}) {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new DOMException('Stopped', 'AbortError'));
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    answer.then(value => {
+      if (signal.aborted) return discard(value);
+      signal.removeEventListener('abort', stop);
+      resolve(value);
+    }, error => {
+      signal.removeEventListener('abort', stop);
+      reject(error);
+    });
+  });
+}

@@ -687,13 +687,15 @@ def passkey_test(browser, url):
         page.evaluate("localStorage.setItem('fixture.webauthnGetMode', 'hold')")
         page.reload(wait_until="domcontentloaded")
         page.wait_for_function("() => typeof window.__resolvePendingPasskey === 'function'")
-        expect(page.locator("#unlock-splash")).to_be_visible()
+        # Another extension can hold the request, so the password can be typed meanwhile.
+        expect(page.locator("#unlock-splash")).to_be_hidden()
         assert page.locator("#unlock-splash").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(246, 249, 251)"
         assert page.evaluate("""() => {
-          const title = document.getElementById('lock-title').getBoundingClientRect();
-          const hit = document.elementFromPoint(title.left + title.width / 2, title.top + title.height / 2);
-          return Boolean(hit?.closest('#unlock-splash'));
+          const field = document.getElementById('master').getBoundingClientRect();
+          const hit = document.elementFromPoint(field.left + field.width / 3, field.top + field.height / 2);
+          return Boolean(hit?.closest('#unlock-form'));
         }""")
+        expect(page.locator("#passkey-unlock")).to_have_text("Cancel fingerprint")
         page.evaluate("localStorage.removeItem('fixture.webauthnGetMode'); window.__resolvePendingPasskey();")
         expect(page.locator("#unlock-splash")).to_be_hidden(timeout=20000)
         expect(page.locator("#unlocked")).to_be_visible()
@@ -1267,8 +1269,10 @@ def slow_storage_test(browser, url):
 
         page = start(context, always=False)
         page.wait_for_timeout(3000)
-        expect(page.locator("#unlock-splash")).to_be_visible()  # Still looking for the account.
-        expect(page.locator("#unlock-form")).to_be_visible(timeout=30000)
+        expect(page).to_have_url(url)  # Still looking for the account. Its vault can open meanwhile.
+        expect(page.locator("#unlock-form")).to_be_visible()
+        expect(page.locator("#lock-logout")).to_be_visible(timeout=30000)
+        page.wait_for_function("() => !document.getElementById('lock-logout').inert", timeout=30000)
         assert page.evaluate("sessionStorage.getItem('fixture.starts')") == "2"
         page.close()
 
@@ -3150,6 +3154,8 @@ CHECKS = {
     # The device prompt on the unlock screen, in the same three versions.
     "unlock prompt": ["biometric-unlock.py"],
     "unlock prompt windows": ["biometric-unlock.py", "--windows"],
+    # Something else holds the prompt, or the server does not answer: the password still opens the vault.
+    "unlock wait": ["passkey-wait.py"],
     # Between the start and the items: no old page and no false empty vault. And only the rows on the screen are drawn.
     "first screen": ["first-screen.py"],
     "first screen windows": ["first-screen.py", "--windows"],
@@ -3203,7 +3209,7 @@ PARTS = [
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
     ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows"],
     ["workspace", "android autofill", "device backup", "update",
-     "unlock prompt", "unlock prompt windows", "press effect", "two-step"],
+     "unlock prompt", "unlock prompt windows", "unlock wait", "press effect", "two-step"],
     ["extension unlock", "extension passkeys", "switch account update", "theme windows",
      "latest pages web", "latest pages android", "latest pages windows"],
     ["switch account web", "account safety web", "vault settings web"],

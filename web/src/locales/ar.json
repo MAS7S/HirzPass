@@ -905,6 +905,7 @@
   "unlock.confirm": "تأكيد كلمة المرور الرئيسية",
   "unlock.forgot": "هل نسيت كلمة المرور الرئيسية؟",
   "unlock.fingerprint": "استخدام بصمة الإصبع",
+  "unlock.cancelFingerprint": "إلغاء بصمة الإصبع",
   "unlock.submit": "فتح HirzPass",
   "password.emptyTitle": "لا تنسَ كلمة مرور بعد اليوم",
   "password.emptyDescription": "احفظ كلمات مرورك بأمان واملأها تلقائيًا في التطبيقات والمواقع",
