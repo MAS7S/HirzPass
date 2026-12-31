@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createLiveWatch } from '../web/src/sync/live.js';
+import { createLiveWatch, keepWatch } from '../web/src/sync/live.js';
+import { createRetry, RETRY_DELAYS } from '../web/src/sync/retry.js';
 
 const at = (seconds, nanoseconds = 0) => ({ seconds, nanoseconds });
 const settle = () => new Promise(done => setTimeout(done, 20));
@@ -135,4 +136,110 @@ test('a sync that could read nothing new is not repeated without another change'
   await settle();
   await settle();
   assert.deepEqual([open.syncs, open.cursor], [1, at(10)]);
+});
+
+test('a failure is tried again after 5, 15, 30 and 60 seconds, and there is no timer without one', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const retry = createRetry();
+  let runs = 0;
+  const fail = () => { runs++; retry.later(fail); };
+  t.mock.timers.tick(600_000);
+  assert.equal(runs, 0);
+  retry.later(fail);
+  retry.later(() => assert.fail('Only one try waits'));
+  for (const wait of [5_000, 15_000, 30_000, 60_000, 60_000, 60_000]) {
+    const before = runs;
+    t.mock.timers.tick(wait - 1);
+    assert.equal(runs, before);
+    t.mock.timers.tick(1);
+    assert.equal(runs, before + 1);
+  }
+  assert.deepEqual(RETRY_DELAYS, [5_000, 15_000, 30_000, 60_000]);
+  retry.reset(); // It worked, or the vault is locked.
+  t.mock.timers.tick(600_000);
+  assert.equal(runs, 6);
+  retry.later(fail);
+  t.mock.timers.tick(5_000);
+  assert.equal(runs, 7);
+});
+
+test('a watch that ended with an error starts again by itself, with one sync also when nothing seems new', async () => {
+  const open = vault(createLiveWatch({ pause: 0, delays: [30] }));
+  open.changed(at(10));
+  open.ended(new Error('resource-exhausted'));
+  await settle();
+  assert.deepEqual([open.starts, open.syncs], [1, 0]);
+  await settle();
+  assert.equal(open.starts, 2);
+  open.changed(at(10));
+  open.changed(at(10));
+  await settle();
+  assert.equal(open.syncs, 1);
+  open.changed(undefined); // The vault has no records.
+  await settle();
+  assert.equal(open.syncs, 1);
+});
+
+test('the sync after a restart also runs for a vault without records', async () => {
+  const open = vault(createLiveWatch({ pause: 0, delays: [0] }));
+  open.ended(new Error('unavailable'));
+  await settle();
+  open.changed(undefined);
+  await settle();
+  assert.deepEqual([open.starts, open.syncs], [2, 1]);
+});
+
+test('a watch that a sync started again does not start a second time after its wait', async () => {
+  const live = createLiveWatch({ pause: 0, delays: [30] });
+  const open = vault(live);
+  open.ended(new Error('unavailable'));
+  open.start();
+  assert.equal(open.starts, 2);
+  await settle();
+  await settle();
+  assert.equal(open.starts, 2);
+});
+
+test('a watch that the server refused waits, also when a sync works meanwhile', async () => {
+  const open = vault(createLiveWatch({ pause: 0, delays: [30] }));
+  open.ended({ code: 'permission-denied' });
+  open.start();
+  assert.equal(open.starts, 1);
+  await settle();
+  await settle();
+  assert.equal(open.starts, 2);
+});
+
+test('a locked vault is not watched again, also when its watch ended just before', async () => {
+  const live = createLiveWatch({ pause: 0, delays: [0] });
+  const open = vault(live);
+  assert.equal(live.has(open.key), true);
+  open.ended(new Error('unavailable'));
+  assert.equal(live.has(open.key), true);
+  live.stop();
+  await settle();
+  assert.deepEqual([open.starts, open.syncs, live.has(open.key)], [1, 0, false]);
+});
+
+test('every error is told at once, and the wait grows until a watch worked for a while', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const starts = [], errors = [];
+  let ended;
+  const kept = keepWatch((_, end) => { starts.push(Date.now()); ended = end; return () => {}; }, {
+    changed: () => {}, failed: error => errors.push(error.code),
+  });
+  ended({ code: 'permission-denied' });
+  assert.deepEqual(errors, ['permission-denied']);
+  t.mock.timers.tick(5_000);
+  ended({ code: 'internal' });
+  t.mock.timers.tick(15_000);
+  assert.deepEqual(starts, [0, 5_000, 20_000]);
+  t.mock.timers.tick(60_000);
+  ended({ code: 'internal' });
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(starts, [0, 5_000, 20_000, 85_000]);
+  kept.stop();
+  ended({ code: 'internal' }); // Late.
+  t.mock.timers.tick(600_000);
+  assert.deepEqual([starts.length, errors.length], [4, 3]);
 });
