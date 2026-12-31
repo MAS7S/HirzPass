@@ -488,6 +488,8 @@ def enroll_fingerprint(page):
     switch = page.locator('#biometric-switch')
     if switch.is_checked():
         switch.click()
+        # The switch is off at once, but a click before the fingerprint is gone would only remove it again.
+        expect(page.locator('#passkey-remove')).to_be_enabled(timeout=20000)
         expect(switch).not_to_be_checked()
     switch.click()
     page.locator('#master-prompt [name=password]').fill(MASTER)
