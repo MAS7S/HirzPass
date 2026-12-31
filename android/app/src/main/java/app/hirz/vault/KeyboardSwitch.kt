@@ -43,9 +43,13 @@ internal object KeyboardSwitch {
     private val manualOverride = ManualKeyboardOverride()
     fun automaticEnabled(context: Context) = preferences(context).getBoolean(ENABLE_AUTOMATIC_SWITCHING, true)
     fun returnsAfterFill(context: Context) = preferences(context).getBoolean(RETURN_AFTER_FILL, false)
+    /** Call this on the main thread, where the keyboards are switched too. */
     fun setAutomatic(context: Context, enabled: Boolean) {
         preferences(context).edit().putBoolean(ENABLE_AUTOMATIC_SWITCHING, enabled).apply()
-        if (!enabled) restore(context)
+        if (!enabled) {
+            restore(context)
+            previous = null
+        }
     }
     fun setReturnAfterFill(context: Context, enabled: Boolean) =
         preferences(context).edit().putBoolean(RETURN_AFTER_FILL, enabled).apply()

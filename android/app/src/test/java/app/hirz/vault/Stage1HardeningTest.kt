@@ -67,6 +67,17 @@ class Stage1HardeningTest {
         ComponentExposure.syncAll(context)
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, listed())
 
+        // Where Android remembers that it was on, it must not start before the owner turns it on again. Later that stays.
+        val key = android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val remembered = "other.app/.Service:" + ComponentName(context, LoginFocusService::class.java).flattenToString()
+        org.robolectric.Shadows.shadowOf(context).grantPermissions("android.permission.WRITE_SECURE_SETTINGS")
+        ComponentExposure.setComponentEnabled(context, LoginFocusService::class.java, false)
+        for (expected in listOf("other.app/.Service", remembered)) {
+            android.provider.Settings.Secure.putString(context.contentResolver, key, remembered)
+            ComponentExposure.syncAll(context)
+            assertEquals(expected, android.provider.Settings.Secure.getString(context.contentResolver, key))
+        }
+
         // The Settings page writes the preferences through these setters.
         for (automatic in listOf(true, false)) {
             KeyboardSwitch.setAutomatic(context, automatic)

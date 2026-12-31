@@ -344,6 +344,12 @@ class BrowsersTest {
             assertEquals("com.other/.Keyboard", keyboardAfterTheEvents("github"))
             KeyboardSwitch.setAutomatic(app, true)
             assertEquals(own, keyboardAfterTheEvents("gitlab"))
+            // Turned off while HirzPass had switched: the other keyboard comes back, and nothing changes the next one.
+            KeyboardSwitch.setAutomatic(app, false)
+            assertEquals("com.other/.Keyboard", android.provider.Settings.Secure.getString(app.contentResolver, setting))
+            android.provider.Settings.Secure.putString(app.contentResolver, setting, own)
+            service.onInterrupt()
+            assertEquals(own, android.provider.Settings.Secure.getString(app.contentResolver, setting))
         } finally {
             KeyboardSwitch::class.java.getDeclaredField("previous").apply { isAccessible = true }.set(KeyboardSwitch, null)
             app.getSharedPreferences(NativeVault.PREFS_NAME, 0).edit().clear().commit()

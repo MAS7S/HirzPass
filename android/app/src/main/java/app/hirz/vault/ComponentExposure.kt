@@ -37,9 +37,18 @@ internal object ComponentExposure {
 
     /**
      * Android lists the login field detection, and runs it only once the owner turned it on there or in HirzPass. Older versions
-     * took it off the list together with the automatic switching of keyboards.
+     * took it off the list together with the automatic switching of keyboards. Some versions of Android remember then that it was
+     * on, and would start it by themselves.
      */
-    fun listLoginDetection(context: Context) = setComponentEnabled(context, LoginFocusService::class.java, true)
+    fun listLoginDetection(context: Context) {
+        val state = runCatching {
+            context.packageManager.getComponentEnabledSetting(ComponentName(context, LoginFocusService::class.java))
+        }.getOrNull()
+        if (state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED && LoginDetectionSettings.enabled(context)) {
+            LoginDetectionSettings.write(context, false)
+        }
+        setComponentEnabled(context, LoginFocusService::class.java, true)
+    }
 
     fun isQuickFillConfigured(context: Context): Boolean {
         if (NativeVault.activeProfile(context) == null) return false

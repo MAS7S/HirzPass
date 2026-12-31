@@ -291,7 +291,13 @@ public final class HirzDevicePlugin extends Plugin {
         String name = call.getString("name", "");
         if (enabled == null) { call.reject("Unable to save keyboard setting"); return; }
         switch (name) {
-            case "automatic" -> KeyboardSwitch.INSTANCE.setAutomatic(getContext(), enabled);
+            case "automatic" -> {
+                getActivity().runOnUiThread(() -> {
+                    KeyboardSwitch.INSTANCE.setAutomatic(getContext(), enabled);
+                    call.resolve();
+                });
+                return;
+            }
             case "returnAfterFill" -> KeyboardSwitch.INSTANCE.setReturnAfterFill(getContext(), enabled);
             default -> { call.reject("Unable to save keyboard setting"); return; }
         }

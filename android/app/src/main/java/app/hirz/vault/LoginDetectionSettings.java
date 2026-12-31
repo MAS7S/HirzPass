@@ -62,7 +62,7 @@ final class LoginDetectionSettings {
     }
 
     /** Adds or removes only the HirzPass service. Services of other apps stay as they are. */
-    private static boolean write(Context context, boolean enabled) {
+    static boolean write(Context context, boolean enabled) {
         if (!KeyboardSwitch.INSTANCE.granted(context)) return false;
         if (enabled) ComponentExposure.INSTANCE.listLoginDetection(context);
         ComponentName own = new ComponentName(context, LoginFocusService.class);
