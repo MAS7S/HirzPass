@@ -11,7 +11,7 @@ start_emulator() {
   local image="system-images;$1;google_apis;x86_64" i
   mkdir -p "$ANDROID_AVD_HOME"
   sdkmanager emulator platform-tools "$image" > /dev/null
-  "$ANDROID_HOME/emulator/emulator" -version | sed -n 1p
+  sed -n 's/^Pkg.Revision *= */Android emulator /p' "$ANDROID_HOME/emulator/source.properties"
   echo no | avdmanager create avd --force --name hirz-test --package "$image"
   sudo chmod a+rw /dev/kvm
   "$ANDROID_HOME/emulator/emulator" -avd hirz-test -no-window -no-audio -no-boot-anim \
