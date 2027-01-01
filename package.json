@@ -39,6 +39,7 @@
     "tldts": "7.6.9"
   },
   "overrides": {
-    "@grpc/grpc-js": "^1.14.7"
+    "@grpc/grpc-js": "^1.14.7",
+    "tar": "^8.2.1"
   }
 }
