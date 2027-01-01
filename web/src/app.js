@@ -312,6 +312,8 @@ const REGULAR_CHECK = 300_000;
 const FRESH_CHECK = 25_000;
 const syncRetry = createRetry(), checkRetry = createRetry();
 let checkedAt = 0, refusalChecked = false;
+// Done by the first check after that the server answers: reading all deleted marks, and uploading what waits in closed vaults.
+let marksRead, closedUploadsDue = false;
 let shownCursor; // How far the list on this page goes. Another page of the same vault can have read further already.
 /** Uses the saved settings of a vault, here and in the copies of its entry that this page holds. */
 function useVaultSettings(id, settings) {
@@ -497,6 +499,7 @@ async function checkAccess(account) {
   let reason = 'error.syncOffline';
   let refused = false;
   let admin = false;
+  let answered = false;
   try {
     if (navigator.onLine) {
       if (accessRequest?.account !== account) {
@@ -510,6 +513,7 @@ async function checkAccess(account) {
       allowed = access.approved;
       refused = access.approved === false;
       admin = access.admin;
+      answered = true;
       if (ticket !== accessCheck || account !== authUser) return false;
       cachedApproval(account, allowed);
       if (!refusalChecked) checkRetry.reset();
@@ -562,7 +566,8 @@ async function checkAccess(account) {
   const firstApproval = !user;
   user = account;
   watchVault(user);
-  if (navigator.onLine) await reconcileDeletedVaults(account, firstApproval);
+  if (navigator.onLine) await reconcileDeletedVaults(account, answered && marksRead !== account);
+  if (answered) marksRead = account;
   if (navigator.onLine) await reconcileVaultHeaders(account).catch(() => {});
   if (ticket !== accessCheck || account !== authUser) return false;
   await reloadProfiles(firstApproval && !session, true); // The user may be typing the password of this vault already.
@@ -571,6 +576,10 @@ async function checkAccess(account) {
   renderConnection();
   if (el('sync').open) renderCloud();
   void runSync();
+  if (answered && closedUploadsDue) {
+    closedUploadsDue = false;
+    void uploadClosedVaults(account);
+  }
   return ticket === accessCheck && account === authUser;
 }
 
@@ -949,7 +958,7 @@ function activate(worker, item) {
   twoStep.resume();
   if (user) {
     watchVault(user);
-    void uploadClosedVaults(user).catch(() => {});
+    void uploadClosedVaults(user);
   }
   if (user && Date.now() - checkedAt > FRESH_CHECK) checkAgain();
 }
@@ -5460,11 +5469,11 @@ function runSync(manual = false, reconnect = manual) {
 
 /**
  * The server refused a request, so the account may have lost its access. The full check answers that at once. When the
- * account is fine, a `further` vault is refused by rules that do not know it, and only the regular check asks again.
+ * account is fine, a `further` vault is refused by rules that do not know it, and the account is checked once a minute at most.
  */
 function noticeRefusal(error, further = false) {
   if (!['permission-denied', 'unauthenticated'].includes(error?.code) && !isRevokedSession(error?.code)) return false;
-  if (further && refusalChecked && !accessPending && error.code === 'permission-denied') return true;
+  if (further && refusalChecked && !accessPending && error.code === 'permission-denied' && Date.now() - checkedAt < 60_000) return true;
   // A check that runs already may have its answer from before, and one that found nothing wrong is not repeated at once.
   if (refusalChecked || accessPending) checkRetry.later(checkAgain);
   else {
@@ -5487,13 +5496,19 @@ async function trySyncAgain(error, { worker, item, wanted }, isCurrent) {
   });
 }
 
-let closedUploads = 0;
+let closedRun = 0, closedUploads = Promise.resolve();
 /** The changes that wait in closed vaults go up once: at the start, with the connection, and when another vault opens. */
-async function uploadClosedVaults(account) {
-  const run = ++closedUploads;
+function uploadClosedVaults(account) {
+  const run = ++closedRun;
+  // The run before ends after the change that it is sending, so no change is sent by both.
+  closedUploads = closedUploads.then(() => uploadClosedOnce(account, () => run === closedRun)).catch(() => {});
+  return closedUploads;
+}
+
+async function uploadClosedOnce(account, isLatest) {
   const cloud = connection.identity(account);
   for (const item of await store.profiles()) {
-    const isCurrent = () => run === closedUploads && user === account && navigator.onLine && profile?.id !== item.id;
+    const isCurrent = () => isLatest() && user === account && navigator.onLine && profile?.id !== item.id;
     if (item.cloud !== cloud || item.rotation || !isCurrent()) continue;
     // Whatever goes wrong, the changes stay here, and the sync of the vault says it once it is open.
     await uploadWaiting({ store, remote: connection, user: account, profile: item, isCurrent }).catch(() => {});
@@ -5603,12 +5618,9 @@ function updateAuth(next, allowCachedApproval = true) {
     showSplash(false); // The start screen again, while it is not certain which page follows.
   }
   el('profile-logout').disabled = !next;
+  closedUploadsDue = Boolean(next);
   const accessPromise = checkAccess(next)
-    .then(async current => {
-      if (current === false || await leaving) return;
-      if (next) void uploadClosedVaults(next).catch(() => {});
-      return resumeVault();
-    })
+    .then(async current => { if (current !== false && !await leaving) return resumeVault(); })
     .catch(error => {
       if (next === authUser) showSplash(false);
       message(errorKey(error));

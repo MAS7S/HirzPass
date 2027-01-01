@@ -18,6 +18,7 @@ from extension_browser import ROOT, call, choose_new, confirm_master, create_use
 
 RULES = f'http://127.0.0.1:8187/emulator/v1/projects/{PROJECT}:securityRules'
 USERS = f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents/users/'
+INVITATION = f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents/invitations/'
 COMMIT = re.compile(r'127\.0\.0\.1:8187/.*documents:commit')
 TOKEN = re.compile(r'securetoken\.googleapis\.com')
 # Runs `change` on every saved vault, and returns them.
@@ -93,6 +94,20 @@ def shows(device, title, seconds=20):
 def settings(page):
     page.locator('[data-tab=profile]:visible').click()
     page.locator('#profile-settings').click()
+
+
+def uploads_at_the_start(device, other):
+    """An account with its only vault, which stays locked: what it wrote without a connection goes up at the next start."""
+    page = device.page
+    device.context.set_offline(True)
+    device.save('Written before the start')
+    lock(page)
+    page.goto('about:blank')
+    device.context.set_offline(False)
+    page.goto(device.url)
+    shows(other, 'Written before the start')
+    expect(page.locator('#master')).to_be_visible()
+    device.unlock(MASTER)
 
 
 def two_places(device, other, uid):
@@ -224,6 +239,21 @@ def way_back(device, other, family):
     shows(other, 'While it is refused', 70)
 
 
+def access_removed(device, email, family):
+    """The server refuses the next change of the further vault, and it closes at once. Nothing is lost when the access is back."""
+    def active(value):
+        call(f'{INVITATION}{email}?updateMask.fieldPaths=active', {'fields': {'active': {'booleanValue': value}}}, 'PATCH', owner=True)
+
+    active(False)
+    device.save('After the removal')
+    expect(device.page).to_have_url(device.url + 'auth.html', timeout=10_000)
+    active(True)
+    device.sign_in_first(email)
+    device.page.locator('#vault-choice').get_by_role('button', name='Family again').click(timeout=20_000)  # After a sign-in, two vaults are a choice.
+    open_vault(device, 'Family again', family)
+    shows(device, 'After the removal')
+
+
 def account_stays(device, uid):
     """The account cannot go while a further vault is left, also without a first one."""
     page = device.page
@@ -268,17 +298,19 @@ def run(browser, url, platform):
     expect(other.page.locator('#lock-title')).to_have_text('Unlock your vault', timeout=25_000)
     other.unlock(MASTER)
 
+    uploads_at_the_start(device, other)
     vault, work = two_places(device, other, uid)
     family = works_as_before(device, other)
     closed_vault_uploads(device, other, family)
     assert first_vault(uid) == work, 'The first vault changed with the further one'
     open_vault(device, 'Family again', family)
     way_back(device, other, family)
+    other.close()
+    access_removed(device, email, family)
     account_stays(device, uid)
     deleted_for_good(device, uid, vault)
-    other.close()
     device.close()
-    print(f'Two cloud vaults on {platform}: own places, sync, name, password, closed uploads, older rules and deletion passed', flush=True)
+    print(f'Two cloud vaults on {platform}: own places, sync, name, password, closed uploads, older rules, removed access and deletion passed', flush=True)
 
 
 if __name__ == '__main__':
