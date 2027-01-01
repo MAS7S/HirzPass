@@ -348,6 +348,24 @@ def extension(runner, browser, url):
                 worker_saves('From the worker into Third')
                 assert len(documents(f'{uid}/vaults/{third}/records')) == 1
                 assert counts() == (2, 2), counts()
+
+                # An older one that was opened last stays the vault for websites, with its own time to lock.
+                def state(**expected):
+                    deadline = time.monotonic() + 10
+                    while {name: (found := worker('hirz:getState')['state'])[name] for name in expected} != expected:
+                        assert time.monotonic() < deadline, (expected, found)
+                        page.wait_for_timeout(100)
+
+                page.locator('#autolock-minutes').evaluate(
+                    "item => { item.value = '15'; item.dispatchEvent(new Event('change')); }")
+                state(vaultId=third, autoLockMinutes=15, unlocked=True)
+                lock(page)
+                page.locator('#profile-field').click()
+                page.locator('#vault-picker').get_by_role('button', name='Work').click()
+                unlock(SECOND_MASTER, 'From the worker into Work')
+                state(vaultId=work, autoLockMinutes=5, unlocked=True)
+                lock(page)
+                state(vaultId=work, unlocked=False)
         finally:
             pages.stop()
     (first,) = documents(f'{uid}/vault')

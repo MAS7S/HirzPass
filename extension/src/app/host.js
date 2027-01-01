@@ -105,7 +105,10 @@ export const host = {
     globalThis.addEventListener('pagehide', () => {
       if (app.locksOnLeaving() && !toFullScreen) void sendBackgroundMessage('hirz:lockVault');
     }, { capture: true });
-    new MutationObserver(() => { if (!app.vaultId()) forget(); })
+    new MutationObserver(() => {
+      if (!app.vaultId()) forget();
+      else void sendBackgroundMessage('hirz:vaultShown'); // For websites, this is now the vault in use, also after it locks.
+    })
       .observe(document.getElementById('shell'), { attributeFilter: ['data-view'] });
     onSettled(() => void follow(app));
     chrome.runtime.onMessage.addListener((message, sender) => {

@@ -85,15 +85,25 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
 
   const useVault = id => backend.set({ [VAULT_KEY]: id });
 
-  /** The open vault, or else the one that was used last, or else the newest one of the account. */
+  /** The page shows the open vault. It stays the one in use after it locks. */
+  async function keepOpenVault() {
+    const profile = await inUse((await account())?.uid);
+    if (profile && profile.header.vaultId === openVaultId()) await useVault(profile.id);
+  }
+
+  /**
+   * The open vault, or else the one that was used last, or else the newest one of the account. Never another one than the
+   * open vault: its key would seal an item into the wrong vault. It is not in the list while its new master password waits.
+   */
   async function inUse(uid) {
     await prepare();
     const own = (await (await store()).profiles())
       .filter(item => !item.rotation && (uid ? vaultOwner(item) === `${projectId}:${uid}` : vaultOwner(item)))
       .sort((a, b) => b.created - a.created);
     const openId = openVaultId();
+    if (openId) return own.find(item => item.header.vaultId === openId);
     const last = await saved(VAULT_KEY);
-    return own.find(item => openId && item.header.vaultId === openId) ?? own.find(item => item.id === last) ?? own[0];
+    return own.find(item => item.id === last) ?? own[0];
   }
 
   async function loadVaultCache() {
@@ -181,7 +191,7 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
   }
 
   return {
-    prepare, account, useAccount, useVault, loadVaultCache, saveVaultCache,
+    prepare, account, useAccount, useVault, keepOpenVault, loadVaultCache, saveVaultCache,
     profileInUse: async () => inUse((await account())?.uid),
     // Signing out is a step of the pages. It keeps the vaults of the account on this device, as in the app.
     clearVaultCache: async () => {},

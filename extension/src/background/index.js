@@ -358,8 +358,14 @@ export function createBackgroundController({
     }
   }
 
+  /** A page can open another vault while this one syncs. What the cloud says about this one must not lock the other. */
+  function otherVaultOpen(cache) {
+    const open = sessionManager.getUnlockedHeader();
+    return Boolean(open && cache?.header && open.vaultId !== cache.header.vaultId);
+  }
+
   async function isolatePending(cache) {
-    await lockForTransition('header_rotated');
+    if (!otherVaultOpen(cache)) await lockForTransition('header_rotated');
     if (!cache.recoveryOnly) {
       await storage.saveVaultCache({ ...cache, recoveryOnly: true, biometric: null });
       await removeNativeEnrollment(cache);
@@ -740,6 +746,7 @@ export function createBackgroundController({
     const cache = await vaultStorage.loadVaultCache();
     await requireOwner(fb, user, cache);
     if (cache?.localOnly) return { header: cache.header }; // A vault that was never in the cloud stays as it is.
+    if (!cache && sessionManager.isUnlocked()) throw new VaultUiError('error.missingLocal'); // The open vault waits for its page.
     const further = ownsCache(fb, user, cache) ? furtherId(cache) : undefined;
     try {
       const { header, nameEnvelope } = await fb.getVault(user.uid, further);
@@ -751,8 +758,10 @@ export function createBackgroundController({
       }
 
       if (!header) {
-        clearPendingSave();
-        await sessionManager.lock('no_vault');
+        if (!otherVaultOpen(cache)) {
+          clearPendingSave();
+          await sessionManager.lock('no_vault');
+        }
         if (replace) await requireOwner(fb, await fb.waitForAuthReady(), cache);
         await storage.saveVaultCache({
           account: {
@@ -771,7 +780,7 @@ export function createBackgroundController({
         return { header: null };
       }
 
-      if (!isSameVault) {
+      if (!isSameVault && !otherVaultOpen(cache)) {
         clearPendingSave();
         await sessionManager.checkHeaderConsistency(header);
       }
@@ -924,6 +933,9 @@ export function createBackgroundController({
     if (!cache?.header) {
       throw new VaultUiError('error.missingLocal');
     }
+    // A page can have opened another vault meanwhile. Its key and this item belong to different vaults then.
+    if (!sessionManager.isUnlocked() || sessionManager.getSession() !== session || otherVaultOpen(cache)
+      || (existingRow && !cache.records?.some(row => row.id === id))) throw new VaultUiError('error.locked');
 
     const existingOutbox = Array.isArray(cache.outbox) ? cache.outbox : [];
     const priorQueued = existingOutbox.find(entry => entry.id === id);
@@ -2668,6 +2680,11 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     },
     async 'hirz:useVault'({ profileId }) {
       await shared.useVault(profileId);
+      await followVaultSettings();
+      return { ok: true };
+    },
+    async 'hirz:vaultShown'() {
+      await shared.keepOpenVault();
       await followVaultSettings();
       return { ok: true };
     },
