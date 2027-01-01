@@ -1,6 +1,11 @@
 # HirzPass handoff
 
-- The box for the master password closed by itself on a busy browser (branch `password-box-stays-open`), started on 2027-01-01 with the owner's yes, as a draft. Only `web/src/navigation.js` changed, which all platforms share.
+- The Android emulator of CI broke off (branch `android-emulator-crash`), started on 2027-01-01 with the owner's yes, as a draft. Only `scripts/android-emulator.sh` and `scripts/android-device-tests.sh` changed: no app code, test or workflow.
+  - 3 of 14 runs of `android_device_tests` ended with a segmentation fault of the emulator 37.3.10 itself, 32 to 33 seconds into `VaultStoreTest`. Another project reports the same version and mode, and that `swangle` helped.
+  - The device tests now draw with `-gpu swangle`. The check of the release APK keeps `swiftshader`, because it never broke off.
+  - In 8 runs with `swangle` the emulator never broke off. A ninth one failed before it started, because the download of the Android image was damaged, so that download is now tried up to three times.
+  - When the emulator ends by itself, the run now says so and shows its status, the kernel's line and the end of its log. Look there first if it happens again. Next model tier: 1.
+- The box for the master password closed by itself on a busy browser (merged as pull request 219, in v0.2.156), started on 2027-01-01 with the owner's yes. Only `web/src/navigation.js` changed, which all platforms share.
   - Cause, there since the one Back of every platform: when a dialog closes, the app asks the browser for a step back and waited one second for it. A step that came later looked as if somebody had pressed Back, and closed what had opened meanwhile. A deletion then stopped without a word; nothing was deleted or lost.
   - Now it waits up to 10 seconds, and 1 second as before only when another document opens (`leave`). Nothing else waits for it: dialogs and pages open and close at once.
   - Tests: two in `tests/navigation.test.mjs` and `late_step` in `web/tests/navigation.py`. The same failure was seen twice in CI (the deletion of a cloud vault on 2027-01-01), but that this was its cause is not proven. Next model tier: 1.
