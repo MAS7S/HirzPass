@@ -17,4 +17,4 @@ vault-core = { path = "../vault-core" }
 zeroize.workspace = true
 
 [dev-dependencies]
-base64 = "0.22"
+base64 = "0.23"
