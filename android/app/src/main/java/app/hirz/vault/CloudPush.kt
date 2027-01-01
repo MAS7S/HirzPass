@@ -78,7 +78,7 @@ internal class CloudPush(
                 val change = database.waitingChange(cloud, profile, id, revision) ?: continue
                 val answer = try {
                     signedIn(account) { push(account.uid, change, ended) }
-                } catch (_: FurtherVaultRefused) {
+                } catch (_: VaultRefused) {
                     Answer.OTHER_VAULT
                 } catch (refusal: CommitRefused) {
                     // The rules refused this one record: it is damaged, or another device was faster. The others can still go.
@@ -148,8 +148,9 @@ internal class CloudPush(
         val answer = try {
             call("batchGet", read)
         } catch (refusal: CloudRefusal) {
-            // Rules that do not know further vaults refuse this one. That says nothing about the other vaults.
-            if (change.further && refusal.status == 403) throw FurtherVaultRefused()
+            // The rules refuse the records of a vault that is gone, and a further vault when they do not know that place.
+            // That says nothing about the other vaults.
+            if (refusal.status == 403) throw VaultRefused()
             throw refusal
         }
         val rows = json { JSONArray(answer) }
@@ -219,7 +220,7 @@ internal class CloudPush(
     private inline fun <T> json(read: () -> T): T = try { read() } catch (_: JSONException) { throw IOException("not an answer") }
 
     private class CommitRefused : Exception()
-    private class FurtherVaultRefused : Exception()
+    private class VaultRefused : Exception()
 
     private companion object {
         const val ATTEMPTS = 3

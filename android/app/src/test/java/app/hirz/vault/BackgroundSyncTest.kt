@@ -366,6 +366,20 @@ class BackgroundSyncTest {
         assertEquals(listOf("a further"), database.waiting("hirz-bd58e:alice").map { it.first })
     }
 
+    /** The same for the first vault, which another device can delete while there are further ones. */
+    @Test fun aFirstVaultThatIsGoneLeavesTheOthersAlone() {
+        change(vault("z further", header = furtherHeader) { it.put("further", true) })
+        cloud.header(furtherHeader, further = true)
+        cloud.documents.remove(cloud.place())
+        edit(id, envelope(1), null)
+        edit(other, envelope(1), null)
+        edit(id, envelope(1), null, profile = "z further")
+        assertEquals(PushResult.DONE, push())
+        assertEquals("a vault that is gone is asked about once", 2, cloud.count("batchGet"))
+        assertEquals(listOf(id), records(furtherHeader.getString("vaultId")))
+        assertEquals(listOf("one", "one"), database.waiting("hirz-bd58e:alice").map { it.first })
+    }
+
     /** Rules that do not know further vaults must not hold back the first one. Without access at all, the run ends as before. */
     @Test fun rulesWithoutFurtherVaultsStopOnlyThese() {
         twoCloudVaults()

@@ -85,6 +85,8 @@ internal class FakeCloud(private val uid: String = "alice") : Interceptor {
         return when (name) {
             "batchGet" -> {
                 val names = asked.getJSONArray("documents").let { all -> List(all.length(), all::getString) }
+                // The rules show the records of a vault only while its header is there.
+                if (names.any { "/records/" in it && it.substringBefore("/records/") !in documents }) return problem(403, "PERMISSION_DENIED")
                 // Firestore answers in any order.
                 200 to JSONArray(names.reversed().map { each ->
                     documents[each]?.let { JSONObject().put("found", it) } ?: JSONObject().put("missing", each)
