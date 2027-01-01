@@ -1,5 +1,9 @@
 # HirzPass handoff
 
+- The Android emulator of CI broke off (branch `android-emulator-crash`), started on 2027-01-01 with the owner's yes, as a draft. Only `scripts/android-emulator.sh` and `scripts/android-device-tests.sh` changed: no app code, test or workflow.
+  - 3 of 14 runs of `android_device_tests` ended with a segmentation fault of the emulator 37.3.10 itself, 32 to 33 seconds into `VaultStoreTest`. Another project reports the same version and mode, and that `swangle` helped.
+  - The device tests now draw with `-gpu swangle`. The check of the release APK keeps `swiftshader`, because it never broke off.
+  - When the emulator ends by itself, the run now says so and shows its status, the kernel's line and the end of its log. Look there first if it happens again. Next model tier: 1.
 - Advisories in the build tools (branch `build-tool-advisories`), started on 2027-01-01 with the owner's yes, as a draft. Only `package.json` and `package-lock.json` changed; the built web app and extension are the same files as before, byte for byte.
   - `tar` 8.2.4, `ws` 8.23.4, `js-yaml` 4.3.3 and smaller ones in the development tools. No high advisory of npm is left, and 7 packages with moderate ones stay, all below `firebase-tools`. Shipped packages have none.
   - `firebase-tools` stays at 15.40.0. Version 16 needs Java 25 for the emulators (the workflow has 21), and sends the project as the quota project with its requests, which can need one more permission for the deploy account. That step needs the owner's yes for the workflow. Then the override of `tar` can go.

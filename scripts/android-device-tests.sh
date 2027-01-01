@@ -7,12 +7,13 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 source scripts/android-emulator.sh
-start_emulator android-35
+# With `swiftshader`, emulator 37.3.10 broke off in 3 of 14 runs, each time half a minute into VaultStoreTest.
+start_emulator android-35 swangle
 
 output=android/app/build/outputs/connected_android_test_additional_output
 rm -rf -- "$output" # Never compare the records of an earlier run.
 gradle -p android --no-daemon -Phirz.nativeLibs=native-core :app:connectedDebugAndroidTest 2>&1 |
-  tee "$RUNNER_TEMP/hirz-gradle.log"
+  tee "$RUNNER_TEMP/hirz-gradle.log" || { report_emulator; exit 1; }
 
 records="$(find "$output" -name native-core-android.json)"
 passkey="$(find "$output" -name passkey-android.json)"
