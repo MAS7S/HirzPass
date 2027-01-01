@@ -357,7 +357,7 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
 
     /**
      * Tells what to note with the link of the vault, or `false` when the cloud holds something else in its place. `further`
-     * is what this app may do with further vaults: `create` one beside the first, only `find` the same one there, or `none` of it.
+     * is what this app may do with further vaults: `create` one beside the first, or `none` of it.
      */
     attach: (uid, candidate, nameEnvelope, recovery, further) => runTransaction(db, async tx => {
       const vault = newVault(candidate, nameEnvelope, recovery);

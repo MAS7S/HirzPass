@@ -88,9 +88,8 @@ const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const devicePlugin = registerPlugin('HirzDevice');
 const android = Capacitor.getPlatform() === 'android';
-// What this app does with further cloud vaults. Android and the browser extension also sync in the background, and that knows
-// only the first one. The page of Android may still find a further vault that is here already.
-const furtherVaults = host.oneCloudVault ? 'none' : android ? 'find' : 'create';
+// What this app does with further cloud vaults. The browser extension also syncs in the background, and that knows only the first one.
+const furtherVaults = host.oneCloudVault ? 'none' : 'create';
 const splash = el('unlock-splash');
 // Until the server has answered, there is no page to show for the account that is signed in.
 let startFailed = false;

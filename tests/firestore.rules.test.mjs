@@ -815,6 +815,9 @@ test('the uploads of the Android app keep working beside a further vault, and wo
     for (const name of ['create read', 'create end', 'update read', 'update end']) assert.equal(await send(name), 200, `${name} in ${place}`);
     assert.equal((await getDocs(collection(doc(db, `users/alice/${place}`), 'records'))).size, 1);
     assert.equal((await getDocs(collection(doc(db, `users/alice/${beside}`), 'records'))).size, 0);
+    // The phone takes this answer for a vault that is gone.
+    await unchecked(raw => deleteDoc(doc(raw, `users/alice/${place}`)));
+    assert.equal(await send('create read'), 403);
     await environment.clearFirestore();
     await unchecked(raw => setDoc(doc(raw, 'approvedUsers', 'alice'), { active: true }));
   }

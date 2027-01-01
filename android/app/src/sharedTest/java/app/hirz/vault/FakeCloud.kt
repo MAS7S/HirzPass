@@ -18,7 +18,8 @@ import org.json.JSONObject
  * rules refuse. tests/firestore.rules.test.mjs sends the same requests to the emulator with the real rules.
  */
 internal class FakeCloud(private val uid: String = "alice") : Interceptor {
-    private val root = "projects/hirz-bd58e/databases/(default)/documents/users/$uid/vault/header"
+    private val user = "projects/hirz-bd58e/databases/(default)/documents/users/$uid"
+    private val root = "$user/vault/header"
     val documents = sortedMapOf<String, JSONObject>()
     /** The name of every request, in order. */
     val asked = mutableListOf<String>()
@@ -33,8 +34,11 @@ internal class FakeCloud(private val uid: String = "alice") : Interceptor {
 
     val client = OkHttpClient.Builder().addInterceptor(this).build()
 
+    /** The place of a cloud vault: the first one of the account, or a further one with this id. */
+    fun place(vaultId: String? = null) = if (vaultId == null) root else "$user/vaults/$vaultId"
+
     /** Old vaults hold Base64 as [text]. */
-    fun header(header: JSONObject, text: Boolean = false) = put(root, JSONObject().apply {
+    fun header(header: JSONObject, text: Boolean = false, further: Boolean = false) = put(if (further) place(header.getString("vaultId")) else root, JSONObject().apply {
         put("version", number(header.getLong("version")))
         put("vaultId", JSONObject().put("stringValue", header.getString("vaultId")))
         for (name in listOf("salt", "nonce", "ciphertext")) {
@@ -81,6 +85,8 @@ internal class FakeCloud(private val uid: String = "alice") : Interceptor {
         return when (name) {
             "batchGet" -> {
                 val names = asked.getJSONArray("documents").let { all -> List(all.length(), all::getString) }
+                // The rules show the records of a vault only while its header is there.
+                if (names.any { "/records/" in it && it.substringBefore("/records/") !in documents }) return problem(403, "PERMISSION_DENIED")
                 // Firestore answers in any order.
                 200 to JSONArray(names.reversed().map { each ->
                     documents[each]?.let { JSONObject().put("found", it) } ?: JSONObject().put("missing", each)
@@ -99,7 +105,7 @@ internal class FakeCloud(private val uid: String = "alice") : Interceptor {
             if (!expected.has("updateTime")) { if (saved != null) return problem(409, "ALREADY_EXISTS") }
             else if (saved?.getString("updateTime") != expected.getString("updateTime")) return problem(400, "FAILED_PRECONDITION")
         }
-        check(names == listOf(names[0], root))
+        check(names == listOf(names[0], names[0].substringBefore("/records/")))
         val name = names[0]
         val fields = writes[0].getJSONObject("update").getJSONObject("fields")
         val saved = documents[name]

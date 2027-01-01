@@ -311,6 +311,96 @@ class BackgroundSyncTest {
         for (profile in listOf("local", "bob", "one")) assertTrue(saved(profile = profile).isNull(4))
     }
 
+    private val furtherHeader = JSONObject(header.toString()).put("vaultId", "d".repeat(32)).put("salt", "u".repeat(22))
+    private fun twoCloudVaults() {
+        change(vault("a further", header = furtherHeader) { it.put("further", true) })
+        cloud.header(furtherHeader, further = true)
+    }
+    private fun records(vaultId: String? = null) =
+        cloud.documents.keys.filter { it.startsWith("${cloud.place(vaultId)}/records/") }.map { it.substringAfterLast('/') }
+
+    /** Each change goes to the place of its own vault, also for the same record id in both. */
+    @Test fun everyVaultUploadsToItsOwnPlace() {
+        twoCloudVaults()
+        edit(id, envelope(1, 'f'), null, profile = "a further")
+        edit(other, envelope(1), null, profile = "a further")
+        edit(id, envelope(1), null)
+        assertEquals(PushResult.DONE, push())
+        assertEquals(emptyList<Any>(), waiting())
+        assertEquals(listOf(id), records())
+        assertEquals(listOf(id, other), records(furtherHeader.getString("vaultId")))
+        assertEquals("x+/x".repeat(9), cloud.ciphertext(id))
+        edit(id, envelope(2, 'f'), envelope(1, 'f'), profile = "a further")
+        assertEquals(PushResult.DONE, push())
+        assertEquals("the other vault keeps its own", 1L, cloud.revision(id))
+        assertEquals(emptyList<Any>(), waiting())
+    }
+
+    /** tests/firestore.rules.test.mjs sends the same requests with the place of a further vault to the real rules. */
+    @Test fun aFurtherVaultDiffersOnlyInItsPlace() {
+        addPasskey()
+        push()
+        val first = cloud.bodies.drop(1).toList()
+        cloud.bodies.clear()
+        cloud.documents.clear()
+        change(vault { it.put("further", true) })
+        cloud.header(header, further = true)
+        // The same record as before, which the server does not have yet.
+        edit(id, envelope(1), null)
+        push()
+        fun plain(body: String) = body.replace(Regex("2026-12-31T[^\"]+Z"), "TIME").replace("\\/", "/")
+        assertEquals(2, first.size)
+        assertEquals(first.map { plain(it).replace("/vault/header", "/vaults/${"a".repeat(32)}") }, cloud.bodies.drop(1).map(::plain))
+    }
+
+    /** A vault is never looked for in the place of the other, and what is there is not touched. */
+    @Test fun aFurtherVaultThatIsGoneLeavesTheOthersAlone() {
+        twoCloudVaults()
+        cloud.documents.remove(cloud.place(furtherHeader.getString("vaultId")))
+        edit(id, envelope(1), null, profile = "a further")
+        edit(id, envelope(1, 'z'), null)
+        assertEquals(PushResult.DONE, push())
+        assertEquals("z+/z".repeat(9), cloud.ciphertext(id))
+        assertEquals(listOf(id), records())
+        assertEquals(emptyList<String>(), records(furtherHeader.getString("vaultId")))
+        assertEquals(listOf("a further"), database.waiting("hirz-bd58e:alice").map { it.first })
+    }
+
+    /** The same for the first vault, which another device can delete while there are further ones. */
+    @Test fun aFirstVaultThatIsGoneLeavesTheOthersAlone() {
+        change(vault("z further", header = furtherHeader) { it.put("further", true) })
+        cloud.header(furtherHeader, further = true)
+        cloud.documents.remove(cloud.place())
+        edit(id, envelope(1), null)
+        edit(other, envelope(1), null)
+        edit(id, envelope(1), null, profile = "z further")
+        assertEquals(PushResult.DONE, push())
+        assertEquals("a vault that is gone is asked about once", 2, cloud.count("batchGet"))
+        assertEquals(listOf(id), records(furtherHeader.getString("vaultId")))
+        assertEquals(listOf("one", "one"), database.waiting("hirz-bd58e:alice").map { it.first })
+    }
+
+    /** Rules that do not know further vaults must not hold back the first one. Without access at all, the run ends as before. */
+    @Test fun rulesWithoutFurtherVaultsStopOnlyThese() {
+        twoCloudVaults()
+        edit(id, envelope(1), null, profile = "a further")
+        edit(other, envelope(1), null, profile = "a further")
+        edit(id, envelope(1), null)
+        cloud.before = { name -> if (name == "batchGet" && "vaults" in cloud.bodies.last()) cloud.problem(403, "PERMISSION_DENIED") else null }
+        assertEquals(PushResult.DONE, push())
+        assertEquals(listOf(id), records())
+        assertEquals("a refused vault is asked about once", 2, cloud.count("batchGet"))
+        assertEquals(listOf("a further", "a further"), database.waiting("hirz-bd58e:alice").map { it.first })
+        edit(id, envelope(2), envelope(1))
+        cloud.before = { name -> if (name == "batchGet") cloud.problem(403, "PERMISSION_DENIED") else null }
+        assertEquals(PushResult.DONE, push())
+        assertEquals(3, waiting().size)
+        cloud.before = { null }
+        assertEquals(PushResult.DONE, push())
+        assertEquals(emptyList<Any>(), waiting())
+        assertEquals(listOf(id, other), records(furtherHeader.getString("vaultId")))
+    }
+
     @Test fun anExpiredTokenIsReplacedOnce() {
         addPasskey()
         addPasskey(other)
