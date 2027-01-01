@@ -90,7 +90,7 @@ const devicePlugin = registerPlugin('HirzDevice');
 const android = Capacitor.getPlatform() === 'android';
 // What this app does with further cloud vaults. Android and the browser extension also sync in the background, and that knows
 // only the first one. The page of Android may still find a further vault that is here already.
-const furtherVaults = host.oneCloudVault ? undefined : android ? 'find' : 'create';
+const furtherVaults = host.oneCloudVault ? 'none' : android ? 'find' : 'create';
 const splash = el('unlock-splash');
 // Until the server has answered, there is no page to show for the account that is signed in.
 let startFailed = false;
@@ -446,7 +446,7 @@ function vaultName(item) {
   if (item.nameEnvelope) {
     // Two vaults that never opened here would look the same.
     const several = profiles.filter(value => value.nameEnvelope && !value.name && !isOwnerless(value)).length > 1;
-    return several ? unopenedName(item.created, item.header.vaultId) : t('vault.nameLocked');
+    return several ? unopenedName(item.cloudCreated ?? item.created, item.header.vaultId) : t('vault.nameLocked');
   }
   return unopenedName(item.created, item.id);
 }
@@ -5358,6 +5358,7 @@ async function attach(trigger, replace = false) {
 async function downloadVault(trigger = el('sync-actions').querySelector('button'), form = authForm, chosen) {
   const current = user;
   const ticket = generation;
+  const opened = cloudVaultsRequest;
   await action(form, async () => {
     if (!chosen && current && furtherVaults === 'create' && (profiles.some(item => item.further)
       || navigator.onLine && await connection.hasFurtherVaults(current.uid))) {
@@ -5385,7 +5386,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
       if (!sameHeader(await connection.getHeader(place), header)) throw new VaultUiError('error.cloudMismatch');
       if (!isCurrent()) return;
       local = await store.installCloud({
-        id: crypto.randomUUID(), header, nameEnvelope, recovery, created: chosen?.created ?? Date.now(), cloud, further, settings: {},
+        id: crypto.randomUUID(), header, nameEnvelope, recovery, created: Date.now(), cloudCreated: chosen?.created, cloud, further, settings: {},
       }, records);
     } else {
       const previous = local.header;
@@ -5403,6 +5404,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
       if (rotated) invalidateLocalUnlock(rotated);
     }
     if (ticket !== generation || current !== user) return;
+    if (chosen && opened !== cloudVaultsRequest) return reloadProfiles(); // The list was left meanwhile, perhaps for another vault.
     if (choosing) navigation.visit({ ...currentPage(), choosing: false });
     choosing = false;
     selectedId = local.id;
@@ -5437,6 +5439,8 @@ async function loadCloudVaults() {
 
 function showCloudVaults(state, rows = []) {
   cloudVaultsState = state;
+  if (!state) cloudVaultsRequest = undefined;
+  el('cloud-vaults-list').inert = false;
   const text = { loading: 'cloudVaults.loading', offline: 'error.syncOffline', empty: 'error.noCloudVault' }[state];
   el('cloud-vaults-state').textContent = text ? t(text) : '';
   el('cloud-vaults-state').hidden = !text;
@@ -5451,14 +5455,21 @@ function cloudVaultRow(vault) {
   // One whose password change did not finish needs its download again.
   const here = profiles.find(item => item.cloud === connection.identity(user) && item.header.vaultId === vault.vaultId && !item.rotation);
   const details = node('div');
-  details.append(node('bdi', here && (here.name || !here.nameEnvelope) ? profileLabel(here) : unopenedName(vault.created, vault.vaultId)));
+  const name = node('bdi', here && (here.name || !here.nameEnvelope) ? profileLabel(here) : unopenedName(vault.created, vault.vaultId));
+  name.id = `cloud-vault-${vault.vaultId}`;
+  details.append(name);
   const actions = node('div', '', 'access-actions');
-  actions.append(here ? node('p', t('cloudVaults.here'), 'muted') : button(t('cloudVaults.download'), async event => {
-    const list = el('cloud-vaults-list');
-    list.inert = true; // One at a time.
-    await downloadVault(event.currentTarget, cloudVaultsForm, vault);
-    list.inert = false;
-  }, 'side-button'));
+  if (here) actions.append(node('p', t('cloudVaults.here'), 'muted'));
+  else {
+    const download = button(t('cloudVaults.download'), async () => {
+      const list = el('cloud-vaults-list'), opened = cloudVaultsRequest;
+      list.inert = true; // One at a time.
+      await downloadVault(download, cloudVaultsForm, vault);
+      if (opened === cloudVaultsRequest) list.inert = false;
+    }, 'side-button');
+    download.setAttribute('aria-describedby', name.id);
+    actions.append(download);
+  }
   row.append(details, actions);
   return row;
 }

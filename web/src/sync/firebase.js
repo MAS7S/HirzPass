@@ -357,9 +357,9 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
 
     /**
      * Tells what to note with the link of the vault, or `false` when the cloud holds something else in its place. `further`
-     * is what this app may do with further vaults: `create` one beside the first, only `find` the same one there, or nothing.
+     * is what this app may do with further vaults: `create` one beside the first, only `find` the same one there, or `none` of it.
      */
-    attach: (uid, candidate, nameEnvelope, recovery, further = 'find') => runTransaction(db, async tx => {
+    attach: (uid, candidate, nameEnvelope, recovery, further) => runTransaction(db, async tx => {
       const vault = newVault(candidate, nameEnvelope, recovery);
       const ref = headerRef(firstPlace(uid));
       const snapshot = await tx.get(ref);
@@ -368,7 +368,7 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       const same = await tx.get(beside);
       if (same.exists()) {
         if (same.data().deleting) throw new VaultUiError('error.vaultDeleting');
-        return Boolean(further) && sameHeader(readHeader(same), candidate) && { further: true };
+        return further !== 'none' && sameHeader(readHeader(same), candidate) && { further: true };
       }
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       const header = readHeader(snapshot);

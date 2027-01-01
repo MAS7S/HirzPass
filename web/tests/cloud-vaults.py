@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
@@ -81,6 +82,7 @@ def several(device, other, uid):
     shot(page, f'{other.platform}-phone')
     states(other)
 
+    left_meanwhile(other, rows)
     rows.last.get_by_role('button', name='Download').click()
     expect(page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
     expect(page.locator('#lock-title')).to_have_text('Unlock your vault')
@@ -111,6 +113,38 @@ def several(device, other, uid):
     other.unlock(MASTER)
     shows(other, 'Family item')
     return family, vault_id(work)
+
+
+def left_meanwhile(device, rows):
+    """Who leaves the list during a download stays on the page that they went to."""
+    page, held = device.page, []
+    page.route(CHANNEL, lambda route: held.append(route))
+    rows.first.get_by_role('button', name='Download').click()
+    end = time.monotonic() + 20
+    while not held:
+        assert time.monotonic() < end, 'The download asked for nothing'
+        page.wait_for_timeout(50)
+    page.locator('#cloud-vaults [data-close]').click()
+    page.locator('#choose-new').click()
+    expect(page.locator('#lock-title')).to_have_text('Create your vault')
+    page.locator('#vault-name').fill('Being typed')
+    for route in held:
+        route.continue_()
+    page.unroute(CHANNEL)
+    end = time.monotonic() + 20
+    while len(device.vaults()) < 1:
+        assert time.monotonic() < end, 'The download did not finish'
+        page.wait_for_timeout(200)
+    page.wait_for_timeout(1000)
+    expect(page.locator('#lock-title')).to_have_text('Create your vault')
+    expect(page.locator('#vault-name')).to_have_value('Being typed')
+    page.evaluate(places.SAVED, "item => { item.cloud = undefined; item.linking = undefined; item.owner = 'demo:somebody'; }")  # Out of the way.
+    page.reload()
+    no_vault_here(page)
+    page.locator('#choose-download').click()
+    expect(rows).to_have_count(2, timeout=20_000)
+    described = rows.first.get_by_role('button').evaluate('item => document.getElementById(item.getAttribute("aria-describedby")).textContent')
+    assert described == rows.first.locator('bdi').text_content(), described
 
 
 def states(device):
@@ -233,7 +267,7 @@ def no_second_copy(device, other, uid, work):
     expect(page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
     other.unlock(changed)
     shows(other, 'Back in the second')
-    assert len(other.vaults()) == 3  # The copy that is linked no longer stays, as it always did.
+    assert len(other.vaults()) == 4  # The copy that is linked no longer stays, as it always did, and so does the one of `left_meanwhile`.
 
 
 def one_cloud_vault(device, other, uid):
@@ -274,6 +308,11 @@ def extension(runner, browser, url):
                 page.set_viewport_size({'width': 390, 'height': 844})
                 page.goto(pages.url('popup.html'))
                 page.add_locator_handler(page.locator('#recovery-reset-dialog'), lambda: page.locator('#recovery-later').click())
+
+                def link():
+                    page.locator('#cloud').evaluate('item => item.click()')  # An empty vault in the popup has no button for it.
+                    page.get_by_role('button', name='Link current vault').click()
+
                 page.locator('#email-sign-in [name=email]').fill(email)
                 page.locator('#email-sign-in [name=password]').fill(PASSWORD)
                 page.locator('#email-sign-in [value=login]').click()
@@ -290,9 +329,31 @@ def extension(runner, browser, url):
                 page.locator('#master-confirm').fill(SECOND_MASTER)
                 page.locator('#unlock-submit').click()
                 expect(page.locator('#shell')).to_have_attribute('data-view', 'unlocked', timeout=20_000)
-                page.locator('#cloud').evaluate('item => item.click()')  # An empty vault in the popup has no button for it.
-                page.get_by_role('button', name='Link current vault').click()
+                link()
                 expect(page.locator('#sync .form-message')).to_contain_text('already has a cloud vault', timeout=20_000)
+                # Also when the very same vault is in the further place: its background worker would lock it.
+                page.locator('#sync [data-close]').click()
+                first = documents(f'{uid}/vault')[0]['fields']
+                places.delete(f'{uid}/vault/header')
+                link()
+                expect(page.locator('#sync')).to_be_hidden(timeout=25_000)
+                third = places.move(uid)
+                places.call(f'{places.USERS}{uid}/vault/header', {'fields': first}, 'PATCH', owner=True)
+                lock(page)
+                page.evaluate(places.SAVED, f"item => {{ if (item.header.vaultId === '{third}') item.cloud = undefined; }}")
+                page.reload()
+                expect(page.locator('#master')).to_be_visible(timeout=20_000)
+                if page.locator('#profile-picker').inner_text() != 'Third':
+                    page.locator('#profile-field').click()
+                    page.locator('#vault-picker').get_by_role('button', name='Third').click()
+                page.locator('#master').fill(SECOND_MASTER)
+                page.locator('#unlock-submit').click()
+                expect(page.locator('#shell')).to_have_attribute('data-view', 'unlocked', timeout=20_000)
+                link()
+                expect(page.locator('#sync .form-message')).to_contain_text('already has a cloud vault', timeout=20_000)
+                saved = page.evaluate(places.SAVED, 'item => item')
+                assert not any(item.get('further') for item in saved), 'The extension linked a further vault'
+                places.delete(f'{uid}/vaults/{third}')
         finally:
             pages.stop()
     assert [vault_id(row) for row in documents(f'{uid}/vaults')] == [vault_id(further)]
