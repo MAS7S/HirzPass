@@ -121,8 +121,9 @@ def confirm_master(page, password=MASTER, vault=None):
 
 
 def vault_to_delete(page):
-    """The name that the box shows when a vault is deleted."""
-    return page.locator('#master-prompt-help').text_content().split('\u2068')[1].split('\u2069')[0]
+    """The name that the box shows when a vault is deleted, if it has one."""
+    shown = page.locator('#master-prompt-help').text_content()
+    return shown.split('\u2068')[1].split('\u2069')[0] if '\u2068' in shown else None
 
 
 def call(url, data=None, method='POST', owner=False):

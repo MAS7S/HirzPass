@@ -976,7 +976,7 @@ async function twoCloudVaults(t, rotation) {
     write: async (uid, header, op, further) => { writes.push({ op, further }); return { id: op.id, envelope: op.envelope }; } };
   const controller = createBackgroundController({ sessionManager: sessions, getFirebase: () => fb,
     storage: { ...store, loadPrefs: async () => ({ autoLockMinutes: 5, language: 'en', theme: 'dark' }), savePrefs: async () => {} } });
-  return { family, work, sessions, store, fb, writes, records, controller };
+  return { family, work, sessions, store, fb, writes, records, profiles, controller };
 }
 
 test('an item is never sealed for another vault than the open one', async t => {
@@ -1048,6 +1048,19 @@ test('a further cloud vault that another device deleted keeps its changes here a
   fb.getVault = async () => ({ header: { ...work.header, salt: 'AAAAAAAAAAAAAAAAAAAAAA' } });
   await controller.handleMessage({ action: 'hirz:syncVault' });
   assert.equal(sessions.isUnlocked(), false);
+});
+
+test('while a page compares a vault with its new cloud vault, the worker only saves here', async t => {
+  const { work, sessions, store, fb, profiles, controller } = await twoCloudVaults(t);
+  await sessions.unlock(work.master, work.header);
+  profiles.find(item => item.id === 'work').again = true;
+  const asked = [];
+  fb.getVault = async () => { asked.push('vault'); return { header: work.header }; };
+  fb.write = async () => { asked.push('write'); };
+  assert.equal((await controller.handleMessage({ action: 'hirz:saveItem', title: 'Login', username: 'a', password: 'p' })).ok, true);
+  await controller.handleMessage({ action: 'hirz:syncVault' });
+  assert.deepEqual([asked, (await store.loadVaultCache()).outbox.length], [[], 1]);
+  assert.equal(sessions.getUnlockedHeader()?.vaultId, work.header.vaultId);
 });
 
 test('pending edits: sign-out warns first and only clears after exact acknowledgement', async t => {

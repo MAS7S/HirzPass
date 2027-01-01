@@ -750,6 +750,7 @@ export function createBackgroundController({
     const cache = await vaultStorage.loadVaultCache();
     await requireOwner(fb, user, cache);
     if (cache?.localOnly) return { header: cache.header }; // A vault that was never in the cloud stays as it is.
+    if (cache?.again) return { header: cache.header }; // A page compares it with its new cloud vault first.
     if (!cache && sessionManager.isUnlocked()) throw new VaultUiError('error.missingLocal'); // The open vault waits for its page.
     const further = ownsCache(fb, user, cache) ? furtherId(cache) : undefined;
     try {
@@ -972,7 +973,7 @@ export function createBackgroundController({
     try {
       const fb = getFirebase();
       const user = await fb.waitForAuthReady();
-      if (user && !updatedCache.localOnly && ownsCache(fb, user, updatedCache)) {
+      if (user && !updatedCache.localOnly && !updatedCache.again && ownsCache(fb, user, updatedCache)) {
         updatedCache = await flushOutbox(fb, user, updatedCache, id);
         synced = !updatedCache.outbox?.some(entry => entry.id === id);
         if (!synced) throw new VaultUiError('error.syncConflict');

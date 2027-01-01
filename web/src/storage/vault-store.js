@@ -161,7 +161,8 @@ class VaultStore {
         await request(records.add({ profile, ...row }));
         await request(outbox.add({ profile, id: row.id, revision: 1, envelope: row.envelope, parent: null }));
       }
-      await request(vaults.put({ ...current, cloud: undefined, linking: undefined, further: undefined, cursor: undefined }));
+      await request(vaults.put({ ...current, cloud: undefined, linking: undefined, further: undefined, cursor: undefined,
+        cloudSince: undefined, again: undefined }));
     });
   }
 
@@ -189,14 +190,63 @@ class VaultStore {
     });
   }
 
+  /**
+   * Notes since when the cloud vault exists. When it was deleted and linked again since the last sync, its items began again
+   * with the first revision, so nothing that was read before counts: `again` stays until everything was read and compared.
+   */
+  followCloud(profile, since) {
+    return this.run(['vaults', 'records'], 'readwrite', async (vaults, records) => {
+      const current = await request(vaults.get(profile));
+      if (!current?.cloud) throw new VaultUiError('error.missingLocal');
+      if (current.cloudSince === since) return current;
+      const again = current.cloudSince !== undefined;
+      if (again) {
+        for (const row of await request(records.getAll(RANGE(profile)))) {
+          await request(records.put({ ...row, synced: undefined, ...(row.conflict && { conflict: { ...row.conflict, before: true } }) }));
+        }
+      }
+      const next = { ...current, cloudSince: since, ...(again && { again, cursor: undefined }) };
+      await request(vaults.put(next));
+      return next;
+    });
+  }
+
+  /** The items that the new cloud vault does not have, once all of it was read. */
+  notInCloud(profile) {
+    return this.run(['records', 'outbox'], 'readonly', async (records, outbox) => {
+      const first = new Map();
+      for (const op of await request(outbox.getAll(RANGE(profile)))) if (!first.has(op.id)) first.set(op.id, op);
+      return (await request(records.getAll(RANGE(profile)))).filter(({ id, synced, conflict }) =>
+        !synced && (conflict ? conflict.before : !first.has(id) || first.get(id).parent));
+    });
+  }
+
+  /** They go up as new ones, sealed again with the first revision. */
+  sendAgain(profile, rows, sealed) {
+    return this.run(['vaults', 'records', 'outbox'], 'readwrite', async (vaults, records, outbox) => {
+      for (const row of rows) {
+        const current = await request(records.get([profile, row.id]));
+        if (!sameEnvelope(current?.envelope, row.envelope) || current.synced) throw new VaultUiError('error.recordChanged');
+        await request(records.delete(IDBKeyRange.bound([profile, row.id], [profile, row.id])));
+        await request(outbox.delete(IDBKeyRange.bound([profile, row.id], [profile, row.id, []])));
+      }
+      for (const { id, envelope } of sealed) {
+        await request(records.add({ profile, id, envelope }));
+        await request(outbox.add({ profile, id, revision: envelope.revision, envelope, parent: null }));
+      }
+      await request(vaults.put({ ...await request(vaults.get(profile)), again: undefined }));
+    });
+  }
+
   // Reconcile the server frame atomically with changes made by other tabs.
   async receive(profile, frames) {
     return this.run(['records', 'outbox', 'vaults'], 'readwrite', async (records, outbox, vaults) => {
-      if (!(await request(vaults.get(profile)))?.cloud) throw new VaultUiError('error.missingLocal');
+      const vault = await request(vaults.get(profile));
+      if (!vault?.cloud) throw new VaultUiError('error.missingLocal');
       for (const frame of frames) {
         const { id, envelope } = frame;
         const current = await request(records.get([profile, id]));
-        if (current && envelope.revision < Math.max(current.synced?.envelope.revision ?? 0,
+        if (current && !vault.again && envelope.revision < Math.max(current.synced?.envelope.revision ?? 0,
           current.conflict?.envelope.revision ?? 0)) continue;
         const range = IDBKeyRange.bound([profile, id], [profile, id, []]);
         const pending = await request(outbox.getAll(range));
@@ -207,7 +257,7 @@ class VaultStore {
         } else if (pending.length) {
           if (!sameEnvelope(pending[0].parent, envelope)) {
             await request(records.put({ ...current, conflict: frame }));
-          }
+          } else if (vault.again) await request(records.put({ ...current, synced: frame, conflict: undefined }));
         } else {
           await request(records.put({ profile, id, envelope, synced: frame }));
         }

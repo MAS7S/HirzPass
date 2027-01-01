@@ -209,10 +209,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['deletedAt'])
         && request.resource.data.deletedAt == request.time
         && (
-          (get(vaultPath(uid)).data.vaultId == vaultId
+          (exists(vaultPath(uid)) && get(vaultPath(uid)).data.vaultId == vaultId
             && get(vaultPath(uid)).data.get('deleting', false) == true
             && !existsAfter(vaultPath(uid)))
-          || (get(furtherVaultPath(uid, vaultId)).data.get('deleting', false) == true
+          || (exists(furtherVaultPath(uid, vaultId)) && get(furtherVaultPath(uid, vaultId)).data.get('deleting', false) == true
             && !existsAfter(furtherVaultPath(uid, vaultId)))
         );
     }

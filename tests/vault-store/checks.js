@@ -4,6 +4,7 @@
 //   mode(mode)   changes only the mode
 // Every check returns nothing, or throws an error that says what differs. All vaults here are made up.
 import { openVaultStore } from '../../web/src/storage/vault-store.js';
+import { synchronize } from '../../web/src/sync/replica.js';
 
 const OLD = 'password-vault', RETURNED = 'password-vault-returned';
 const TABLES = ['vaults', 'records', 'outbox'];
@@ -174,6 +175,89 @@ export async function sameRulesOnWindows() {
   const expected = await operations(await openAs('web'));
   const found = await operations(await openAs('windows'));
   for (const [at, step] of expected.entries()) equal(found[at], step, `after "${step.name}"`);
+}
+
+/**
+ * A cloud vault that was deleted and linked again begins again with the first revision of every item. A device that knew
+ * the one before follows the new one, and its own waiting changes become conflicts or go up, but never get lost.
+ */
+async function newCloudVault(store, stop) {
+  const kept = sealed(1, 5), deep = sealed(2, 5), mine = sealed(2, 6), fresh = sealed(3, 1), gone = sealed(4, 3), edited = sealed(5, 2), late = sealed(5, 3);
+  const old = id => envelope => ({ id, envelope, synced: frameOf(id, envelope) });
+  const cursor = { seconds: 1800000000, nanoseconds: 0 };
+  await store.installCloud(vaultOf(9, { cloud: 'project:person', cloudSince: 1000, cursor }),
+    [old('kept')(kept), old('deep')(deep), old('gone')(gone), old('edited')(edited)]);
+  await store.commit('profile-9', 'deep', deep, mine);
+  await store.commit('profile-9', 'fresh', undefined, fresh);
+  await store.commit('profile-9', 'edited', edited, late); // Not in the new cloud vault any more.
+  const cloud = new Map([['kept', frameOf('kept', sealed(11, 2), 1700000001)], ['deep', frameOf('deep', sealed(12, 1), 1700000002)]]);
+  const remote = {
+    created: 2000, asked: [], identity: () => 'project:person',
+    getVault: async () => ({ header: headerOf(9), created: remote.created }),
+    write: async (_, __, { id, envelope, parent }) => {
+      const now = cloud.get(id);
+      if (!now && parent) throw new Error(`a change of ${id} without what it changes`);
+      if (!now || textOf(now.envelope) === textOf(parent)) cloud.set(id, frameOf(id, envelope, 1700000010));
+      return cloud.get(id);
+    },
+    async *pull(_, from) { remote.asked.push(from); yield [cloud.get('kept')]; if (stop?.()) throw new Error('stopped'); yield [cloud.get('deep')]; },
+  };
+  const reseal = async rows => rows.map(({ id, envelope }) => ({ id, envelope: { ...envelope, revision: 1, nonce: letters(70, 32) } }));
+  const sync = async () => synchronize({ store, remote, user: { uid: 'person' }, isCurrent: () => true, syncName: async () => {}, reseal,
+    profile: (await store.profiles()).find(item => item.id === 'profile-9') });
+  return { sync, cloud, remote, kept, mine, fresh, gone, late };
+}
+
+export async function followsNewCloudVault() {
+  for (const platform of ['web', 'native', 'windows']) {
+    // The stand-in for the file of Windows is not there on a phone.
+    if (platform === 'windows' && !globalThis.storeControl?.disk) continue;
+    await begin({});
+    const store = platform === 'native' ? await openNative() : await openAs(platform);
+    let stops = 1;
+    const { sync, cloud, remote, mine, fresh, gone, late } = await newCloudVault(store, () => stops-- > 0);
+    await sync().then(() => { throw new Error('went on'); }, () => {}); // It ends half way, and the next one goes on.
+    equal((await store.profiles())[0].again, true, `${platform}: still to compare`);
+    await sync();
+    const rows = Object.fromEntries((await store.list('profile-9')).map(row => [row.id, row]));
+    equal(Object.keys(rows).sort(), ['deep', 'edited', 'fresh', 'gone', 'kept'], `${platform}: every item`);
+    equal(rows.kept.envelope, cloud.get('kept').envelope, `${platform}: the new state of an item without changes here`);
+    equal([rows.deep.envelope, rows.deep.conflict.envelope], [mine, cloud.get('deep').envelope], `${platform}: a conflict to see`);
+    equal(cloud.get('fresh').envelope, fresh, `${platform}: a new item goes up as it is`);
+    for (const [id, before] of [['gone', gone], ['edited', late]]) {
+      equal([cloud.get(id).envelope.revision, cloud.get(id).envelope.ciphertext], [1, before.ciphertext], `${platform}: ${id} goes up again`);
+      equal(rows[id].envelope, cloud.get(id).envelope, `${platform}: ${id} here`);
+    }
+    equal((await store.pending('profile-9')).map(op => op.id), ['deep'], `${platform}: what still waits`);
+    equal(remote.asked, [undefined, { seconds: 1700000001, nanoseconds: 123456000 }], `${platform}: read from the start`);
+    const [{ again, cloudSince }] = await store.profiles();
+    equal([again, cloudSince], [undefined, 2000], `${platform}: done`);
+
+    // The user keeps this version, and it goes up as the next one of the new cloud vault.
+    const chosen = sealed(20, 2);
+    await store.commit('profile-9', 'deep', mine, chosen, rows.deep.conflict);
+    await sync();
+    equal([cloud.get('deep').envelope, await store.pending('profile-9')], [chosen, []], `${platform}: the chosen version`);
+    await store.removeProfileIf('profile-9', () => true); // The file of Windows stays for the next check.
+  }
+}
+
+/** A vault of a released version does not know since when its cloud vault exists. It only notes that, and reads nothing again. */
+export async function notesItsCloudVault() {
+  for (const platform of ['web', 'native']) {
+    await begin({});
+    const store = platform === 'native' ? await openNative() : await openAs(platform);
+    const envelope = sealed(1, 5), cursor = { seconds: 1700000005, nanoseconds: 0 };
+    await store.installCloud(vaultOf(9, { cloud: 'project:person', cursor }), [{ id: 'kept', envelope, synced: frameOf('kept', envelope) }]);
+    const asked = [];
+    const remote = { identity: () => 'project:person', getVault: async () => ({ header: headerOf(9), created: 2000 }),
+      async *pull(_, from) { asked.push(from); } };
+    for (let time = 0; time < 2; time++) await synchronize({ store, remote, user: { uid: 'person' }, isCurrent: () => true,
+      syncName: async () => {}, profile: (await store.profiles())[0] });
+    const [{ again, cloudSince }] = await store.profiles();
+    equal([again, cloudSince, asked], [undefined, 2000, [cursor, cursor]], `${platform}: the same place to go on`);
+    equal((await store.list('profile-9'))[0].synced, frameOf('kept', envelope), `${platform}: the item`);
+  }
 }
 
 export async function movesEveryRow() {
@@ -456,7 +540,8 @@ export async function speed(items = 1000, chunks = 140) {
 }
 
 const checks = { sameRules, movesEveryRow, staysWhenOff, refusesWhatJsonLoses, survivesInterruptedMoves, goesOnAfterOneFailure,
-  forgetsOldCopies, twoWindows, readsOneStateInParts, pageKeepsItsOwnRows, goesBack, survivesInterruptedWayBack, savesLargeChanges };
+  forgetsOldCopies, twoWindows, readsOneStateInParts, pageKeepsItsOwnRows, goesBack, survivesInterruptedWayBack, savesLargeChanges,
+  followsNewCloudVault, notesItsCloudVault };
 
 /** The names of all checks, or the result of one: an empty text, or what went wrong. */
 export const names = Object.keys(checks);

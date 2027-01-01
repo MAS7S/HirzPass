@@ -759,7 +759,8 @@ def delete_vault_copy(page, scope, password):
     dialog.locator("[name=scope]").select_option(scope)
     dialog.locator("[name=confirm]").check()
     dialog.get_by_role("button", name="Delete vault").click()
-    name = page.locator("#master-prompt-help").text_content().split("\u2068")[1].split("\u2069")[0]
+    help_text = page.locator("#master-prompt-help").text_content()
+    name = help_text.split("\u2068")[1].split("\u2069")[0] if "\u2068" in help_text else None  # A vault can have no name.
     confirm_master(page, password, name)
     expect(page.locator("#locked")).to_be_visible(timeout=30000)
 

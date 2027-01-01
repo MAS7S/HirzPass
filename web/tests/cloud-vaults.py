@@ -237,6 +237,35 @@ def open_delete(page, scope):
     expect(page.locator('#master-prompt-vault')).to_be_visible()
 
 
+def edit(device, title, next_title):
+    page = device.page
+    page.locator('[data-tab=home]:visible').click()
+    page.locator('#records article').filter(has_text=title).locator('.more-item').click()
+    page.get_by_role('button', name='Edit', exact=True).click()
+    page.locator('#editor [name=title]').fill(next_title)
+    page.get_by_role('button', name='Save account').click()
+    expect(page.locator('#records')).to_contain_text(next_title)
+
+
+def names_to_type(device):
+    """What nobody sees in a name does not count, and a vault without a name has none to type."""
+    page = device.page
+    for name in ('My  \u200fsafe', ''):
+        new_vault(device, name, MASTER)
+        settings(page)
+        page.locator('#settings-delete').click()
+        page.locator('#session-sheet-submit').click()
+        page.locator('#delete-vault-dialog [name=confirm]').check()
+        page.locator('#delete-vault-dialog').get_by_role('button', name='Delete vault').click()
+        if name:
+            expect(page.locator('#master-prompt button[type=submit]')).to_be_disabled()
+        else:
+            expect(page.locator('#master-prompt')).to_be_visible()
+            expect(page.locator('#master-prompt-vault')).to_be_hidden()
+        confirm_master(page, MASTER, 'My safe' if name else None)
+        expect(page.locator('#shell')).to_have_attribute('data-view', 'locked', timeout=25_000)
+
+
 def deletion(browser, url, platform):
     """A further cloud vault is deleted after its exact name and the master password, and nothing of another one goes with it."""
     email = f'vaults-{uuid.uuid4().hex[:8]}@example.test'
@@ -305,6 +334,10 @@ def deletion(browser, url, platform):
     expect(other.page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
     other.unlock(SECOND_MASTER)
     shows(other, 'Third item')
+    device.save('Often')
+    edit(device, 'Often', 'Often changed')
+    edit(device, 'Often changed', 'Often changed twice')
+    shows(other, 'Often changed twice')
     lock(other.page)
     places.call(f'{places.USERS}{uid}/vaults/{third}?updateMask.fieldPaths=deleting', {'fields': {'deleting': {'booleanValue': True}}},
                 'PATCH', owner=True)
@@ -327,6 +360,8 @@ def deletion(browser, url, platform):
     device.unlock(SECOND_MASTER)
     device.sync('Link current vault')
     device.sync()
+    edit(device, 'Often changed twice', 'Edited after the move')  # Its items began again with the first revision.
+    device.sync()
     assert [vault_id(row) for row in documents(f'{uid}/vault')] == [third] and documents(f'{uid}/vaults') == []
     choose_download(other.page)
     row = other.page.locator('#cloud-vaults-list li')
@@ -335,9 +370,15 @@ def deletion(browser, url, platform):
     expect(other.page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
     other.unlock(SECOND_MASTER)
     shows(other, 'Third item')
+    shows(other, 'Edited after the move')
+    expect(other.page.locator('#records')).not_to_contain_text('Often')
     device.save('In the new place')
     shows(other, 'In the new place')
+    edit(other, 'Edited after the move', 'Back from the other device')
+    shows(device, 'Back from the other device')
     assert len(other.vaults()) == 1
+    lock(device.page)
+    names_to_type(device)
     device.close()
     other.close()
     print(f'Deleting a further cloud vault on {platform} passed', flush=True)
