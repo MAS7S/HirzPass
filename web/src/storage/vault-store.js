@@ -161,7 +161,7 @@ class VaultStore {
         await request(records.add({ profile, ...row }));
         await request(outbox.add({ profile, id: row.id, revision: 1, envelope: row.envelope, parent: null }));
       }
-      await request(vaults.put({ ...current, cloud: undefined, linking: undefined, cursor: undefined }));
+      await request(vaults.put({ ...current, cloud: undefined, linking: undefined, further: undefined, cursor: undefined }));
     });
   }
 

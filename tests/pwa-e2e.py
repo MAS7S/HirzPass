@@ -2347,7 +2347,10 @@ def further_vault_test(browser, url):
 
     assert (server(place), server(f"{place}/records")) == untouched, "The further vault changed"
     assert any(b"/vault/header" in request for request in sent)
-    assert not any(b"/vaults" in request or further.encode() in request for request in sent), "The further vault was asked for"
+    assert not any(further.encode() in request for request in sent), "The further vault was asked for"
+    # Linking a vault looks whether that same vault is there already.
+    asked = {found for request in sent for found in re.findall(rb"/vaults\b(?:/|%2F)?(\w*)", request)}
+    assert asked <= {vault_id.encode()}, asked
     print("Further cloud vault beside the own one: unlock, sync, name, recovery code, master password and deletion passed; it stayed untouched")
 
 
@@ -3317,15 +3320,19 @@ CHECKS = {
     "fewer reads web": ["fewer-reads.py", "web"],
     "fewer reads android": ["fewer-reads.py", "android"],
     "fewer reads windows": ["fewer-reads.py", "windows"],
+    # An account with two cloud vaults, each at its own place.
+    "cloud places web": ["cloud-places.py", "web"],
+    "cloud places android": ["cloud-places.py", "android"],
+    "cloud places windows": ["cloud-places.py", "windows"],
     # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
     "extension unlock": ["extension-unlock.py"],
     "extension passkeys": ["extension-passkeys.py"],
 }
 # CI runs these parts side by side on separate machines, so keep them about equally long.
 PARTS = [
-    ["local", "totp", "cloud", "accounts", "theme web", "fewer reads web"],
+    ["local", "totp", "cloud", "accounts", "theme web", "fewer reads web", "cloud places web"],
     ["old recovery code", "language", "shared recovery", "further vault", "choose vault web", "choose vault windows",
-     "first screen", "first screen windows"],
+     "first screen", "first screen windows", "cloud places android"],
     ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
     ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows",
      "fewer reads android"],
@@ -3333,7 +3340,7 @@ PARTS = [
      "unlock prompt", "unlock prompt windows", "unlock wait", "press effect", "two-step",
      "fewer reads windows"],
     ["extension unlock", "extension passkeys", "switch account update", "theme windows",
-     "latest pages web", "latest pages android", "latest pages windows"],
+     "latest pages web", "latest pages android", "latest pages windows", "cloud places windows"],
     ["switch account web", "account safety web", "vault settings web"],
     ["switch account android", "account safety android", "vault settings android"],
     ["switch account windows", "account safety windows", "vault settings windows"],

@@ -49,7 +49,8 @@ import {
 import { endBackgroundSync, keepBackgroundSync } from './sync/background.js';
 import { createLiveWatch, keepWatch } from './sync/live.js';
 import { createRetry } from './sync/retry.js';
-import { reached, synchronize } from './sync/replica.js';
+import { firstPlace, samePlace, vaultPlace } from './sync/place.js';
+import { reached, synchronize, uploadWaiting } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
 import { host } from './host.js';
@@ -303,7 +304,7 @@ const notice = el('notice');
 const noticeHome = notice.parentElement;
 let syncTask, passkeyRequest, backupTask, backupIssue, maintenance, recoveryCopyTimer, replacementCode;
 let cloudRepair, cloudLinkActive = false;
-let watchedAccount, vaultWatch;
+let watchedAccount, watchedPlace, vaultWatch;
 const liveWatch = createLiveWatch();
 /** The full check of the account and the vault. Changes arrive through the live watches, and a failure is tried again sooner. */
 const REGULAR_CHECK = 300_000;
@@ -311,6 +312,8 @@ const REGULAR_CHECK = 300_000;
 const FRESH_CHECK = 25_000;
 const syncRetry = createRetry(), checkRetry = createRetry();
 let checkedAt = 0, refusalChecked = false;
+// Done by the first check after that the server answers: reading all deleted marks, and uploading what waits in closed vaults.
+let marksRead, closedUploadsDue = false;
 let shownCursor; // How far the list on this page goes. Another page of the same vault can have read further already.
 /** Uses the saved settings of a vault, here and in the copies of its entry that this page holds. */
 function useVaultSettings(id, settings) {
@@ -496,6 +499,7 @@ async function checkAccess(account) {
   let reason = 'error.syncOffline';
   let refused = false;
   let admin = false;
+  let answered = false;
   try {
     if (navigator.onLine) {
       if (accessRequest?.account !== account) {
@@ -509,6 +513,7 @@ async function checkAccess(account) {
       allowed = access.approved;
       refused = access.approved === false;
       admin = access.admin;
+      answered = true;
       if (ticket !== accessCheck || account !== authUser) return false;
       cachedApproval(account, allowed);
       if (!refusalChecked) checkRetry.reset();
@@ -561,7 +566,8 @@ async function checkAccess(account) {
   const firstApproval = !user;
   user = account;
   watchVault(user);
-  if (navigator.onLine) await reconcileDeletedVaults(account);
+  if (navigator.onLine) await reconcileDeletedVaults(account, answered && marksRead !== account);
+  if (answered) marksRead = account;
   if (navigator.onLine) await reconcileVaultHeaders(account).catch(() => {});
   if (ticket !== accessCheck || account !== authUser) return false;
   await reloadProfiles(firstApproval && !session, true); // The user may be typing the password of this vault already.
@@ -570,6 +576,10 @@ async function checkAccess(account) {
   renderConnection();
   if (el('sync').open) renderCloud();
   void runSync();
+  if (answered && closedUploadsDue) {
+    closedUploadsDue = false;
+    void uploadClosedVaults(account);
+  }
   return ticket === accessCheck && account === authUser;
 }
 
@@ -597,9 +607,17 @@ function chooseVault() {
   renderLocked();
 }
 
-async function reconcileDeletedVaults(account) {
+/** The cloud vault of the open vault, or of the chosen one on the locked page, and otherwise the first. Only this one is watched. */
+function placeInUse(account) {
+  const item = profile ?? profiles.find(value => value.id === selectedId);
+  return vaultPlace(account.uid, item?.cloud === connection.identity(account) ? item : undefined);
+}
+
+/** Looks at the vaults of the cloud vault in use, or once at `all` of this device. The others wait until they are chosen. */
+async function reconcileDeletedVaults(account, all = false) {
   const cloud = connection.identity(account);
-  const linked = (await store.profiles()).filter(item => (item.cloud ?? item.linking) === cloud);
+  const linked = (await store.profiles()).filter(item => (item.cloud ?? item.linking) === cloud
+    && (all || samePlace(vaultPlace(account.uid, item), placeInUse(account))));
   const checks = new Map();
   for (const item of linked) {
     const id = item.header.vaultId;
@@ -639,11 +657,13 @@ async function reloadProfiles(selectLatest = false, keepChosen = Boolean(passkey
 
 /** Also on the locked page: a vault then opens with the header that is here already, without waiting for the server. */
 function watchVault(account) {
-  if (watchedAccount === account) return;
+  const place = account && placeInUse(account);
+  if (watchedAccount === account && samePlace(watchedPlace, place)) return;
   vaultWatch?.stop();
   watchedAccount = account;
-  vaultWatch = account && keepWatch((changed, ended) => connection.observeVault(account.uid, changed, ended), {
-    failed: noticeRefusal,
+  watchedPlace = place;
+  vaultWatch = account && keepWatch((changed, ended) => connection.observeVault(place, changed, ended), {
+    failed: error => noticeRefusal(error, !samePlace(place, firstPlace(account.uid))),
     changed: exists => void (async () => {
       if (!exists) await reconcileDeletedVaults(account); // Another device may have deleted it.
       await reconcileVaultHeaders(account);
@@ -685,13 +705,15 @@ function invalidateLocalUnlock(previous) {
 async function reconcileVaultHeaders(account) {
   if (!account || account !== user || !navigator.onLine) return;
   const cloud = connection.identity(account);
-  const linked = (await store.profiles()).filter(item => item.cloud === cloud && !item.rotation);
+  const place = placeInUse(account);
+  const linked = (await store.profiles()).filter(item => item.cloud === cloud && !item.rotation
+    && samePlace(vaultPlace(account.uid, item), place));
   if (!linked.length || account !== user) return;
-  const remote = await connection.getVault(account.uid);
+  const remote = await connection.getVault(place);
   for (const item of linked) await applyRemoteVault(item, remote, account);
   // The sync of the open vault reads its new name. An own new name is on its way already.
   if (account === user && session && profile?.cloud === cloud && !profile.nameEdit && remote.nameEnvelope
-    && !sameEnvelope(profile.nameEnvelope, remote.nameEnvelope)) void runSync();
+    && samePlace(vaultPlace(account.uid, profile), place) && !sameEnvelope(profile.nameEnvelope, remote.nameEnvelope)) void runSync();
   if (account === user) await reloadProfiles();
 }
 
@@ -705,14 +727,16 @@ async function freshUnlockProfile(id, requireServerHeader = false) {
   }
   if (!item.rotation && navigator.onLine && account && item.cloud === connection.identity(account)) {
     try {
-      const remote = await connection.getVault(account.uid);
+      const remote = await connection.getVault(vaultPlace(account.uid, item));
       const updated = await applyRemoteVault(item, remote, account);
       if (requireServerHeader && (account !== user || !isRecoveryHeaderCurrent(updated, remote.header))) {
         throw new VaultUiError('vault.credentialsChanged');
       }
       return updated;
     } catch (error) {
-      if (requireServerHeader ||
+      // Rules that do not know further vaults refuse this one, which says nothing about the account. The sync asks about that.
+      const unknown = item.further && error.code === 'permission-denied';
+      if (requireServerHeader || !unknown &&
         (error.code !== 'unavailable' && error.key !== 'error.cloudSyncFormat' && navigator.onLine)) throw error;
     }
   }
@@ -783,6 +807,7 @@ function vaultOption(name, chosen, choose) {
 }
 
 function renderLocked() {
+  if (user && watchedAccount === user) watchVault(user); // Another vault may be chosen now.
   const waitsForServer = Boolean(firebaseOptions) && !user;
   const blocked = storageFailed || !mayUnlock() || waitsForServer && starting;
   const early = !blocked && waitsForServer; // Only opening the chosen vault works before the server has answered.
@@ -931,6 +956,10 @@ function activate(worker, item) {
   } else if (shown === 'unsure') showRecoveryStatus('recovery.unsure');
   else if (shown === 'inactive' || needsNewRecoveryCode(item)) openRecoveryReset();
   twoStep.resume();
+  if (user) {
+    watchVault(user);
+    void uploadClosedVaults(user);
+  }
   if (user && Date.now() - checkedAt > FRESH_CHECK) checkAgain();
 }
 
@@ -1590,7 +1619,7 @@ function requireCloudAccount(item, account) {
 async function completeRotation(item, account) {
   requireCloudAccount(item, account);
   try {
-    await connection.rotateHeader(account.uid, item.header, item.rotation);
+    await connection.rotateHeader(vaultPlace(account.uid, item), item.header, item.rotation);
   } catch (error) {
     if (error.key === 'error.cloudMismatch' || error.key === 'error.vaultDeleting') {
       const reset = await store.updateProfile(item.id, current =>
@@ -1672,7 +1701,7 @@ async function removeLocalVault(item) {
 
 /** Gives up the owner of a vault whose account is gone, so that any account can still reach it. */
 const releaseVault = item => store.updateProfile(item.id, current => ({
-  owner: undefined, cloud: undefined, linking: undefined, released: Boolean(current.cloud) || current.released,
+  owner: undefined, cloud: undefined, linking: undefined, further: undefined, released: Boolean(current.cloud) || current.released,
 }));
 
 forgetForm.onsubmit = event => {
@@ -1785,7 +1814,7 @@ deleteForm.onsubmit = event => {
       if (session !== worker) return;
       if (scope !== 'local') {
         try {
-          await connection.removeVault(account.uid, item.header, scope === 'both');
+          await connection.removeVault(vaultPlace(account.uid, item), item.header, scope === 'both');
         } catch (error) {
           if (error instanceof VaultUiError) throw error;
           throw new VaultUiError(error.code === 'permission-denied' || error.code === 'unauthenticated'
@@ -5298,11 +5327,12 @@ async function attach(trigger, replace = false) {
     const bound = await store.updateProfile(item.id, existing => {
       if (existing.cloud && existing.cloud !== cloud) throw new VaultUiError('error.linkedOther');
       if (!sameHeader(existing.header, candidate.header)) throw new VaultUiError('error.cloudMismatch');
-      return { cloud, linking: undefined };
+      return { cloud, linking: undefined, further: attached.further };
     });
     if (isCurrent()) {
       cloudRepair = undefined;
       profile = bound;
+      watchVault(current);
       renderCloud();
       renderConnection();
       await syncFromDialog();
@@ -5315,7 +5345,8 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
   const ticket = generation;
   await action(form, async () => {
     if (!current || !navigator.onLine) throw new VaultUiError('error.syncOffline');
-    const { header, nameEnvelope, recovery } = await connection.getVault(current.uid);
+    const place = firstPlace(current.uid);
+    const { header, nameEnvelope, recovery } = await connection.getVault(place);
     if (!header) throw new VaultUiError('error.noCloudVault');
     const isCurrent = () => ticket === generation && current === user && !session;
     if (!isCurrent()) return;
@@ -5326,11 +5357,11 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
       ?? candidates.find(item => item.header.vaultId === header.vaultId);
     if (!local) {
       const records = [];
-      for await (const batch of connection.pull(current.uid)) {
+      for await (const batch of connection.pull(place)) {
         if (!isCurrent()) return;
         records.push(...batch.map(frame => ({ id: frame.id, envelope: frame.envelope, synced: frame })));
       }
-      if (!sameHeader(await connection.getHeader(current.uid), header)) throw new VaultUiError('error.cloudMismatch');
+      if (!sameHeader(await connection.getHeader(place), header)) throw new VaultUiError('error.cloudMismatch');
       if (!isCurrent()) return;
       local = await store.installCloud({
         id: crypto.randomUUID(), header, nameEnvelope, recovery, created: Date.now(), cloud, settings: {},
@@ -5343,7 +5374,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
           throw new VaultUiError('error.cloudMismatch');
         }
         const metadata = !stored.nameEdit && nameEnvelope ? { nameEnvelope } : {};
-        const binding = { cloud, linking: undefined, rotation: undefined, ...metadata };
+        const binding = { cloud, linking: undefined, further: undefined, rotation: undefined, ...metadata };
         const patch = remoteVaultPatch({ ...stored, ...binding }, { header, recovery }, cloud);
         if (patch.header) rotated = stored;
         return { ...binding, ...patch, ...(rotated && { resetRecovery: undefined }) };
@@ -5436,9 +5467,13 @@ function runSync(manual = false, reconnect = manual) {
   });
 }
 
-/** The server refused a request, so the account may have lost its access. The full check answers that at once. */
-function noticeRefusal(error) {
+/**
+ * The server refused a request, so the account may have lost its access. The full check answers that at once. When the
+ * account is fine, a `further` vault is refused by rules that do not know it, and the account is checked once a minute at most.
+ */
+function noticeRefusal(error, further = false) {
   if (!['permission-denied', 'unauthenticated'].includes(error?.code) && !isRevokedSession(error?.code)) return false;
+  if (further && refusalChecked && !accessPending && error.code === 'permission-denied' && Date.now() - checkedAt < 60_000) return true;
   // A check that runs already may have its answer from before, and one that found nothing wrong is not repeated at once.
   if (refusalChecked || accessPending) checkRetry.later(checkAgain);
   else {
@@ -5450,7 +5485,7 @@ function noticeRefusal(error) {
 
 /** A sync that failed runs again soon while something waits for it. Otherwise the live watch and the regular check are enough. */
 async function trySyncAgain(error, { worker, item, wanted }, isCurrent) {
-  if (!isCurrent() || noticeRefusal(error)) return;
+  if (!isCurrent() || noticeRefusal(error, item.further)) return;
   const waits = wanted || !(error instanceof VaultUiError) && !liveWatch.has(worker) || await store.profiles()
     .then(async all => all.find(value => value.id === item.id)?.nameEdit || (await store.pending(item.id)).length > 0).catch(() => false);
   if (!waits || !isCurrent()) return;
@@ -5459,6 +5494,25 @@ async function trySyncAgain(error, { worker, item, wanted }, isCurrent) {
     if (error?.code === 'unavailable' && !syncTask) await connection.reconnect().catch(() => {});
     if (runSync() && wanted) syncTask.wanted = true;
   });
+}
+
+let closedRun = 0, closedUploads = Promise.resolve();
+/** The changes that wait in closed vaults go up once: at the start, with the connection, and when another vault opens. */
+function uploadClosedVaults(account) {
+  const run = ++closedRun;
+  // The run before ends after the change that it is sending, so no change is sent by both.
+  closedUploads = closedUploads.then(() => uploadClosedOnce(account, () => run === closedRun)).catch(() => {});
+  return closedUploads;
+}
+
+async function uploadClosedOnce(account, isLatest) {
+  const cloud = connection.identity(account);
+  for (const item of await store.profiles()) {
+    const isCurrent = () => isLatest() && user === account && navigator.onLine && profile?.id !== item.id;
+    if (item.cloud !== cloud || item.rotation || !isCurrent()) continue;
+    // Whatever goes wrong, the changes stay here, and the sync of the vault says it once it is open.
+    await uploadWaiting({ store, remote: connection, user: account, profile: item, isCurrent }).catch(() => {});
+  }
 }
 
 const savedCursor = async item => (await store.profiles()).find(value => value.id === item.id)?.cursor;
@@ -5472,8 +5526,8 @@ async function showUpTo(cursor) {
 /** What another device uploads is here within seconds, not only at the next regular sync. */
 function watchRecords(worker, account, item) {
   liveWatch.start(worker, {
-    observe: (changed, ended) => connection.observeRecords(account.uid, changed, ended),
-    failed: noticeRefusal,
+    observe: (changed, ended) => connection.observeRecords(vaultPlace(account.uid, item), changed, ended),
+    failed: error => noticeRefusal(error, item.further),
     idle: () => syncTask?.promise.catch(() => {}),
     synced: async () => {
       const cursor = await savedCursor(item);
@@ -5499,7 +5553,7 @@ async function syncVaultName(worker, account, item, envelope, isCurrent) {
     const revision = envelope?.revision ?? 0;
     envelope = await worker.call('sealName', vaultId, revision + 1, name);
     if (!isCurrent()) return true;
-    if (!await connection.publishVaultName(account.uid, item.header, revision, envelope)) return false;
+    if (!await connection.publishVaultName(vaultPlace(account.uid, item), item.header, revision, envelope)) return false;
   } else {
     name = await worker.call('openName', vaultId, envelope);
   }
@@ -5564,6 +5618,7 @@ function updateAuth(next, allowCachedApproval = true) {
     showSplash(false); // The start screen again, while it is not certain which page follows.
   }
   el('profile-logout').disabled = !next;
+  closedUploadsDue = Boolean(next);
   const accessPromise = checkAccess(next)
     .then(async current => { if (current !== false && !await leaving) return resumeVault(); })
     .catch(error => {
@@ -6983,7 +7038,7 @@ el('delete-account-form').onsubmit = event => {
   const deleteLocal = event.currentTarget.elements.local.checked;
   void action(event.currentTarget, async () => {
     if (!account || account !== user || !session || !navigator.onLine) throw new VaultUiError('error.syncOffline');
-    if (await connection.getHeader(account.uid)) throw new VaultUiError('profile.deleteCloudFirst');
+    if (await connection.hasVaults(account.uid)) throw new VaultUiError('profile.deleteCloudFirst');
     if (account !== user || !session) return;
     const ticket = ++accessCheck;
     const kept = await withAccountsLock(async () => {
@@ -7166,12 +7221,12 @@ const answerWithin = (request, ms) => Promise.race([request, new Promise((_, rej
 // Returns only when the server has the new code. Otherwise the error says what is known about it.
 async function turnOnSharedCode(account, { item, header, envelope }) {
   try {
-    await answerWithin(connection.rotateHeader(account.uid, item.header, header, envelope), 20_000);
+    await answerWithin(connection.rotateHeader(vaultPlace(account.uid, item), item.header, header, envelope), 20_000);
   } catch (error) {
     // The server answered that another device changed the vault first.
     if (error.key === 'error.cloudMismatch') throw new VaultUiError('recovery.conflict');
     // The change may have arrived even though the reply did not.
-    const remote = await answerWithin(connection.getVault(account.uid), 10_000).catch(() => undefined);
+    const remote = await answerWithin(connection.getVault(vaultPlace(account.uid, item)), 10_000).catch(() => undefined);
     if (sameHeader(remote?.header, header)) return;
     const unchanged = sameHeader(remote?.header, item.header);
     // A save that is still running can arrive after this check.
