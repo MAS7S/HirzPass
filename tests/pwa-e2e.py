@@ -2250,7 +2250,7 @@ def old_recovery_code_test(browser, url):
 
 
 def further_vault_test(browser, url):
-    """An account whose server also holds a further cloud vault: this app works on its own vault as before and never touches that one."""
+    """An account whose server also holds a further cloud vault: this app works on its own vault as before and only lists that one."""
     email, further = "further-vault@example.test", "d" * 32
     documents = "http://127.0.0.1:8187/v1/projects/demo-password-vault/databases/(default)/documents/"
 
@@ -2301,7 +2301,12 @@ def further_vault_test(browser, url):
         # Download, unlock, sync in both directions and a new name.
         google_login(b, url, email)
         b.get_by_role("button", name="Download cloud vault").click()
+        rows = b.locator("#cloud-vaults-list li")
+        expect(rows).to_have_count(2, timeout=25000)
+        expect(rows.first).to_contain_text(f"2026 · {further[:5]}")  # The oldest is first, and that is the one of the server.
+        rows.last.get_by_role("button", name="Download").click()
         expect(b.locator("#sync")).not_to_be_visible(timeout=25000)
+        expect(b.locator("#cloud-vaults")).not_to_be_visible()
         unlock(b, MASTER, "Own item")
         save_record(a, "Changed on one", editing=True)
         expect(b.locator("#records").get_by_text("Changed on one", exact=True)).to_be_visible(timeout=45000)
@@ -2343,7 +2348,8 @@ def further_vault_test(browser, url):
         assert own() == [] and server(f"users/{uid}/deletedVaults/{vault_id}")["name"].endswith(vault_id)
         open_sync(a)
         a.get_by_role("button", name="Download cloud vault").click()
-        expect(a.locator("#sync .form-message")).to_contain_text("no cloud vault", ignore_case=True)
+        expect(a.locator("#cloud-vaults-list li")).to_have_count(1, timeout=25000)  # Only the further one is left.
+        expect(a.locator("#cloud-vaults-list li")).to_contain_text(further[:5])
 
     assert (server(place), server(f"{place}/records")) == untouched, "The further vault changed"
     assert any(b"/vault/header" in request for request in sent)
@@ -3324,6 +3330,11 @@ CHECKS = {
     "cloud places web": ["cloud-places.py", "web"],
     "cloud places android": ["cloud-places.py", "android"],
     "cloud places windows": ["cloud-places.py", "windows"],
+    # Creating, listing, downloading and switching between several cloud vaults, and the versions that still know one.
+    "cloud vaults web": ["cloud-vaults.py", "web"],
+    "cloud vaults windows": ["cloud-vaults.py", "windows"],
+    "cloud vaults android": ["cloud-vaults.py", "android"],
+    "cloud vaults extension": ["cloud-vaults.py", "extension"],
     # One lock state and one fingerprint unlock for the popup and the full view of the browser extension.
     "extension unlock": ["extension-unlock.py"],
     "extension passkeys": ["extension-passkeys.py"],
@@ -3333,7 +3344,7 @@ PARTS = [
     ["local", "totp", "cloud", "accounts", "theme web", "fewer reads web", "cloud places web"],
     ["old recovery code", "language", "shared recovery", "further vault", "choose vault web", "choose vault windows",
      "first screen", "first screen windows", "cloud places android"],
-    ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android"],
+    ["slow storage", "settings", "profile page", "theme android", "unlock and import", "choose vault android", "cloud vaults extension"],
     ["passkey", "passkey items", "vault store", "native storage", "navigation", "navigation windows",
      "fewer reads android"],
     ["workspace", "android autofill", "device backup", "update",
@@ -3341,9 +3352,9 @@ PARTS = [
      "fewer reads windows"],
     ["extension unlock", "extension passkeys", "switch account update", "theme windows",
      "latest pages web", "latest pages android", "latest pages windows", "cloud places windows"],
-    ["switch account web", "account safety web", "vault settings web"],
-    ["switch account android", "account safety android", "vault settings android"],
-    ["switch account windows", "account safety windows", "vault settings windows"],
+    ["switch account web", "account safety web", "vault settings web", "cloud vaults windows"],
+    ["switch account android", "account safety android", "vault settings android", "cloud vaults android"],
+    ["switch account windows", "account safety windows", "vault settings windows", "cloud vaults web"],
 ]
 assert sorted(sum(PARTS, [])) == sorted(CHECKS), "Every check must be in exactly one part"
 

@@ -49,7 +49,7 @@ import {
 import { endBackgroundSync, keepBackgroundSync } from './sync/background.js';
 import { createLiveWatch, keepWatch } from './sync/live.js';
 import { createRetry } from './sync/retry.js';
-import { firstPlace, samePlace, vaultPlace } from './sync/place.js';
+import { firstPlace, furtherPlace, samePlace, vaultPlace } from './sync/place.js';
 import { reached, synchronize, uploadWaiting } from './sync/replica.js';
 import { accountExists, endSession, savedScopes, savedSession } from './sync/sessions.js';
 import { firebaseOptions, useEmulators } from './config.js';
@@ -88,6 +88,9 @@ const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const devicePlugin = registerPlugin('HirzDevice');
 const android = Capacitor.getPlatform() === 'android';
+// What this app does with further cloud vaults. Android and the browser extension also sync in the background, and that knows
+// only the first one. The page of Android may still find a further vault that is here already.
+const furtherVaults = host.oneCloudVault ? undefined : android ? 'find' : 'create';
 const splash = el('unlock-splash');
 // Until the server has answered, there is no page to show for the account that is signed in.
 let startFailed = false;
@@ -205,6 +208,7 @@ const dialogs = [...document.querySelectorAll('dialog')];
 const editor = el('record-form');
 const authForm = el('sync-form');
 const manageForm = el('manage-form');
+const cloudVaultsForm = el('cloud-vaults-form');
 const windowFrame = createWindowFrame(desktop);
 const placeSettings = createWideSettings(el('wide-settings'));
 const layout = createWideLayout({ allowed: !android, dialogs, bar: el('laptop-frame'), changed: wideChanged });
@@ -439,9 +443,17 @@ function profileLabel(item) {
 
 function vaultName(item) {
   if (item.name) return item.name;
-  if (item.nameEnvelope) return t('vault.nameLocked');
-  const date = new Intl.DateTimeFormat(language(), { dateStyle: 'medium' }).format(item.created);
-  return t('vault.profile', { date, id: item.id.slice(0, 5) });
+  if (item.nameEnvelope) {
+    // Two vaults that never opened here would look the same.
+    const several = profiles.filter(value => value.nameEnvelope && !value.name && !isOwnerless(value)).length > 1;
+    return several ? unopenedName(item.created, item.header.vaultId) : t('vault.nameLocked');
+  }
+  return unopenedName(item.created, item.id);
+}
+
+function unopenedName(created, id) {
+  const date = created ? new Intl.DateTimeFormat(language(), { dateStyle: 'medium' }).format(created) : '';
+  return t('vault.profile', { date, id: id.slice(0, 5) });
 }
 
 function requireAccess() {
@@ -1730,7 +1742,8 @@ el('change-master').onclick = () => {
 function openDeleteVault() {
   if (!session) return;
   const linked = Boolean(profile.cloud || profile.linking);
-  for (const option of deleteForm.elements.scope.options) option.disabled = option.value !== 'local' && !linked;
+  const cloudStays = !linked || profile.further; // The rules keep further cloud vaults for now.
+  for (const option of deleteForm.elements.scope.options) option.disabled = option.value !== 'local' && cloudStays;
   deleteDialog.showModal();
 }
 
@@ -4599,6 +4612,7 @@ for (const dialog of dialogs) {
     if (dialogMessage) dialogMessage.textContent = '';
     if (dialog.id === 'editor') draft = undefined;
     if (dialog.id === 'manage-access') el('access-list').replaceChildren();
+    if (dialog.id === 'cloud-vaults') showCloudVaults('');
     if (dialog.id === 'remove-access') {
       accessRemoval = undefined;
       el('remove-access-email').textContent = '';
@@ -5304,7 +5318,7 @@ async function attach(trigger, replace = false) {
     try {
       attached = replace
         ? await connection.replaceBrokenVault(current.uid, candidate.header, isCurrent, nameEnvelope, recovery)
-        : await connection.attach(current.uid, candidate.header, nameEnvelope, recovery);
+        : await connection.attach(current.uid, candidate.header, nameEnvelope, recovery, furtherVaults);
     } catch (error) {
       if (isCurrent() && error instanceof VaultUiError) {
         if (error.key === 'error.cloudSyncFormat') {
@@ -5340,12 +5354,19 @@ async function attach(trigger, replace = false) {
   }, trigger, cloudErrorMessage).finally(() => { cloudLinkActive = false; });
 }
 
-async function downloadVault(trigger = el('sync-actions').querySelector('button'), form = authForm) {
+/** Downloads the cloud vault, or the `chosen` one of several. With several and none chosen, it opens the page that lists them. */
+async function downloadVault(trigger = el('sync-actions').querySelector('button'), form = authForm, chosen) {
   const current = user;
   const ticket = generation;
   await action(form, async () => {
+    if (!chosen && current && furtherVaults === 'create' && (profiles.some(item => item.further)
+      || navigator.onLine && await connection.hasFurtherVaults(current.uid))) {
+      if (ticket === generation && current === user && !session) openCloudVaults();
+      return;
+    }
     if (!current || !navigator.onLine) throw new VaultUiError('error.syncOffline');
-    const place = firstPlace(current.uid);
+    const further = chosen?.further || undefined;
+    const place = further ? furtherPlace(current.uid, chosen.vaultId) : firstPlace(current.uid);
     const { header, nameEnvelope, recovery } = await connection.getVault(place);
     if (!header) throw new VaultUiError('error.noCloudVault');
     const isCurrent = () => ticket === generation && current === user && !session;
@@ -5364,7 +5385,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
       if (!sameHeader(await connection.getHeader(place), header)) throw new VaultUiError('error.cloudMismatch');
       if (!isCurrent()) return;
       local = await store.installCloud({
-        id: crypto.randomUUID(), header, nameEnvelope, recovery, created: Date.now(), cloud, settings: {},
+        id: crypto.randomUUID(), header, nameEnvelope, recovery, created: chosen?.created ?? Date.now(), cloud, further, settings: {},
       }, records);
     } else {
       const previous = local.header;
@@ -5374,7 +5395,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
           throw new VaultUiError('error.cloudMismatch');
         }
         const metadata = !stored.nameEdit && nameEnvelope ? { nameEnvelope } : {};
-        const binding = { cloud, linking: undefined, further: undefined, rotation: undefined, ...metadata };
+        const binding = { cloud, linking: undefined, further, rotation: undefined, ...metadata };
         const patch = remoteVaultPatch({ ...stored, ...binding }, { header, recovery }, cloud);
         if (patch.header) rotated = stored;
         return { ...binding, ...patch, ...(rotated && { resetRecovery: undefined }) };
@@ -5386,10 +5407,63 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
     choosing = false;
     selectedId = local.id;
     await reloadProfiles();
-    if (el('sync').open) el('sync').close();
+    for (const id of ['cloud-vaults', 'sync']) if (el(id).open) el(id).close();
     message('sync.downloaded');
   }, trigger, cloudErrorMessage);
 }
+
+let cloudVaultsRequest;
+let cloudVaultsState = '';
+
+/** The page with the cloud vaults of the account. It asks the server only when it opens, on a retry and when it was offline. */
+function openCloudVaults() {
+  el('cloud-vaults').showModal();
+  void loadCloudVaults();
+}
+
+async function loadCloudVaults() {
+  const account = user;
+  const request = cloudVaultsRequest = {};
+  const isCurrent = () => request === cloudVaultsRequest && account === user && el('cloud-vaults').open;
+  if (!navigator.onLine) return showCloudVaults('offline');
+  showCloudVaults('loading');
+  try {
+    const rows = await connection.listVaults(account.uid);
+    if (isCurrent()) showCloudVaults(rows.length ? 'list' : 'empty', rows);
+  } catch {
+    if (isCurrent()) showCloudVaults(navigator.onLine ? 'error' : 'offline');
+  }
+}
+
+function showCloudVaults(state, rows = []) {
+  cloudVaultsState = state;
+  const text = { loading: 'cloudVaults.loading', offline: 'error.syncOffline', empty: 'error.noCloudVault' }[state];
+  el('cloud-vaults-state').textContent = text ? t(text) : '';
+  el('cloud-vaults-state').hidden = !text;
+  cloudVaultsForm.querySelector('.form-message').textContent = state === 'error' ? t('error.generic') : '';
+  cloudVaultsForm.querySelector('.form-end').hidden = state !== 'error';
+  el('cloud-vaults-list').hidden = !rows.length;
+  el('cloud-vaults-list').replaceChildren(...rows.map(cloudVaultRow));
+}
+
+function cloudVaultRow(vault) {
+  const row = node('li', '', 'access-row');
+  // One whose password change did not finish needs its download again.
+  const here = profiles.find(item => item.cloud === connection.identity(user) && item.header.vaultId === vault.vaultId && !item.rotation);
+  const details = node('div');
+  details.append(node('bdi', here && (here.name || !here.nameEnvelope) ? profileLabel(here) : unopenedName(vault.created, vault.vaultId)));
+  const actions = node('div', '', 'access-actions');
+  actions.append(here ? node('p', t('cloudVaults.here'), 'muted') : button(t('cloudVaults.download'), async event => {
+    const list = el('cloud-vaults-list');
+    list.inert = true; // One at a time.
+    await downloadVault(event.currentTarget, cloudVaultsForm, vault);
+    list.inert = false;
+  }, 'side-button'));
+  row.append(details, actions);
+  return row;
+}
+
+el('cloud-vaults-retry').onclick = () => void loadCloudVaults();
 
 async function syncFromDialog() {
   try {
@@ -5674,6 +5748,7 @@ async function noteSignedOut() {
 window.addEventListener('online', () => {
   renderConnection();
   if (connection) updateAuth(connection.currentUser());
+  if (cloudVaultsState === 'offline') void loadCloudVaults();
 });
 window.addEventListener('offline', renderConnection);
 function checkAgain() {
