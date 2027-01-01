@@ -527,7 +527,7 @@ test('a further vault has the same fields, checks and fixed identity as the firs
   for (const patch of [
     { salt: bytes(16, 2) }, { ...nextWrapper(2), salt: bytes(16) }, { ...nextWrapper(2), nonce: bytes(24) },
     { ...nextWrapper(2), vaultId: 'e'.repeat(32) }, { ...nextWrapper(2), createdAt: serverTimestamp() },
-    { recovery: recoveryFields() }, { deleting: true }, { repairing: true }, { name: 'plaintext' },
+    { recovery: recoveryFields() }, { ...nextWrapper(2), deleting: true }, { deleting: false }, { repairing: true }, { name: 'plaintext' },
     { nameEnvelope: { revision: 2, nonce: bytes(24), ciphertext: bytes(40) } },
   ]) await assertFails(updateDoc(vault, patch));
   await assertSucceeds(updateDoc(vault, { ...nextWrapper(2), recovery: recoveryFields() }));
@@ -539,7 +539,7 @@ test('a further vault has the same fields, checks and fixed identity as the firs
   await assertFails(deleteDoc(vault));
 });
 
-test('the records of a further vault follow the rules of the first one and cannot be deleted yet', async () => {
+test('the records of a further vault follow the rules of the first one', async () => {
   const db = as('alice');
   await setDoc(header(db), headerFields());
   const entry = furtherRecord(db);
@@ -565,18 +565,66 @@ test('the records of a further vault follow the rules of the first one and canno
   assert.equal((await getDocs(records(db))).size, 0); // Nothing of it shows up in the first vault.
   await assertFails(deleteDoc(entry));
 
-  // When a later release has begun to repair or to delete a vault, these rules keep its records as they are.
+  // A vault that is marked keeps its records as they are, and only the marker for its deletion lets them go.
   await unchecked(raw => updateDoc(further(raw), { repairing: true }));
   await assertFails(updateDoc(entry, { ...nextRevision(), revision: 3, nonce: bytes(24, 3) }));
   await assertFails(setDoc(furtherRecord(db, 'e'.repeat(32)), recordFields()));
+  await assertFails(deleteDoc(entry));
   await unchecked(raw => updateDoc(further(raw), { repairing: deleteField() }));
-  await unchecked(raw => updateDoc(further(raw), { deleting: true }));
+  await assertSucceeds(updateDoc(further(db), { deleting: true }));
+  await assertFails(updateDoc(further(db), { deleting: deleteField() }));
+  await assertFails(updateDoc(further(db), { deleting: false }));
   await assertFails(updateDoc(entry, { ...nextRevision(), revision: 3, nonce: bytes(24, 3) }));
   await assertFails(setDoc(furtherRecord(db, 'e'.repeat(32)), recordFields()));
   await assertFails(updateDoc(further(db), nextWrapper(2)));
   await assertFails(updateDoc(further(db), { nameEnvelope: { revision: 1, nonce: bytes(24), ciphertext: bytes(40) } }));
-  await assertFails(deleteDoc(entry));
-  await assertFails(deleteDoc(further(db)));
+  await assertSucceeds(deleteDoc(entry));
+  await assertSucceeds(deleteDoc(further(db)));
+});
+
+test('only a marked further vault is deleted, with nothing of another vault, and never comes back', async () => {
+  const gone = (db, id) => doc(db, 'users', 'alice', 'deletedVaults', id);
+  const forGood = (db, place, id) => {
+    const batch = writeBatch(db);
+    batch.set(gone(db, id), { deletedAt: serverTimestamp() });
+    batch.delete(place);
+    return batch.commit();
+  };
+  const other = 'e'.repeat(32);
+  for (const first of [true, false]) { // Also when the first vault went before.
+    await environment.clearFirestore();
+    await unchecked(raw => setDoc(doc(raw, 'approvedUsers', 'alice'), { active: true }));
+    const db = await twoVaults();
+    await assertSucceeds(setDoc(further(db, other), furtherFields(other)));
+    await assertSucceeds(setDoc(furtherRecord(db, RECORD_ID, other), recordFields()));
+    if (!first) await unchecked(raw => deleteDoc(header(raw)));
+    const paths = [header(db).path, record(db).path, further(db, other).path, furtherRecord(db, RECORD_ID, other).path];
+    const before = await everything(paths);
+
+    await assertFails(deleteDoc(furtherRecord(db)));
+    await assertFails(deleteDoc(further(db)));
+    await assertFails(forGood(db, further(db), FURTHER));
+    await assertSucceeds(updateDoc(further(db), { deleting: true }));
+    // The marker of one vault frees nothing of another one.
+    await assertFails(deleteDoc(record(db)));
+    await assertFails(deleteDoc(furtherRecord(db, RECORD_ID, other)));
+    await assertFails(deleteDoc(further(db, other)));
+    await assertFails(setDoc(gone(db, FURTHER), { deletedAt: serverTimestamp() })); // Its document goes in the same write.
+    await assertFails(forGood(db, further(db), other));
+    await assertFails(setDoc(gone(db, other), { deletedAt: serverTimestamp() }));
+    await assertSucceeds(deleteDoc(furtherRecord(db)));
+    await assertSucceeds(forGood(db, further(db), FURTHER));
+
+    await assertFails(setDoc(further(db), furtherFields()));
+    if (!first) await assertFails(setDoc(header(db), furtherFields()));
+    assert.deepEqual(await everything(paths), before);
+  }
+  // Without the note, as for "cloud only", it can be linked again.
+  const db = as('alice');
+  await assertSucceeds(updateDoc(further(db, other), { deleting: true }));
+  await assertSucceeds(deleteDoc(furtherRecord(db, RECORD_ID, other)));
+  await assertSucceeds(deleteDoc(further(db, other)));
+  await assertSucceeds(setDoc(header(db), furtherFields(other)));
 });
 
 test('nobody but its approved owner reads, lists or writes a further vault', async () => {
@@ -613,6 +661,16 @@ test('nobody but its approved owner reads, lists or writes a further vault', asy
     await refused(setDoc(furtherRecord(db, 'c'.repeat(32)), recordFields()));
     await refused(updateDoc(furtherRecord(db), nextRevision()));
     await refused(deleteDoc(furtherRecord(db)));
+    await refused(updateDoc(further(db), { deleting: true }));
+    // Nor does anybody else finish a deletion that its owner began.
+    await unchecked(raw => updateDoc(further(raw), { deleting: true }));
+    await refused(deleteDoc(furtherRecord(db)));
+    await refused(deleteDoc(further(db)));
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', 'alice', 'deletedVaults', FURTHER), { deletedAt: serverTimestamp() });
+    batch.delete(further(db));
+    await refused(batch.commit());
+    await unchecked(raw => updateDoc(further(raw), { deleting: deleteField() }));
   };
   const paths = [further(owner).path, furtherRecord(owner).path];
   const before = await everything(paths);
@@ -777,6 +835,15 @@ test('large uploads in one batch stay within the lookup limits, for every kind o
       for (const id of entries) batch.set(doc(collection(place, 'records'), id), fields(), { merge: true });
       await assertSucceeds(batch.commit());
     }
+    // The apps delete 8 records at a time, and the vault with its note in the end.
+    await assertSucceeds(updateDoc(further(db, FURTHER, uid), { deleting: true }));
+    const some = writeBatch(db);
+    for (const id of entries.slice(0, 8)) some.delete(doc(collection(further(db, FURTHER, uid), 'records'), id));
+    await assertSucceeds(some.commit());
+    const last = writeBatch(db);
+    last.set(doc(db, 'users', uid, 'deletedVaults', FURTHER), { deletedAt: serverTimestamp() });
+    last.delete(further(db, FURTHER, uid));
+    await assertSucceeds(last.commit());
   }
 });
 

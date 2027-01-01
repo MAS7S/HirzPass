@@ -126,6 +126,7 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
       biometric: provider && envelope ? { vaultId: profile.header.vaultId, credentialId, salt, provider, envelope } : null,
       ...(pending.length && { outbox: pending }),
       ...(!profile.cloud && { localOnly: true }),
+      ...(profile.again && { again: true }),
       ...(profile.further && { further: true }), // Where its cloud vault is, for web/src/sync/place.js.
       based: { profile: profile.id, rows: new Map(rows.map(row => [row.id, row])), pending: new Map(pending.map(op => [op.id, op])) },
     };
@@ -157,7 +158,7 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
           if (op && !sameEnvelope(op.envelope, waiting?.envelope)) throw new VaultUiError('error.recordChanged');
           continue; // The next sync brings it again.
         }
-        const synced = op ? current?.synced ?? (op.parent ? { id: row.id, envelope: op.parent } : undefined)
+        const synced = op ? current?.synced ?? (op.parent && !profile.again ? { id: row.id, envelope: op.parent } : undefined)
           : { id: row.id, envelope: row.envelope, updatedAt: row.updatedAt ?? null };
         await ask(records.put({ profile: based.profile, id: row.id, envelope: row.envelope, synced,
           ...(row.conflict && { conflict: { id: row.id, ...row.conflict } }) }));
@@ -166,7 +167,7 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
       }
       const rotated = !sameHeader(profile.header, next.header);
       await ask(vaults.put({ ...profile, header: next.header, lastSyncAt: next.account?.lastSyncAt ?? profile.lastSyncAt,
-        ...(next.cursor && { cursor: next.cursor }),
+        ...(next.cursor && !profile.again && { cursor: next.cursor }),
         ...(!profile.nameEdit && next.nameEnvelope && { nameEnvelope: next.nameEnvelope }),
         ...((rotated || !next.biometric) && { passkey: undefined }) }));
     });

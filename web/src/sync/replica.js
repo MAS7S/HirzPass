@@ -25,13 +25,15 @@ export async function uploadWaiting({ store, remote, user, profile, isCurrent, p
   return true;
 }
 
-export async function synchronize({ store, remote, user, profile, isCurrent, syncName, progress = () => {} }) {
+export async function synchronize({ store, remote, user, profile, isCurrent, syncName, reseal, progress = () => {} }) {
   if (profile.cloud !== remote.identity(user)) throw new VaultUiError('error.syncAccount');
   const place = vaultPlace(user.uid, profile);
-  const { header, nameEnvelope } = await remote.getVault(place);
+  const { header, nameEnvelope, created } = await remote.getVault(place);
   if (!sameHeader(header, profile.header)) throw new VaultUiError('error.cloudMismatch');
   if (isCurrent()) await syncName(nameEnvelope);
-  if (!await uploadWaiting({ store, remote, user, profile, isCurrent, progress })) return;
+  if (!isCurrent()) return;
+  if (created && created !== profile.cloudSince) profile = await store.followCloud(profile.id, created);
+  if (!profile.again && !await uploadWaiting({ store, remote, user, profile, isCurrent, progress })) return;
   let cursor = profile.cursor;
   for await (const page of remote.pull(place, cursor)) {
     if (!isCurrent()) return;
@@ -39,4 +41,10 @@ export async function synchronize({ store, remote, user, profile, isCurrent, syn
     cursor = page.at(-1).updatedAt;
     await store.updateProfile(profile.id, current => reached(current.cursor, cursor) ? {} : { cursor });
   }
+  if (!profile.again || !isCurrent()) return;
+  const missing = await store.notInCloud(profile.id);
+  const sealed = missing.length ? await reseal(missing) : [];
+  if (!isCurrent()) return;
+  await store.sendAgain(profile.id, missing, sealed);
+  await uploadWaiting({ store, remote, user, profile, isCurrent, progress });
 }

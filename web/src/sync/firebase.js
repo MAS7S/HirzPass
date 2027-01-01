@@ -123,6 +123,7 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     if (data?.deleting) throw new VaultUiError('error.vaultDeleting');
     return {
       header: readHeader(snapshot), nameEnvelope: readName(data?.nameEnvelope), recovery: readRecovery(data?.recovery),
+      created: data?.createdAt?.toMillis?.(),
     };
   }
   /** Rules that do not know further vaults refuse the question. That says nothing about the account, so there are none then. */
