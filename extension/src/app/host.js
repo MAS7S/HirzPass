@@ -61,7 +61,6 @@ for (const name of ['pointerdown', 'keydown', 'input']) document.addEventListene
 export const host = {
   popup,
   googleWaiting,
-  oneCloudVault: true, // The background worker knows only the first cloud vault, and would lock a further one.
   home: popup ? './popup.html' : './vault.html',
   openVault: () => CryptoSession.attach(),
   /** The app calls this once, at its end, with what the extension needs of it. */

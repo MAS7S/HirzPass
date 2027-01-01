@@ -356,10 +356,10 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     },
 
     /**
-     * Tells what to note with the link of the vault, or `false` when the cloud holds something else in its place. `further`
-     * is what this app may do with further vaults: `create` one beside the first, or `none` of it.
+     * Links a vault, beside the first one when the account has one already. Tells what to note with it, or `false` when the
+     * cloud holds this vault with another header.
      */
-    attach: (uid, candidate, nameEnvelope, recovery, further) => runTransaction(db, async tx => {
+    attach: (uid, candidate, nameEnvelope, recovery) => runTransaction(db, async tx => {
       const vault = newVault(candidate, nameEnvelope, recovery);
       const ref = headerRef(firstPlace(uid));
       const snapshot = await tx.get(ref);
@@ -368,12 +368,12 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       const same = await tx.get(beside);
       if (same.exists()) {
         if (same.data().deleting) throw new VaultUiError('error.vaultDeleting');
-        return further !== 'none' && sameHeader(readHeader(same), candidate) && { further: true };
+        return sameHeader(readHeader(same), candidate) && { further: true };
       }
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       const header = readHeader(snapshot);
       // The same vault with another password is no new one.
-      if (header && (further !== 'create' || header.vaultId === candidate.vaultId)) return sameHeader(header, candidate) && {};
+      if (header?.vaultId === candidate.vaultId) return sameHeader(header, candidate) && {};
       if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
       tx.set(header ? beside : ref, vault);
       return header ? { further: true } : {};

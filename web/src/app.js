@@ -88,8 +88,6 @@ const el = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const devicePlugin = registerPlugin('HirzDevice');
 const android = Capacitor.getPlatform() === 'android';
-// What this app does with further cloud vaults. The browser extension also syncs in the background, and that knows only the first one.
-const furtherVaults = host.oneCloudVault ? 'none' : 'create';
 const splash = el('unlock-splash');
 // Until the server has answered, there is no page to show for the account that is signed in.
 let startFailed = false;
@@ -5317,7 +5315,7 @@ async function attach(trigger, replace = false) {
     try {
       attached = replace
         ? await connection.replaceBrokenVault(current.uid, candidate.header, isCurrent, nameEnvelope, recovery)
-        : await connection.attach(current.uid, candidate.header, nameEnvelope, recovery, furtherVaults);
+        : await connection.attach(current.uid, candidate.header, nameEnvelope, recovery);
     } catch (error) {
       if (isCurrent() && error instanceof VaultUiError) {
         if (error.key === 'error.cloudSyncFormat') {
@@ -5359,7 +5357,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
   const ticket = generation;
   const opened = cloudVaultsRequest;
   await action(form, async () => {
-    if (!chosen && current && furtherVaults === 'create' && (profiles.some(item => item.further)
+    if (!chosen && current && (profiles.some(item => item.further)
       || navigator.onLine && await connection.hasFurtherVaults(current.uid))) {
       if (ticket === generation && current === user && !session) openCloudVaults();
       return;

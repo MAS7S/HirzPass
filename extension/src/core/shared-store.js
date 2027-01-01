@@ -98,7 +98,10 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
 
   async function loadVaultCache() {
     const current = await account();
-    const profile = await inUse(current?.uid);
+    return snapshotOf(await inUse(current?.uid), current);
+  }
+
+  async function snapshotOf(profile, current) {
     if (!profile) return null;
     const database = await store();
     const [records, outbox] = await database.run(['records', 'outbox'], 'readonly', async (rows, entries) =>
@@ -113,6 +116,7 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
       biometric: provider && envelope ? { vaultId: profile.header.vaultId, credentialId, salt, provider, envelope } : null,
       ...(pending.length && { outbox: pending }),
       ...(!profile.cloud && { localOnly: true }),
+      ...(profile.further && { further: true }), // Where its cloud vault is, for web/src/sync/place.js.
       based: { profile: profile.id, rows: new Map(rows.map(row => [row.id, row])), pending: new Map(pending.map(op => [op.id, op])) },
     };
   }
@@ -156,7 +160,8 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
         ...(!profile.nameEdit && next.nameEnvelope && { nameEnvelope: next.nameEnvelope }),
         ...((rotated || !next.biometric) && { passkey: undefined }) }));
     });
-    return loadVaultCache();
+    // Meanwhile a page can have chosen another vault. Whoever saved this one goes on with it.
+    return snapshotOf((await database.profiles()).find(item => item.id === based.profile), await account());
   }
 
   async function install({ account: owner, header, nameEnvelope, cursor, records }) {

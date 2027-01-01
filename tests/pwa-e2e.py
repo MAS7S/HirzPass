@@ -3330,7 +3330,7 @@ CHECKS = {
     "cloud places web": ["cloud-places.py", "web"],
     "cloud places android": ["cloud-places.py", "android"],
     "cloud places windows": ["cloud-places.py", "windows"],
-    # Creating, listing, downloading and switching between several cloud vaults, and the extension, which still knows one.
+    # Creating, listing, downloading and switching between several cloud vaults.
     "cloud vaults web": ["cloud-vaults.py", "web"],
     "cloud vaults windows": ["cloud-vaults.py", "windows"],
     "cloud vaults android": ["cloud-vaults.py", "android"],
