@@ -2109,7 +2109,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 name = "hirz-android"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.4.3",
  "jni 0.22.5",
  "serde",
@@ -2124,7 +2124,7 @@ name = "hirz-desktop"
 version = "0.1.0"
 dependencies = [
  "arboard",
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "eframe",
  "getrandom 0.4.3",
@@ -2144,7 +2144,7 @@ dependencies = [
 name = "hirz-native-host"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde",
  "serde_json",
  "windows 0.101.0",
@@ -2157,7 +2157,7 @@ dependencies = [
 name = "hirz-windows"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.4.3",
  "reqwest 0.12.28",
  "serde",
@@ -5692,7 +5692,7 @@ name = "vault-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
- "base64 0.22.1",
+ "base64 0.23.1",
  "blake2",
  "chacha20poly1305",
  "ed25519-dalek",
