@@ -36,6 +36,7 @@ private val cloudClient by lazy {
  * together: a change goes up only while the server still has the version that it was made from, and the same vault with the
  * same password. As in the page, the write names the versions of both documents that were checked, and the server refuses it when
  * one of them has changed. Everything else, such as a conflict, stays in the outbox for the app, which can show it to the owner.
+ * An account can have several cloud vaults. Each change goes to the place of its own vault, as in web/src/sync/place.js.
  * It downloads nothing.
  */
 internal class CloudPush(
@@ -77,6 +78,8 @@ internal class CloudPush(
                 val change = database.waitingChange(cloud, profile, id, revision) ?: continue
                 val answer = try {
                     signedIn(account) { push(account.uid, change, ended) }
+                } catch (_: FurtherVaultRefused) {
+                    Answer.OTHER_VAULT
                 } catch (refusal: CommitRefused) {
                     // The rules refused this one record: it is damaged, or another device was faster. The others can still go.
                     left += "$profile/$id"
@@ -139,9 +142,17 @@ internal class CloudPush(
 
     /** Null when one of the documents has changed since it was read. */
     private fun compareAndWrite(uid: String, change: WaitingChange, ended: () -> Boolean): Answer? {
-        val header = "$documents/users/$uid/vault/header"
+        val header = "$documents/users/$uid/" + if (change.further) "vaults/${change.header.getString("vaultId")}" else "vault/header"
         val record = "$header/records/${change.id}"
-        val rows = json { JSONArray(call("batchGet", JSONObject().put("documents", JSONArray(listOf(header, record))))) }
+        val read = JSONObject().put("documents", JSONArray(listOf(header, record)))
+        val answer = try {
+            call("batchGet", read)
+        } catch (refusal: CloudRefusal) {
+            // Rules that do not know further vaults refuse this one. That says nothing about the other vaults.
+            if (change.further && refusal.status == 403) throw FurtherVaultRefused()
+            throw refusal
+        }
+        val rows = json { JSONArray(answer) }
         val answers = (0 until rows.length()).map(rows::getJSONObject)
         /** Null when the server says that there is none. Without any answer it must not pass for a missing one. */
         fun found(name: String): JSONObject? {
@@ -208,6 +219,7 @@ internal class CloudPush(
     private inline fun <T> json(read: () -> T): T = try { read() } catch (_: JSONException) { throw IOException("not an answer") }
 
     private class CommitRefused : Exception()
+    private class FurtherVaultRefused : Exception()
 
     private companion object {
         const val ATTEMPTS = 3

@@ -20,8 +20,13 @@ import org.json.JSONObject
 /** The saved vaults cannot be used as they are. Nothing was changed or deleted. */
 class VaultDatabaseException(message: String) : Exception(message)
 
-/** A change from the outbox, as the page saved it. [header] is the one of its vault, and [parent] the version before it. */
-internal class WaitingChange(val profile: String, val id: String, val header: JSONObject, val envelope: JSONObject, val parent: JSONObject?) {
+/**
+ * A change from the outbox, as the page saved it. [header] is the one of its vault, and [parent] the version before it.
+ * [further]: its cloud vault is not the first one of the account, as web/src/sync/place.js says.
+ */
+internal class WaitingChange(
+    val profile: String, val id: String, val header: JSONObject, val envelope: JSONObject, val parent: JSONObject?, val further: Boolean,
+) {
     val revision get() = envelope.getLong("revision")
 }
 
@@ -336,7 +341,8 @@ class VaultDatabase(context: Context, internal var mode: String, private val ver
         val vault = syncedVault(db, cloud, profile) ?: return@read null
         val change = find(db, "outbox", JSONArray(listOf(profile, id, revision))) ?: return@read null
         if (vault.has("rotation")) return@read null
-        WaitingChange(profile, id, vault.getJSONObject("header"), JSONObject(change.getString(3)), objectOf(change, 4))
+        WaitingChange(profile, id, vault.getJSONObject("header"), JSONObject(change.getString(3)), objectOf(change, 4),
+            vault.optBoolean("further"))
     }
 
     /**

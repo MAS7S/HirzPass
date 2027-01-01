@@ -1,5 +1,5 @@
-"""Several cloud vaults under one account on Web and Windows: linking a second vault, the page that lists them, downloading, and
-switching. Android and the browser extension still know one cloud vault, so nothing of this shows there.
+"""Several cloud vaults under one account on Web, Android and Windows: linking a second vault, the page that lists them, downloading,
+and switching. The browser extension still knows one cloud vault, so nothing of this shows there.
 
 Run with the Firebase emulators, after `npm run build:emulator` and `npm run build:extension:emulator`:
 python3 web/tests/cloud-vaults.py [web] [android] [windows] [extension]
@@ -270,27 +270,8 @@ def no_second_copy(device, other, uid, work):
     assert len(other.vaults()) == 4  # The copy that is linked no longer stays, as it always did, and so does the one of `left_meanwhile`.
 
 
-def one_cloud_vault(device, other, uid):
-    """Android goes on with one: a second one is refused with the message of before, and a download asks for nothing."""
-    page = device.page
-    two_vaults(device)
-    page.locator('[data-tab=home]:visible').click()
-    page.locator('#cloud').click()
-    page.get_by_role('button', name='Link current vault').click()
-    expect(page.locator('#sync .form-message')).to_contain_text('already has a cloud vault', timeout=20_000)
-    assert documents(f'{uid}/vaults') == []
-    (first,) = documents(f'{uid}/vault')
-    fields = {**first['fields'], 'vaultId': {'stringValue': 'd' * 32}}
-    places.call(f"{places.USERS}{uid}/vaults/{'d' * 32}", {'fields': fields}, 'PATCH', owner=True)
-    no_vault_here(other.page)
-    other.page.locator('#choose-download').click()
-    expect(other.page.locator('#lock-title')).to_have_text('Unlock your vault', timeout=20_000)
-    other.unlock(MASTER)
-    shows(other, 'Family item')
-
-
 def extension(runner, browser, url):
-    """The pages of the browser extension, for an account that has two cloud vaults already. They also know one only."""
+    """The pages of the browser extension, for an account that has two cloud vaults already. They know one only."""
     email = f'vaults-{uuid.uuid4().hex[:8]}@example.test'
     uid = create_user(email)
     device = Device(browser, url, 'web')
@@ -366,14 +347,11 @@ def run(browser, url, platform):
     device, other = (Device(browser, url, platform, regular_sync=False) for _ in range(2))
     device.sign_in_first(email)
     other.sign_in_first(email)
-    if platform == 'android':
-        one_cloud_vault(device, other, uid)
-    else:
-        _, work = several(device, other, uid)
-        switching(device, other)
-        delete_waits(other)
-        no_second_copy(device, other, uid, work)
-        errors(other, uid)
+    _, work = several(device, other, uid)
+    switching(device, other)
+    delete_waits(other)
+    no_second_copy(device, other, uid, work)
+    errors(other, uid)
     device.close()
     other.close()
     print(f'Several cloud vaults on {platform} passed', flush=True)
