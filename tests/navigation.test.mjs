@@ -8,14 +8,19 @@ import { bindBackControls, createNavigation, parentPage } from '../web/src/navig
 const settle = () => new Promise(resolve => setTimeout(resolve, 60));
 
 // A window with a browser history that moves later than it is asked to, as real ones do.
-function fakeWindow({ entries = [null], platform = 'Win32' } = {}) {
+// `delays` holds how long the next moves take, and `fixed` lets a move end at the entry that it was asked for, whatever came since.
+function fakeWindow({ entries = [null], platform = 'Win32', delays = [], fixed = false } = {}) {
   const root = new EventTarget();
   let index = entries.length - 1;
-  const go = delta => setTimeout(() => {
-    if (!entries[index + delta] && entries[index + delta] !== null) return;
-    index += delta;
-    root.dispatchEvent(new Event('popstate'));
-  }, 1);
+  const go = delta => {
+    const asked = index + delta;
+    setTimeout(() => {
+      const next = fixed ? asked : index + delta;
+      if (!entries[next] && entries[next] !== null) return;
+      index = next;
+      root.dispatchEvent(new Event('popstate'));
+    }, delays.shift() ?? 1);
+  };
   const observers = [];
   Object.assign(root, {
     navigator: { platform }, scrollY: 0,
@@ -183,6 +188,50 @@ test('locking clears the pages: neither Back nor Forward shows one again', async
   }
   assert.equal(navigation.back(), false);
   assert.equal(shown.length, 0);
+});
+
+test('a step that the browser takes late closes nothing, and Back still works after it', async () => {
+  for (const fixed of [false, true]) {
+    const delays = [];
+    const { boxes, step, press, entries } = app({ dialogs: [undefined, undefined, undefined], delays, fixed });
+    for (const box of boxes) {
+      box.set(true);
+      await settle();
+    }
+    delays.push(1100); // Closing the last two takes longer than the app waits.
+    boxes[2].set(false);
+    boxes[1].set(false);
+    await settle();
+    boxes[1].set(true);
+    boxes[2].set(true);
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.deepEqual(boxes.map(box => box.open), [true, true, true], `fixed: ${fixed}`);
+    assert.equal(entries[step()].hirzStep, 3);
+    for (const open of [[true, true, false], [true, false, false], [false, false, false]]) {
+      press(-1);
+      await settle();
+      assert.deepEqual(boxes.map(box => box.open), open, `fixed: ${fixed}`);
+    }
+  }
+});
+
+test('two late steps in a row close nothing', async () => {
+  const delays = [];
+  const { boxes } = app({ dialogs: [undefined, undefined], delays });
+  for (const box of boxes) {
+    box.set(true);
+    await settle();
+  }
+  delays.push(1500, 1500);
+  boxes[1].set(false);
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  boxes[1].set(true);
+  await settle();
+  boxes[1].set(false); // The second step begins while the first one is still on its way.
+  await settle();
+  boxes[1].set(true);
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  assert.deepEqual(boxes.map(box => box.open), [true, true]);
 });
 
 test('steps left over from before a reload are removed', async () => {

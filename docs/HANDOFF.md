@@ -1,6 +1,10 @@
 # HirzPass handoff
 
-- Advisories in the build tools (branch `build-tool-advisories`), started on 2027-01-01 with the owner's yes, as a draft. Only `package.json` and `package-lock.json` changed; the built web app and extension are the same files as before, byte for byte.
+- The box for the master password closed by itself on a busy browser (branch `password-box-stays-open`), started on 2027-01-01 with the owner's yes, as a draft. Only `web/src/navigation.js` changed, which all platforms share.
+  - Cause, there since the one Back of every platform: when a dialog closes, the app asks the browser for a step back and waited one second for it. A step that came later looked as if somebody had pressed Back, and closed what had opened meanwhile. A deletion then stopped without a word; nothing was deleted or lost.
+  - Now it waits up to 10 seconds, and 1 second as before only when another document opens (`leave`). Nothing else waits for it: dialogs and pages open and close at once.
+  - Tests: two in `tests/navigation.test.mjs` and `late_step` in `web/tests/navigation.py`. The same failure was seen twice in CI (the deletion of a cloud vault on 2027-01-01), but that this was its cause is not proven. Next model tier: 1.
+- Advisories in the build tools (merged as pull request 217, in v0.2.152), started on 2027-01-01 with the owner's yes. Only `package.json` and `package-lock.json` changed; the built web app and extension are the same files as before, byte for byte.
   - `tar` 8.2.4, `ws` 8.23.4, `js-yaml` 4.3.3 and smaller ones in the development tools. No high advisory of npm is left, and 7 packages with moderate ones stay, all below `firebase-tools`. Shipped packages have none.
   - `firebase-tools` stays at 15.40.0. Version 16 needs Java 25 for the emulators (the workflow has 21), and sends the project as the quota project with its requests, which can need one more permission for the deploy account. That step needs the owner's yes for the workflow. Then the override of `tar` can go.
   - Left: the advisories below the Android build tools and Robolectric, which come with the Android Gradle plugin. The app itself ships fixed versions. Next model tier: 1.

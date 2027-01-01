@@ -8,6 +8,8 @@ const STEP = 'hirzStep';
 // Browsers keep about 50 entries. Staying well below keeps every step reachable.
 const MAX_PAGES = 30;
 const GO_TIMEOUT = 1000;
+// A busy browser can take a step later than that. Giving up too early makes it look like somebody pressed Back.
+const SLOW_GO_TIMEOUT = 10_000;
 
 const HOME = { tab: 'home', collection: '', folder: '', record: '', passwords: '', notifications: false, accounts: '', creating: false, choosing: false, code: false };
 const ACCOUNTS_BEHIND = { switch: '', manage: 'switch', add: 'switch', password: 'add' };
@@ -83,7 +85,7 @@ export function createNavigation({ dialogs, current, show, dialogsChanged = () =
         at = awaited;
         settled();
         align();
-      }, GO_TIMEOUT);
+      }, leaving ? GO_TIMEOUT : SLOW_GO_TIMEOUT); // Opening another document does not wait that long.
       history.go(target - at);
     } else if (leaving) {
       const open = leaving;
