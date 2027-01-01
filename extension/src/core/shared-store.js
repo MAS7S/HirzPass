@@ -85,20 +85,33 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
 
   const useVault = id => backend.set({ [VAULT_KEY]: id });
 
-  /** The open vault, or else the one that was used last, or else the newest one of the account. */
+  /** The page shows the open vault. It stays the one in use after it locks. */
+  async function keepOpenVault() {
+    const profile = await inUse((await account())?.uid);
+    if (profile && profile.header.vaultId === openVaultId()) await useVault(profile.id);
+  }
+
+  /**
+   * The open vault, or else the one that was used last, or else the newest one of the account. Never another one than the
+   * open vault: its key would seal an item into the wrong vault. It is not in the list while its new master password waits.
+   */
   async function inUse(uid) {
     await prepare();
     const own = (await (await store()).profiles())
       .filter(item => !item.rotation && (uid ? vaultOwner(item) === `${projectId}:${uid}` : vaultOwner(item)))
       .sort((a, b) => b.created - a.created);
     const openId = openVaultId();
+    if (openId) return own.find(item => item.header.vaultId === openId);
     const last = await saved(VAULT_KEY);
-    return own.find(item => openId && item.header.vaultId === openId) ?? own.find(item => item.id === last) ?? own[0];
+    return own.find(item => item.id === last) ?? own[0];
   }
 
   async function loadVaultCache() {
     const current = await account();
-    const profile = await inUse(current?.uid);
+    return snapshotOf(await inUse(current?.uid), current);
+  }
+
+  async function snapshotOf(profile, current) {
     if (!profile) return null;
     const database = await store();
     const [records, outbox] = await database.run(['records', 'outbox'], 'readonly', async (rows, entries) =>
@@ -113,6 +126,7 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
       biometric: provider && envelope ? { vaultId: profile.header.vaultId, credentialId, salt, provider, envelope } : null,
       ...(pending.length && { outbox: pending }),
       ...(!profile.cloud && { localOnly: true }),
+      ...(profile.further && { further: true }), // Where its cloud vault is, for web/src/sync/place.js.
       based: { profile: profile.id, rows: new Map(rows.map(row => [row.id, row])), pending: new Map(pending.map(op => [op.id, op])) },
     };
   }
@@ -156,7 +170,8 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
         ...(!profile.nameEdit && next.nameEnvelope && { nameEnvelope: next.nameEnvelope }),
         ...((rotated || !next.biometric) && { passkey: undefined }) }));
     });
-    return loadVaultCache();
+    // Meanwhile a page can have chosen another vault. Whoever saved this one goes on with it.
+    return snapshotOf((await database.profiles()).find(item => item.id === based.profile), await account());
   }
 
   async function install({ account: owner, header, nameEnvelope, cursor, records }) {
@@ -176,7 +191,7 @@ export function createSharedStore({ projectId, backend = globalThis.chrome?.stor
   }
 
   return {
-    prepare, account, useAccount, useVault, loadVaultCache, saveVaultCache,
+    prepare, account, useAccount, useVault, keepOpenVault, loadVaultCache, saveVaultCache,
     profileInUse: async () => inUse((await account())?.uid),
     // Signing out is a step of the pages. It keeps the vaults of the account on this device, as in the app.
     clearVaultCache: async () => {},

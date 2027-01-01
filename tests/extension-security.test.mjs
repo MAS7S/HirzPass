@@ -31,6 +31,7 @@ import {
 } from '../extension/src/core/crypto.js';
 import { findMatchingItems, getRegistrableDomain, matchPageUrl, parseMatchUrl } from '../extension/src/core/domain-match.js';
 import { AUTO_LOCK_ALARM, createSessionManager } from '../extension/src/core/session-manager.js';
+import { createSharedStore } from '../extension/src/core/shared-store.js';
 import {
   clearBiometricEnrollment,
   clearVaultCache,
@@ -740,7 +741,7 @@ test('background controller + sessionManager + real WASM enforce zero-knowledge 
 });
 
 // Exercise the real encrypted cache and WASM records with Firestore's compare-and-set contract.
-async function syncFixture(t, passkey, { pendingCreate = false, legacy = false } = {}) {
+async function syncFixture(t, passkey, { pendingCreate = false, legacy = false, further } = {}) {
   await initWasm(await readFile(new URL('web/wasm/vault_bg.wasm', ROOT)));
   const vault = VaultSession.create(encoder.encode('extension sync fixture master password'));
   const header = JSON.parse(vault.headerJson());
@@ -765,6 +766,12 @@ async function syncFixture(t, passkey, { pendingCreate = false, legacy = false }
     account, header, records: [{ id, envelope }],
     outbox: pendingCreate || legacy ? [{ id, envelope, revision: envelope.revision, parent }] : [],
   });
+  if (further) { // As shared-store.js tells it. The old storage of these tests does not know further vaults.
+    for (const name of ['loadVaultCache', 'saveVaultCache']) {
+      const answer = storage[name];
+      storage[name] = async (...args) => { const saved = await answer(...args); return saved && { ...saved, further }; };
+    }
+  }
   const sessions = createSessionManager({ crypto: { initWasm, unlockSession: async () => vault, lockSession } });
   t.after(() => sessions.lock());
   await sessions.unlock('fixture', header);
@@ -864,6 +871,164 @@ for (const passkey of [false, true]) {
       assert.equal((await list()).hasSyncConflict, false);
     });
   }
+}
+
+for (const further of [false, true]) {
+  const name = further ? 'a further cloud vault' : 'the first cloud vault';
+  test(`extension sync: ${name} is asked and written in its own place only`, async t => {
+    const { fb, edit, sync, cache } = await syncFixture(t, false, { further });
+    const { header } = await cache();
+    const own = [fb.user.uid, further ? header.vaultId : undefined];
+    const places = [];
+    const { getVault, write, pull } = fb;
+    fb.getVault = (uid, id) => { places.push([uid, id]); return getVault(); };
+    fb.write = (uid, parent, op, id) => { places.push([uid, id]); return write.call(fb, uid, parent, op); };
+    fb.pull = (uid, cursor, id) => { places.push([uid, id]); return pull.call(fb); };
+    fb.online = true;
+    assert.equal((await edit('Saved at once')).synced, true);
+    assert.equal((await sync()).ok, true);
+    assert.deepEqual(places, [own, own, own]);
+
+    // Rules that do not know further vaults refuse only these, so nobody is told that the account has no access.
+    const refuse = async () => { throw Object.assign(new Error('denied'), { code: 'permission-denied' }); };
+    fb.write = refuse;
+    const key = further ? 'error.sync' : 'access.pending';
+    assert.equal((await edit('Refused')).errorKey, key);
+    fb.getVault = refuse;
+    assert.equal((await sync()).errorKey, key);
+    assert.equal((await cache()).outbox.length, 1, 'the change stays here');
+    assert.ok(fb.user, 'the account stays signed in');
+    fb.access = async () => ({ approved: false });
+    assert.equal((await sync()).errorKey, 'access.pending');
+    assert.equal(fb.user, null, 'an access that is gone ends the sign-in as before');
+  });
+}
+
+test('the background worker goes on with the vault that it saved, also when a page chooses another one meanwhile', async t => {
+  globalThis.IDBKeyRange ??= { bound: first => first };
+  t.after(() => { delete globalThis.IDBKeyRange; });
+  const cloud = 'demo:alice';
+  const header = mark => ({ version: 1, vaultId: mark.repeat(32), salt: 's', nonce: 'n', ciphertext: 'c' });
+  const profiles = [{ id: 'family', header: header('a'), created: 1, owner: cloud, cloud },
+    { id: 'work', header: header('b'), created: 2, owner: cloud, cloud, further: true }];
+  const answer = result => { const request = { result }; setTimeout(() => request.onsuccess()); return request; };
+  const stores = {
+    vaults: { get: id => answer(profiles.find(item => item.id === id)),
+      put: value => answer(profiles.splice(profiles.findIndex(item => item.id === value.id), 1, value)) },
+    records: { getAll: () => answer([]) }, outbox: { getAll: () => answer([]) },
+  };
+  const values = {};
+  const store = createSharedStore({ projectId: 'demo',
+    backend: { get: async key => ({ [key]: values[key] }), set: async next => Object.assign(values, next), remove: async key => { delete values[key]; } },
+    open: async () => ({ profiles: async () => profiles, run: (names, mode, work) => work(...names.map(name => stores[name])) }) });
+  await store.useAccount({ uid: 'alice' });
+  await store.useVault('work');
+  const work = await store.loadVaultCache();
+  assert.equal(work.further, true);
+  await store.useVault('family');
+  const saved = await store.saveVaultCache({ ...work, account: { ...work.account, lastSyncAt: 5 } });
+  assert.equal(saved.header.vaultId, work.header.vaultId);
+  assert.equal(saved.further, true);
+  assert.deepEqual(profiles.map(item => item.lastSyncAt), [undefined, 5]);
+  const family = await store.loadVaultCache();
+  assert.equal(family.header.vaultId, 'a'.repeat(32));
+  assert.equal('further' in family, false, 'a vault of before has no note');
+});
+
+/** Two cloud vaults of one account in the real store of the extension, over a small stand-in for IndexedDB. */
+async function twoCloudVaults(t, rotation) {
+  await initWasm(await readFile(new URL('../web/wasm/vault_bg.wasm', import.meta.url)));
+  globalThis.IDBKeyRange ??= { bound: first => first };
+  const cloud = 'demo:alice';
+  const made = ['family master password', 'work master password'].map(master => {
+    const vault = VaultSession.create(Buffer.from(master));
+    t.after(() => vault.free());
+    return { master, vault, header: JSON.parse(vault.headerJson()) };
+  });
+  const [family, work] = made;
+  const profiles = [{ id: 'family', header: family.header, created: 1, owner: cloud, cloud },
+    { id: 'work', header: work.header, created: 2, owner: cloud, cloud, further: true, ...(rotation && { rotation }) }];
+  const records = new Map();
+  const outbox = new Map();
+  const answer = result => { const request = { result: structuredClone(result) }; setTimeout(() => request.onsuccess()); return request; };
+  const table = rows => ({
+    getAll: ([profile]) => answer([...rows.values()].filter(row => row.profile === profile)),
+    get: key => answer(rows.get(key.join())),
+    put: row => answer(rows.set([row.profile, row.id].join(), structuredClone(row)) && undefined),
+    add: row => answer(rows.set([row.profile, row.id].join(), structuredClone(row)) && undefined),
+    delete: key => answer(rows.delete((Array.isArray(key) ? key : []).join())),
+  });
+  const stores = { records: table(records), outbox: table(outbox), vaults: {
+    get: id => answer(profiles.find(item => item.id === id)),
+    put: value => answer(profiles.splice(profiles.findIndex(item => item.id === value.id), 1, value) && undefined),
+  } };
+  const values = { 'hirz:account': { uid: 'alice', scope: '' } };
+  const sessions = createSessionManager();
+  t.after(() => sessions.lock());
+  const store = createSharedStore({ projectId: 'demo', openVaultId: () => sessions.getStatus().vaultId,
+    backend: { get: async key => ({ [key]: values[key] }), set: async next => Object.assign(values, next), remove: async key => { delete values[key]; } },
+    open: async () => ({ profiles: async () => structuredClone(profiles), run: (names, mode, run) => run(...names.map(name => stores[name])) }) });
+  const user = { uid: 'alice', email: 'alice@example.test' };
+  const writes = [];
+  const fb = { identity: () => cloud, waitForAuthReady: async () => user, access: async () => ({ approved: true }), signOut: async () => {},
+    getVault: async (uid, further) => ({ header: further ? work.header : family.header }),
+    async *pull() {},
+    write: async (uid, header, op, further) => { writes.push({ op, further }); return { id: op.id, envelope: op.envelope }; } };
+  const controller = createBackgroundController({ sessionManager: sessions, getFirebase: () => fb,
+    storage: { ...store, loadPrefs: async () => ({ autoLockMinutes: 5, language: 'en', theme: 'dark' }), savePrefs: async () => {} } });
+  return { family, work, sessions, store, fb, writes, records, controller };
+}
+
+test('an item is never sealed for another vault than the open one', async t => {
+  // A new master password waits for the server, so the open vault is not in the list of the worker.
+  const { work, sessions, writes, records, controller } = await twoCloudVaults(t, { salt: 'new' });
+  await sessions.unlock(work.master, work.header);
+  const saved = await controller.handleMessage({ action: 'hirz:saveItem', title: 'Login', username: 'a', password: 'p' });
+  assert.equal(saved.ok, false);
+  assert.deepEqual([writes.length, records.size], [0, 0]);
+  const synced = await controller.handleMessage({ action: 'hirz:syncVault' });
+  assert.equal(synced.ok, false);
+  assert.equal(sessions.getUnlockedHeader()?.vaultId, work.header.vaultId, 'the open vault stays open');
+  assert.equal(records.size, 0);
+});
+
+test('a change is not saved when another vault opens at that moment', async t => {
+  const { family, work, sessions, store, writes, records } = await twoCloudVaults(t);
+  let meanwhile;
+  const controller = createBackgroundController({ sessionManager: sessions, getFirebase: () => ({ waitForAuthReady: async () => null }),
+    storage: { ...store, loadPrefs: async () => ({ autoLockMinutes: 5, language: 'en', theme: 'dark' }), savePrefs: async () => {},
+      loadVaultCache: async () => { const cache = await store.loadVaultCache(); await meanwhile?.(); return cache; } } });
+  await sessions.unlock(work.master, work.header);
+  meanwhile = () => sessions.unlock(family.master, family.header);
+  const saved = await controller.handleMessage({ action: 'hirz:saveItem', title: 'Login', username: 'a', password: 'p' });
+  assert.equal(saved.ok, false);
+  assert.deepEqual([writes.length, records.size], [0, 0]);
+});
+
+test('the vault that a page showed last stays the one in use for websites after it locks', async t => {
+  const { family, sessions, store, controller } = await twoCloudVaults(t);
+  assert.equal((await store.loadVaultCache()).based.profile, 'work', 'without a choice it is the newest one');
+  await sessions.unlock(family.master, family.header);
+  await store.keepOpenVault();
+  await sessions.lock();
+  assert.equal((await store.loadVaultCache()).based.profile, 'family');
+  const opened = await controller.handleMessage({ action: 'hirz:unlockInline', masterPassword: family.master }, {
+    id: 'hirzpass-test-extension', url: 'https://site.example/', origin: 'https://site.example', frameId: 0, tab: { id: 1, url: 'https://site.example/' } });
+  assert.equal(opened.errorKey, undefined);
+  assert.equal(sessions.getUnlockedHeader()?.vaultId, family.header.vaultId);
+});
+
+for (const [what, answer] of [['was deleted', () => null], ['has a new master password', header => ({ ...header, salt: 'AAAAAAAAAAAAAAAAAAAAAA' })]]) {
+  test(`a vault that ${what} in the cloud does not lock another one that a page opened meanwhile`, async t => {
+    const { family, work, sessions, store, fb, controller } = await twoCloudVaults(t);
+    await store.useVault('work');
+    fb.getVault = async () => {
+      await sessions.unlock(family.master, family.header);
+      return { header: answer(work.header) };
+    };
+    await controller.handleMessage({ action: 'hirz:syncVault' });
+    assert.equal(sessions.getUnlockedHeader()?.vaultId, family.header.vaultId);
+  });
 }
 
 test('pending edits: sign-out warns first and only clears after exact acknowledgement', async t => {

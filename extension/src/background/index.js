@@ -87,6 +87,12 @@ function mapErrorKey(error, fallback = 'error.generic') {
   return mapCryptoErrorKey(error, fallback);
 }
 
+/** The id of a vault in use that is not the first cloud vault of its account (web/src/sync/place.js). */
+const furtherId = cache => cache?.further ? cache.header.vaultId : undefined;
+
+/** Rules that do not know further cloud vaults refuse one. That says nothing about the access of the account. */
+const vaultRefusal = (error, cache) => cache?.further && error?.code === 'permission-denied' ? new VaultUiError('error.sync') : error;
+
 function createDefaultFirebaseGetter() {
   let instance = null;
   return () => {
@@ -352,8 +358,14 @@ export function createBackgroundController({
     }
   }
 
+  /** A page can open another vault while this one syncs. What the cloud says about this one must not lock the other. */
+  function otherVaultOpen(cache) {
+    const open = sessionManager.getUnlockedHeader();
+    return Boolean(open && cache?.header && open.vaultId !== cache.header.vaultId);
+  }
+
   async function isolatePending(cache) {
-    await lockForTransition('header_rotated');
+    if (!otherVaultOpen(cache)) await lockForTransition('header_rotated');
     if (!cache.recoveryOnly) {
       await storage.saveVaultCache({ ...cache, recoveryOnly: true, biometric: null });
       await removeNativeEnrollment(cache);
@@ -695,7 +707,7 @@ export function createBackgroundController({
     try {
       for (const op of pending.values()) {
         if (onlyId && op.id !== onlyId) continue;
-        const frame = await fb.write(user.uid, cache.header, op);
+        const frame = await fb.write(user.uid, cache.header, op, furtherId(cache));
         if (frame?.id !== op.id || !frame.envelope) throw new VaultUiError('error.sync');
         receiveFrame(rows, pending, frame);
         received = true;
@@ -734,8 +746,10 @@ export function createBackgroundController({
     const cache = await vaultStorage.loadVaultCache();
     await requireOwner(fb, user, cache);
     if (cache?.localOnly) return { header: cache.header }; // A vault that was never in the cloud stays as it is.
+    if (!cache && sessionManager.isUnlocked()) throw new VaultUiError('error.missingLocal'); // The open vault waits for its page.
+    const further = ownsCache(fb, user, cache) ? furtherId(cache) : undefined;
     try {
-      const { header, nameEnvelope } = await fb.getVault(user.uid);
+      const { header, nameEnvelope } = await fb.getVault(user.uid, further);
       const accountIdentity = fb.identity(user);
       const isSameVault = !replace && cache?.account?.cloud === accountIdentity &&
         cache.account.uid === user.uid && sameHeader(cache.header, header);
@@ -744,8 +758,10 @@ export function createBackgroundController({
       }
 
       if (!header) {
-        clearPendingSave();
-        await sessionManager.lock('no_vault');
+        if (!otherVaultOpen(cache)) {
+          clearPendingSave();
+          await sessionManager.lock('no_vault');
+        }
         if (replace) await requireOwner(fb, await fb.waitForAuthReady(), cache);
         await storage.saveVaultCache({
           account: {
@@ -764,7 +780,7 @@ export function createBackgroundController({
         return { header: null };
       }
 
-      if (!isSameVault) {
+      if (!isSameVault && !otherVaultOpen(cache)) {
         clearPendingSave();
         await sessionManager.checkHeaderConsistency(header);
       }
@@ -774,7 +790,7 @@ export function createBackgroundController({
       const rows = new Map(isSameVault ? base.records.map(row => [row.id, row]) : []);
       let cursor = isSameVault ? (base.cursor ?? null) : null;
 
-      for await (const page of fb.pull(user.uid, cursor)) {
+      for await (const page of fb.pull(user.uid, cursor, further)) {
         for (const frame of page) receiveFrame(rows, pending, frame);
         const tailCursor = page.at(-1)?.updatedAt ?? null;
         if (isNewerCursor(tailCursor, cursor)) {
@@ -806,7 +822,7 @@ export function createBackgroundController({
         await revokeAccess(fb, user, 'session_revoked');
         throw new VaultUiError('access.required');
       }
-      throw error;
+      throw vaultRefusal(error, cache);
     }
   }
 
@@ -917,6 +933,9 @@ export function createBackgroundController({
     if (!cache?.header) {
       throw new VaultUiError('error.missingLocal');
     }
+    // A page can have opened another vault meanwhile. Its key and this item belong to different vaults then.
+    if (!sessionManager.isUnlocked() || sessionManager.getSession() !== session || otherVaultOpen(cache)
+      || (existingRow && !cache.records?.some(row => row.id === id))) throw new VaultUiError('error.locked');
 
     const existingOutbox = Array.isArray(cache.outbox) ? cache.outbox : [];
     const priorQueued = existingOutbox.find(entry => entry.id === id);
@@ -954,7 +973,7 @@ export function createBackgroundController({
         if (!synced) throw new VaultUiError('error.syncConflict');
       }
     } catch (error) {
-      const mapped = mapErrorKey(error, 'error.sync');
+      const mapped = mapErrorKey(vaultRefusal(error, updatedCache), 'error.sync');
       if (mapped !== 'error.syncOffline') throw new VaultUiError(mapped);
     }
     if (!synced && existingRow?.conflict) throw new VaultUiError('error.syncConflict');
@@ -2661,6 +2680,11 @@ if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
     },
     async 'hirz:useVault'({ profileId }) {
       await shared.useVault(profileId);
+      await followVaultSettings();
+      return { ok: true };
+    },
+    async 'hirz:vaultShown'() {
+      await shared.keepOpenVault();
       await followVaultSettings();
       return { ok: true };
     },

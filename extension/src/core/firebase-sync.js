@@ -32,6 +32,7 @@ import {
 } from 'firebase/firestore/lite';
 import { VaultUiError } from '../../../web/src/errors.js';
 import { sameEnvelope, sameHeader } from '../../../web/src/storage/vault-store.js';
+import { firstPlace, furtherPlace } from '../../../web/src/sync/place.js';
 import { firebaseOptions, useEmulators } from './config.js';
 
 function parseBytes(value, errorKey, min, max = min) {
@@ -121,7 +122,8 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     connectFirestoreEmulator(db, '127.0.0.1', 8187);
   }
 
-  const headerRef = uid => doc(db, 'users', uid, 'vault', 'header');
+  /** `further` is the id of a vault that is not the first one of the account. */
+  const headerRef = (uid, further) => doc(db, ...(further ? furtherPlace(uid, further) : firstPlace(uid)));
 
   async function waitForAuthReady() {
     if (typeof auth.authStateReady === 'function') {
@@ -143,8 +145,8 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     });
   }
 
-  async function getVault(uid) {
-    const snapshot = await getDoc(headerRef(uid));
+  async function getVault(uid, further) {
+    const snapshot = await getDoc(headerRef(uid, further));
     const data = snapshot.data();
     if (data?.deleting) throw new VaultUiError('error.vaultDeleting');
     return {
@@ -187,8 +189,8 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     return { approved: legacy.data()?.active === true, admin };
   }
 
-  async function* pull(uid, cursor) {
-    const ref = collection(headerRef(uid), 'records');
+  async function* pull(uid, cursor, further) {
+    const ref = collection(headerRef(uid, further), 'records');
     const constraints = [orderBy('updatedAt'), orderBy(documentId()), limit(100)];
     if (cursor) {
       constraints.push(where('updatedAt', '>=', new Timestamp(cursor.seconds, cursor.nanoseconds)));
@@ -203,8 +205,8 @@ export function createExtensionFirebase(options = firebaseOptions, emulators = u
     }
   }
 
-  const write = (uid, header, op) => runTransaction(db, async tx => {
-    const parent = headerRef(uid);
+  const write = (uid, header, op, further) => runTransaction(db, async tx => {
+    const parent = headerRef(uid, further);
     const ref = doc(parent, 'records', op.id);
     if (!sameHeader(readHeader(await tx.get(parent)), header)) {
       throw new VaultUiError('error.cloudMismatch');

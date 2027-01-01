@@ -1,5 +1,5 @@
-"""Several cloud vaults under one account on Web, Android and Windows: linking a second vault, the page that lists them, downloading,
-and switching. The browser extension still knows one cloud vault, so nothing of this shows there.
+"""Several cloud vaults under one account on Web, Android, Windows and in the browser extension: linking a second vault, the page that
+lists them, downloading, and switching.
 
 Run with the Firebase emulators, after `npm run build:emulator` and `npm run build:extension:emulator`:
 python3 web/tests/cloud-vaults.py [web] [android] [windows] [extension]
@@ -271,37 +271,68 @@ def no_second_copy(device, other, uid, work):
 
 
 def extension(runner, browser, url):
-    """The pages of the browser extension, for an account that has two cloud vaults already. They know one only."""
+    """The pages of the browser extension, and its background worker, which saves into the place of the open vault."""
     email = f'vaults-{uuid.uuid4().hex[:8]}@example.test'
     uid = create_user(email)
     device = Device(browser, url, 'web')
     device.sign_in_first(email)
     two_vaults(device)
     device.sync('Link current vault')
-    device.close()
-    (further,) = documents(f'{uid}/vaults')
+    device.sync()
+    (first,), (further,) = documents(f'{uid}/vault'), documents(f'{uid}/vaults')
+    family, work = vault_id(first), vault_id(further)
+    counts = lambda: (len(documents(f'{uid}/vault/header/records')), len(documents(f'{uid}/vaults/{work}/records')))
+    assert counts() == (1, 1)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         pages = ExtensionBrowser(runner, folder)
         try:
             pages.start()
             with pages.attach() as context:
                 page = context.new_page()
-                page.set_viewport_size({'width': 390, 'height': 844})
+                page.set_viewport_size({'width': 390, 'height': 600})
                 page.goto(pages.url('popup.html'))
                 page.add_locator_handler(page.locator('#recovery-reset-dialog'), lambda: page.locator('#recovery-later').click())
+                rows = page.locator('#cloud-vaults-list li')
 
-                def link():
-                    page.locator('#cloud').evaluate('item => item.click()')  # An empty vault in the popup has no button for it.
-                    page.get_by_role('button', name='Link current vault').click()
+                def unlock(master, title):
+                    expect(page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
+                    expect(page.locator('#lock-title')).to_have_text('Unlock your vault', timeout=20_000)
+                    page.locator('#master').fill(master)
+                    page.locator('#unlock-submit').click()
+                    expect(page.locator('#records')).to_contain_text(title, timeout=20_000)
+
+                def worker(action, **payload):
+                    return page.evaluate('message => chrome.runtime.sendMessage(message)', {'action': action, **payload})
+
+                def worker_saves(title):
+                    """As a login or passkey that a website saves: the worker uploads it, and the vault stays open."""
+                    saved = worker('hirz:saveItem', title=title, username='ana', password='Private fixture value')
+                    assert saved['ok'] and saved['synced'], saved
+                    synced = worker('hirz:syncVault')
+                    assert synced['ok'] and synced['state']['unlocked'], synced
 
                 page.locator('#email-sign-in [name=email]').fill(email)
                 page.locator('#email-sign-in [name=password]').fill(PASSWORD)
                 page.locator('#email-sign-in [value=login]').click()
                 page.locator('#choose-download').click(timeout=20_000)
-                expect(page.locator('#lock-title')).to_have_text('Unlock your vault', timeout=20_000)
-                page.locator('#master').fill(MASTER)
-                page.locator('#unlock-submit').click()
-                expect(page.locator('#records')).to_contain_text('Family item', timeout=20_000)
+                expect(rows).to_have_count(2, timeout=20_000)
+                shot(page, 'extension-popup')
+                rows.last.get_by_role('button', name='Download').click()
+                unlock(SECOND_MASTER, 'Work item')
+                worker_saves('From the worker into Work')
+                assert counts() == (1, 2), counts()
+
+                lock(page)
+                choose_download(page)
+                expect(rows).to_have_count(2, timeout=20_000)
+                expect(rows.last).to_contain_text('On this device')
+                rows.first.get_by_role('button', name='Download').click()
+                unlock(MASTER, 'Family item')
+                expect(page.locator('#records')).not_to_contain_text('Work item')
+                worker_saves('From the worker into Family')
+                assert counts() == (2, 2), counts()
+
+                # A third one of the extension itself gets its own place, and the worker knows it at once.
                 lock(page)
                 page.locator('#accounts-open').click()
                 page.locator('#new-vault').click()
@@ -310,35 +341,40 @@ def extension(runner, browser, url):
                 page.locator('#master-confirm').fill(SECOND_MASTER)
                 page.locator('#unlock-submit').click()
                 expect(page.locator('#shell')).to_have_attribute('data-view', 'unlocked', timeout=20_000)
-                link()
-                expect(page.locator('#sync .form-message')).to_contain_text('already has a cloud vault', timeout=20_000)
-                # Also when the very same vault is in the further place: its background worker would lock it.
-                page.locator('#sync [data-close]').click()
-                first = documents(f'{uid}/vault')[0]['fields']
-                places.delete(f'{uid}/vault/header')
-                link()
+                page.locator('#cloud').evaluate('item => item.click()')  # An empty vault in the popup has no button for it.
+                page.get_by_role('button', name='Link current vault').click()
                 expect(page.locator('#sync')).to_be_hidden(timeout=25_000)
-                third = places.move(uid)
-                places.call(f'{places.USERS}{uid}/vault/header', {'fields': first}, 'PATCH', owner=True)
+                (third,) = {vault_id(row) for row in documents(f'{uid}/vaults')} - {work}
+                worker_saves('From the worker into Third')
+                assert len(documents(f'{uid}/vaults/{third}/records')) == 1
+                assert counts() == (2, 2), counts()
+
+                # An older one that was opened last stays the vault for websites, with its own time to lock.
+                def state(**expected):
+                    deadline = time.monotonic() + 10
+                    while {name: (found := worker('hirz:getState')['state'])[name] for name in expected} != expected:
+                        assert time.monotonic() < deadline, (expected, found)
+                        page.wait_for_timeout(100)
+
+                page.locator('#autolock-minutes').evaluate(
+                    "item => { item.value = '15'; item.dispatchEvent(new Event('change')); }")
+                state(vaultId=third, autoLockMinutes=15, unlocked=True)
                 lock(page)
-                page.evaluate(places.SAVED, f"item => {{ if (item.header.vaultId === '{third}') item.cloud = undefined; }}")
-                page.reload()
-                expect(page.locator('#master')).to_be_visible(timeout=20_000)
-                if page.locator('#profile-picker').inner_text() != 'Third':
-                    page.locator('#profile-field').click()
-                    page.locator('#vault-picker').get_by_role('button', name='Third').click()
-                page.locator('#master').fill(SECOND_MASTER)
-                page.locator('#unlock-submit').click()
-                expect(page.locator('#shell')).to_have_attribute('data-view', 'unlocked', timeout=20_000)
-                link()
-                expect(page.locator('#sync .form-message')).to_contain_text('already has a cloud vault', timeout=20_000)
-                saved = page.evaluate(places.SAVED, 'item => item')
-                assert not any(item.get('further') for item in saved), 'The extension linked a further vault'
-                places.delete(f'{uid}/vaults/{third}')
+                page.locator('#profile-field').click()
+                page.locator('#vault-picker').get_by_role('button', name='Work').click()
+                unlock(SECOND_MASTER, 'From the worker into Work')
+                state(vaultId=work, autoLockMinutes=5, unlocked=True)
+                lock(page)
+                state(vaultId=work, unlocked=False)
         finally:
             pages.stop()
-    assert [vault_id(row) for row in documents(f'{uid}/vaults')] == [vault_id(further)]
-    print('One cloud vault in the browser extension passed', flush=True)
+    (first,) = documents(f'{uid}/vault')
+    assert vault_id(first) == family
+    # The other device sees what the workers saved, each in its own vault.
+    shows(device, 'From the worker into Work')
+    expect(device.page.locator('#records')).not_to_contain_text('into Family')
+    device.close()
+    print('Several cloud vaults in the browser extension passed', flush=True)
 
 
 def run(browser, url, platform):
