@@ -125,6 +125,21 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       header: readHeader(snapshot), nameEnvelope: readName(data?.nameEnvelope), recovery: readRecovery(data?.recovery),
     };
   }
+  /** Rules that do not know further vaults refuse the question. That says nothing about the account, so there are none then. */
+  async function furtherVaults(uid, most = Infinity) {
+    const found = [], size = Math.min(most, 20); // The rules allow 20 at a time.
+    try {
+      while (true) {
+        const page = await getDocsFromServer(query(collection(db, 'users', uid, 'vaults'), orderBy(documentId()), limit(size),
+          ...(found.length ? [startAfter(found.at(-1))] : [])));
+        found.push(...page.docs);
+        if (page.size < size || found.length >= most) return found;
+      }
+    } catch (error) {
+      if (error.code !== 'permission-denied') throw error;
+      return [];
+    }
+  }
   async function clearVaultRecords(ref, canRemove) {
     // Keep rule lookups and transaction sizes bounded for large vaults.
     while (true) {
@@ -283,6 +298,14 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
     /** Whether the account still has any cloud vault, also one that no device here knows. */
     hasVaults: async uid => Boolean((await getVault(firstPlace(uid))).header)
       || !(await getDocsFromServer(query(collection(db, 'users', uid, 'vaults'), limit(1)))).empty,
+    hasFurtherVaults: async uid => (await furtherVaults(uid, 1)).length > 0,
+    /** Every cloud vault of the account, the oldest first, with what can be told without opening one. */
+    listVaults: async uid => {
+      const [first, further] = await Promise.all([getDocFromServer(headerRef(firstPlace(uid))), furtherVaults(uid)]);
+      return [...(first.exists() ? [first] : []), ...further].map(snapshot => ({
+        vaultId: String(snapshot.data().vaultId ?? ''), created: snapshot.data().createdAt?.toMillis?.(), further: snapshot !== first,
+      })).sort((a, b) => (a.created ?? 0) - (b.created ?? 0));
+    },
     isVaultDeleted: async (uid, vaultId) => (await getDocFromServer(deletedRef(uid, vaultId))).exists(),
     publishVaultName: (place, header, expectedRevision, envelope) => runTransaction(db, async tx => {
       const ref = headerRef(place);
@@ -332,23 +355,28 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       });
     },
 
-    /** Tells what to note with the link of the vault, or `false` when the cloud holds something else in its place. */
-    attach: (uid, candidate, nameEnvelope, recovery) => runTransaction(db, async tx => {
+    /**
+     * Tells what to note with the link of the vault, or `false` when the cloud holds something else in its place. `further`
+     * is what this app may do with further vaults: `create` one beside the first, only `find` the same one there, or `none` of it.
+     */
+    attach: (uid, candidate, nameEnvelope, recovery, further) => runTransaction(db, async tx => {
       const vault = newVault(candidate, nameEnvelope, recovery);
       const ref = headerRef(firstPlace(uid));
       const snapshot = await tx.get(ref);
       // One vault is never in both places.
-      const further = await tx.get(headerRef(furtherPlace(uid, candidate.vaultId)));
-      if (further.exists()) {
-        if (further.data().deleting) throw new VaultUiError('error.vaultDeleting');
-        return sameHeader(readHeader(further), candidate) && { further: true };
+      const beside = headerRef(furtherPlace(uid, candidate.vaultId));
+      const same = await tx.get(beside);
+      if (same.exists()) {
+        if (same.data().deleting) throw new VaultUiError('error.vaultDeleting');
+        return further !== 'none' && sameHeader(readHeader(same), candidate) && { further: true };
       }
       if (snapshot.data()?.deleting) throw new VaultUiError('error.vaultDeleting');
       const header = readHeader(snapshot);
-      if (header) return sameHeader(header, candidate) && {};
+      // The same vault with another password is no new one.
+      if (header && (further !== 'create' || header.vaultId === candidate.vaultId)) return sameHeader(header, candidate) && {};
       if ((await tx.get(deletedRef(uid, candidate.vaultId))).exists()) throw new VaultUiError('error.vaultDeleted');
-      tx.set(ref, vault);
-      return {};
+      tx.set(header ? beside : ref, vault);
+      return header ? { further: true } : {};
     }),
 
     replaceBrokenVault: async (uid, candidate, isCurrent, nameEnvelope, recovery) => {

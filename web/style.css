@@ -2755,7 +2755,7 @@ dialog.form-page { --card-soft: color-mix(in srgb, var(--soft) 80%, var(--side-i
   #manage-form > .form-message { grid-column: 1 / -1; inset-block-start: 87px; padding-block-end: 10px; text-align: start; }
   #manage-form > .link { grid-column: 1 / -1; justify-self: end; margin-block: 4px 10px; }
   #manage-form > :is(#access-list, #access-empty) { grid-column: 1 / -1; }
-  #access-list:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
+  :is(#access-list, #cloud-vaults-list):not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
   .access-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: 0; }
   .access-row > div:first-child { display: contents; }
   .form-page .access-row p { padding-inline-start: 28px; white-space: nowrap; }
