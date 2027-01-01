@@ -744,7 +744,8 @@ async function freshUnlockProfile(id, requireServerHeader = false) {
       return updated;
     } catch (error) {
       // Rules that do not know further vaults refuse this one, which says nothing about the account. The sync asks about that.
-      const unknown = item.further && error.code === 'permission-denied';
+      const unknown = item.further && error.code === 'permission-denied'
+        || error.key === 'error.vaultDeleting'; // Its deletion stopped half way, and only the open vault can finish it.
       if (requireServerHeader || !unknown &&
         (error.code !== 'unavailable' && error.key !== 'error.cloudSyncFormat' && navigator.onLine)) throw error;
     }
@@ -1342,15 +1343,26 @@ bindEyes();
 const masterDialog = el('master-prompt');
 const masterForm = el('master-prompt-form');
 let answerMaster;
+let vaultToName = ''; // The name that has to be typed as well, before a vault is deleted.
+const sameName = (a, b) => a.trim().normalize() === b.trim().normalize();
+const checkVaultName = () => {
+  masterForm.querySelector('[type=submit]').disabled = Boolean(vaultToName) && !sameName(masterForm.elements.vault.value, vaultToName);
+};
+masterForm.elements.vault.oninput = checkVaultName;
 /**
  * Asks for the master password of the open vault. Gives its checked bytes, which the caller must clear,
  * or nothing when the user cancels or the vault locks. `reason` says why the device could not answer instead.
+ * With `vault`, the user has to type this name of the vault too.
  */
-function askMaster(reason) {
+function askMaster(reason, vault = '') {
   if (!session || masterDialog.open) return Promise.resolve();
   masterForm.reset();
   hidePasswords(masterForm);
   masterForm.querySelector('.form-message').textContent = reason ? t(reason) : '';
+  vaultToName = vault;
+  el('master-prompt-vault').hidden = !vault;
+  el('master-prompt-help').textContent = vault ? t('vault.deleteHelp', { name: `\u2068${vault}\u2069` }) : t('master.help');
+  checkVaultName();
   masterDialog.showModal();
   masterForm.elements.password.focus();
   return new Promise(resolve => { answerMaster = resolve; });
@@ -1360,7 +1372,7 @@ masterForm.onsubmit = event => {
   void action(masterForm, async () => {
     const worker = session;
     const answer = answerMaster;
-    if (!worker || !answer) return;
+    if (!worker || !answer || vaultToName && !sameName(masterForm.elements.vault.value, vaultToName)) return;
     const password = encoder.encode(masterForm.elements.password.value);
     masterForm.elements.password.value = '';
     let checked = false;
@@ -1374,10 +1386,11 @@ masterForm.onsubmit = event => {
     answerMaster = undefined;
     masterDialog.close();
     answer(password);
-  }, event.submitter);
+  }, event.submitter).finally(checkVaultName);
 };
 masterDialog.addEventListener('close', () => {
   if (masterDialog.open) return;
+  masterForm.elements.vault.value = '';
   answerMaster?.();
   answerMaster = undefined;
 });
@@ -1739,8 +1752,7 @@ el('change-master').onclick = () => {
 function openDeleteVault() {
   if (!session) return;
   const linked = Boolean(profile.cloud || profile.linking);
-  const cloudStays = !linked || profile.further; // The rules keep further cloud vaults for now.
-  for (const option of deleteForm.elements.scope.options) option.disabled = option.value !== 'local' && cloudStays;
+  for (const option of deleteForm.elements.scope.options) option.disabled = option.value !== 'local' && !linked;
   deleteDialog.showModal();
 }
 
@@ -1811,7 +1823,7 @@ deleteForm.onsubmit = event => {
     if (!worker || maintenance || !deleteForm.elements.confirm.checked) return;
     const scope = deleteForm.elements.scope.value;
     if (scope !== 'local') requireCloudAccount(profile, account);
-    const secret = await askMaster();
+    const secret = await askMaster(undefined, profileLabel(profile));
     if (!secret) return;
     secret.fill(0); // Already checked, and nothing else needs it.
     const item = profile;
@@ -5449,8 +5461,9 @@ function showCloudVaults(state, rows = []) {
 
 function cloudVaultRow(vault) {
   const row = node('li', '', 'access-row');
-  // One whose password change did not finish needs its download again.
-  const here = profiles.find(item => item.cloud === connection.identity(user) && item.header.vaultId === vault.vaultId && !item.rotation);
+  // One whose password change did not finish needs its download again, and so does one that is in another place now.
+  const here = profiles.find(item => item.cloud === connection.identity(user) && item.header.vaultId === vault.vaultId
+    && !item.rotation && Boolean(item.further) === vault.further);
   const details = node('div');
   const name = node('bdi', here && (here.name || !here.nameEnvelope) ? profileLabel(here) : unopenedName(vault.created, vault.vaultId));
   name.id = `cloud-vault-${vault.vaultId}`;

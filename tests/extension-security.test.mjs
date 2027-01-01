@@ -1031,6 +1031,25 @@ for (const [what, answer] of [['was deleted', () => null], ['has a new master pa
   });
 }
 
+test('a further cloud vault that another device deleted keeps its changes here and locks nothing', async t => {
+  const { work, sessions, store, fb, records, controller } = await twoCloudVaults(t);
+  await sessions.unlock(work.master, work.header);
+  fb.getVault = async () => ({ header: null });
+  fb.write = async () => { throw new VaultUiError('error.cloudMismatch'); };
+  const saved = await controller.handleMessage({ action: 'hirz:saveItem', title: 'Login', username: 'a', password: 'p' });
+  assert.equal(saved.errorKey, 'error.noCloudVault');
+  const synced = await controller.handleMessage({ action: 'hirz:syncVault' });
+  assert.equal(synced.errorKey, 'error.noCloudVault');
+  assert.equal(sessions.getUnlockedHeader()?.vaultId, work.header.vaultId);
+  const cache = await store.loadVaultCache();
+  assert.deepEqual([records.size, cache.outbox.length, cache.header.vaultId], [1, 1, work.header.vaultId]);
+
+  // A new master password of that vault still locks it.
+  fb.getVault = async () => ({ header: { ...work.header, salt: 'AAAAAAAAAAAAAAAAAAAAAA' } });
+  await controller.handleMessage({ action: 'hirz:syncVault' });
+  assert.equal(sessions.isUnlocked(), false);
+});
+
 test('pending edits: sign-out warns first and only clears after exact acknowledgement', async t => {
   const { fb, edit, signOut, resolve, cache, writes } = await syncFixture(t, false);
   await edit('Unsynced');

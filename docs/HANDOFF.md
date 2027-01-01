@@ -1,6 +1,14 @@
 # HirzPass handoff
 
-- Several cloud vaults under one email account, step 6 of 7: the browser extension (branch `extension-cloud-vaults`), started on 2027-01-01 with the owner's yes, also to merge it once its CI is green and its review is done. No rules, `crates/`, workflow, design, text or vault format changed.
+- Several cloud vaults under one email account, step 7 of 7: deleting a further cloud vault (branch `cloud-vault-deletion`), started on 2027-01-01 with the owner's yes, also to merge it and publish its rules once its CI is green and its review is done. **Merging publishes `firestore.rules`.** No `crates/`, workflow or vault format changed.
+  - Rules, only for `users/{uid}/vaults/{vaultId}`: the approved owner may set `deleting`, which nothing takes back; then delete its records; then the document; and note it in `deletedVaults` in that same write. Nothing else is allowed more than before, and the first vault's rules are the same. Way back: the rules of before keep a marked vault frozen.
+  - App: the delete page offers the cloud for every linked vault. The box for the master password also asks for the exact vault name, only for a deletion (`askMaster(reason, vault)`), with one new sentence, `vault.deleteHelp`. This goes for every vault and every choice of copies.
+  - A vault whose deletion stopped half way opens again online, for the first vault too. Before, it did not, so nobody could finish the deletion.
+  - A vault that is in the other place now (deleted in the cloud only, then linked as the first one) shows Download again in the list of a device that knew the old place.
+  - Extension worker: a further vault that another device deleted keeps its changes here and fails to sync, and the open vault stays open.
+  - An account can still be deleted only without any cloud vault. One that no device has must be downloaded first.
+  - Tests: rules (one new test, and refusals for strangers, lookup limits), `deletion` and `extension` in `web/tests/cloud-vaults.py`, one in `tests/extension-security.test.mjs`. Not tried on the real server. Next model tier: 1.
+- Several cloud vaults under one email account, step 6 of 7: the browser extension (merged as pull request 210), approved by the owner on 2027-01-01. No rules, `crates/`, workflow, design, text or vault format changed.
   - The background worker reads and writes the vault in use in its own place: `further` comes from the saved vault through `shared-store.js`, and `firebase-sync.js` turns it into the path with `web/src/sync/place.js`. A vault without that note uses `users/{uid}/vault/header`, exactly as before.
   - Rules that do not know further vaults (the way back of step 1) refuse only these: the change waits here and the worker says that the sync failed, not that the account has no access. A removed access still ends the sign-in, because the worker checks it on its own.
   - After a save, the worker goes on with the vault that it saved. Before, it got the vault in use, which can be another one when a page switches at that moment: the upload was then left to the next sync.

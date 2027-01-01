@@ -189,6 +189,7 @@
   "vault.newMaster": "New master password",
   "vault.masterChanged": "Master password changed. Unlock with the new password.",
   "vault.deleteVault": "Delete vault",
+  "vault.deleteHelp": "To delete {name}, enter your Master Password and the vault name",
   "vault.deleteNotice": "This permanently deletes the selected copies. Existing backup files and copies on other devices are kept.",
   "vault.deleteScope": "Copies to delete",
   "vault.deleteLocal": "This device only",

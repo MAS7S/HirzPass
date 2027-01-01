@@ -12,7 +12,7 @@ import uuid
 from playwright.sync_api import expect, sync_playwright
 
 from accounts import PLATFORMS, SECOND_MASTER, WITHOUT_SETTINGS, Device
-from extension_browser import MASTER, choose_new, confirm_master, create_user, serve
+from extension_browser import MASTER, choose_new, confirm_master, create_user, serve, vault_to_delete
 
 # A new vault: every optional switch is off except the authenticator, and every built-in protection is on.
 DEFAULTS = {
@@ -122,7 +122,7 @@ def delete_vault(page, master):
     page.locator('#session-sheet-submit').click()
     page.locator('#delete-vault-dialog [name=confirm]').check()
     page.locator('#delete-vault-dialog button.danger').click()
-    confirm_master(page, master)
+    confirm_master(page, master, vault_to_delete(page))
     expect(page.locator('#shell')).not_to_have_attribute('data-view', 'unlocked', timeout=20000)
 
 

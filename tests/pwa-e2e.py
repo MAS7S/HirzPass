@@ -176,8 +176,10 @@ def postpone_recovery_code(page):
         page.locator("#recovery-later").click()
 
 
-def confirm_master(page, password):
-    """Answers the box that asks for the master password."""
+def confirm_master(page, password, vault=None):
+    """Answers the box that asks for the master password, and for the name of a `vault` that is deleted."""
+    if vault:
+        page.locator("#master-prompt [name=vault]").fill(vault)
     page.locator("#master-prompt [name=password]").fill(password)
     page.locator("#master-prompt button[type=submit]").click()
     expect(page.locator("#master-prompt")).to_be_hidden(timeout=20000)
@@ -757,7 +759,8 @@ def delete_vault_copy(page, scope, password):
     dialog.locator("[name=scope]").select_option(scope)
     dialog.locator("[name=confirm]").check()
     dialog.get_by_role("button", name="Delete vault").click()
-    confirm_master(page, password)
+    name = page.locator("#master-prompt-help").text_content().split("\u2068")[1].split("\u2069")[0]
+    confirm_master(page, password, name)
     expect(page.locator("#locked")).to_be_visible(timeout=30000)
 
 

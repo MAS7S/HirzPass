@@ -1,5 +1,5 @@
 """Several cloud vaults under one account on Web, Android, Windows and in the browser extension: linking a second vault, the page that
-lists them, downloading, and switching.
+lists them, downloading, switching, and deleting.
 
 Run with the Firebase emulators, after `npm run build:emulator` and `npm run build:extension:emulator`:
 python3 web/tests/cloud-vaults.py [web] [android] [windows] [extension]
@@ -223,17 +223,124 @@ def switching(device, other):
     expect(device.page.locator('#records')).not_to_contain_text('Family item')
 
 
-def delete_waits(device):
-    """The rules keep a further cloud vault for now, so the app does not offer to delete it there."""
-    page = device.page
+def open_delete(page, scope):
     settings(page)
     page.locator('#settings-delete').click()
     page.locator('#session-sheet-submit').click()
-    expect(page.locator('#delete-vault-dialog')).to_be_visible()
-    offered = page.locator('#delete-vault-dialog option').evaluate_all('all => all.filter(item => !item.disabled).map(item => item.value)')
-    assert offered == ['local'], offered
-    page.locator('#delete-vault-dialog [data-close]').click()
-    page.locator('#security-settings [data-close]').first.click()
+    dialog = page.locator('#delete-vault-dialog')
+    expect(dialog).to_be_visible()
+    offered = dialog.locator('option').evaluate_all('all => all.filter(item => !item.disabled).map(item => item.value)')
+    assert offered == ['local', 'cloud', 'both'], offered
+    dialog.locator('[name=scope]').select_option(scope)
+    dialog.locator('[name=confirm]').check()
+    dialog.get_by_role('button', name='Delete vault').click()
+    expect(page.locator('#master-prompt-vault')).to_be_visible()
+
+
+def deletion(browser, url, platform):
+    """A further cloud vault is deleted after its exact name and the master password, and nothing of another one goes with it."""
+    email = f'vaults-{uuid.uuid4().hex[:8]}@example.test'
+    uid = create_user(email)
+    device, other = (Device(browser, url, platform, regular_sync=False) for _ in range(2))
+    device.sign_in_first(email)
+    other.sign_in_first(email)
+    two_vaults(device)
+    device.sync('Link current vault')
+    device.sync()
+    work = vault_id(documents(f'{uid}/vaults')[0])
+    choose_download(other.page)
+    other.page.locator('#cloud-vaults-list li').last.get_by_role('button', name='Download').click(timeout=20_000)
+    expect(other.page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
+    other.unlock(SECOND_MASTER)
+    shows(other, 'Work item')
+    everything = lambda place: (documents(f'{uid}/{place.rpartition("/")[0]}'), documents(f'{uid}/{place}/records'))
+    first, second = everything('vault/header'), everything(f'vaults/{work}')
+
+    page = device.page
+    open_delete(page, 'both')
+    name, submit = page.locator('#master-prompt [name=vault]'), page.locator('#master-prompt button[type=submit]')
+    password = page.locator('#master-prompt [name=password]')
+    expect(page.locator('#master-prompt-help')).to_contain_text('Work')
+    password.fill('Not the master password')
+    for wrong in ('', 'work', 'Wor', 'Work 2', 'Family'):
+        name.fill(wrong)
+        expect(submit).to_be_disabled()
+    password.press('Enter')
+    expect(page.locator('#master-prompt')).to_be_visible()
+    name.fill('Work')
+    expect(submit).to_be_enabled()
+    shot(page, f'{platform}-delete')
+    page.set_viewport_size({'width': 1280, 'height': 800})
+    shot(page, f'{platform}-delete-wide')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    submit.click()
+    expect(page.locator('#master-prompt .form-message')).not_to_be_empty(timeout=20_000)
+    assert everything(f'vaults/{work}') == second
+    password.fill(SECOND_MASTER)
+    expect(submit).to_be_enabled()
+    submit.click()
+    expect(page.locator('#shell')).to_have_attribute('data-view', 'locked', timeout=25_000)
+    assert everything(f'vaults/{work}') == ([], [])
+    assert everything('vault/header') == first, 'The first vault changed'
+    assert [row['name'].split('/')[-1] for row in documents(f'{uid}/deletedVaults')] == [work]
+    # The other device hears of it and lets its copy go.
+    expect(other.page.locator('#shell')).not_to_have_attribute('data-view', 'unlocked', timeout=20_000)
+    expect(other.page.locator('#vault-choice')).to_be_visible(timeout=20_000)
+    assert other.vaults() == []
+    assert len(device.vaults()) == 1
+    device.unlock(MASTER)
+    device.save('After the deletion')
+    device.sync()
+
+    # A deletion that stopped half way is finished from the vault itself. The copy of this device can stay.
+    lock(page)
+    new_vault(device, 'Third', SECOND_MASTER)
+    device.save('Third item')
+    device.sync('Link current vault')
+    device.sync()
+    (row,) = documents(f'{uid}/vaults')
+    third = vault_id(row)
+    choose_download(other.page)
+    other.page.locator('#cloud-vaults-list li').last.get_by_role('button', name='Download').click(timeout=20_000)
+    expect(other.page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
+    other.unlock(SECOND_MASTER)
+    shows(other, 'Third item')
+    lock(other.page)
+    places.call(f'{places.USERS}{uid}/vaults/{third}?updateMask.fieldPaths=deleting', {'fields': {'deleting': {'booleanValue': True}}},
+                'PATCH', owner=True)
+    lock(page)
+    open_vault(device, 'Third', SECOND_MASTER)
+    open_delete(page, 'cloud')
+    confirm_master(page, SECOND_MASTER, 'Third')
+    expect(page.locator('#shell')).to_have_attribute('data-view', 'locked', timeout=25_000)
+    assert everything(f'vaults/{third}') == ([], [])
+    open_vault(device, 'Third', SECOND_MASTER)
+    shows(device, 'Third item')
+    lock(page)
+    open_vault(device, 'Family', MASTER)
+    open_delete(page, 'both')  # The first one goes as before.
+    confirm_master(page, MASTER, 'Family')
+    expect(page.locator('#shell')).to_have_attribute('data-view', 'locked', timeout=25_000)
+    assert documents(f'{uid}/vault') == documents(f'{uid}/vaults') == []
+
+    # Linked again, it is the first vault now. A device that knew it in the other place downloads it from the new one.
+    device.unlock(SECOND_MASTER)
+    device.sync('Link current vault')
+    device.sync()
+    assert [vault_id(row) for row in documents(f'{uid}/vault')] == [third] and documents(f'{uid}/vaults') == []
+    choose_download(other.page)
+    row = other.page.locator('#cloud-vaults-list li')
+    expect(row).to_have_count(1, timeout=20_000)
+    row.get_by_role('button', name='Download').click()
+    expect(other.page.locator('#cloud-vaults')).to_be_hidden(timeout=20_000)
+    other.unlock(SECOND_MASTER)
+    shows(other, 'Third item')
+    device.save('In the new place')
+    shows(other, 'In the new place')
+    assert len(other.vaults()) == 1
+    device.close()
+    other.close()
+    print(f'Deleting a further cloud vault on {platform} passed', flush=True)
 
 
 def no_second_copy(device, other, uid, work):
@@ -248,6 +355,7 @@ def no_second_copy(device, other, uid, work):
     form.locator('[name=next]').fill(changed)
     form.locator('[name=confirm]').fill(changed)
     form.get_by_role('button', name='Change master password').click()
+    expect(page.locator('#master-prompt-vault')).to_be_hidden()  # Only a deletion asks for the name.
     confirm_master(page, SECOND_MASTER)
     expect(page.locator('#locked')).to_be_visible(timeout=20_000)
     open_vault(device, 'Work', changed)
@@ -321,6 +429,8 @@ def extension(runner, browser, url):
                 unlock(SECOND_MASTER, 'Work item')
                 worker_saves('From the worker into Work')
                 assert counts() == (1, 2), counts()
+                shows(device, 'From the worker into Work')
+                expect(device.page.locator('#records')).not_to_contain_text('into Family')
 
                 lock(page)
                 choose_download(page)
@@ -366,13 +476,24 @@ def extension(runner, browser, url):
                 state(vaultId=work, autoLockMinutes=5, unlocked=True)
                 lock(page)
                 state(vaultId=work, unlocked=False)
+
+                # Deleting one from the popup takes only that one.
+                unlock(SECOND_MASTER, 'From the worker into Work')
+                before = documents(f'{uid}/vault/header/records'), documents(f'{uid}/vaults/{third}/records')
+                open_delete(page, 'both')
+                shot(page, 'extension-delete')
+                confirm_master(page, SECOND_MASTER, 'Work')
+                expect(page.locator('#shell')).to_have_attribute('data-view', 'locked', timeout=25_000)
+                assert [vault_id(row) for row in documents(f'{uid}/vaults')] == [third]
+                assert documents(f'{uid}/vaults/{work}/records') == []
+                assert (documents(f'{uid}/vault/header/records'), documents(f'{uid}/vaults/{third}/records')) == before
         finally:
             pages.stop()
     (first,) = documents(f'{uid}/vault')
     assert vault_id(first) == family
-    # The other device sees what the workers saved, each in its own vault.
-    shows(device, 'From the worker into Work')
-    expect(device.page.locator('#records')).not_to_contain_text('into Family')
+    # The other device had what the worker saved into that vault, and hears of its deletion.
+    expect(device.page.locator('#shell')).not_to_have_attribute('data-view', 'unlocked', timeout=20_000)
+    assert len(device.vaults()) == 1
     device.close()
     print('Several cloud vaults in the browser extension passed', flush=True)
 
@@ -385,12 +506,12 @@ def run(browser, url, platform):
     other.sign_in_first(email)
     _, work = several(device, other, uid)
     switching(device, other)
-    delete_waits(other)
     no_second_copy(device, other, uid, work)
     errors(other, uid)
     device.close()
     other.close()
     print(f'Several cloud vaults on {platform} passed', flush=True)
+    deletion(browser, url, platform)
 
 
 if __name__ == '__main__':

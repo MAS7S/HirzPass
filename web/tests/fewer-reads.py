@@ -13,7 +13,7 @@ import uuid
 from playwright.sync_api import expect, sync_playwright
 
 from accounts import MASTER, PLATFORMS, PROJECT, Device, cloud
-from extension_browser import ROOT, call, confirm_master, create_user, no_vault_here, serve
+from extension_browser import ROOT, call, confirm_master, create_user, no_vault_here, serve, vault_to_delete
 
 RULES = f'http://127.0.0.1:8187/emulator/v1/projects/{PROJECT}:securityRules'
 INVITATION = f'http://127.0.0.1:8187/v1/projects/{PROJECT}/databases/(default)/documents/invitations/'
@@ -194,7 +194,7 @@ def deleted_while_locked(device, other):
     page.locator('#delete-vault-dialog [name=scope]').select_option('both')
     page.locator('#delete-vault-dialog [name=confirm]').check()
     page.locator('#delete-vault-dialog').get_by_role('button', name='Delete vault').click()
-    confirm_master(page, MASTER)
+    confirm_master(page, MASTER, vault_to_delete(page))
     expect(device.page.locator('#vault-choice')).to_be_visible(timeout=15_000)
     assert device.vaults() == []
 

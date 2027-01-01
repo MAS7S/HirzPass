@@ -715,7 +715,11 @@ export function createBackgroundController({
     } catch (error) {
       // A failed write must not undo an earlier acknowledgement or conflict in this batch.
       if (received) await storage.saveVaultCache(snapshot());
-      if (error.key === 'error.cloudMismatch') await isolatePending(snapshot());
+      if (error.key === 'error.cloudMismatch') {
+        // Another device deleted this cloud vault. What is here stays, and a page of the app says what became of it.
+        if (cache.further && !(await fb.getVault(user.uid, furtherId(cache))).header) throw new VaultUiError('error.noCloudVault');
+        await isolatePending(snapshot());
+      }
       throw error;
     }
 
@@ -753,6 +757,7 @@ export function createBackgroundController({
       const accountIdentity = fb.identity(user);
       const isSameVault = !replace && cache?.account?.cloud === accountIdentity &&
         cache.account.uid === user.uid && sameHeader(cache.header, header);
+      if (further && !header) throw new VaultUiError('error.noCloudVault');
       if (!replace && cache?.outbox?.length && (!isSameVault || cache.recoveryOnly)) {
         await isolatePending(cache);
       }

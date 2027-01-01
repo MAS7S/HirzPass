@@ -111,11 +111,18 @@ def choose_new(page):
     expect(create).to_be_visible()
 
 
-def confirm_master(page, password=MASTER):
-    """Answers the box that asks for the master password."""
+def confirm_master(page, password=MASTER, vault=None):
+    """Answers the box that asks for the master password, and for the name of a `vault` that is deleted."""
+    if vault:
+        page.locator('#master-prompt [name=vault]').fill(vault)
     page.locator('#master-prompt [name=password]').fill(password)
     page.locator('#master-prompt button[type=submit]').click()
     expect(page.locator('#master-prompt')).to_be_hidden(timeout=20000)
+
+
+def vault_to_delete(page):
+    """The name that the box shows when a vault is deleted."""
+    return page.locator('#master-prompt-help').text_content().split('\u2068')[1].split('\u2069')[0]
 
 
 def call(url, data=None, method='POST', owner=False):

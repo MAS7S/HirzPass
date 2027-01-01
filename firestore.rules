@@ -19,7 +19,7 @@ rules_version = '2';
 //
 // /users/{uid}/vaults/{vaultId} and its records: every further vault of the same owner, with the same fields as the header
 // and the records above. The document is named after its vault, needs a first vault beside it, and one vault is never in
-// both places. Released apps know only the first place. Nothing here can be deleted yet.
+// both places. It is deleted in the same steps as the first one: the marker, its records, then the document.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isAuthenticated() {
@@ -208,9 +208,13 @@ service cloud.firestore {
       allow create: if isApprovedOwner(uid) && isOpaqueId(vaultId)
         && request.resource.data.keys().hasOnly(['deletedAt'])
         && request.resource.data.deletedAt == request.time
-        && get(vaultPath(uid)).data.vaultId == vaultId
-        && get(vaultPath(uid)).data.get('deleting', false) == true
-        && !existsAfter(vaultPath(uid));
+        && (
+          (get(vaultPath(uid)).data.vaultId == vaultId
+            && get(vaultPath(uid)).data.get('deleting', false) == true
+            && !existsAfter(vaultPath(uid)))
+          || (get(furtherVaultPath(uid, vaultId)).data.get('deleting', false) == true
+            && !existsAfter(furtherVaultPath(uid, vaultId)))
+        );
     }
 
     // Inspect the resulting parent once per record write, including in a batch
@@ -270,7 +274,7 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/vaults/$(vaultId);
     }
 
-    // Nothing sets these markers here yet. A vault that has one stays frozen, also when these rules come back after newer ones.
+    // Nothing sets the marker for a repair here yet. A vault that has one stays frozen.
     function writableFurtherVaultAfter(uid, vaultId) {
       let vault = getAfter(furtherVaultPath(uid, vaultId));
       return vault != null && vault.data.get('deleting', false) == false
@@ -286,7 +290,9 @@ service cloud.firestore {
         && existsAfter(vaultPath(uid)) && getAfter(vaultPath(uid)).data.vaultId != vaultId
         && request.resource.data.createdAt == request.time;
       allow update: if isApprovedOwner(uid) && !('deleting' in resource.data) && (
-        updatesName(resource.data, request.resource.data)
+        (request.resource.data.get('deleting', false) == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting']))
+        || updatesName(resource.data, request.resource.data)
         || (validHeader(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['salt', 'nonce', 'ciphertext', 'recovery'])
@@ -294,9 +300,11 @@ service cloud.firestore {
           && request.resource.data.salt != resource.data.salt
           && request.resource.data.nonce != resource.data.nonce)
       );
+      allow delete: if isApprovedOwner(uid) && resource.data.get('deleting', false) == true;
 
       match /records/{recordId} {
         allow read: if isApprovedOwner(uid) && exists(furtherVaultPath(uid, vaultId));
+        allow delete: if isApprovedOwner(uid) && get(furtherVaultPath(uid, vaultId)).data.get('deleting', false) == true;
         allow create: if isApprovedOwner(uid) && isOpaqueId(recordId) && writableFurtherVaultAfter(uid, vaultId)
           && validRecord(request.resource.data) && request.resource.data.revision == 1
           && request.resource.data.createdAt == request.time;
