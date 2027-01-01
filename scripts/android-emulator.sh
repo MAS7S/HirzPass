@@ -10,7 +10,11 @@ trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
 start_emulator() {
   local image="system-images;$1;google_apis;x86_64" i
   mkdir -p "$ANDROID_AVD_HOME"
-  sdkmanager emulator platform-tools "$image" > /dev/null
+  for ((i=1; ; i++)); do # A download can arrive damaged.
+    if sdkmanager emulator platform-tools "$image" > /dev/null; then break; fi
+    if (( i == 3 )); then echo '::error::The emulator could not be downloaded'; exit 1; fi
+    sleep 10
+  done
   sed -n 's/^Pkg.Revision *= */Android emulator /p' "$ANDROID_HOME/emulator/source.properties"
   echo no | avdmanager create avd --force --name hirz-test --package "$image"
   sudo chmod a+rw /dev/kvm

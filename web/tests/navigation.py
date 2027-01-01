@@ -349,6 +349,35 @@ def late_close(page):
     shows(page, 'home')
 
 
+def late_step(page):
+    """A busy browser takes a step over a second late. The box for the master password stays open all the same."""
+    tab(page, 'profile')
+    page.locator('#profile-settings').click()
+    page.locator('#settings-delete').click()
+    steps_match(page)
+    page.evaluate('''() => {
+        const go = history.go;
+        history.go = delta => {
+            delete history.go;
+            setTimeout(() => { window.addEventListener('popstate', () => { window.lateStep = true; }, { once: true }); go.call(history, delta); }, 1500);
+        };
+    }''')
+    page.keyboard.press('Escape')
+    shows(page, 'profile > security-settings')
+    page.locator('#settings-delete').click()
+    page.locator('#session-sheet-submit').click()
+    page.locator('#delete-vault-dialog [name=confirm]').check()
+    page.get_by_role('button', name='Delete vault', exact=True).click()
+    boxes = 'profile > security-settings > delete-vault-dialog > master-prompt'
+    shows(page, boxes)
+    page.wait_for_function('window.lateStep')
+    steps_match(page)
+    shows(page, boxes)
+    for state in ('profile > security-settings > delete-vault-dialog', 'profile > security-settings', 'profile', 'home'):
+        back(page, 'browser')
+        shows(page, state)
+
+
 def notifications_path(page, control, title):
     page.locator('#notifications-open').click()
     shows(page, 'notifications')
@@ -606,6 +635,7 @@ def run(page, platform):
         print(f'Back on {platform} with {control}: passed', flush=True)
     other_cases(page)
     late_close(page)
+    late_step(page)
     page_stays_still(page)
     only_the_list_moves(page)
     print(f'Page behind a menu on {platform}: passed', flush=True)
