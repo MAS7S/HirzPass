@@ -4625,6 +4625,10 @@ for (const dialog of dialogs) {
     if (dialog.id === 'editor') draft = undefined;
     if (dialog.id === 'manage-access') el('access-list').replaceChildren();
     if (dialog.id === 'cloud-vaults') showCloudVaults('');
+    if (dialog.id === 'finish-deletion') {
+      unfinishedDeletion = undefined;
+      el('finish-deletion-vault').textContent = '';
+    }
     if (dialog.id === 'remove-access') {
       accessRemoval = undefined;
       el('remove-access-email').textContent = '';
@@ -5380,9 +5384,18 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
     if (!current || !navigator.onLine) throw new VaultUiError('error.syncOffline');
     const further = chosen?.further || undefined;
     const place = further ? furtherPlace(current.uid, chosen.vaultId) : firstPlace(current.uid);
-    const { header, nameEnvelope, recovery, created } = await connection.getVault(place);
-    if (!header) throw new VaultUiError('error.noCloudVault');
     const isCurrent = () => ticket === generation && current === user && !session;
+    let remote;
+    try {
+      remote = await connection.getVault(place);
+    } catch (error) {
+      if (error.key !== 'error.vaultDeleting') throw error;
+      // Its deletion stopped half way. The list says so, and can finish it.
+      if (isCurrent() && opened === cloudVaultsRequest) chosen ? void loadCloudVaults() : openCloudVaults();
+      return;
+    }
+    const { header, nameEnvelope, recovery, created } = remote;
+    if (!header) throw new VaultUiError('error.noCloudVault');
     if (!isCurrent()) return;
     const cloud = connection.identity(current);
     const candidates = (await store.profiles()).filter(item =>
@@ -5430,6 +5443,7 @@ async function downloadVault(trigger = el('sync-actions').querySelector('button'
 
 let cloudVaultsRequest;
 let cloudVaultsState = '';
+let unfinishedDeletion; // The row whose deletion the open box asks about.
 
 /** The page with the cloud vaults of the account. It asks the server only when it opens, on a retry and when it was offline. */
 function openCloudVaults() {
@@ -5468,14 +5482,23 @@ function cloudVaultRow(vault) {
   const row = node('li', '', 'access-row');
   // One whose password change did not finish needs its download again, and so does one that is in another place now.
   const here = profiles.find(item => item.cloud === connection.identity(user) && item.header.vaultId === vault.vaultId
-    && !item.rotation && Boolean(item.further) === vault.further);
+    && (!item.rotation || vault.deleting) && Boolean(item.further) === vault.further);
   const details = node('div');
   const name = node('bdi', here && (here.name || !here.nameEnvelope) ? profileLabel(here) : unopenedName(vault.created, vault.vaultId));
   name.id = `cloud-vault-${vault.vaultId}`;
   details.append(name);
+  if (vault.deleting) details.append(node('p', t('cloudVaults.unfinished'), 'muted'));
   const actions = node('div', '', 'access-actions');
-  if (here) actions.append(node('p', t('cloudVaults.here'), 'muted'));
-  else {
+  if (here) actions.append(node('p', t('cloudVaults.here'), 'muted')); // It also finishes its own deletion.
+  else if (vault.deleting) {
+    const finish = button(t('cloudVaults.finish'), () => {
+      unfinishedDeletion = { account: user, vault };
+      el('finish-deletion-vault').textContent = name.textContent;
+      el('finish-deletion').showModal();
+    }, 'side-button access-delete');
+    finish.setAttribute('aria-describedby', name.id);
+    actions.append(finish);
+  } else {
     const download = button(t('cloudVaults.download'), async () => {
       const list = el('cloud-vaults-list'), opened = cloudVaultsRequest;
       list.inert = true; // One at a time.
@@ -5490,6 +5513,27 @@ function cloudVaultRow(vault) {
 }
 
 el('cloud-vaults-retry').onclick = () => void loadCloudVaults();
+
+el('finish-deletion-form').onsubmit = event => {
+  event.preventDefault();
+  void action(event.currentTarget, async () => {
+    const chosen = unfinishedDeletion;
+    if (!chosen || chosen.account !== user) return;
+    if (!navigator.onLine) throw new VaultUiError('error.syncOffline');
+    let gone;
+    try {
+      gone = await connection.finishDeletion(chosen.account.uid, chosen.vault);
+    } catch (error) {
+      if (error.code === 'unavailable') await connection.reconnect().catch(() => {}); // So that the next press tries at once.
+      throw new VaultUiError(error.code === 'permission-denied' || error.code === 'unauthenticated'
+        ? 'error.cloudDeleteAccess' : 'error.finishDeletion');
+    }
+    if (unfinishedDeletion === chosen) el('finish-deletion').close();
+    if (chosen.account !== user) return;
+    if (gone) message('cloudVaults.deleted');
+    if (el('cloud-vaults').open) void loadCloudVaults();
+  });
+};
 
 async function syncFromDialog() {
   try {

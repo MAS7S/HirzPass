@@ -305,6 +305,7 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
       const [first, further] = await Promise.all([getDocFromServer(headerRef(firstPlace(uid))), furtherVaults(uid)]);
       return [...(first.exists() ? [first] : []), ...further].map(snapshot => ({
         vaultId: String(snapshot.data().vaultId ?? ''), created: snapshot.data().createdAt?.toMillis?.(), further: snapshot !== first,
+        deleting: snapshot.data().deleting === true,
       })).sort((a, b) => (a.created ?? 0) - (b.created ?? 0));
     },
     isVaultDeleted: async (uid, vaultId) => (await getDocFromServer(deletedRef(uid, vaultId))).exists(),
@@ -354,6 +355,35 @@ export function firebaseConnection(options, emulators, { scope = '', temporary =
         if (permanent) transaction.set(deletedRef(place[1], header.vaultId), { deletedAt: serverTimestamp() });
         transaction.delete(ref);
       });
+    },
+
+    /**
+     * Finishes the deletion of a `vault` from `listVaults` that stopped half way, also for a device that never had it. It never
+     * begins one: each step asks the server first whether this same vault still has the mark. Tells whether it is gone, or
+     * `false` when another one is there now. It leaves no note in `deletedVaults`, so a copy on another device stays there.
+     */
+    finishDeletion: async (uid, { vaultId, created, further }) => {
+      const ref = headerRef(further ? furtherPlace(uid, vaultId) : firstPlace(uid));
+      const isMarked = snapshot => {
+        const data = snapshot.data();
+        return data?.deleting === true && String(data.vaultId ?? '') === vaultId && data.createdAt?.toMillis?.() === created;
+      };
+      try {
+        await clearVaultRecords(ref, isMarked);
+        return await runTransaction(db, async transaction => {
+          const snapshot = await transaction.get(ref);
+          if (!snapshot.exists()) return true;
+          if (!isMarked(snapshot)) return false;
+          transaction.delete(ref);
+          return true;
+        });
+      } catch (error) {
+        // The rules also refuse the records of a vault that is gone, when another device finished first.
+        if (error.code !== 'permission-denied') throw error;
+        const snapshot = await getDocFromServer(ref);
+        if (isMarked(snapshot)) throw error;
+        return !snapshot.exists();
+      }
     },
 
     /**
