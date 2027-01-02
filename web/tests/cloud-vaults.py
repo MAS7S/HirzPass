@@ -1,5 +1,5 @@
 """Several cloud vaults under one account on Web, Android, Windows and in the browser extension: linking a second vault, the page that
-lists them, downloading, switching, and deleting.
+lists them, downloading, switching, deleting, and finishing a deletion that stopped half way from that page.
 
 Run with the Firebase emulators, after `npm run build:emulator` and `npm run build:extension:emulator`:
 python3 web/tests/cloud-vaults.py [web] [android] [windows] [extension]
@@ -384,6 +384,242 @@ def deletion(browser, url, platform):
     print(f'Deleting a further cloud vault on {platform} passed', flush=True)
 
 
+def mark(uid, place, marked=True):
+    """What the app writes first when it deletes a cloud vault. Nothing in the app takes it back."""
+    places.call(f'{places.USERS}{uid}/{place}?updateMask.fieldPaths=deleting',
+                {'fields': {'deleting': {'booleanValue': True}} if marked else {}}, 'PATCH', owner=True)
+
+
+def more_records(uid, place, like, count=20):
+    """More than the app removes at once."""
+    for _ in range(count):
+        places.call(f'{places.USERS}{uid}/{place}/records/{uuid.uuid4().hex}', {'fields': like['fields']}, 'PATCH', owner=True)
+
+
+def lost_vault(uid, like):
+    """A cloud vault that no device has, made from the one at `like`. Returns its id."""
+    (source,) = [row for row in documents(f'{uid}/vaults') if vault_id(row) == like]
+    vault = uuid.uuid4().hex
+    places.call(f'{places.USERS}{uid}/vaults/{vault}', {'fields': {**source['fields'], 'vaultId': {'stringValue': vault}}}, 'PATCH', owner=True)
+    more_records(uid, f'vaults/{vault}', documents(f'{uid}/vaults/{like}/records')[0])
+    return vault
+
+
+def cloud_row(page, vault, name=None):
+    return page.locator('#cloud-vaults-list li').filter(has_text=name or vault[:5])
+
+
+def open_list(page, count):
+    if page.locator('#cloud-vaults').is_visible():
+        page.locator('#cloud-vaults [data-close]').click()
+    choose_download(page)
+    expect(page.locator('#cloud-vaults-list li')).to_have_count(count, timeout=20_000)
+
+
+def is_healthy(row, action='Download'):
+    expect(row).not_to_contain_text('Deletion not finished')
+    expect(row.get_by_role('button')).to_have_text([action] if action else [])
+
+
+def ask_to_finish(page, vault):
+    row = cloud_row(page, vault)
+    expect(row.locator('div').first).to_contain_text('Deletion not finished')
+    expect(row.get_by_role('button')).to_have_text(['Finish deletion'])
+    row.get_by_role('button').click()
+    expect(page.locator('#finish-deletion-vault')).to_have_text(row.locator('bdi').text_content())
+
+
+def finish(page):
+    page.locator('#finish-deletion button[type=submit]').click()
+
+
+def finished(page, left):
+    expect(page.locator('#finish-deletion')).to_be_hidden(timeout=25_000)
+    expect(page.locator('#notice')).to_contain_text('Cloud vault deleted.')
+    expect(page.locator('#cloud-vaults-list li')).to_have_count(left, timeout=20_000)
+    if not left:
+        expect(page.locator('#cloud-vaults-state')).to_contain_text('No cloud vault is saved')
+
+
+def delete_account(device):
+    page = device.page
+    settings(page)
+    page.locator('#settings-delete').click()
+    page.locator('#session-sheet [value=account]').check()
+    page.locator('#session-sheet-submit').click()
+    page.locator('#delete-account-form [name=confirm]').check()
+    page.locator('#delete-account-form button[type=submit]').click()
+
+
+def unfinished(browser, url, platform):
+    """A deletion that stopped half way is finished from the list, also when no device has the vault. Only a marked vault offers it."""
+    email = f'vaults-{uuid.uuid4().hex[:8]}@example.test'
+    uid = create_user(email)
+    device, other, late = (Device(browser, url, platform, regular_sync=False) for _ in range(3))
+    for each in (device, other, late):
+        each.sign_in_first(email)
+    two_vaults(device)
+    device.sync('Link current vault')
+    device.sync()
+    lock(device.page)
+    family, work = vault_id(documents(f'{uid}/vault')[0]), vault_id(documents(f'{uid}/vaults')[0])
+    lost = lost_vault(uid, work)
+    at = lambda place: (documents(f'{uid}/{place.rpartition("/")[0]}') if place == 'vault/header'
+                        else [row for row in documents(f'{uid}/vaults') if vault_id(row) == place[7:]], documents(f'{uid}/{place}/records'))
+    untouched = at('vault/header'), at(f'vaults/{work}')
+    page = other.page
+    message = page.locator('#finish-deletion .form-message')
+
+    open_list(page, 3)
+    for vault in (family, work, lost):
+        is_healthy(cloud_row(page, vault))
+    # Marked after the list came: the download tells it, and the row changes.
+    mark(uid, f'vaults/{lost}')
+    cloud_row(page, lost).get_by_role('button').click()
+    expect(cloud_row(page, lost)).to_contain_text('Deletion not finished', timeout=20_000)
+    for vault in (family, work):
+        is_healthy(cloud_row(page, vault))
+    shot(page, f'{platform}-unfinished')
+    ask_to_finish(page, lost)
+    shot(page, f'{platform}-finish')
+    page.locator('#finish-deletion [data-close]').click()
+    page.set_viewport_size({'width': 1280, 'height': 800})
+    shot(page, f'{platform}-unfinished-wide')
+    page.set_viewport_size({'width': 390, 'height': 844})
+
+    marked = at(f'vaults/{lost}')
+    ask_to_finish(page, lost)
+    page.evaluate("Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false })")
+    finish(page)
+    expect(message).to_contain_text('Connect to the internet')
+    page.evaluate('delete navigator.onLine')
+    assert at(f'vaults/{lost}') == marked
+
+    # It stops again after the first records. What is left stays marked, and the next press goes on from there.
+    commits = []
+    page.route(places.COMMIT, lambda route: (commits.append(1), route.continue_() if len(commits) == 1 else route.abort()))
+    finish(page)
+    expect(message).to_have_text('The deletion did not finish. Check your connection and try again.', timeout=60_000)
+    page.unroute(places.COMMIT)
+    (row,), left = at(f'vaults/{lost}')
+    assert row['fields']['deleting']['booleanValue'] and len(left) == 12, len(left)
+    shot(page, f'{platform}-finish-stopped')
+    page.locator('#finish-deletion [data-close]').click()
+    open_list(page, 3)
+    ask_to_finish(page, lost)
+    finish(page)
+    finished(page, 2)
+    assert at(f'vaults/{lost}') == ([], [])
+    assert (at('vault/header'), at(f'vaults/{work}')) == untouched, 'Another vault changed'
+    assert documents(f'{uid}/deletedVaults') == []  # The note would remove the copies on other devices.
+
+    # The server is asked again before anything goes. Without the mark nothing is removed, also when it is missing only later.
+    lost = lost_vault(uid, work)
+    healthy = at(f'vaults/{lost}')
+    for records in (20, 12):
+        mark(uid, f'vaults/{lost}')
+        open_list(page, 3)
+        ask_to_finish(page, lost)
+        if records == 20:
+            mark(uid, f'vaults/{lost}', False)
+        else:
+            def without_mark(route):
+                answer = route.fetch()
+                mark(uid, f'vaults/{lost}', False)
+                route.fulfill(response=answer)
+            page.route(places.COMMIT, without_mark)
+        finish(page)
+        expect(page.locator('#finish-deletion')).to_be_hidden(timeout=25_000)
+        page.unroute(places.COMMIT)
+        expect(page.locator('#notice')).not_to_contain_text('Cloud vault deleted.')
+        expect(cloud_row(page, lost).get_by_role('button')).to_have_text(['Download'], timeout=20_000)
+        (row,), left = at(f'vaults/{lost}')
+        assert row['fields'] == healthy[0][0]['fields'] and len(left) == records, len(left)
+    places.delete(f'{uid}/vaults/{lost}')
+
+    # A device that has the vault finishes it there, as before. Two others finish it from the list at the same time.
+    mark(uid, f'vaults/{work}')
+    more_records(uid, f'vaults/{work}', untouched[1][1][0])
+    open_list(device.page, 2)
+    here = cloud_row(device.page, work, 'Work')
+    expect(here).to_contain_text('Deletion not finished')
+    expect(here).to_contain_text('On this device')
+    expect(here.get_by_role('button')).to_have_count(0)
+    is_healthy(cloud_row(device.page, family, 'Family'), None)
+    shot(device.page, f'{platform}-unfinished-here')
+    device.page.locator('#cloud-vaults [data-close]').click()
+    for each in (other, late):
+        open_list(each.page, 2)
+        ask_to_finish(each.page, work)
+    held, released = [], []
+    late.page.route(places.COMMIT, lambda route: route.continue_() if released else held.append(route))
+    finish(late.page)
+    end = time.monotonic() + 20
+    while not held:
+        assert time.monotonic() < end, 'The second device removed nothing'
+        late.page.wait_for_timeout(50)
+    finish(page)
+    finished(page, 1)
+    released.append(True)
+    for route in held:
+        route.continue_()
+    late.page.unroute(places.COMMIT)
+    finished(late.page, 1)
+    assert at(f'vaults/{work}') == ([], [])
+    assert at('vault/header') == untouched[0], 'The first vault changed'
+    for each in (other, late):
+        is_healthy(cloud_row(each.page, family))
+
+    # The first vault, now the only one. Until it is gone, the account cannot be deleted.
+    mark(uid, 'vault/header')
+    page.locator('#cloud-vaults [data-close]').click()
+    new_vault(other, 'Only here', MASTER)
+    delete_account(other)
+    expect(page.locator('#delete-account-form .form-message')).to_contain_text('Cloud deletion is in progress', timeout=20_000)
+    page.locator('#delete-account-dialog [data-close]').click()
+    page.locator('#security-settings [data-close]').first.click()
+    lock(page)
+    for each in (other, late):
+        open_list(each.page, 1)
+        ask_to_finish(each.page, family)
+    finish(page)
+    finished(page, 0)
+    finish(late.page)  # Nothing is left for this one, not even the vault itself.
+    finished(late.page, 0)
+    assert at('vault/header') == ([], [])
+    assert documents(f'{uid}/vaults') == documents(f'{uid}/deletedVaults') == []
+
+    # The device that has both keeps them with their items.
+    page = device.page
+    page.reload()
+    expect(page.locator('#master')).to_be_visible(timeout=20_000)
+    open_vault(device, 'Work', SECOND_MASTER)
+    shows(device, 'Work item')
+    lock(page)
+    open_vault(device, 'Family', MASTER)
+    shows(device, 'Family item')
+    assert len(device.vaults()) == 2
+    open_delete(page, 'cloud')  # Nothing is left there, so this only unlinks the copy. Then it can be linked again.
+    confirm_master(page, MASTER, 'Family')
+    expect(page.locator('#shell')).to_have_attribute('data-view', 'locked', timeout=25_000)
+    open_vault(device, 'Family', MASTER)
+    device.sync('Link current vault')
+    device.sync()
+    assert [vault_id(row) for row in documents(f'{uid}/vault')] == [family]
+    shows(device, 'Family item')
+    mark(uid, 'vault/header')
+    places.delete(f'{uid}/vault/header')
+
+    page = other.page
+    page.locator('#cloud-vaults [data-close]').click()
+    other.unlock(MASTER)
+    delete_account(other)
+    expect(page).to_have_url(re.compile(r'/auth\.html$'), timeout=20_000)
+    for each in (device, other, late):
+        each.close()
+    print(f'Finishing a stopped deletion from the list on {platform} passed', flush=True)
+
+
 def no_second_copy(device, other, uid, work):
     """A copy with the old password is the same vault. Linking it makes no new cloud vault."""
     lock(other.page)
@@ -528,6 +764,21 @@ def extension(runner, browser, url):
                 assert [vault_id(row) for row in documents(f'{uid}/vaults')] == [third]
                 assert documents(f'{uid}/vaults/{work}/records') == []
                 assert (documents(f'{uid}/vault/header/records'), documents(f'{uid}/vaults/{third}/records')) == before
+
+                # One that no device has, whose deletion stopped half way, is finished from the list of the popup.
+                lost = lost_vault(uid, third)
+                mark(uid, f'vaults/{lost}')
+                open_list(page, 3)
+                for name in ('Family', 'Third'):
+                    is_healthy(cloud_row(page, '', name), None)
+                ask_to_finish(page, lost)
+                shot(page, 'extension-finish')
+                finish(page)
+                finished(page, 2)
+                assert [vault_id(row) for row in documents(f'{uid}/vaults')] == [third]
+                assert documents(f'{uid}/vaults/{lost}/records') == []
+                assert (documents(f'{uid}/vault/header/records'), documents(f'{uid}/vaults/{third}/records')) == before
+                page.locator('#cloud-vaults [data-close]').click()
         finally:
             pages.stop()
     (first,) = documents(f'{uid}/vault')
@@ -553,6 +804,7 @@ def run(browser, url, platform):
     other.close()
     print(f'Several cloud vaults on {platform} passed', flush=True)
     deletion(browser, url, platform)
+    unfinished(browser, url, platform)
 
 
 if __name__ == '__main__':

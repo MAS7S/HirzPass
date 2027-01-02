@@ -627,6 +627,37 @@ test('only a marked further vault is deleted, with nothing of another vault, and
   await assertSucceeds(setDoc(header(db), furtherFields(other)));
 });
 
+test('the owner finishes a deletion that stopped half way without opening the vault, in both places', async () => {
+  for (const [place, item, beside] of [[header, record, further], [further, furtherRecord, header]]) {
+    await environment.clearFirestore();
+    await unchecked(raw => setDoc(doc(raw, 'approvedUsers', 'alice'), { active: true }));
+    const db = await twoVaults();
+    await assertSucceeds(setDoc(record(db), recordFields()));
+    const other = beside === header ? [header(db).path, record(db).path] : [further(db).path, furtherRecord(db).path];
+    const before = await everything(other);
+    const rest = query(collection(place(db), 'records'), limit(8)); // As clearVaultRecords in web/src/sync/firebase.js.
+    await assertFails(deleteDoc(item(db))); // Nothing goes from a vault without the mark.
+    await assertFails(deleteDoc(place(db)));
+    await assertSucceeds(updateDoc(place(db), { deleting: true }));
+    await assertFails(updateDoc(place(db), { deleting: deleteField() }));
+
+    // A later visit: the list shows the mark, and the mark and the records are all that it needs.
+    assert.equal((await assertSucceeds(getDoc(place(db)))).data().deleting, true);
+    const page = await assertSucceeds(getDocs(rest));
+    assert.equal(page.size, 1);
+    for (const path of [place(db).path, page.docs[0].ref.path]) await assertFails(deleteDoc(doc(as('bob'), path)));
+    const batch = writeBatch(db);
+    for (const row of page.docs) batch.delete(row.ref);
+    await assertSucceeds(batch.commit());
+    await assertSucceeds(deleteDoc(place(db))); // Without a note in `deletedVaults`.
+
+    // Another device that comes too late may ask whether the vault is there, but not for its records.
+    await assertFails(getDocs(rest));
+    assert.equal((await assertSucceeds(getDoc(place(db)))).exists(), false);
+    assert.deepEqual(await everything(other), before);
+  }
+});
+
 test('nobody but its approved owner reads, lists or writes a further vault', async () => {
   const owner = await twoVaults();
   await assertSucceeds(getDoc(further(owner)));

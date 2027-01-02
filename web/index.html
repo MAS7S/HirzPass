@@ -1129,6 +1129,16 @@
     </form>
   </dialog>
 
+  <dialog id="finish-deletion" class="prompt-box" aria-labelledby="finish-deletion-title" aria-describedby="finish-deletion-vault">
+    <form id="finish-deletion-form">
+      <h2 id="finish-deletion-title" data-i18n="cloudVaults.finishTitle">Finish deleting this vault?</h2>
+      <p id="finish-deletion-vault" dir="auto"></p>
+      <p class="muted" data-i18n="cloudVaults.finishNotice">Deleting this vault from the cloud has started and cannot be undone. What is left of it in the cloud will be deleted for good. Copies on other devices are kept.</p>
+      <p class="form-message" role="status"></p>
+      <div class="dialog-actions"><button type="button" class="side-button" data-close data-i18n="action.cancel">Cancel</button><button type="submit" class="danger" data-i18n="cloudVaults.finish">Finish deletion</button></div>
+    </form>
+  </dialog>
+
   <dialog id="manage-access" class="form-page" aria-labelledby="manage-title">
     <form id="manage-form">
       <button class="accounts-back" type="button" data-close data-i18n-label="action.back" aria-label="Back"><span class="icon icon-symbol-back" aria-hidden="true"></span></button>
